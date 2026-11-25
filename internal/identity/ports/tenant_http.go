@@ -210,7 +210,7 @@ func handleUpdateTenantProfile(log *slog.Logger, a app.Application) http.Handler
 			LegalName:   req.LegalName,
 			DisplayName: req.DisplayName,
 		})
-		writeTenantMutationResult(w, log, r, err)
+		writeTenantResult(w, log, r, a, id, err)
 	})
 }
 
@@ -232,7 +232,7 @@ func handleUpdateTenantStatutory(log *slog.Logger, a app.Application) http.Handl
 			PANNumber:         req.PANNumber,
 			DrugLicenceNumber: req.DrugLicenceNumber,
 		})
-		writeTenantMutationResult(w, log, r, err)
+		writeTenantResult(w, log, r, a, id, err)
 	})
 }
 
@@ -258,7 +258,7 @@ func handleUpdateTenantAdminContact(log *slog.Logger, a app.Application) http.Ha
 			AddressStateCode: req.Address.StateCode,
 			AddressPincode:   req.Address.Pincode,
 		})
-		writeTenantMutationResult(w, log, r, err)
+		writeTenantResult(w, log, r, a, id, err)
 	})
 }
 
@@ -284,7 +284,7 @@ func handleUpdateTenantSettings(log *slog.Logger, a app.Application) http.Handle
 			MaxFailedAttempts: req.PasswordPolicy.MaxFailedAttempts,
 			LockoutMinutes:    req.PasswordPolicy.LockoutMinutes,
 		})
-		writeTenantMutationResult(w, log, r, err)
+		writeTenantResult(w, log, r, a, id, err)
 	})
 }
 
@@ -307,7 +307,7 @@ func handleUpdateTenantDisplayPreferences(log *slog.Logger, a app.Application) h
 			DateFormat: req.DateFormat,
 			Currency:   req.Currency,
 		})
-		writeTenantMutationResult(w, log, r, err)
+		writeTenantResult(w, log, r, a, id, err)
 	})
 }
 
@@ -328,7 +328,7 @@ func handleSuspendTenant(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: id,
 			Reason:   req.Reason,
 		})
-		writeTenantMutationResult(w, log, r, err)
+		writeTenantResult(w, log, r, a, id, err)
 	})
 }
 
@@ -343,11 +343,32 @@ func handleActivateTenant(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.ActivateTenant.Handle(r.Context(), command.ActivateTenantCommand{
 			TenantID: id,
 		})
-		writeTenantMutationResult(w, log, r, err)
+		writeTenantResult(w, log, r, a, id, err)
 	})
 }
 
 // ----- Helpers --------------------------------------------------------------
+
+// writeTenantResult answers a tenant write: on success 200 with the tenant as
+// GET /tenants/{tenantId} returns it (same query, same projection; the response
+// IS the refetch, ADR 0038 web contract); otherwise the mapped refusal.
+func writeTenantResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id tenant.ID, err error) {
+	if err != nil {
+		writeTenantMutationError(w, log, r, err)
+		return
+	}
+	view, err := a.Queries.GetTenant.Handle(r.Context(), query.GetTenantQuery{TenantID: id})
+	switch {
+	case errors.Is(err, tenant.ErrNotFound):
+		writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
+		return
+	case err != nil:
+		log.ErrorContext(r.Context(), "read tenant after write failed", "err", err)
+		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, projectViewToDto(view))
+}
 
 // parseTenantIDPath extracts + validates the {tenantId} path
 // parameter. Writes a 400 with [ErrCodeInvalidTenantID] on failure
@@ -365,7 +386,6 @@ func parseTenantIDPath(w http.ResponseWriter, r *http.Request) (tenant.ID, bool)
 // writeTenantMutationResult collapses the small set of expected
 // outcomes from a tenant-mutation command handler into HTTP responses.
 //
-//   - nil          → 204 No Content
 //   - tenant.ErrNotFound / command.ErrTenantNotFound → 404
 //   - tenant.ErrInvalid (wrapped from aggregate) → 422 (lifecycle
 //     transition rejected, over-length names, missing reason, etc.); a PAN
@@ -377,10 +397,10 @@ func parseTenantIDPath(w http.ResponseWriter, r *http.Request) (tenant.ID, bool)
 //   - tenant.ErrSlugTaken → 409 (mostly relevant for register flow,
 //     included here for completeness when slug-update endpoints land)
 //   - anything else → 500 + slog.ErrorContext
-func writeTenantMutationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+//
+// err is never nil; success is [writeTenantResult].
+func writeTenantMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, tenant.ErrNotFound),
 		errors.Is(err, command.ErrTenantNotFound):
 		writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")

@@ -158,7 +158,7 @@ func handleGlobalSuspendPerson(log *slog.Logger, a app.Application) http.Handler
 				PersonID: id,
 				Reason:   req.Reason,
 			})
-		writePersonMutationResult(w, log, r, err)
+		writePersonResult(w, log, r, a, id, err)
 	})
 }
 
@@ -172,7 +172,7 @@ func handleLiftPersonGlobalSuspension(log *slog.Logger, a app.Application) http.
 		}
 		err := a.Commands.LiftPersonGlobalSuspension.Handle(r.Context(),
 			command.LiftPersonGlobalSuspensionCommand{PersonID: id})
-		writePersonMutationResult(w, log, r, err)
+		writePersonResult(w, log, r, a, id, err)
 	})
 }
 
@@ -195,7 +195,7 @@ func handleUpdatePersonProfile(log *slog.Logger, a app.Application) http.Handler
 				FirstName: req.FirstName,
 				LastName:  req.LastName,
 			})
-		writePersonMutationResult(w, log, r, err)
+		writePersonResult(w, log, r, a, id, err)
 	})
 }
 
@@ -223,16 +223,34 @@ func parseSessionIDPath(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
-// writePersonMutationResult collapses Person command outcomes:
+// writePersonResult answers a person write: on success 200 with the person as
+// GET /platform/persons/{personId} returns it (same query, same projection; the
+// response IS the refetch, ADR 0038 web contract); otherwise the mapped refusal.
+func writePersonResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id person.ID, err error) {
+	if err != nil {
+		writePersonMutationError(w, log, r, err)
+		return
+	}
+	view, err := a.Queries.GetPerson.Handle(r.Context(), query.GetPersonQuery{PersonID: id})
+	switch {
+	case errors.Is(err, person.ErrNotFound):
+		writeError(w, http.StatusNotFound, ErrCodePersonNotFound, "")
+		return
+	case err != nil:
+		log.ErrorContext(r.Context(), "read person after write failed", "err", err)
+		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, projectPersonViewToDto(view))
+}
+
+// writePersonMutationError collapses a failed Person command (err is never nil):
 //
-//   - nil → 204
 //   - person.ErrNotFound / command.ErrPersonNotFound → 404
 //   - person.ErrInvalid (wrapped) → 422
 //   - else → 500 + slog.ErrorContext
-func writePersonMutationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+func writePersonMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case writeAuthorityError(w, err):
 		// ADR 0069: a person-level change that would orphan a tenant (409 last_owner_protected).
 	case errors.Is(err, person.ErrNotFound),
