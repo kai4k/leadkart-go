@@ -320,7 +320,15 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		// 200 with the product as GET returns it (ADR 0038 web contract: the response IS the refetch).
+		v, err := a.Queries.GetProduct.Handle(r.Context(), query.GetProductQuery{
+			TenantID: tenant.ID(effTenant), ProductID: product.ID(id.String())})
+		if err != nil {
+			log.ErrorContext(r.Context(), "read product after update failed", "err", err)
+			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		writeJSON(w, http.StatusOK, productViewToDto(v))
 	})
 }
 

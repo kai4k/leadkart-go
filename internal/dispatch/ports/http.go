@@ -185,7 +185,7 @@ func handleMarkDispatched(log *slog.Logger, a app.Application) http.Handler {
 			DocketNumber:             req.DocketNumber,
 			TransitionedByMembership: actor,
 		})
-		mapMutationErr(w, log, r, err, "mark dispatched")
+		writeNoteResult(w, log, r, a, tid, id, err, "mark dispatched")
 	})
 }
 
@@ -199,7 +199,7 @@ func handleMarkInTransit(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, ConsignmentNoteID: id,
 			TransitionedByMembership: actor,
 		})
-		mapMutationErr(w, log, r, err, "mark in transit")
+		writeNoteResult(w, log, r, a, tid, id, err, "mark in transit")
 	})
 }
 
@@ -213,7 +213,7 @@ func handleMarkDelivered(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, ConsignmentNoteID: id,
 			TransitionedByMembership: actor,
 		})
-		mapMutationErr(w, log, r, err, "mark delivered")
+		writeNoteResult(w, log, r, a, tid, id, err, "mark delivered")
 	})
 }
 
@@ -237,7 +237,7 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 			Reason:                   req.Reason,
 			TransitionedByMembership: actor,
 		})
-		mapMutationErr(w, log, r, err, "mark failed")
+		writeNoteResult(w, log, r, a, tid, id, err, "mark failed")
 	})
 }
 
@@ -292,10 +292,30 @@ func writeInvalid(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
 }
 
+// writeNoteResult answers a consignment-note write: on success 200 with the note
+// as GET /dispatch/consignment-notes/{id} returns it (same query, same
+// projection; the response IS the refetch, ADR 0038 web contract); otherwise the
+// mapped refusal.
+func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id consignmentnote.ID, err error, op string) {
+	if err != nil {
+		mapMutationErr(w, log, r, err, op)
+		return
+	}
+	got, err := a.Queries.GetConsignmentNote.Handle(r.Context(), query.GetConsignmentNoteQuery{TenantID: tid, ConsignmentNoteID: id})
+	switch {
+	case errors.Is(err, query.ErrConsignmentNoteNotFound):
+		writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
+	case err != nil:
+		log.ErrorContext(r.Context(), "dispatch: read consignment note after "+op, "err", err)
+		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+	default:
+		writeJSON(w, http.StatusOK, consignmentNoteToDto(*got))
+	}
+}
+
+// mapMutationErr maps a failed consignment-note write (err is never nil); success is [writeNoteResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, consignmentnote.ErrNotFound):
 		writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 	case errors.Is(err, consignmentnote.ErrInvalidTransition):

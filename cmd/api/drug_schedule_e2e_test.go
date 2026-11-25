@@ -107,7 +107,7 @@ func TestE2E_DrugSchedule_TheCompanyOwnsTheClassListAndTheModeRules(t *testing.T
 	pr = invGetProduct(t, f, tok, p)
 	invWant(t, pr, "drug_schedule", added.Class.ID)
 	invWant(t, pr, "drug_schedule_label", "Restricted")
-	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/inventory/products/"+p, tok, map[string]any{"drug_schedule": added.Class.ID}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/inventory/products/"+p, tok, map[string]any{"drug_schedule": added.Class.ID}); r.status != http.StatusOK {
 		t.Fatalf("a product keeps its inactive class: %d %s", r.status, r.body)
 	}
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/inventory/products", tok, invProductBody("SCH-IN", map[string]any{"gst_rate_id": rate, "drug_schedule": added.Class.ID}))
@@ -136,7 +136,7 @@ func TestE2E_DrugSchedule_TheCompanyOwnsTheClassListAndTheModeRules(t *testing.T
 
 	// Clear the product class (and the other product that took the reactivated class); the mode can then go off.
 	for _, id := range []string{p, backID} {
-		if r := f.authedJSON(t, http.MethodPatch, "/api/v1/inventory/products/"+id, tok, map[string]any{"drug_schedule": ""}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPatch, "/api/v1/inventory/products/"+id, tok, map[string]any{"drug_schedule": ""}); r.status != http.StatusOK {
 			t.Fatalf("clearing the class: %d %s", r.status, r.body)
 		}
 	}

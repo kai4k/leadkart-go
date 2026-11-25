@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -100,10 +101,46 @@ func derefTime(t *time.Time) time.Time {
 
 // ----- error mapping --------------------------------------------------------
 
+// writeQuotationResult answers a quotation write: on success 200 with the
+// quotation as GET /orders/quotations/{id} returns it (same query, same
+// projection; the response IS the refetch, ADR 0038 web contract); otherwise
+// the mapped refusal.
+func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, err error, op string) {
+	if err != nil {
+		mapQuotationMutation(w, log, r, err, op)
+		return
+	}
+	v, err := a.Queries.GetQuotation.Handle(r.Context(), query.GetQuotationQuery{TenantID: tid, QuotationID: id})
+	switch {
+	case errors.Is(err, query.ErrQuotationNotFound):
+		writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
+	case err != nil:
+		internal(w, log, r, "read quotation after "+op, err)
+	default:
+		writeJSON(w, http.StatusOK, quotationToDto(*v))
+	}
+}
+
+// writeOrderResult is [writeQuotationResult] for an order (GET /orders/orders/{id}).
+func writeOrderResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, err error, op string) {
+	if err != nil {
+		mapOrderMutation(w, log, r, err, op)
+		return
+	}
+	v, err := a.Queries.GetOrder.Handle(r.Context(), query.GetOrderQuery{TenantID: tid, OrderID: id})
+	switch {
+	case errors.Is(err, query.ErrOrderNotFound):
+		writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+	case err != nil:
+		internal(w, log, r, "read order after "+op, err)
+	default:
+		writeJSON(w, http.StatusOK, orderToDto(*v))
+	}
+}
+
+// mapQuotationMutation maps a failed quotation write (err is never nil).
 func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, quotation.ErrNotFound):
 		writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 	case errors.Is(err, quotation.ErrInvalidTransition):
@@ -118,10 +155,9 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 	}
 }
 
+// mapOrderMutation maps a failed order write (err is never nil).
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, order.ErrNotFound):
 		writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
 	case errors.Is(err, order.ErrTokenAlreadyRecorded):

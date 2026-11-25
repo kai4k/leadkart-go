@@ -193,10 +193,10 @@ func confirmedOrderOn(t *testing.T, f e2eFixture, tok, productID, sku string) (o
 	orderPath = "/api/v1/orders/orders/" + orderID
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
 		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
-	}); r.status != http.StatusNoContent {
+	}); r.status != http.StatusOK {
 		t.Fatalf("token payment: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/confirm", tok, nil); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/confirm", tok, nil); r.status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", r.status, r.body)
 	}
 	return orderID, orderPath
@@ -284,7 +284,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 	}
 
 	// The order is not stuck: it can still be cancelled.
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 }
@@ -324,7 +324,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 
 	// The pack is valid today, but its events are not delivered: the forwarder is stopped.
 	stack.pause()
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
 	}
 	// The printed month ends, then the events arrive.
@@ -367,7 +367,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes/"+noteID+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-1"}); r.status != http.StatusConflict || errorCode(t, r.body) != "order_not_invoiced" {
 		t.Fatalf("dispatch of the pending note: %d %s; want 409 order_not_invoiced", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 }
@@ -402,7 +402,7 @@ func TestE2E_Orders_AnInvoiceWaitingOnTheOrderLockIsJudgedAfterTheLock(t *testin
 		return r == 10
 	})
 	stack.pause() // nothing invoices on its own: the manual route is the one under test
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
 	}
 

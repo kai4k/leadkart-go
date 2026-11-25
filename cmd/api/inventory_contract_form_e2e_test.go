@@ -120,7 +120,7 @@ func TestE2E_Inventory_ProductFormFields(t *testing.T) {
 	resp := f.authedJSON(t, http.MethodPatch, path, tok, map[string]any{
 		"product_category": "Diabetic", "reorder_level": 7, "expiry_alert_threshold_days": 45,
 	})
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("patch: status %d body %s", resp.status, resp.body)
 	}
 	p = invGetProduct(t, f, tok, id)

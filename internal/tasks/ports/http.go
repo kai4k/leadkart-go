@@ -244,7 +244,7 @@ func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.StartWorkItem.Handle(r.Context(), command.StartWorkItemCommand{
 			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID,
 		})
-		mapMutationErr(w, log, r, err, "start work item")
+		writeWorkItemResult(w, log, r, a, tid, id, err, "start work item")
 	})
 }
 
@@ -268,7 +268,7 @@ func handleCompleteWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CompleteWorkItem.Handle(r.Context(), command.CompleteWorkItemCommand{
 			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID,
 		})
-		mapMutationErr(w, log, r, err, "complete work item")
+		writeWorkItemResult(w, log, r, a, tid, id, err, "complete work item")
 	})
 }
 
@@ -301,7 +301,7 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CancelWorkItem.Handle(r.Context(), command.CancelWorkItemCommand{
 			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID, Reason: req.Reason,
 		})
-		mapMutationErr(w, log, r, err, "cancel work item")
+		writeWorkItemResult(w, log, r, a, tid, id, err, "cancel work item")
 	})
 }
 
@@ -346,7 +346,7 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeInactive,
 				"new assignee membership is not active in this tenant")
 		default:
-			mapMutationErr(w, log, r, err, "reassign work item")
+			writeWorkItemResult(w, log, r, a, tid, id, err, "reassign work item")
 		}
 	})
 }
@@ -455,10 +455,29 @@ func parseListFilter(params url.Values) (workitem.ListFilter, error) {
 	return f, nil
 }
 
+// writeWorkItemResult answers a work-item write: on success 200 with the work
+// item as GET /tasks/work-items/{id} returns it (same query, same projection;
+// the response IS the refetch, ADR 0038 web contract); otherwise the mapped refusal.
+func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id workitem.ID, err error, op string) {
+	if err != nil {
+		mapMutationErr(w, log, r, err, op)
+		return
+	}
+	got, err := a.Queries.GetWorkItem.Handle(r.Context(), query.GetWorkItemQuery{TenantID: tid, WorkItemID: id})
+	switch {
+	case errors.Is(err, query.ErrWorkItemNotFound):
+		writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
+	case err != nil:
+		log.ErrorContext(r.Context(), "tasks: read work item after "+op, "err", err)
+		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+	default:
+		writeJSON(w, http.StatusOK, workItemToDto(*got))
+	}
+}
+
+// mapMutationErr maps a failed work-item write (err is never nil); success is [writeWorkItemResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, command.ErrWorkItemNotFound):
 		writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
 	case errors.Is(err, command.ErrWorkItemTerminal):

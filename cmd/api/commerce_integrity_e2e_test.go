@@ -69,7 +69,7 @@ func ordersTokenPaidOrder(t *testing.T, f e2eFixture, tok string) string {
 	resp := f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
 		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
 	})
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("token-payment: status %d body %s", resp.status, resp.body)
 	}
 	return orderPath
@@ -80,7 +80,7 @@ func ordersConfirmedOrder(t *testing.T, f e2eFixture, tok string) string {
 	t.Helper()
 	orderPath := ordersTokenPaidOrder(t, f, tok)
 	resp := f.authedJSON(t, http.MethodPost, orderPath+"/confirm", tok, nil)
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("confirm: status %d body %s", resp.status, resp.body)
 	}
 	return orderPath
@@ -126,7 +126,7 @@ func TestE2E_Orders_PackRefusesWhatDispatchWouldRefuse(t *testing.T) {
 
 	resp := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok,
 		ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("valid pack: status %d body %s", resp.status, resp.body)
 	}
 }
@@ -185,7 +185,7 @@ func TestE2E_Inventory_ZeroGSTRateIsKept(t *testing.T) {
 	}
 	five := create("NIL-5", map[string]any{"gst_rate_id": fiveRate})
 	resp = f.authedJSON(t, http.MethodPatch, "/api/v1/inventory/products/"+five, tok, map[string]any{"gst_rate_id": nilRate})
-	if resp.status != http.StatusNoContent && resp.status != http.StatusOK {
+	if resp.status != http.StatusOK {
 		t.Fatalf("update to the nil entry: status %d body %s", resp.status, resp.body)
 	}
 	if got := rate(five); got != 0 {
@@ -251,7 +251,7 @@ func ordersInvoicedOrder(t *testing.T, f e2eFixture, tok string) string {
 	orderPath := ordersConfirmedOrder(t, f, tok)
 	resp := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok,
 		ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("pack: status %d body %s", resp.status, resp.body)
 	}
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil)
@@ -400,8 +400,8 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
 		Method: "upi", AmountPaise: 25000, ExternalReference: strings.Repeat("é", 100), Notes: strings.Repeat("n", 2000),
 	})
-	if resp.status != http.StatusNoContent {
-		t.Fatalf("token payment at the limits: status %d body %s; want 204", resp.status, resp.body)
+	if resp.status != http.StatusOK {
+		t.Fatalf("token payment at the limits: status %d body %s; want 200", resp.status, resp.body)
 	}
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/payments", tok, ordersports.RecordPaymentRequest{
 		Kind: "full", Method: "upi", AmountPaise: 100, ExternalReference: strings.Repeat("r", 101),
@@ -419,8 +419,8 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 		t.Fatal("refused cancel changed the order")
 	}
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: strings.Repeat("é", 1000)})
-	if resp.status != http.StatusNoContent {
-		t.Fatalf("cancel reason at 1000: status %d body %s; want 204", resp.status, resp.body)
+	if resp.status != http.StatusOK {
+		t.Fatalf("cancel reason at 1000: status %d body %s; want 200", resp.status, resp.body)
 	}
 
 	// Credit-note reason.
@@ -462,16 +462,16 @@ func TestE2E_Dispatch_TextOverItsDatabaseLimitIs422(t *testing.T) {
 	resp = f.authedJSON(t, http.MethodPost, base+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: strings.Repeat("d", 101)})
 	want("docket 101", resp.status, resp.body, "docket_number_too_long")
 	resp = f.authedJSON(t, http.MethodPost, base+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: strings.Repeat("é", 100)})
-	if resp.status != http.StatusNoContent {
-		t.Fatalf("docket at 100: status %d body %s; want 204", resp.status, resp.body)
+	if resp.status != http.StatusOK {
+		t.Fatalf("docket at 100: status %d body %s; want 200", resp.status, resp.body)
 	}
 
 	base = create()
 	resp = f.authedJSON(t, http.MethodPost, base+"/failed", tok, dispatchports.MarkFailedRequest{Reason: strings.Repeat("f", 1001)})
 	want("failure reason 1001", resp.status, resp.body, "reason_too_long")
 	resp = f.authedJSON(t, http.MethodPost, base+"/failed", tok, dispatchports.MarkFailedRequest{Reason: strings.Repeat("é", 1000)})
-	if resp.status != http.StatusNoContent {
-		t.Fatalf("failure reason at 1000: status %d body %s; want 204", resp.status, resp.body)
+	if resp.status != http.StatusOK {
+		t.Fatalf("failure reason at 1000: status %d body %s; want 200", resp.status, resp.body)
 	}
 }
 

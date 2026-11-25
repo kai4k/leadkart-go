@@ -212,7 +212,7 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
 			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor,
 		})
-		mapQuotationMutation(w, log, r, err, "revise quotation")
+		writeQuotationResult(w, log, r, a, tid, id, err, "revise quotation")
 	})
 }
 
@@ -257,7 +257,7 @@ func handleRejectQuotation(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.RejectQuotation.Handle(r.Context(), command.RejectQuotationCommand{
 			TenantID: tid, QuotationID: id, Reason: req.Reason, RejectedByMembership: actor,
 		})
-		mapQuotationMutation(w, log, r, err, "reject quotation")
+		writeQuotationResult(w, log, r, a, tid, id, err, "reject quotation")
 	})
 }
 
@@ -301,7 +301,7 @@ func handleRecordTokenPayment(log *slog.Logger, a app.Application) http.Handler 
 			TenantID: tid, OrderID: id, Method: req.Method, AmountPaise: req.AmountPaise,
 			ExternalReference: req.ExternalReference, Notes: req.Notes, RecordedByMembership: actor,
 		})
-		mapOrderMutation(w, log, r, err, "record token payment")
+		writeOrderResult(w, log, r, a, tid, id, err, "record token payment")
 	})
 }
 
@@ -314,7 +314,7 @@ func handleConfirmOrder(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.ConfirmOrder.Handle(r.Context(), command.ConfirmOrderCommand{
 			TenantID: tid, OrderID: id, ConfirmedByMembership: actor,
 		})
-		mapOrderMutation(w, log, r, err, "confirm order")
+		writeOrderResult(w, log, r, a, tid, id, err, "confirm order")
 	})
 }
 
@@ -332,7 +332,7 @@ func handlePackOrder(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, OrderID: id, CarrierName: req.CarrierName, BoxCount: req.BoxCount,
 			WeightGrams: req.WeightGrams, ExpectedDeliveryAt: req.ExpectedDeliveryAt, PackedByMembership: actor,
 		})
-		mapOrderMutation(w, log, r, err, "pack order")
+		writeOrderResult(w, log, r, a, tid, id, err, "pack order")
 	})
 }
 
@@ -379,7 +379,7 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CancelOrder.Handle(r.Context(), command.CancelOrderCommand{
 			TenantID: tid, OrderID: id, Reason: req.Reason, CancelledByMembership: actor,
 		})
-		mapOrderMutation(w, log, r, err, "cancel order")
+		writeOrderResult(w, log, r, a, tid, id, err, "cancel order")
 	})
 }
 
@@ -392,7 +392,7 @@ func handleCompleteOrder(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CompleteOrder.Handle(r.Context(), command.CompleteOrderCommand{
 			TenantID: tid, OrderID: id, TransitionedByMembership: actor,
 		})
-		mapOrderMutation(w, log, r, err, "complete order")
+		writeOrderResult(w, log, r, a, tid, id, err, "complete order")
 	})
 }
 
