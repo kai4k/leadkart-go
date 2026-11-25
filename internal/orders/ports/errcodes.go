@@ -22,6 +22,13 @@ const (
 	errCodeStockExpired = "order_stock_expired"
 	// errCodeCreditNoteExceedsInvoice: the notes would add up to more than the invoice (422).
 	errCodeCreditNoteExceedsInvoice = "credit_note_exceeds_invoice" //nolint:gosec // G101: error code, not a credential
-	errCodeUnauthenticated          = "unauthenticated"
-	errCodeInternalError            = "internal_error"
+	// List query errors (400): a bad filter or cursor names itself.
+	errCodeInvalidCursor       = "invalid_cursor"
+	errCodeInvalidStatusFilter = "invalid_status_filter"
+	errCodeInvalidCustomerLead = "invalid_customer_lead_id"
+	errCodeInvalidPlacedFrom   = "invalid_placed_from"
+	errCodeInvalidPlacedTo     = "invalid_placed_to"
+	errCodeInvalidPlacedRange  = "invalid_placed_range"
+	errCodeUnauthenticated     = "unauthenticated"
+	errCodeInternalError       = "internal_error"
 )

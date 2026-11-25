@@ -137,28 +137,7 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		}
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
-	v := OrderView{
-		ID:                  o.ID().String(),
-		TenantID:            o.TenantID().String(),
-		ApprovedQuotationID: o.ApprovedQuotationID().String(),
-		CustomerLeadID:      o.CustomerLeadID().String(),
-		State:               o.State().String(),
-		Items:               lineItemsView(o.ConfirmedItems()),
-		SubtotalPaise:       o.SubtotalPaise(),
-		TaxPaise:            o.TaxPaise(),
-		GrandTotalPaise:     o.GrandTotalPaise(),
-		InvoiceID:           o.InvoiceID(),
-		ConsignmentNoteID:   o.ConsignmentNoteID(),
-		ConfirmedAt:         o.ConfirmedAt(),
-		PackedAt:            o.PackedAt(),
-		InvoicedAt:          o.InvoicedAt(),
-		DispatchedAt:        o.DispatchedAt(),
-		DeliveredAt:         o.DeliveredAt(),
-		CompletedAt:         o.CompletedAt(),
-		CancelledAt:         o.CancelledAt(),
-		CancellationReason:  o.CancellationReason(),
-		CreatedAt:           o.CreatedAt(),
-	}
+	v := OrderViewOf(o)
 	return &v, nil
 }
 
@@ -190,17 +169,7 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 		}
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
 	}
-	rev := quo.CurrentRevision()
-	v := QuotationView{
-		ID:              quo.ID().String(),
-		TenantID:        quo.TenantID().String(),
-		CustomerLeadID:  quo.CustomerLeadID().String(),
-		State:           quo.State().String(),
-		RevisionNumber:  rev.Number,
-		Items:           lineItemsView(rev.Items),
-		RejectionReason: quo.RejectionReason(),
-		CreatedAt:       quo.CreatedAt(),
-	}
+	v := QuotationViewOf(quo)
 	return &v, nil
 }
 
@@ -283,4 +252,46 @@ func (h ListPaymentsByOrderHandler) Handle(ctx context.Context, q ListPaymentsBy
 		})
 	}
 	return out, nil
+}
+
+// OrderViewOf maps an Order aggregate to its read model. The list readers use
+// it too, so the list and the single read can never disagree on a field.
+func OrderViewOf(o *order.Order) OrderView {
+	return OrderView{
+		ID:                  o.ID().String(),
+		TenantID:            o.TenantID().String(),
+		ApprovedQuotationID: o.ApprovedQuotationID().String(),
+		CustomerLeadID:      o.CustomerLeadID().String(),
+		State:               o.State().String(),
+		Items:               lineItemsView(o.ConfirmedItems()),
+		SubtotalPaise:       o.SubtotalPaise(),
+		TaxPaise:            o.TaxPaise(),
+		GrandTotalPaise:     o.GrandTotalPaise(),
+		InvoiceID:           o.InvoiceID(),
+		ConsignmentNoteID:   o.ConsignmentNoteID(),
+		ConfirmedAt:         o.ConfirmedAt(),
+		PackedAt:            o.PackedAt(),
+		InvoicedAt:          o.InvoicedAt(),
+		DispatchedAt:        o.DispatchedAt(),
+		DeliveredAt:         o.DeliveredAt(),
+		CompletedAt:         o.CompletedAt(),
+		CancelledAt:         o.CancelledAt(),
+		CancellationReason:  o.CancellationReason(),
+		CreatedAt:           o.CreatedAt(),
+	}
+}
+
+// QuotationViewOf maps a Quotation aggregate (current revision) to its read model.
+func QuotationViewOf(quo *quotation.Quotation) QuotationView {
+	rev := quo.CurrentRevision()
+	return QuotationView{
+		ID:              quo.ID().String(),
+		TenantID:        quo.TenantID().String(),
+		CustomerLeadID:  quo.CustomerLeadID().String(),
+		State:           quo.State().String(),
+		RevisionNumber:  rev.Number,
+		Items:           lineItemsView(rev.Items),
+		RejectionReason: quo.RejectionReason(),
+		CreatedAt:       quo.CreatedAt(),
+	}
 }

@@ -39,6 +39,8 @@ type Commands struct {
 // Queries aggregates all Orders query handlers.
 type Queries struct {
 	GetOrder            query.GetOrderHandler
+	ListOrdersPage      query.ListOrdersPageHandler
+	ListQuotationsPage  query.ListQuotationsPageHandler
 	GetQuotation        query.GetQuotationHandler
 	GetInvoiceByOrder   query.GetInvoiceByOrderHandler
 	ListPaymentsByOrder query.ListPaymentsByOrderHandler

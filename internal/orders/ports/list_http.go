@@ -1,0 +1,149 @@
+package ports
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/orders/app"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+)
+
+// listParams is the part of a list request both lists share.
+type listParams struct {
+	cursor         pagination.Cursor
+	pageSize       int
+	state          string
+	customerLeadID string
+	placedFrom     *time.Time
+	placedTo       *time.Time
+}
+
+const dateLayout = "2006-01-02"
+
+// parseListParams reads cursor, page_size, status, customer_lead_id, placed_from
+// and placed_to. It answers 400 (ProblemDetails with a code naming the
+// parameter) and reports false on the first bad one. validState judges the
+// status value against the aggregate's own states. placed_from / placed_to are
+// UTC dates (YYYY-MM-DD), both inclusive of their day.
+func parseListParams(w http.ResponseWriter, r *http.Request, validState func(string) bool) (listParams, bool) {
+	q := r.URL.Query()
+	var p listParams
+	cursor, err := pagination.Decode(q.Get("cursor"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+		return p, false
+	}
+	p.cursor = cursor
+	if raw := strings.TrimSpace(q.Get("page_size")); raw != "" {
+		if n, perr := strconv.Atoi(raw); perr == nil {
+			p.pageSize = n
+		}
+	}
+	if s := strings.TrimSpace(q.Get("status")); s != "" {
+		if !validState(s) {
+			writeError(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status is not a known state")
+			return p, false
+		}
+		p.state = s
+	}
+	if raw := strings.TrimSpace(q.Get("customer_lead_id")); raw != "" {
+		id, ok := authn.CanonicalID(raw)
+		if !ok {
+			writeError(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
+			return p, false
+		}
+		p.customerLeadID = id
+	}
+	if raw := strings.TrimSpace(q.Get("placed_from")); raw != "" {
+		d, perr := time.Parse(dateLayout, raw)
+		if perr != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidPlacedFrom, "placed_from must be a date, YYYY-MM-DD")
+			return p, false
+		}
+		p.placedFrom = &d
+	}
+	if raw := strings.TrimSpace(q.Get("placed_to")); raw != "" {
+		d, perr := time.Parse(dateLayout, raw)
+		if perr != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidPlacedTo, "placed_to must be a date, YYYY-MM-DD")
+			return p, false
+		}
+		end := d.AddDate(0, 0, 1) // the whole of that day: created_at < next midnight
+		p.placedTo = &end
+	}
+	if p.placedFrom != nil && p.placedTo != nil && !p.placedFrom.Before(*p.placedTo) {
+		writeError(w, http.StatusBadRequest, errCodeInvalidPlacedRange, "placed_from must not be after placed_to")
+		return p, false
+	}
+	return p, true
+}
+
+func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		p, ok := parseListParams(w, r, func(s string) bool { return order.State(s).IsValid() })
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListOrdersPage.Handle(r.Context(), query.ListOrdersPageQuery{
+			TenantID: tenant.ID(effTenant),
+			Cursor:   p.cursor,
+			PageSize: p.pageSize,
+			Filter: query.OrderListFilter{
+				State: p.state, CustomerLeadID: p.customerLeadID, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
+			},
+		})
+		if err != nil {
+			internal(w, log, r, "list orders", err)
+			return
+		}
+		out := ListOrdersResponse{Items: make([]OrderDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, orderToDto(v))
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
+
+func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		p, ok := parseListParams(w, r, func(s string) bool { return quotation.State(s).IsValid() })
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListQuotationsPage.Handle(r.Context(), query.ListQuotationsPageQuery{
+			TenantID: tenant.ID(effTenant),
+			Cursor:   p.cursor,
+			PageSize: p.pageSize,
+			Filter: query.QuotationListFilter{
+				State: p.state, CustomerLeadID: p.customerLeadID, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
+			},
+		})
+		if err != nil {
+			internal(w, log, r, "list quotations", err)
+			return
+		}
+		out := ListQuotationsResponse{Items: make([]QuotationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, quotationToDto(v))
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
