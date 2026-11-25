@@ -128,14 +128,14 @@ func TestAttack_Oracles_RequestsOfOthersAreIndistinguishableFromMissingOnes(t *t
 	approved := w.submitFor(t, "exec2", p.Users.View)
 	denied := w.submitFor(t, "exec2", p.Roles.View)
 	cancelled := w.submitFor(t, "exec2", p.Crm.Leads.Read)
-	if r := f.approveRequest(t, w.tok(t, "admin"), approved); r.status != http.StatusNoContent {
+	if r := f.approveRequest(t, w.tok(t, "admin"), approved); r.status != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+denied+"/deny", w.tok(t, "admin"), ports.DenyPermissionRequestRequest{DecisionReason: "no"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+denied+"/deny", w.tok(t, "admin"), ports.DenyPermissionRequestRequest{DecisionReason: "no"}); r.status != http.StatusOK {
 		t.Fatalf("deny: %d %s", r.status, r.body)
 	}
 	w.relogin(t, "exec2") // the approval above ended exec2's old token (stamp evicted at commit)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+cancelled+"/cancel", w.tok(t, "exec2"), nil); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+cancelled+"/cancel", w.tok(t, "exec2"), nil); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 	missing := ids.NewV7().String()

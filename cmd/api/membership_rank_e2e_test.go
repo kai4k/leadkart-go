@@ -48,7 +48,7 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 	f.assignRole(t, owner.AccessToken, mgr1.membershipID, roleID(role.SystemRoles.Tenant.SalesManager))
 	// mgr1 passes the manager-route permission only through an override.
 	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+mgr1.membershipID+"/permission-overrides", owner.AccessToken,
-		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Users.Update, p.Users.UpdatePermissions}, Revoked: []string{}}); r.status != http.StatusNoContent {
+		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Users.Update, p.Users.UpdatePermissions}, Revoked: []string{}}); r.status != http.StatusOK {
 		t.Fatalf("grant users.update override: %d %s", r.status, r.body)
 	}
 	mgr2 := f.createMember(t, owner, "mgr2")
@@ -56,7 +56,7 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 	exec := f.createMember(t, owner, "exec")
 	f.assignRole(t, owner.AccessToken, exec.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
 	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+exec.membershipID+"/manager", owner.AccessToken,
-		ports.AssignUserManagerRequest{ManagerID: mgr2.membershipID}); r.status != http.StatusNoContent {
+		ports.AssignUserManagerRequest{ManagerID: mgr2.membershipID}); r.status != http.StatusOK {
 		t.Fatalf("link exec -> mgr2: %d %s", r.status, r.body)
 	}
 	newcomer := f.createMember(t, owner, "newcomer")
@@ -100,7 +100,7 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("reactivate: an Administrator cannot reactivate an owner", func(t *testing.T) {
 		if r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/deactivate"), owner.AccessToken,
-			ports.DeactivateUserRequest{Reason: "setup for the reactivate rank test"}); r.status != http.StatusNoContent {
+			ports.DeactivateUserRequest{Reason: "setup for the reactivate rank test"}); r.status != http.StatusOK {
 			t.Fatalf("owner deactivates owner2: %d %s", r.status, r.body)
 		}
 		r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/reactivate"), adminTok, nil)
@@ -108,7 +108,7 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 		if u := f.getUser(t, owner.AccessToken, owner2.membershipID); u.Status == "active" {
 			t.Errorf("owner2 reactivated by an Administrator")
 		}
-		if r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/reactivate"), owner.AccessToken, nil); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/reactivate"), owner.AccessToken, nil); r.status != http.StatusOK {
 			t.Fatalf("owner reactivates owner2: %d %s", r.status, r.body)
 		}
 	})

@@ -86,13 +86,13 @@ func tokenClaims(t *testing.T, token string) map[string]any {
 func TestE2E_StaleActor_DemotedOwnerCannotMintAnOwner(t *testing.T) {
 	variants := map[string]func(t *testing.T, f e2eFixture, o1 registeredTenant, o2 createdMember, ownerRole string){
 		"owner role revoked": func(t *testing.T, f e2eFixture, o1 registeredTenant, o2 createdMember, ownerRole string) {
-			if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+o2.membershipID+"/roles/"+ownerRole, o1.AccessToken, nil); r.status != http.StatusNoContent {
+			if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+o2.membershipID+"/roles/"+ownerRole, o1.AccessToken, nil); r.status != http.StatusOK {
 				t.Fatalf("demote O2: %d %s", r.status, r.body)
 			}
 		},
 		"deactivated": func(t *testing.T, f e2eFixture, o1 registeredTenant, o2 createdMember, _ string) {
 			if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.membershipID+"/deactivate", o1.AccessToken,
-				ports.DeactivateUserRequest{Reason: "stale actor test"}); r.status != http.StatusNoContent {
+				ports.DeactivateUserRequest{Reason: "stale actor test"}); r.status != http.StatusOK {
 				t.Fatalf("deactivate O2: %d %s", r.status, r.body)
 			}
 		},
@@ -125,7 +125,7 @@ func TestE2E_StaleActor_DemotedOwnerCannotMintAnOwner(t *testing.T) {
 			// Step 2: the stale actor makes the helper a Company Owner.
 			r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/roles", t2, ports.AssignUserRoleRequest{RoleID: ownerRole})
 			t.Logf("stale owner assigns Company Owner: %d %s", r.status, r.body)
-			if r.status == http.StatusNoContent {
+			if r.status == http.StatusOK {
 				// Step 3 of the exploit: the helper hands ownership back.
 				helperTok := f.loginToken(t, "helper-"+o2.membershipID[24:]+"@e2e.test", "Helper-Pass-2026!x")
 				back := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.membershipID+"/roles", helperTok, ports.AssignUserRoleRequest{RoleID: ownerRole})
@@ -155,7 +155,7 @@ func TestE2E_StaleActor_DemotedAdminCannotConferWhatTheyNoLongerOutrank(t *testi
 	helper := f.createMember(t, owner, "helper")
 
 	// The owner demotes the admin to Sales Manager.
-	if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+admin.membershipID+"/roles/"+roleID(role.SystemRoles.Tenant.Administrator), owner.AccessToken, nil); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+admin.membershipID+"/roles/"+roleID(role.SystemRoles.Tenant.Administrator), owner.AccessToken, nil); r.status != http.StatusOK {
 		t.Fatalf("revoke Administrator: %d %s", r.status, r.body)
 	}
 	f.assignRole(t, owner.AccessToken, admin.membershipID, roleID(role.SystemRoles.Tenant.SalesManager))
@@ -191,7 +191,7 @@ func TestE2E_StaleActor_RevokedPermissionCannotBeConferred(t *testing.T) {
 	overrides := func(granted, revoked []string) {
 		t.Helper()
 		if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+mgr.membershipID+"/permission-overrides", owner.AccessToken,
-			ports.ReplaceUserPermissionOverridesRequest{Granted: granted, Revoked: revoked}); r.status != http.StatusNoContent {
+			ports.ReplaceUserPermissionOverridesRequest{Granted: granted, Revoked: revoked}); r.status != http.StatusOK {
 			t.Fatalf("overrides: %d %s", r.status, r.body)
 		}
 	}
@@ -201,7 +201,7 @@ func TestE2E_StaleActor_RevokedPermissionCannotBeConferred(t *testing.T) {
 	f.warmStamp(t, mgrTok)
 	// The manager legitimately confers it while they hold it.
 	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+exec.membershipID+"/permission-overrides", mgrTok,
-		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Users.View}, Revoked: []string{}}); r.status != http.StatusNoContent {
+		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Users.View}, Revoked: []string{}}); r.status != http.StatusOK {
 		t.Fatalf("sanity: manager confers a permission they hold: %d %s", r.status, r.body)
 	}
 	// The owner takes identity.users.view away from the manager (the update_permissions grant stays).
@@ -293,7 +293,7 @@ func TestE2E_StaleActor_RevokedPermissionIsRefusedByOtherModulesAtOnce(t *testin
 		t.Fatalf("sanity: Purchase Manager reads the catalogue: %d", s)
 	}
 	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+mgr.membershipID+"/permission-overrides", owner.AccessToken,
-		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{"inventory.catalog.read", "inventory.catalog.manage"}}); r.status != http.StatusNoContent {
+		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{"inventory.catalog.read", "inventory.catalog.manage"}}); r.status != http.StatusOK {
 		t.Fatalf("revoke inventory.catalog.read: %d %s", r.status, r.body)
 	}
 	if s := f.untilStale(t, pair.AccessToken); s.status != http.StatusUnauthorized {
@@ -325,7 +325,7 @@ func TestE2E_StaleActor_DeactivatedMemberIsSignedOut(t *testing.T) {
 	pair := f.loginPair(t, m.email, m.password)
 	f.warmStamp(t, pair.AccessToken)
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "leaving"}); r.status != http.StatusNoContent {
+		ports.DeactivateUserRequest{Reason: "leaving"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	if s := f.untilStale(t, pair.AccessToken); s.status != http.StatusUnauthorized {

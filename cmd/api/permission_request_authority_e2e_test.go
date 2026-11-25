@@ -46,7 +46,7 @@ func (w *prE2E) exec(t *testing.T) (createdMember, string) {
 	e := w.f.createMember(t, w.owner, "exec")
 	w.f.assignRole(t, w.owner.AccessToken, e.membershipID, w.f.roleIDByName(t, w.owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	if r := w.f.authedJSON(t, http.MethodPut, "/api/v1/users/"+e.membershipID+"/manager", w.owner.AccessToken,
-		ports.AssignUserManagerRequest{ManagerID: w.tl.membershipID}); r.status != http.StatusNoContent {
+		ports.AssignUserManagerRequest{ManagerID: w.tl.membershipID}); r.status != http.StatusOK {
 		t.Fatalf("set manager: %d %s", r.status, r.body)
 	}
 	return e, w.f.loginToken(t, e.email, e.password)
@@ -98,7 +98,7 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 		if sub.status != http.StatusCreated {
 			t.Fatalf("submit: %d %s", sub.status, sub.body)
 		}
-		if r := w.decide(t, "approve", w.tlTok, id); r.status != http.StatusNoContent {
+		if r := w.decide(t, "approve", w.tlTok, id); r.status != http.StatusOK {
 			t.Fatalf("approve: %d %s", r.status, r.body)
 		}
 		if u := f.getUser(t, w.owner.AccessToken, e.membershipID); u.Status != "active" {
@@ -152,7 +152,7 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 	t.Run("an Administrator without tenant.admin approves day-to-day work but not the must-hold set", func(t *testing.T) {
 		e, eTok := w.exec(t)
 		_, day := f.requestElevation(t, eTok, p.Tasks.WorkItems.Reassign)
-		if r := w.decide(t, "approve", w.adTok, day); r.status != http.StatusNoContent {
+		if r := w.decide(t, "approve", w.adTok, day); r.status != http.StatusOK {
 			t.Errorf("admin approves a day-to-day permission for a user: %d %s", r.status, r.body)
 		}
 		// The approval ended the requester's old token (stamp evicted at commit): sign in again.
@@ -161,7 +161,7 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 		r := w.decide(t, "approve", w.adTok, must)
 		f.wantForbidden(t, "admin approves identity.users.update_permissions it does not hold", r, http.StatusForbidden, "grant_exceeds_authority")
 		// denying needs eligibility only
-		if r := w.decide(t, "deny", w.adTok, must); r.status != http.StatusNoContent {
+		if r := w.decide(t, "deny", w.adTok, must); r.status != http.StatusOK {
 			t.Errorf("admin denies a must-hold request: %d %s", r.status, r.body)
 		}
 	})
@@ -190,7 +190,7 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 	t.Run("authority is decided before state: a stranger learns nothing about a decided request", func(t *testing.T) {
 		_, eTok := w.exec(t)
 		_, id := f.requestElevation(t, eTok, p.Tasks.WorkItems.Reassign)
-		if r := w.decide(t, "deny", w.tlTok, id); r.status != http.StatusNoContent {
+		if r := w.decide(t, "deny", w.tlTok, id); r.status != http.StatusOK {
 			t.Fatalf("deny: %d %s", r.status, r.body)
 		}
 		f.wantForbidden(t, "eligible approver, decided request", w.decide(t, "approve", w.tlTok, id), http.StatusConflict, "permission_request_not_pending")
@@ -203,11 +203,11 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 	t.Run("a requester deactivated meanwhile is a 409 and the request stays pending", func(t *testing.T) {
 		e, eTok := w.exec(t)
 		_, id := f.requestElevation(t, eTok, p.Tasks.WorkItems.Reassign)
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate: %d %s", r.status, r.body)
 		}
 		f.wantForbidden(t, "approve for a deactivated requester", w.decide(t, "approve", w.tlTok, id), http.StatusConflict, "permission_request_requester_inactive")
-		if r := w.decide(t, "deny", w.tlTok, id); r.status != http.StatusNoContent {
+		if r := w.decide(t, "deny", w.tlTok, id); r.status != http.StatusOK {
 			t.Errorf("the manager can still deny it: %d %s", r.status, r.body)
 		}
 	})
@@ -311,7 +311,7 @@ func TestE2E_PermissionRequests_PlatformTenantFollowsRank(t *testing.T) {
 	f.wantForbidden(t, "read-only operator denies", f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+id+"/deny", viewOnly,
 		ports.DenyPermissionRequestRequest{DecisionReason: "not mine"}), http.StatusNotFound, "permission_request_not_found")
 	// the platform tenant's owner (rank 0) decides
-	if r := f.approveRequest(t, plat.AccessToken, id); r.status != http.StatusNoContent {
+	if r := f.approveRequest(t, plat.AccessToken, id); r.status != http.StatusOK {
 		t.Errorf("platform owner approves: %d %s", r.status, r.body)
 	}
 }
@@ -367,8 +367,8 @@ func TestE2E_PermissionRequests_ApprovingARevokedNameIsAnUnrevoke(t *testing.T) 
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("the owner can: the revoke is gone", func(t *testing.T) {
 		e, _, id := setup(t, assign)
-		if r := w.decide(t, "approve", w.owner.AccessToken, id); r.status != http.StatusNoContent {
-			t.Fatalf("owner approves the un-revoke: %d %s, want 204", r.status, r.body)
+		if r := w.decide(t, "approve", w.owner.AccessToken, id); r.status != http.StatusOK {
+			t.Fatalf("owner approves the un-revoke: %d %s, want 200", r.status, r.body)
 		}
 		if !holds(e, assign) {
 			t.Error("the owner's approval did not restore the permission")
@@ -400,8 +400,8 @@ func TestE2E_PermissionRequests_ApprovingARevokedNameIsAnUnrevoke(t *testing.T) 
 		f.wantForbidden(t, "manager lifts a revoke", r, http.StatusForbidden, "grant_exceeds_authority")
 		// The Administrator tier and above may.
 		if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+e.membershipID+"/permission-overrides", w.owner.AccessToken,
-			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}); r.status != http.StatusNoContent {
-			t.Errorf("owner lifts the revoke: %d %s, want 204", r.status, r.body)
+			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}); r.status != http.StatusOK {
+			t.Errorf("owner lifts the revoke: %d %s, want 200", r.status, r.body)
 		}
 	})
 }

@@ -52,7 +52,7 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	m := f.createMember(t, owner, "lifemember")
 
 	// A person is switched inactive and back; the row is never removed.
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the team"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the team"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	if got := f.getUser(t, owner.AccessToken, m.membershipID); got.Status != "inactive" {
@@ -64,7 +64,7 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	if wrong.status != http.StatusUnauthorized || surfaceOf(wrong) != surfaceOf(unknown) {
 		t.Fatalf("login of a deactivated member %+v differs from an unknown email %+v", surfaceOf(wrong), surfaceOf(unknown))
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", owner.AccessToken, nil); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", owner.AccessToken, nil); r.status != http.StatusOK {
 		t.Fatalf("reactivate: %d %s", r.status, r.body)
 	}
 	if lr := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: m.password, DeviceLabel: "back"}); lr.status != http.StatusOK {

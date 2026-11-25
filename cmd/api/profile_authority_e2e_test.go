@@ -41,14 +41,14 @@ func TestE2E_ProfileEdit_OtherMembersAreRankGated(t *testing.T) {
 	if u := f.getUser(t, owner.AccessToken, owner.MembershipID); u.Designation == "Edited" {
 		t.Error("the refused edit changed the owner's profile")
 	}
-	if r := patch(hrTok, exec.membershipID); r.status != http.StatusNoContent {
-		t.Errorf("HR Manager edits an executive's profile: %d %s, want 204", r.status, r.body)
+	if r := patch(hrTok, exec.membershipID); r.status != http.StatusOK {
+		t.Errorf("HR Manager edits an executive's profile: %d %s, want 200", r.status, r.body)
 	}
-	if r := patch(execTok, exec.membershipID); r.status != http.StatusNoContent {
-		t.Errorf("an executive edits their own profile: %d %s, want 204 (self-edit unchanged)", r.status, r.body)
+	if r := patch(execTok, exec.membershipID); r.status != http.StatusOK {
+		t.Errorf("an executive edits their own profile: %d %s, want 200 (self-edit unchanged)", r.status, r.body)
 	}
 	// The owner edits anyone's profile (owners may act on owners).
-	if r := patch(owner.AccessToken, peer.membershipID); r.status != http.StatusNoContent {
-		t.Errorf("the owner edits a manager's profile: %d %s, want 204", r.status, r.body)
+	if r := patch(owner.AccessToken, peer.membershipID); r.status != http.StatusOK {
+		t.Errorf("the owner edits a manager's profile: %d %s, want 200", r.status, r.body)
 	}
 }

@@ -122,20 +122,20 @@ func TestE2E_PlatformManagedNames_NeverOnACompany_AlwaysRemovable(t *testing.T) 
 	}
 
 	// S1b: the company owner removes both, and the state is read back each time.
-	if r := f.doWithHeaders(t, http.MethodPatch, otherPath, own, ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, nil); r.status != http.StatusNoContent {
-		t.Fatalf("the owner clears a stale managed revoke: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPatch, otherPath, own, ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, nil); r.status != http.StatusOK {
+		t.Fatalf("the owner clears a stale managed revoke: %d %s, want 200", r.status, r.body)
 	}
 	if st := readOverrides(t, f, own, other.membershipID); len(st.Granted) != 0 || len(st.Revoked) != 0 {
 		t.Fatalf("the stale revoke is still there: %+v", st)
 	}
-	if r := f.doWithHeaders(t, http.MethodPatch, overridesPath, own, ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, nil); r.status != http.StatusNoContent {
-		t.Fatalf("the owner removes a managed-name override: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPatch, overridesPath, own, ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, nil); r.status != http.StatusOK {
+		t.Fatalf("the owner removes a managed-name override: %d %s, want 200", r.status, r.body)
 	}
 	if st := readOverrides(t, f, own, member.membershipID); len(st.Granted) != 0 || len(st.Revoked) != 0 {
 		t.Fatalf("the managed override is still there: %+v", st)
 	}
-	if r := f.doWithHeaders(t, http.MethodDelete, "/api/v1/users/"+member.membershipID+"/roles/"+role, own, nil, nil); r.status != http.StatusNoContent {
-		t.Fatalf("the owner revokes a role carrying a managed name: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodDelete, "/api/v1/users/"+member.membershipID+"/roles/"+role, own, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("the owner revokes a role carrying a managed name: %d %s, want 200", r.status, r.body)
 	}
 	if ids := readUser(t, f, own, member.membershipID).RoleIDs; slices.Contains(ids, role) {
 		t.Fatalf("the role is still on the member: %v", ids)

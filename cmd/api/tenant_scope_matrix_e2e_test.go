@@ -52,7 +52,7 @@ func TestE2E_TenantScope_NonSuperOperatorIdentityWrites(t *testing.T) {
 	emptyRoleID := f.roleIDByName(t, b.AccessToken, "Empty Role")
 
 	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/roles", op,
-		ports.AssignUserRoleRequest{RoleID: emptyRoleID}, scopeHdr(b.TenantID)); r.status != http.StatusNoContent {
+		ports.AssignUserRoleRequest{RoleID: emptyRoleID}, scopeHdr(b.TenantID)); r.status != http.StatusOK {
 		t.Errorf("assigning a role with no extra permissions: %d %s", r.status, r.body)
 	}
 	// ADR 0069 R3/R6: an exempt operator (platform.users.manage or
@@ -62,8 +62,8 @@ func TestE2E_TenantScope_NonSuperOperatorIdentityWrites(t *testing.T) {
 	salesExec := f.roleIDByName(t, b.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
 	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/roles", op,
 		ports.AssignUserRoleRequest{RoleID: salesExec}, scopeHdr(b.TenantID))
-	if r.status != http.StatusNoContent {
-		t.Errorf("exempt operator assigns a role holding non-identity permissions: %d %s, want 204", r.status, r.body)
+	if r.status != http.StatusOK {
+		t.Errorf("exempt operator assigns a role holding non-identity permissions: %d %s, want 200", r.status, r.body)
 	}
 }
 

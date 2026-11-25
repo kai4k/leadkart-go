@@ -176,17 +176,17 @@ func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 	deact := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{scope, p.Platform.UsersManage}, false)
 	v := f.registerAndLogin(t, "okdeact")
 	m := f.createMember(t, v, "okdeactm") // a plain member: deactivating an owner needs platform.tenants.ownership
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", deact, ports.DeactivateUserRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID)); r.status != http.StatusNoContent {
-		t.Errorf("operator with platform.users.manage: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", deact, ports.DeactivateUserRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
+		t.Errorf("operator with platform.users.manage: %d %s, want 200", r.status, r.body)
 	}
 
 	susp := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
 	w := f.registerAndLogin(t, "oksusp")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "gate test reason"}); r.status != http.StatusNoContent {
-		t.Errorf("operator with identity.tenants.suspend: %d %s, want 204", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "gate test reason"}); r.status != http.StatusOK {
+		t.Errorf("operator with identity.tenants.suspend: %d %s, want 200", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/activate", susp, nil); r.status != http.StatusNoContent {
-		t.Errorf("operator with identity.tenants.activate: %d %s, want 204", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/activate", susp, nil); r.status != http.StatusOK {
+		t.Errorf("operator with identity.tenants.activate: %d %s, want 200", r.status, r.body)
 	}
 
 	users := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersManage}, false)

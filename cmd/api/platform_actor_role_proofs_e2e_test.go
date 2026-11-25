@@ -28,7 +28,7 @@ func TestAttack_PlatformActors_ImpersonationActsOnEveryHolder(t *testing.T) {
 	var rows []attack
 	for _, c := range []struct{ name, holder string }{{"Held By Admin", "admin"}, {"Held By Owner", "owner2"}} {
 		id := f.customRole(t, own, c.name, 20)
-		if r := f.grantRolePerm(t, own, id, p.Inventory.Catalog.Read); r.status != http.StatusNoContent {
+		if r := f.grantRolePerm(t, own, id, p.Inventory.Catalog.Read); r.status != http.StatusOK {
 			t.Fatalf("seed the permission of %s: %d %s", c.name, r.status, r.body)
 		}
 		f.assignRole(t, own, w.mid(t, c.holder), id)
@@ -82,7 +82,7 @@ func TestE2E_PlatformOperator_WithoutOwnership_CannotTouchTenantAdminOnARole(t *
 	// The platform super user (the only platform tier above ownership) puts tenant.admin on the role.
 	super := f.mintPlatformTokenWith(t, nil, true)
 	hdr := scopeHdr(owner.TenantID)
-	if r := f.doWithHeaders(t, http.MethodPost, base+"/permissions/grant", super, ports.RolePermissionRequest{Permission: p.Meta.TenantAdmin}, hdr); r.status != http.StatusNoContent {
+	if r := f.doWithHeaders(t, http.MethodPost, base+"/permissions/grant", super, ports.RolePermissionRequest{Permission: p.Meta.TenantAdmin}, hdr); r.status != http.StatusOK {
 		t.Fatalf("super user grants tenant.admin to the role: %d %s", r.status, r.body)
 	}
 	unchanged := func(t *testing.T, active bool) {
@@ -126,23 +126,23 @@ func TestE2E_PlatformTenantOwner_ManagesLeadKartRoles(t *testing.T) {
 	if r.status != http.StatusCreated {
 		t.Fatalf("platform-tenant owner creates a role: %d %s, want 201", r.status, r.body)
 	}
-	if r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/roles/"+id, tok, ports.UpdateRoleRequest{Name: "LeadKart Support L2"}, nil); r.status != http.StatusNoContent {
+	if r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/roles/"+id, tok, ports.UpdateRoleRequest{Name: "LeadKart Support L2"}, nil); r.status != http.StatusOK {
 		t.Fatalf("platform-tenant owner renames it: %d %s", r.status, r.body)
 	}
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/roles/"+id+"/permissions/grant", tok, ports.RolePermissionRequest{Permission: permission.IdentityPermissions.Crm.Leads.Read}, nil); r.status != http.StatusNoContent {
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/roles/"+id+"/permissions/grant", tok, ports.RolePermissionRequest{Permission: permission.IdentityPermissions.Crm.Leads.Read}, nil); r.status != http.StatusOK {
 		t.Fatalf("platform-tenant owner grants on it: %d %s", r.status, r.body)
 	}
 	// The owner self-holder exemption (rank 0 may edit a role it holds itself): a super user gives the
 	// owner the role, and the owner still edits it.
 	super := f.mintPlatformTokenWith(t, nil, true)
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+platform.MembershipID+"/roles", super, ports.AssignUserRoleRequest{RoleID: id}, scopeHdr(platform.TenantID)); r.status != http.StatusNoContent {
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+platform.MembershipID+"/roles", super, ports.AssignUserRoleRequest{RoleID: id}, scopeHdr(platform.TenantID)); r.status != http.StatusOK {
 		t.Fatalf("a super user gives the platform owner the role: %d %s", r.status, r.body)
 	}
 	tok = f.loginToken(t, "platform-owner@e2e.test", "Correct-Horse-Battery-9!platform")
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/roles/"+id+"/permissions/grant", tok, ports.RolePermissionRequest{Permission: permission.IdentityPermissions.Crm.Leads.ReadAll}, nil); r.status != http.StatusNoContent {
-		t.Fatalf("platform-tenant owner edits a role it holds itself: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/roles/"+id+"/permissions/grant", tok, ports.RolePermissionRequest{Permission: permission.IdentityPermissions.Crm.Leads.ReadAll}, nil); r.status != http.StatusOK {
+		t.Fatalf("platform-tenant owner edits a role it holds itself: %d %s, want 200", r.status, r.body)
 	}
-	if r := f.doWithHeaders(t, http.MethodDelete, "/api/v1/users/"+platform.MembershipID+"/roles/"+id, super, nil, scopeHdr(platform.TenantID)); r.status != http.StatusNoContent {
+	if r := f.doWithHeaders(t, http.MethodDelete, "/api/v1/users/"+platform.MembershipID+"/roles/"+id, super, nil, scopeHdr(platform.TenantID)); r.status != http.StatusOK {
 		t.Fatalf("a super user takes the role off the platform owner: %d %s", r.status, r.body)
 	}
 	tok = f.loginToken(t, "platform-owner@e2e.test", "Correct-Horse-Battery-9!platform") // the edit and the revoke rotated the holder's stamp

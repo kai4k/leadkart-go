@@ -53,7 +53,7 @@ func (f e2eFixture) setPolicy(t *testing.T, tn registeredTenant, minLen int, cla
 			MinLength: minLen, RequireUppercase: classes, RequireLowercase: classes, RequireDigit: classes, RequireSymbol: classes,
 			MaxFailedAttempts: 5, LockoutMinutes: 15,
 		}})
-	if r.status != http.StatusNoContent {
+	if r.status != http.StatusOK {
 		t.Fatalf("set policy: %d %s", r.status, r.body)
 	}
 }

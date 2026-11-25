@@ -52,7 +52,7 @@ func TestE2E_C1_UserReadReturnsOverridesAndASaveCannotErase(t *testing.T) {
 	if req.status != http.StatusCreated {
 		t.Fatalf("submit: %d %s", req.status, req.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+reqID+"/approve", own, ports.ApprovePermissionRequestRequest{DecisionReason: "c1"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+reqID+"/approve", own, ports.ApprovePermissionRequestRequest{DecisionReason: "c1"}); r.status != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.status, r.body)
 	}
 	ov := w.overridesFor(t, own, exec)
@@ -82,7 +82,7 @@ func TestE2E_C1_UserReadReturnsOverridesAndASaveCannotErase(t *testing.T) {
 		return out
 	}
 	path := "/api/v1/users/" + exec + "/permission-overrides"
-	if r := f.authedJSON(t, http.MethodPatch, path, own, ports.ReplaceUserPermissionOverridesRequest{Granted: names(ov), Revoked: []string{p.Tasks.WorkItems.Manage}}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPatch, path, own, ports.ReplaceUserPermissionOverridesRequest{Granted: names(ov), Revoked: []string{p.Tasks.WorkItems.Manage}}); r.status != http.StatusOK {
 		t.Fatalf("revoke: %d %s", r.status, r.body)
 	}
 	before := w.overridesOf(t, w.owner.TenantID, exec)
@@ -96,7 +96,7 @@ func TestE2E_C1_UserReadReturnsOverridesAndASaveCannotErase(t *testing.T) {
 		ports.ReplaceUserPermissionOverridesRequest{Granted: names(ov), Revoked: ov.Revoked},
 		rawBody(fmt.Sprintf(`{"granted":%s,"revoked":[%q],"overrides_version":%q,"expires_at":"2099-01-01T00:00:00Z"}`, jsonList(names(ov)), p.Tasks.WorkItems.Manage, f.overridesVersion(t, own, exec))),
 	} {
-		if r := f.authedJSON(t, http.MethodPatch, path, own, body); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPatch, path, own, body); r.status != http.StatusOK {
 			t.Fatalf("re-send: %d %s", r.status, r.body)
 		}
 		if after := w.overridesOf(t, w.owner.TenantID, exec); after != before {
@@ -106,10 +106,10 @@ func TestE2E_C1_UserReadReturnsOverridesAndASaveCannotErase(t *testing.T) {
 	// a name absent from the save is removed (the replace contract), and re-adding it
 	// afterwards is a NEW permanent grant: the time-bound one cannot be rebuilt by hand
 	rest := slices.DeleteFunc(names(ov), func(n string) bool { return n == p.Inventory.Catalog.Manage })
-	if r := f.authedJSON(t, http.MethodPatch, path, own, ports.ReplaceUserPermissionOverridesRequest{Granted: rest, Revoked: ov.Revoked}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPatch, path, own, ports.ReplaceUserPermissionOverridesRequest{Granted: rest, Revoked: ov.Revoked}); r.status != http.StatusOK {
 		t.Fatalf("drop: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPatch, path, own, ports.ReplaceUserPermissionOverridesRequest{Granted: names(ov), Revoked: ov.Revoked}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPatch, path, own, ports.ReplaceUserPermissionOverridesRequest{Granted: names(ov), Revoked: ov.Revoked}); r.status != http.StatusOK {
 		t.Fatalf("re-add: %d %s", r.status, r.body)
 	}
 	re := w.overridesFor(t, own, exec)
@@ -354,7 +354,7 @@ func TestE2E_C4_UsersListStatusFilter(t *testing.T) {
 		t.Errorf("the other company sees %d users, counts %+v", len(v.Users), v.StatusCounts)
 	}
 	// the point of the filter: the member can be found and reactivated, then listed as active
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/reactivate", own, nil); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/reactivate", own, nil); r.status != http.StatusOK {
 		t.Fatalf("reactivate: %d %s", r.status, r.body)
 	}
 	inact, _ = list(own, "?status=inactive&page_size=200")
@@ -506,7 +506,7 @@ func TestE2E_I5_NamesAreStoredTrimmed(t *testing.T) {
 
 	// the company: a padded rename is stored trimmed
 	path := "/api/v1/tenants/" + owner.TenantID + "/profile"
-	if r := f.authedJSON(t, http.MethodPatch, path, owner.AccessToken, ports.UpdateTenantProfileRequest{LegalName: "  Padded Legal Pvt Ltd ", DisplayName: " Padded "}); r.status != http.StatusNoContent && r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPatch, path, owner.AccessToken, ports.UpdateTenantProfileRequest{LegalName: "  Padded Legal Pvt Ltd ", DisplayName: " Padded "}); r.status != http.StatusOK {
 		t.Fatalf("rename: %d %s", r.status, r.body)
 	}
 	tenantNames := func() (string, string) {
@@ -524,7 +524,7 @@ func TestE2E_I5_NamesAreStoredTrimmed(t *testing.T) {
 	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.tenants SET legal_name = ' Legacy Legal ', display_name = ' Legacy ' WHERE id = $1`, owner.TenantID); err != nil {
 		t.Fatalf("plant legacy names: %v", err)
 	}
-	if r := f.authedJSON(t, http.MethodPatch, path, owner.AccessToken, ports.UpdateTenantProfileRequest{LegalName: " Legacy Legal ", DisplayName: " Legacy "}); r.status != http.StatusNoContent && r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPatch, path, owner.AccessToken, ports.UpdateTenantProfileRequest{LegalName: " Legacy Legal ", DisplayName: " Legacy "}); r.status != http.StatusOK {
 		t.Errorf("re-sending the stored, padded values: %d %s, want it accepted", r.status, r.body)
 	}
 	if l, d := tenantNames(); l != " Legacy Legal " || d != " Legacy " {
@@ -571,8 +571,8 @@ func TestE2E_M1_ProfileFieldsAreCapped(t *testing.T) {
 		return f.authedJSON(t, http.MethodPatch, path, owner.AccessToken, ports.UpdateUserProfileRequest{Designation: d, Department: dep, StatusMessage: sm})
 	}
 	// the department is 120 two-byte characters: the cap counts characters, not bytes
-	if r := save("  "+strings.Repeat("d", 120)+"  ", strings.Repeat("é", 120), strings.Repeat("s", 280)); r.status != http.StatusNoContent {
-		t.Fatalf("every field at its cap (one padded with spaces): %d %s, want 204", r.status, r.body)
+	if r := save("  "+strings.Repeat("d", 120)+"  ", strings.Repeat("é", 120), strings.Repeat("s", 280)); r.status != http.StatusOK {
+		t.Fatalf("every field at its cap (one padded with spaces): %d %s, want 200", r.status, r.body)
 	}
 	for _, c := range []struct{ field, d, dep, sm string }{
 		{"designation", strings.Repeat("d", 121), "", ""},
@@ -606,8 +606,8 @@ func TestE2E_M1_ProfileFieldsAreCapped(t *testing.T) {
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	if r := save(long, strings.Repeat("p", 120), strings.Repeat("s", 280)); r.status != http.StatusNoContent {
-		t.Errorf("re-sending a stored overlong value unchanged: %d %s, want 204", r.status, r.body)
+	if r := save(long, strings.Repeat("p", 120), strings.Repeat("s", 280)); r.status != http.StatusOK {
+		t.Errorf("re-sending a stored overlong value unchanged: %d %s, want 200", r.status, r.body)
 	}
 }
 
@@ -621,8 +621,8 @@ func TestE2E_GSTPANMismatchNamesItsField(t *testing.T) {
 		return f.authedJSON(t, http.MethodPatch, path, owner.AccessToken,
 			map[string]any{"gst_number": gstin, "pan_number": pan, "drug_licence_number": ""})
 	}
-	if r := save("29ABCPE1234F1Z5", "ABCPE1234F"); r.status != http.StatusNoContent {
-		t.Fatalf("matching GSTIN and PAN: %d %s, want 204", r.status, r.body)
+	if r := save("29ABCPE1234F1Z5", "ABCPE1234F"); r.status != http.StatusOK {
+		t.Fatalf("matching GSTIN and PAN: %d %s, want 200", r.status, r.body)
 	}
 	r := save("29ABCPE1234F1Z5", "ZZZPZ9999G")
 	var er ports.ErrorResponse
@@ -634,11 +634,11 @@ func TestE2E_GSTPANMismatchNamesItsField(t *testing.T) {
 		t.Errorf("the refusal echoes a statutory number: %s", r.body)
 	}
 	// a GSTIN alone, or a PAN alone, is not a mismatch
-	if r := save("29ABCPE1234F1Z5", ""); r.status != http.StatusNoContent {
-		t.Errorf("GSTIN without a PAN: %d %s, want 204", r.status, r.body)
+	if r := save("29ABCPE1234F1Z5", ""); r.status != http.StatusOK {
+		t.Errorf("GSTIN without a PAN: %d %s, want 200", r.status, r.body)
 	}
-	if r := save("", "ZZZPZ9999G"); r.status != http.StatusNoContent {
-		t.Errorf("PAN without a GSTIN: %d %s, want 204", r.status, r.body)
+	if r := save("", "ZZZPZ9999G"); r.status != http.StatusOK {
+		t.Errorf("PAN without a GSTIN: %d %s, want 200", r.status, r.body)
 	}
 }
 
@@ -698,7 +698,7 @@ func TestE2E_FixRound2_CharacterLimitsAndStrictOptionalBodies(t *testing.T) {
 	if err := json.Unmarshal(g.body, &d); err != nil || d.State != "pending" {
 		t.Errorf("after the refused approve the request is %q (%v), want pending", d.State, err)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+cr.RequestID+"/approve", own, nil); r.status != http.StatusNoContent && r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+cr.RequestID+"/approve", own, nil); r.status != http.StatusOK {
 		t.Errorf("approve with no body: %d %s, want it to succeed", r.status, r.body)
 	}
 }

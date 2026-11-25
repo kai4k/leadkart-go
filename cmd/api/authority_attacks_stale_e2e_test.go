@@ -53,7 +53,7 @@ func TestAttack_Stale_EveryAuthorityChangeEndsTheOldToken(t *testing.T) {
 	ownerTok := w.owner.AccessToken
 	customWithInventory := func(t *testing.T) string {
 		id := f.customRole(t, ownerTok, "Stale Role "+ids.NewV7().String()[24:], 40)
-		if r := f.grantRolePerm(t, ownerTok, id, p.Inventory.Catalog.Read); r.status != http.StatusNoContent {
+		if r := f.grantRolePerm(t, ownerTok, id, p.Inventory.Catalog.Read); r.status != http.StatusOK {
 			t.Fatalf("grant inventory.catalog.read: %d %s", r.status, r.body)
 		}
 		return id
@@ -61,7 +61,7 @@ func TestAttack_Stale_EveryAuthorityChangeEndsTheOldToken(t *testing.T) {
 	sales := func(*testing.T) string { return salesMgr }
 	changes := []change{
 		{"a role is revoked", sales, func(t *testing.T, m createdMember, _ string) {
-			if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+m.membershipID+"/roles/"+salesMgr, ownerTok, nil); r.status != http.StatusNoContent {
+			if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+m.membershipID+"/roles/"+salesMgr, ownerTok, nil); r.status != http.StatusOK {
 				t.Fatalf("revoke: %d %s", r.status, r.body)
 			}
 		}},
@@ -75,18 +75,18 @@ func TestAttack_Stale_EveryAuthorityChangeEndsTheOldToken(t *testing.T) {
 			f.grantOverrides(t, ownerTok, m.membershipID, []string{}, nil)
 		}},
 		{"the role loses a permission", customWithInventory, func(t *testing.T, _ createdMember, ownRole string) {
-			if r := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+ownRole+"/permissions/revoke", ownerTok, ports.RolePermissionRequest{Permission: p.Inventory.Catalog.Read}); r.status != http.StatusNoContent {
+			if r := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+ownRole+"/permissions/revoke", ownerTok, ports.RolePermissionRequest{Permission: p.Inventory.Catalog.Read}); r.status != http.StatusOK {
 				t.Fatalf("revoke role permission: %d %s", r.status, r.body)
 			}
 		}},
 		{"the role is re-levelled", customWithInventory, func(t *testing.T, _ createdMember, ownRole string) {
 			lvl := 45
-			if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+ownRole, ownerTok, ports.UpdateRoleRequest{HierarchyLevel: &lvl}); r.status != http.StatusNoContent {
+			if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+ownRole, ownerTok, ports.UpdateRoleRequest{HierarchyLevel: &lvl}); r.status != http.StatusOK {
 				t.Fatalf("re-level: %d %s", r.status, r.body)
 			}
 		}},
 		{"the member is deactivated", sales, func(t *testing.T, m createdMember, _ string) {
-			if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", ownerTok, ports.DeactivateUserRequest{Reason: "stale attack"}); r.status != http.StatusNoContent {
+			if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", ownerTok, ports.DeactivateUserRequest{Reason: "stale attack"}); r.status != http.StatusOK {
 				t.Fatalf("deactivate: %d %s", r.status, r.body)
 			}
 		}},
@@ -96,7 +96,7 @@ func TestAttack_Stale_EveryAuthorityChangeEndsTheOldToken(t *testing.T) {
 		body               any
 		okStatus           int
 	}{
-		{"an authority command", http.MethodPatch, "/api/v1/users/" + jr.membershipID + "/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, http.StatusNoContent},
+		{"an authority command", http.MethodPatch, "/api/v1/users/" + jr.membershipID + "/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, http.StatusOK},
 		{"an identity read", http.MethodGet, "/api/v1/users?page_size=5", nil, http.StatusOK},
 		{"another module's route", http.MethodGet, "/api/v1/inventory/products", nil, http.StatusOK},
 	}

@@ -55,7 +55,7 @@ func TestE2E_ApproverQueue_CanApproveIsWhatApproveAnswers(t *testing.T) {
 		r := w.decide(t, "approve", w.tlTok, it.ID)
 		if *it.CanApprove {
 			yes++
-			if r.status != http.StatusNoContent {
+			if r.status != http.StatusOK {
 				t.Errorf("%s: can_approve true but approve answered %d %s", it.Permission, r.status, r.body)
 			}
 		} else {
@@ -92,7 +92,7 @@ func TestE2E_PermissionRequests_ApprovalNeverOutlivesTheApproversGrant(t *testin
 	if sub.status != http.StatusCreated {
 		t.Fatalf("Team Lead requests %s: %d %s", assign, sub.status, sub.body)
 	}
-	if r := w.decide(t, "approve", w.owner.AccessToken, tlReq); r.status != http.StatusNoContent {
+	if r := w.decide(t, "approve", w.owner.AccessToken, tlReq); r.status != http.StatusOK {
 		t.Fatalf("owner approves the Team Lead's request: %d %s", r.status, r.body)
 	}
 	f.evictStamp(t, w.tl.personID)
@@ -103,7 +103,7 @@ func TestE2E_PermissionRequests_ApprovalNeverOutlivesTheApproversGrant(t *testin
 	if sub.status != http.StatusCreated {
 		t.Fatalf("exec requests %s for 90 days: %d %s", assign, sub.status, sub.body)
 	}
-	if r := w.decide(t, "approve", w.tlTok, reqID); r.status != http.StatusNoContent {
+	if r := w.decide(t, "approve", w.tlTok, reqID); r.status != http.StatusOK {
 		t.Fatalf("Team Lead approves: %d %s", r.status, r.body)
 	}
 	get := func(id string) ports.PermissionRequestDto {
@@ -172,7 +172,7 @@ func TestE2E_PermissionRequests_ConcurrentApprovalsForOneRequesterAllLand(t *tes
 		close(start)
 		wg.Wait()
 		for i, r := range results {
-			if r.status != http.StatusNoContent {
+			if r.status != http.StatusOK {
 				t.Fatalf("round %d: approve %s: %d %s", round, names[i], r.status, r.body)
 			}
 		}

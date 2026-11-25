@@ -51,25 +51,25 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("assigning Company Owner", func(t *testing.T) {
 		f.wantForbidden(t, "roles.manage only", assign(rolesOnly, exec, role.SystemRoles.Tenant.CompanyOwner), http.StatusForbidden, ownershipRequired)
-		if r := assign(withOwnership, exec, role.SystemRoles.Tenant.CompanyOwner); r.status != http.StatusNoContent {
-			t.Fatalf("with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+		if r := assign(withOwnership, exec, role.SystemRoles.Tenant.CompanyOwner); r.status != http.StatusOK {
+			t.Fatalf("with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 		// Revoking it is the same decision.
 		f.wantForbidden(t, "revoking Company Owner with roles.manage only",
 			f.doWithHeaders(t, http.MethodDelete, user(exec, "/roles/"+roleID(role.SystemRoles.Tenant.CompanyOwner)), rolesOnly, nil, hdr),
 			http.StatusForbidden, ownershipRequired)
-		if r := f.doWithHeaders(t, http.MethodDelete, user(exec, "/roles/"+roleID(role.SystemRoles.Tenant.CompanyOwner)), withOwnership, nil, hdr); r.status != http.StatusNoContent {
-			t.Fatalf("revoke with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodDelete, user(exec, "/roles/"+roleID(role.SystemRoles.Tenant.CompanyOwner)), withOwnership, nil, hdr); r.status != http.StatusOK {
+			t.Fatalf("revoke with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("a role that carries tenant.admin", func(t *testing.T) {
 		f.wantForbidden(t, "assign Administrator, roles.manage only", assign(rolesOnly, exec, role.SystemRoles.Tenant.Administrator), http.StatusForbidden, ownershipRequired)
-		if r := assign(withOwnership, exec, role.SystemRoles.Tenant.Administrator); r.status != http.StatusNoContent {
-			t.Fatalf("assign Administrator with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+		if r := assign(withOwnership, exec, role.SystemRoles.Tenant.Administrator); r.status != http.StatusOK {
+			t.Fatalf("assign Administrator with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
-		if r := f.doWithHeaders(t, http.MethodDelete, user(exec, "/roles/"+roleID(role.SystemRoles.Tenant.Administrator)), withOwnership, nil, hdr); r.status != http.StatusNoContent {
-			t.Fatalf("revoke Administrator with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodDelete, user(exec, "/roles/"+roleID(role.SystemRoles.Tenant.Administrator)), withOwnership, nil, hdr); r.status != http.StatusOK {
+			t.Fatalf("revoke Administrator with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
@@ -77,15 +77,15 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 		grant := ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Meta.TenantAdmin}, Revoked: []string{}}
 		f.wantForbidden(t, "users.manage only confers tenant.admin",
 			f.doWithHeaders(t, http.MethodPatch, user(exec, "/permission-overrides"), usersOnly, grant, hdr), http.StatusForbidden, ownershipRequired)
-		if r := f.doWithHeaders(t, http.MethodPatch, user(exec, "/permission-overrides"), withOwnership, grant, hdr); r.status != http.StatusNoContent {
-			t.Fatalf("confer tenant.admin with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPatch, user(exec, "/permission-overrides"), withOwnership, grant, hdr); r.status != http.StatusOK {
+			t.Fatalf("confer tenant.admin with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 		f.wantForbidden(t, "users.manage only removes tenant.admin",
 			f.doWithHeaders(t, http.MethodPatch, user(exec, "/permission-overrides"), usersOnly,
 				ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, hdr), http.StatusForbidden, ownershipRequired)
 		if r := f.doWithHeaders(t, http.MethodPatch, user(exec, "/permission-overrides"), withOwnership,
-			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, hdr); r.status != http.StatusNoContent {
-			t.Fatalf("remove tenant.admin with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}}, hdr); r.status != http.StatusOK {
+			t.Fatalf("remove tenant.admin with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
@@ -93,8 +93,8 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 		f.wantForbidden(t, "users.manage only deactivates an owner",
 			f.doWithHeaders(t, http.MethodPost, user(second, "/deactivate"), usersOnly, ports.DeactivateUserRequest{Reason: "ownership test"}, hdr),
 			http.StatusForbidden, ownershipRequired)
-		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/deactivate"), withOwnership, ports.DeactivateUserRequest{Reason: "ownership test"}, hdr); r.status != http.StatusNoContent {
-			t.Fatalf("deactivate an owner with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/deactivate"), withOwnership, ports.DeactivateUserRequest{Reason: "ownership test"}, hdr); r.status != http.StatusOK {
+			t.Fatalf("deactivate an owner with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 		// Bringing an owner back is the same ownership decision (hierarchy round 5).
 		f.wantForbidden(t, "users.manage only reactivates an owner",
@@ -102,24 +102,24 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 		if u := f.getUser(t, b.AccessToken, second.membershipID); u.Status != "inactive" {
 			t.Errorf("the refused reactivation left the owner %q, want inactive", u.Status)
 		}
-		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), withOwnership, nil, hdr); r.status != http.StatusNoContent {
-			t.Fatalf("reactivate an owner with platform.tenants.ownership: %d %s, want 204", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), withOwnership, nil, hdr); r.status != http.StatusOK {
+			t.Fatalf("reactivate an owner with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("everything else the exemption allows stays allowed", func(t *testing.T) {
-		if r := assign(rolesOnly, exec, role.SystemRoles.Tenant.SalesExecutive); r.status != http.StatusNoContent {
-			t.Errorf("assign a day-to-day role without ownership: %d %s, want 204", r.status, r.body)
+		if r := assign(rolesOnly, exec, role.SystemRoles.Tenant.SalesExecutive); r.status != http.StatusOK {
+			t.Errorf("assign a day-to-day role without ownership: %d %s, want 200", r.status, r.body)
 		}
 		if r := f.doWithHeaders(t, http.MethodPatch, user(exec, "/permission-overrides"), usersOnly,
-			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Crm.Leads.Read}, Revoked: []string{}}, hdr); r.status != http.StatusNoContent {
-			t.Errorf("change non-ownership overrides without ownership: %d %s, want 204", r.status, r.body)
+			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Crm.Leads.Read}, Revoked: []string{}}, hdr); r.status != http.StatusOK {
+			t.Errorf("change non-ownership overrides without ownership: %d %s, want 200", r.status, r.body)
 		}
-		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/deactivate"), usersOnly, ports.DeactivateUserRequest{Reason: "day-to-day repair"}, hdr); r.status != http.StatusNoContent {
-			t.Errorf("deactivate a non-owner without ownership: %d %s, want 204", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/deactivate"), usersOnly, ports.DeactivateUserRequest{Reason: "day-to-day repair"}, hdr); r.status != http.StatusOK {
+			t.Errorf("deactivate a non-owner without ownership: %d %s, want 200", r.status, r.body)
 		}
-		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/reactivate"), usersOnly, nil, hdr); r.status != http.StatusNoContent {
-			t.Errorf("reactivate a non-owner without ownership: %d %s, want 204", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/reactivate"), usersOnly, nil, hdr); r.status != http.StatusOK {
+			t.Errorf("reactivate a non-owner without ownership: %d %s, want 200", r.status, r.body)
 		}
 	})
 }

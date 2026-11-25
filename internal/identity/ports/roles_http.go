@@ -149,7 +149,11 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateRoleResponse{RoleID: out.RoleID.String()})
+		dto, ok := loadRoleDto(w, log, r, a, out.RoleID, "read role after create failed")
+		if !ok {
+			return
+		}
+		writeJSON(w, http.StatusCreated, CreateRoleResponse{RoleDto: dto, RoleID: out.RoleID.String()})
 	})
 }
 
@@ -189,7 +193,7 @@ func handleSetRoleParent(log *slog.Logger, a app.Application) http.Handler {
 			Reason:            req.Reason,
 			Actor:             authn.AuthorityFrom(r.Context()),
 		})
-		writeRoleMutationResult(w, log, r, err)
+		writeRoleResult(w, log, r, a, id, err)
 	})
 }
 
@@ -230,7 +234,7 @@ func handleUpdateRole(log *slog.Logger, a app.Application) http.Handler {
 			HierarchyLevel: hl,
 			Actor:          authn.AuthorityFrom(r.Context()),
 		})
-		writeRoleMutationResult(w, log, r, err)
+		writeRoleResult(w, log, r, a, id, err)
 	})
 }
 
@@ -260,7 +264,7 @@ func handleReplaceRolePermissions(log *slog.Logger, a app.Application) http.Hand
 				PermissionNames: req.Permissions,
 				Actor:           authn.AuthorityFrom(r.Context()),
 			})
-		writeRoleMutationResult(w, log, r, err)
+		writeRoleResult(w, log, r, a, id, err)
 	})
 }
 
@@ -289,7 +293,7 @@ func handleGrantRolePermission(log *slog.Logger, a app.Application) http.Handler
 				PermissionName: req.Permission,
 				Actor:          authn.AuthorityFrom(r.Context()),
 			})
-		writeRoleMutationResult(w, log, r, err)
+		writeRoleResult(w, log, r, a, id, err)
 	})
 }
 
@@ -318,7 +322,7 @@ func handleRevokeRolePermission(log *slog.Logger, a app.Application) http.Handle
 				PermissionName: req.Permission,
 				Actor:          authn.AuthorityFrom(r.Context()),
 			})
-		writeRoleMutationResult(w, log, r, err)
+		writeRoleResult(w, log, r, a, id, err)
 	})
 }
 
@@ -355,17 +359,7 @@ func handleChangeRoleStatus(log *slog.Logger, a app.Application, reactivate bool
 		} else {
 			err = a.Commands.DeactivateRole.Handle(r.Context(), cmd)
 		}
-		if err != nil {
-			writeRoleMutationResult(w, log, r, err)
-			return
-		}
-		view, err := a.Queries.GetRole.Handle(r.Context(), query.GetRoleQuery{TenantID: cmd.TenantID, RoleID: id})
-		if err != nil {
-			log.ErrorContext(r.Context(), "read role after status change failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		writeJSON(w, http.StatusOK, projectRoleViewToDto(view))
+		writeRoleResult(w, log, r, a, id, err)
 	})
 }
 
@@ -401,10 +395,41 @@ func actorMembershipFromContext(r *http.Request) membership.ID {
 	return membership.ID(authn.ActorMembershipID(r.Context()))
 }
 
-func writeRoleMutationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+// writeRoleResult answers a role write: on success 200 with the role as
+// GET /roles/{id} returns it (the response IS the refetch, ADR 0038 web
+// contract), through the same query and projection; otherwise the mapped refusal.
+func writeRoleResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id role.ID, err error) {
+	if err != nil {
+		writeRoleMutationError(w, log, r, err)
+		return
+	}
+	dto, ok := loadRoleDto(w, log, r, a, id, "read role after write failed")
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, dto)
+}
+
+// loadRoleDto reads the role in the request's tenant scope, the read GET
+// /roles/{id} serves; on failure it writes the error and reports false.
+func loadRoleDto(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id role.ID, what string) (RoleDto, bool) {
+	tid, ok := tenancy.FromContext(r.Context())
+	if !ok || tid == "" {
+		writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+		return RoleDto{}, false
+	}
+	view, err := a.Queries.GetRole.Handle(r.Context(), query.GetRoleQuery{TenantID: tenant.ID(tid), RoleID: id})
+	if err != nil {
+		log.ErrorContext(r.Context(), what, "err", err)
+		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		return RoleDto{}, false
+	}
+	return projectRoleViewToDto(view), true
+}
+
+// writeRoleMutationError maps a failed role write (err is never nil) to its HTTP refusal.
+func writeRoleMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case writeAuthorityError(w, err):
 		// ADR 0069 policy refusal, written by the shared translator.
 	case errors.Is(err, command.ErrRoleInUse):

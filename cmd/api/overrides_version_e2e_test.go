@@ -108,7 +108,7 @@ func TestE2E_Overrides_AStaleFormCannotChangeAccess(t *testing.T) {
 	if sub.status != http.StatusCreated {
 		t.Fatalf("submit: %d %s", sub.status, sub.body)
 	}
-	if r := f.approveRequest(t, own, reqID); r.status != http.StatusNoContent {
+	if r := f.approveRequest(t, own, reqID); r.status != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.status, r.body)
 	}
 	mustConflict("B: a save from the form opened before the approval", save(own, []string{otherPerm}, opened.OverridesVersion))
@@ -122,8 +122,8 @@ func TestE2E_Overrides_AStaleFormCannotChangeAccess(t *testing.T) {
 	}
 
 	// a save from the fresh read works, and the re-sent time-bound grant keeps its expiry
-	if r := save(own, append(grantedNames(afterB), otherPerm), afterB.OverridesVersion); r.status != http.StatusNoContent {
-		t.Fatalf("a save with the version of a fresh read: %d %s, want 204", r.status, r.body)
+	if r := save(own, append(grantedNames(afterB), otherPerm), afterB.OverridesVersion); r.status != http.StatusOK {
+		t.Fatalf("a save with the version of a fresh read: %d %s, want 200", r.status, r.body)
 	}
 	live := f.getUser(t, own, exec.membershipID)
 	if got, _ := expiryOf(live, timedPerm); !got.Equal(expires) {
@@ -153,8 +153,8 @@ func TestE2E_Overrides_AStaleFormCannotChangeAccess(t *testing.T) {
 		t.Fatalf("A: the read after the expiry lists %+v with version %q (the form's was %q), want the expired grant gone and a new version", afterA.PermissionOverrides.Granted, afterA.OverridesVersion, live.OverridesVersion)
 	}
 	// the admin looks again and saves what is there now
-	if r := save(own, grantedNames(afterA), afterA.OverridesVersion); r.status != http.StatusNoContent {
-		t.Fatalf("A: a save from the read after the expiry: %d %s, want 204", r.status, r.body)
+	if r := save(own, grantedNames(afterA), afterA.OverridesVersion); r.status != http.StatusOK {
+		t.Fatalf("A: a save from the read after the expiry: %d %s, want 200", r.status, r.body)
 	}
 }
 

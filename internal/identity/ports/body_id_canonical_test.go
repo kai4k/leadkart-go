@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
@@ -166,9 +167,10 @@ func TestBodyID_ManagerIDReachesCommandCanonical(t *testing.T) {
 			seedBodyActor(t, repo, roles)
 			var a app.Application
 			a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, repo, roles, bodyPersons{}, func() time.Time { return bodyNow })
+			a.Queries.GetUser = query.NewGetUserHandler(repo, bodyPersons{})
 			rec := azServeApp(t, a, bodyAdminClaims(permission.IdentityPermissions.Users.Update), "PUT",
 				"/api/v1/users/"+azOther+"/manager", `{"manager_id":"`+spelled+`"}`)
-			if rec.Code != http.StatusNoContent {
+			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d %s", rec.Code, rec.Body.String())
 			}
 			m, err := repo.GetByID(t.Context(), tenant.ID(azTenant), membership.ID(azOther))
@@ -240,12 +242,13 @@ func TestBodyID_RoleIDReachesCommandCanonicalAndDedups(t *testing.T) {
 			seedBodyActor(t, mems, roles)
 			var a app.Application
 			a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, func() time.Time { return bodyNow })
+			a.Queries.GetUser = query.NewGetUserHandler(mems, bodyPersons{})
 			claims := bodyAdminClaims(permission.IdentityPermissions.Roles.Assign)
 			path := "/api/v1/users/" + azOther + "/roles"
 			// Canonical assignment first, then the spelled one: the second must
 			// dedup (one assignment, canonical) exactly like a canonical repeat.
 			for _, body := range []string{`{"role_id":"` + bodyRoleB + `"}`, `{"role_id":"` + spelled + `"}`} {
-				if rec := azServeApp(t, a, claims, "POST", path, body); rec.Code != http.StatusNoContent {
+				if rec := azServeApp(t, a, claims, "POST", path, body); rec.Code != http.StatusOK {
 					t.Fatalf("assign %s: %d %s", body, rec.Code, rec.Body.String())
 				}
 			}
@@ -270,9 +273,10 @@ func TestBodyID_ParentRoleIDReachesCommandCanonical(t *testing.T) {
 			var a app.Application
 			a.Commands.SetRoleParent = command.NewSetRoleParentHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, edges,
 				func() time.Time { return bodyNow }, func() rolehierarchy.ID { return "0190a000-0000-7000-8000-0000000000f1" })
+			a.Queries.GetRole = query.NewGetRoleHandler(roles, edges)
 			rec := azServeApp(t, a, bodyImpersonating(permission.IdentityPermissions.Roles.Update), "PATCH",
 				"/api/v1/roles/"+azRole+"/parent", `{"parent_role_id":"`+spelled+`","reason":"reorganise the tree"}`)
-			if rec.Code != http.StatusNoContent {
+			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d %s", rec.Code, rec.Body.String())
 			}
 			e, err := edges.GetActiveByChild(t.Context(), tenant.ID(azTenant), role.ID(azRole))
@@ -298,6 +302,7 @@ func TestBodyID_CreateRoleParentReachesCommandCanonical(t *testing.T) {
 			var a app.Application
 			a.Commands.CreateRole = command.NewCreateRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, edges,
 				func() time.Time { return bodyNow }, func() role.ID { return newRole }, func() rolehierarchy.ID { return "0190a000-0000-7000-8000-0000000000f1" })
+			a.Queries.GetRole = query.NewGetRoleHandler(roles, edges)
 			rec := azServeApp(t, a, bodyImpersonating(permission.IdentityPermissions.Roles.Create), "POST", "/api/v1/roles",
 				`{"name":"Field Rep","hierarchy_level":50,"parent_role_id":"`+spelled+`"}`)
 			if rec.Code != http.StatusCreated {

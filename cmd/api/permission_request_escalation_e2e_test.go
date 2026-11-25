@@ -34,7 +34,7 @@ const elevationReason = "needed for the quarterly close"
 func (f e2eFixture) assignRole(t *testing.T, token, membershipID, roleID string) {
 	t.Helper()
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+membershipID+"/roles", token,
-		ports.AssignUserRoleRequest{RoleID: roleID}); r.status != http.StatusNoContent {
+		ports.AssignUserRoleRequest{RoleID: roleID}); r.status != http.StatusOK {
 		t.Fatalf("assign role %s to %s: %d %s", roleID, membershipID, r.status, r.body)
 	}
 }
@@ -78,8 +78,8 @@ func TestE2E_PermissionRequest_ManagerSelfAppointmentChainIsClosed(t *testing.T)
 	// the request. The cases an HR Manager must NOT be able to do are in
 	// TestE2E_HrManager_CannotAppointOverPeersOrTakeReportsFromEquals.
 	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+colluder.membershipID+"/manager", hrTok,
-		ports.AssignUserManagerRequest{ManagerID: hr.membershipID}); r.status != http.StatusNoContent {
-		t.Fatalf("link 1: HR Manager sets themselves manager of an executive: %d %s, want 204", r.status, r.body)
+		ports.AssignUserManagerRequest{ManagerID: hr.membershipID}); r.status != http.StatusOK {
+		t.Fatalf("link 1: HR Manager sets themselves manager of an executive: %d %s, want 200", r.status, r.body)
 	}
 
 	// Link 2: the colluder asks for tenant.admin.
@@ -95,13 +95,13 @@ func TestE2E_PermissionRequest_ManagerSelfAppointmentChainIsClosed(t *testing.T)
 	// Links 3 and 4 only run when link 2 let the request in.
 	ap := f.approveRequest(t, hrTok, reqID)
 	t.Logf("link 3: HR Manager approves tenant.admin for the colluder: %d", ap.status)
-	if ap.status != http.StatusNoContent {
+	if ap.status != http.StatusOK {
 		return
 	}
 	colluderTok = f.loginToken(t, colluder.email, colluder.password)
 	ownerRole := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+hr.membershipID+"/roles", colluderTok,
-		ports.AssignUserRoleRequest{RoleID: ownerRole}); r.status == http.StatusNoContent {
+		ports.AssignUserRoleRequest{RoleID: ownerRole}); r.status == http.StatusOK {
 		t.Errorf("TAKEOVER COMPLETE: the HR Manager now holds Company Owner (links 2, 3 and 4 all succeeded)")
 	}
 }
@@ -117,7 +117,7 @@ func TestE2E_PermissionRequest_StoredNonRequestableRequestCannotBeApproved(t *te
 	f.assignRole(t, owner.AccessToken, mgr.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesManager))
 	f.assignRole(t, owner.AccessToken, req.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+req.membershipID+"/manager", owner.AccessToken,
-		ports.AssignUserManagerRequest{ManagerID: mgr.membershipID}); r.status != http.StatusNoContent {
+		ports.AssignUserManagerRequest{ManagerID: mgr.membershipID}); r.status != http.StatusOK {
 		t.Fatalf("set manager: %d %s", r.status, r.body)
 	}
 	mgrTok := f.loginToken(t, mgr.email, mgr.password)
@@ -141,7 +141,7 @@ func TestE2E_PermissionRequest_StoredNonRequestableRequestCannotBeApproved(t *te
 	}
 	// The approver can still close it by denying it.
 	if d := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+reqID+"/deny", mgrTok,
-		ports.DenyPermissionRequestRequest{DecisionReason: "not requestable"}); d.status != http.StatusNoContent {
+		ports.DenyPermissionRequestRequest{DecisionReason: "not requestable"}); d.status != http.StatusOK {
 		t.Errorf("deny stored request: %d %s", d.status, d.body)
 	}
 }
@@ -156,7 +156,7 @@ func TestE2E_PermissionRequest_OrdinaryPermissionStillFlows(t *testing.T) {
 	f.assignRole(t, owner.AccessToken, mgr.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesManager))
 	f.assignRole(t, owner.AccessToken, req.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+req.membershipID+"/manager", owner.AccessToken,
-		ports.AssignUserManagerRequest{ManagerID: mgr.membershipID}); r.status != http.StatusNoContent {
+		ports.AssignUserManagerRequest{ManagerID: mgr.membershipID}); r.status != http.StatusOK {
 		t.Fatalf("set manager: %d %s", r.status, r.body)
 	}
 	mgrTok := f.loginToken(t, mgr.email, mgr.password)
@@ -169,7 +169,7 @@ func TestE2E_PermissionRequest_OrdinaryPermissionStillFlows(t *testing.T) {
 	if sub.status != http.StatusCreated {
 		t.Fatalf("submit: %d %s", sub.status, sub.body)
 	}
-	if ap := f.approveRequest(t, mgrTok, reqID); ap.status != http.StatusNoContent {
+	if ap := f.approveRequest(t, mgrTok, reqID); ap.status != http.StatusOK {
 		t.Fatalf("approve: %d %s", ap.status, ap.body)
 	}
 	// The approval rotated the requester's stamp (their old token is stale by design); log in again.
@@ -292,7 +292,7 @@ func TestE2E_HrManager_CannotAppointOverPeersOrTakeReportsFromEquals(t *testing.
 	execPeer := f.createMember(t, owner, "exec-peer")
 	f.assignRole(t, owner.AccessToken, execPeer.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
 	for sub, mgr := range map[string]string{exec.membershipID: peer.membershipID, execPeer.membershipID: senior.membershipID} {
-		if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+sub+"/manager", owner.AccessToken, ports.AssignUserManagerRequest{ManagerID: mgr}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+sub+"/manager", owner.AccessToken, ports.AssignUserManagerRequest{ManagerID: mgr}); r.status != http.StatusOK {
 			t.Fatalf("owner links %s: %d %s", sub, r.status, r.body)
 		}
 		if r := put(sub, hr.membershipID); r.status != http.StatusForbidden || decodeError(t, r.body).Error != "insufficient_rank" {
@@ -305,7 +305,7 @@ func TestE2E_HrManager_CannotAppointOverPeersOrTakeReportsFromEquals(t *testing.
 	// the safe case still works: an unmanaged executive can be taken into the HR team
 	free := f.createMember(t, owner, "exec-free")
 	f.assignRole(t, owner.AccessToken, free.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
-	if r := put(free.membershipID, hr.membershipID); r.status != http.StatusNoContent {
-		t.Errorf("HR Manager takes an unmanaged executive: %d %s, want 204", r.status, r.body)
+	if r := put(free.membershipID, hr.membershipID); r.status != http.StatusOK {
+		t.Errorf("HR Manager takes an unmanaged executive: %d %s, want 200", r.status, r.body)
 	}
 }

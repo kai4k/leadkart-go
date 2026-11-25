@@ -31,13 +31,13 @@ func TestE2E_PermissionRequests_ApproveAndCancelNeverMix(t *testing.T) {
 		res := w.raceOnce(t,
 			w.call(http.MethodPost, "/api/v1/permission-requests/"+id+"/approve", w.tok(t, "admin"), ports.ApprovePermissionRequestRequest{DecisionReason: "race"}),
 			w.call(http.MethodPost, "/api/v1/permission-requests/"+id+"/cancel", w.tok(t, "exec2"), nil))
-		onlyStatuses(t, "approve", res[0], http.StatusNoContent, http.StatusConflict)
-		onlyStatuses(t, "cancel", res[1], http.StatusNoContent, http.StatusConflict, http.StatusUnauthorized)
+		onlyStatuses(t, "approve", res[0], http.StatusOK, http.StatusConflict)
+		onlyStatuses(t, "cancel", res[1], http.StatusOK, http.StatusConflict, http.StatusUnauthorized)
 		state, granted := w.requestState(t, id), grants()
 		switch {
-		case state == "approved" && granted == 1 && res[0].status == http.StatusNoContent && res[1].status != http.StatusNoContent:
+		case state == "approved" && granted == 1 && res[0].status == http.StatusOK && res[1].status != http.StatusOK:
 			approvedRounds++
-		case state == "cancelled" && granted == 0 && res[1].status == http.StatusNoContent && res[0].status != http.StatusNoContent:
+		case state == "cancelled" && granted == 0 && res[1].status == http.StatusOK && res[0].status != http.StatusOK:
 			cancelledRounds++
 		default:
 			t.Fatalf("round %d: request %s with %d grants; approve answered %d, cancel answered %d: a request is approved with its grant or cancelled without it, and each caller is told which", round, state, granted, res[0].status, res[1].status)

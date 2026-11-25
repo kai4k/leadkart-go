@@ -53,8 +53,8 @@ func TestE2E_FullReplaceBodies_OmittedFieldIsRejectedAndNothingChanges(t *testin
 	}
 	for _, tc := range cases {
 		// The full body is accepted and stored.
-		if r := f.authedJSON(t, tc.method, tc.path, tok, tc.full); r.status != http.StatusNoContent {
-			t.Errorf("%s: full body: %d %s, want 204", tc.name, r.status, r.body)
+		if r := f.authedJSON(t, tc.method, tc.path, tok, tc.full); r.status != http.StatusOK {
+			t.Errorf("%s: full body: %d %s, want 200", tc.name, r.status, r.body)
 			continue
 		}
 		before := f.readBack(t, tok, tenantPath, v.MembershipID, memberID)

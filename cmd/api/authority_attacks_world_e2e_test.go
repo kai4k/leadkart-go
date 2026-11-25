@@ -129,7 +129,7 @@ func newAttackWorldWith(t *testing.T, cascade bool) *attackWorld {
 		w.roles[n] = f.roleIDByName(t, ownTok, n)
 	}
 	w.roles[customRoleName] = f.customRole(t, ownTok, customRoleName, 40)
-	if r := f.grantRolePerm(t, ownTok, w.roles[customRoleName], permission.IdentityPermissions.Tasks.WorkItems.Read); r.status != http.StatusNoContent {
+	if r := f.grantRolePerm(t, ownTok, w.roles[customRoleName], permission.IdentityPermissions.Tasks.WorkItems.Read); r.status != http.StatusOK {
 		t.Fatalf("custom role permission: %d %s", r.status, r.body)
 	}
 
@@ -157,12 +157,12 @@ func newAttackWorldWith(t *testing.T, cascade bool) *attackWorld {
 	// a deactivated member to attack reactivation with
 	w.gone = f.createMember(t, w.owner, "gone")
 	f.assignRole(t, ownTok, w.gone.membershipID, w.roles[rr.SalesExecutive])
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "world setup"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "world setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate gone: %d %s", r.status, r.body)
 	}
 	w.goneOwner = f.createMember(t, w.owner, "goneowner")
 	f.assignRole(t, ownTok, w.goneOwner.membershipID, w.roles[rr.CompanyOwner])
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.goneOwner.membershipID+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "world setup"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.goneOwner.membershipID+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "world setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate goneOwner: %d %s", r.status, r.body)
 	}
 	w.vExec = f.createMember(t, w.victim, "vexec")

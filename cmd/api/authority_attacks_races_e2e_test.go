@@ -181,9 +181,9 @@ func TestAttack_Races_OwnersRemovingEachOtherAcrossCommands(t *testing.T) {
 			w.call(http.MethodPost, "/api/v1/users/"+b+"/deactivate", aTok, ports.DeactivateUserRequest{Reason: "owner race"}),
 			w.call(http.MethodDelete, "/api/v1/users/"+a+"/roles/"+ownerRole, bTok, nil))
 		for _, r := range res {
-			onlyStatuses(t, "crossed owner removal", r, http.StatusNoContent, http.StatusForbidden, http.StatusConflict, http.StatusUnauthorized)
+			onlyStatuses(t, "crossed owner removal", r, http.StatusOK, http.StatusForbidden, http.StatusConflict, http.StatusUnauthorized)
 		}
-		if res[0].status == http.StatusNoContent && res[1].status == http.StatusNoContent {
+		if res[0].status == http.StatusOK && res[1].status == http.StatusOK {
 			t.Fatalf("round %d: both removals succeeded", round)
 		}
 		w.checkInvariants(t, "owners round")
@@ -211,7 +211,7 @@ func TestAttack_Races_OwnersRemovingEachOtherAcrossCommands(t *testing.T) {
 func (w *attackWorld) repairOwner(t *testing.T, healthyTok string, u ports.UserDto, ownerRole string) {
 	t.Helper()
 	if u.Status != "active" {
-		if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/users/"+u.MembershipID+"/reactivate", healthyTok, nil); r.status != http.StatusNoContent {
+		if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/users/"+u.MembershipID+"/reactivate", healthyTok, nil); r.status != http.StatusOK {
 			t.Fatalf("repair: reactivate: %d %s", r.status, r.body)
 		}
 	}
@@ -262,10 +262,10 @@ func TestAttack_Races_ProfileEditCannotUndoAnAuthorityCommand(t *testing.T) {
 			for round := range raceRounds {
 				edit := w.call(http.MethodPatch, base+"/profile", admTok, ports.UpdateUserProfileRequest{Designation: "round " + string(rune('a'+round)), Department: "race"})
 				res := w.raceOnce(t, c.do, edit)
-				onlyStatuses(t, c.name, res[0], http.StatusNoContent)
-				onlyStatuses(t, "profile edit", res[1], http.StatusNoContent, http.StatusConflict, http.StatusForbidden)
+				onlyStatuses(t, c.name, res[0], http.StatusOK)
+				onlyStatuses(t, "profile edit", res[1], http.StatusOK, http.StatusConflict, http.StatusForbidden)
 				got := f.getUser(t, ownTok, tgt.membershipID)
-				if res[0].status == http.StatusNoContent && !c.applied(got, w.overridesOf(t, w.owner.TenantID, tgt.membershipID)) {
+				if res[0].status == http.StatusOK && !c.applied(got, w.overridesOf(t, w.owner.TenantID, tgt.membershipID)) {
 					t.Fatalf("round %d: %s answered 204 but the profile edit wrote the old state back: %+v", round, c.name, got)
 				}
 				w.checkInvariants(t, c.name)

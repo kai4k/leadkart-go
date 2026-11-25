@@ -80,7 +80,7 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
 	r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+exec.membershipID+"/roles/"+execRole, owner.AccessToken, nil)
 	close(revoked)
 	wg.Wait()
-	if r.status != http.StatusNoContent {
+	if r.status != http.StatusOK {
 		t.Fatalf("revoke: %d %s", r.status, r.body)
 	}
 	u := f.getUser(t, owner.AccessToken, exec.membershipID)
@@ -107,7 +107,7 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
 		ports.DeactivateUserRequest{Reason: "row lock race"})
 	close(done)
 	wg.Wait()
-	if r.status != http.StatusNoContent {
+	if r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	if u := f.getUser(t, owner.AccessToken, exec.membershipID); u.Status != "inactive" {
@@ -128,7 +128,7 @@ func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testi
 	f.assignRole(t, o2.AccessToken, adminM.membershipID, f.roleIDByName(t, o2.AccessToken, role.SystemRoles.Tenant.Administrator))
 	observer := f.loginToken(t, adminM.email, adminM.password)
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o1.membershipID+"/deactivate", o2.AccessToken,
-		ports.DeactivateUserRequest{Reason: "setup: O1 inactive"}); r.status != http.StatusNoContent {
+		ports.DeactivateUserRequest{Reason: "setup: O1 inactive"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate O1: %d %s", r.status, r.body)
 	}
 
@@ -140,17 +140,17 @@ func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testi
 	// O2 reactivates O1, then O1 (now active, fresh login) deactivates O2.
 	reactivate := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o1.membershipID+"/reactivate", o2.AccessToken, nil)
 	var deactivate httpResp
-	if reactivate.status == http.StatusNoContent {
+	if reactivate.status == http.StatusOK {
 		o1Tok := f.loginToken(t, o1.email, o1.password)
 		deactivate = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.MembershipID+"/deactivate", o1Tok,
 			ports.DeactivateUserRequest{Reason: "owner swap"})
 	}
 	close(sequenceDone)
 	wg.Wait()
-	if reactivate.status != http.StatusNoContent {
+	if reactivate.status != http.StatusOK {
 		t.Fatalf("reactivate O1: %d %s", reactivate.status, reactivate.body)
 	}
-	if deactivate.status != http.StatusNoContent {
+	if deactivate.status != http.StatusOK {
 		t.Fatalf("O1 deactivates O2: %d %s", deactivate.status, deactivate.body)
 	}
 	if got := f.activeOwners(t, observer, ownerRole); got < 1 {
@@ -171,8 +171,8 @@ func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T
 
 	r := f.authedJSON(t, http.MethodPatch, path, owner.AccessToken,
 		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{name, name}})
-	if r.status != http.StatusNoContent {
-		t.Fatalf("duplicate revoked name: %d %s, want 204", r.status, r.body)
+	if r.status != http.StatusOK {
+		t.Fatalf("duplicate revoked name: %d %s, want 200", r.status, r.body)
 	}
 	r = f.authedJSON(t, http.MethodPatch, path, owner.AccessToken,
 		ports.ReplaceUserPermissionOverridesRequest{Granted: []string{name}, Revoked: []string{name}})
@@ -236,7 +236,7 @@ func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChan
 	q := f.registerAndLogin(t, "guard-race")
 	p := f.addSecondOwner(t, q, "owner-p")
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/deactivate", q.AccessToken,
-		ports.DeactivateUserRequest{Reason: "setup: P inactive"}); r.status != http.StatusNoContent {
+		ports.DeactivateUserRequest{Reason: "setup: P inactive"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate P: %d %s", r.status, r.body)
 	}
 	tx := pg.NewTransactor(f.Pool)
@@ -273,8 +273,8 @@ func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChan
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", q.AccessToken, nil)
 	close(reactivated)
 	wg.Wait()
-	if r.status != http.StatusNoContent {
-		t.Fatalf("reactivate P: %d %s, want 204 (it may only wait for the guarded change, not fail)", r.status, r.body)
+	if r.status != http.StatusOK {
+		t.Fatalf("reactivate P: %d %s, want 200(it may only wait for the guarded change, not fail)", r.status, r.body)
 	}
 	if activeDuringChange {
 		t.Fatal("a reactivation committed while the guard was applying a person-level change it had checked against a membership set without it")
