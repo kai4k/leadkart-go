@@ -163,6 +163,8 @@ tags:
     description: Login, refresh, logout, password + email change flows
   - name: capabilities
     description: Caller-self introspection (`/me/*`)
+  - name: preferences
+    description: The signed-in person's saved look, per person across companies
   - name: sessions
     description: Refresh-token family management (per-device sign-out)
   - name: tenants
@@ -518,6 +520,50 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CapabilitiesDto' }
+
+  /api/v1/auth/me/preferences:
+    get:
+      tags: [preferences]
+      summary: The signed-in person's look (palette, mode, dock, density, transparency)
+      description: |
+        Needs only a signed-in session: the person is the token's subject, so no permission is
+        involved and no other person's look can be named. The look belongs to the PERSON, not to a
+        company: it is the same in every company they act in. A person who never saved one gets the
+        defaults (`iris`, `light`, `bottom`, `auto_hide_dock` false, `comfortable`, `glass`).
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The saved look, or the defaults
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreferencesDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [preferences]
+      summary: Save the signed-in person's look (full replace)
+      description: |
+        Replaces the whole look and answers the stored resource (200, ADR 0038). Every key is
+        required (a missing or mistyped key is 400 `invalid_body` naming the field). A value outside
+        its list is 422 `validation_failed` with `errors.<field>: ["not_in_list"]` (an empty one is
+        `required`) for every refused field, and nothing is written. The row is created on the first
+        save and updated after; it is never deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PreferencesDto' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The stored look
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreferencesDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { description: "`validation_failed` with the refused fields in `errors`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/auth/me/activity:
     get:
@@ -5413,6 +5459,17 @@ components:
         token: { type: string }
 
     # ===== Capabilities ================================================
+    PreferencesDto:
+      type: object
+      required: [palette, mode, dock, auto_hide_dock, density, transparency]
+      properties:
+        palette:        { type: string, enum: [iris, ocean, coral, emerald] }
+        mode:           { type: string, enum: [light, dark, auto] }
+        dock:           { type: string, enum: [bottom, side] }
+        auto_hide_dock: { type: boolean }
+        density:        { type: string, enum: [comfortable, compact] }
+        transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
+
     CapabilitiesDto:
       type: object
       required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy]

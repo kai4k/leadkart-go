@@ -646,6 +646,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	persons := adapters.NewPersonRepository(pool, tx)
 	memberships := adapters.NewMembershipRepository(pool, tx)
 	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
+	preferences := adapters.NewPreferenceRepository(pool, tx)
 	roles := adapters.NewRoleRepository(pool, tx)
 	roleHierarchyEdges := adapters.NewRoleHierarchyEdgeRepository(pool, tx)
 	permissionRequests := adapters.NewPermissionRequestRepository(pool, tx)
@@ -776,6 +777,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				Login:                command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
 				Refresh:              command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:               command.NewLogoutHandler(families, now),
+				SavePreferences:      command.NewSavePreferencesHandler(preferences, now),
 				ChangePassword:       command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(changePasswordAttempts),
 				RevokeSession:        command.NewRevokeSessionHandler(families, now),
 				RevokeAllSessions:    command.NewRevokeAllSessionsHandler(families, now),
@@ -828,7 +830,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				ListDecidablePermissionRequests: command.NewListDecidablePermissionRequestsHandler(tx, permissionRequests, memberships, roles, persons, now),
 			},
 			Queries: app.Queries{
-				ListSessions: query.NewListSessionsHandler(families),
+				ListSessions:   query.NewListSessionsHandler(families),
+				GetPreferences: query.NewGetPreferencesHandler(preferences),
 				GetCapabilities: query.NewCachedGetCapabilitiesHandler(
 					query.NewGetCapabilitiesHandler(persons, memberships, roles),
 					hybridCache,

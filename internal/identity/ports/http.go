@@ -77,6 +77,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// bundle; this endpoint is a thin projection so the frontend
 		// stops base64-decoding tokens to drive UI logic.
 		mux.Handle("GET /api/v1/auth/me/capabilities", auth(handleGetCapabilities(log, a)))
+		// /me/preferences — the person's own look (per person, across companies). Self-service:
+		// the token's subject is the only person it can reach, so it needs no permission.
+		mux.Handle("GET /api/v1/auth/me/preferences", auth(handleGetPreferences(log, a)))
+		mux.Handle("PUT /api/v1/auth/me/preferences", auth(handlePutPreferences(log, a)))
 		mux.Handle("DELETE /api/v1/auth/sessions/{familyId}", auth(handleRevokeSession(log, a)))
 		mux.Handle("DELETE /api/v1/auth/sessions", auth(handleRevokeAllSessions(log, a)))
 

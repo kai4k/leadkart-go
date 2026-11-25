@@ -32,6 +32,7 @@ type Commands struct {
 	Login                command.LoginHandler
 	Refresh              command.RefreshHandler
 	Logout               command.LogoutHandler
+	SavePreferences      command.SavePreferencesHandler
 	ChangePassword       command.ChangePasswordHandler
 	RevokeSession        command.RevokeSessionHandler
 	RevokeAllSessions    command.RevokeAllSessionsHandler
@@ -95,6 +96,7 @@ type Commands struct {
 // state mutation. Mirrors the [Commands] composition shape.
 type Queries struct {
 	ListSessions              query.ListSessionsHandler
+	GetPreferences            query.GetPreferencesHandler
 	GetCapabilities           query.CachedGetCapabilitiesHandler
 	GetOwnPasswordPolicy      query.GetOwnPasswordPolicyHandler
 	GetTenant                 query.GetTenantHandler
