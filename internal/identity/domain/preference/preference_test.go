@@ -1,7 +1,6 @@
 package preference_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -72,7 +71,7 @@ func TestNewValues_RefusesUnknownAndMissingNamingEachField(t *testing.T) {
 			_, err := preference.NewValues(r)
 			require.ErrorIs(t, err, preference.ErrInvalid)
 			var ve *preference.ValidationError
-			require.True(t, errors.As(err, &ve))
+			require.ErrorAs(t, err, &ve)
 			require.Equal(t, tc.fields, ve.Fields)
 		})
 	}

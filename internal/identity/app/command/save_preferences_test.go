@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -82,7 +81,7 @@ func TestSavePreferences_InvalidNamesFieldsAndWritesNothing(t *testing.T) {
 	_, err := h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: r})
 	require.ErrorIs(t, err, preference.ErrInvalid)
 	var ve *preference.ValidationError
-	require.True(t, errors.As(err, &ve))
+	require.ErrorAs(t, err, &ve)
 	require.Equal(t, map[string][]string{"mode": {"not_in_list"}}, ve.Fields)
 	require.Zero(t, repo.AddCalls+repo.UpdateCalls)
 }
