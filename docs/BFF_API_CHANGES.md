@@ -240,6 +240,28 @@ The web shows the action as **Delete**; behind the scenes it stays deactivate (a
 | `POST /inventory/products` | A SKU stays unique over EVERY product of the company, deleted ones included. When the holder is an inactive (deleted) product the code says so; when it is active the code is unchanged. A product SKU cannot be edited, so the update route has no SKU collision. | 409 `product_sku_taken_by_inactive` (new) / 409 `already_exists` | On `product_sku_taken_by_inactive` show: A deleted product used this SKU. Pick another. |
 
 
+## 4f. Mutations answer the updated resource (G2, the web contract: ADR 0038 web rule 11)
+
+A write on a resource that has a read DTO answers **200 with that DTO, exactly what its `GET` returns to the same caller** (same query, same projection, same scoping), instead of `204` with no body. Use `response.data` as the new state; do not refetch. Create routes keep `201`. This is not a refusal change: every error code and status is as before.
+
+| Route(s) | Answers now | Notes |
+|---|---|---|
+| `POST /roles` | `201` `RoleDto` + `role_id` (same value as `id`) | `role_id` kept for older clients |
+| `PATCH /roles/{id}`, `PUT /roles/{id}/permissions`, `POST /roles/{id}/permissions/grant\|revoke`, `PATCH /roles/{id}/parent` | `200` `RoleDto` | `deactivate` / `reactivate` already did |
+| `POST /users` | `201` `UserDto` + `person_existed` | `person_id`, `membership_id` are `UserDto` fields |
+| `PATCH /users/{id}/profile`, `POST .../deactivate\|reactivate`, `POST .../roles`, `DELETE .../roles/{roleId}`, `PATCH .../permission-overrides`, `PUT\|DELETE .../manager` | `200` `UserDto` | `permission_overrides` and `overrides_version` are present exactly when `GET /users/{id}` would carry them for this caller; after the overrides `PATCH` the returned `overrides_version` is the NEW one (the sent one is spent) |
+| `PATCH /tenants/{id}/profile\|statutory\|admin-contact\|settings\|display-preferences`, `POST /tenants/{id}/suspend\|activate` | `200` `TenantDto` | |
+| `PATCH /platform/persons/{id}/profile`, `POST .../global-suspend\|lift-global-suspension` | `200` `PersonDto` | |
+| `POST /permission-requests/{id}/approve\|deny\|cancel` | `200` `PermissionRequestDto` | |
+| `PATCH /inventory/products/{id}` | `200` `ProductDto` | |
+| `POST /orders/quotations/{id}/revise\|reject` | `200` `QuotationDto` | |
+| `POST /orders/orders/{id}/token-payment\|confirm\|pack\|cancel\|complete` | `200` `OrderDto` | an `X-Command-Id` retry replays that body with `X-Idempotent-Replay: true` |
+| `POST /crm/leads/{id}/stage\|temperature\|convert\|lose` | `200` `CrmLeadDto` | under the same assignee scoping as `GET /crm/leads/{id}` |
+| `POST /dispatch/consignment-notes/{id}/dispatch\|in-transit\|delivered\|failed` | `200` `ConsignmentNoteDto` | |
+| `POST /tasks/work-items/{id}/start\|complete\|cancel\|reassign` | `200` `WorkItemDto` | |
+
+Still `204` (no resource to answer): `POST /auth/logout`, `/auth/change-password`, `/auth/request-password-reset`, `/auth/reset-password`, `/auth/request-email-change`, `/auth/confirm-email-change`, `DELETE /auth/sessions/{familyId}`, `DELETE /platform/impersonation/sessions/{sessionId}`, `POST /platform/unverified-contacts/{id}/reject`, `POST /crm/reminders/{id}/sent|cancel`, `POST /notifications/{id}/read|dismiss`, `POST /notifications/read-all`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
