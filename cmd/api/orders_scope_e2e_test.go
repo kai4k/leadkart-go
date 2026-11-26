@@ -164,8 +164,8 @@ func TestE2E_OrdersAndQuotations_ScopeFollowsPermissions(t *testing.T) {
 
 // TestE2E_OrderSubResources_FollowTheOrderLeadScope: an order's payments and invoice read
 // like the order (out of scope = 404 order_not_found, the answer of an order that does not
-// exist), and a write on a sub-resource whose order the caller cannot see commits and
-// answers 204 (ADR 0074 + 0075).
+// exist), and a write on a sub-resource whose order the caller cannot see is the same 404
+// and the command never runs (ADR 0076 W1).
 func TestE2E_OrderSubResources_FollowTheOrderLeadScope(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "scopesub")
@@ -219,15 +219,16 @@ func TestE2E_OrderSubResources_FollowTheOrderLeadScope(t *testing.T) {
 			t.Errorf("GET invoice %s: %d %s, want 404 %s", id, r.status, r.body, want)
 		}
 	}
-	// writes: in scope answers the envelope; out of scope commits and answers 204
+	// writes (ADR 0076 W1): in scope answers the envelope; out of scope is 404 order_not_found
+	// and the command never runs
 	if r := f.authedJSON(t, http.MethodPost, path(mineOrder)+"/payments", mineTok, pay); r.status != http.StatusCreated {
 		t.Errorf("in-scope payment write: %d %s, want 201", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, path(otherOrder)+"/payments", mineTok, pay); r.status != http.StatusNoContent {
-		t.Errorf("out-of-scope payment write: %d %s, want 204", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodPost, path(otherOrder)+"/payments", mineTok, pay); r.status != http.StatusNotFound || errorCode(t, r.body) != "order_not_found" {
+		t.Errorf("out-of-scope payment write: %d %s, want 404 order_not_found", r.status, r.body)
 	}
-	if _, n, _ := paymentCount(owner.AccessToken, otherOrder); n != 2 {
-		t.Errorf("the out-of-scope write must still commit: %d payments, want 2", n)
+	if _, n, _ := paymentCount(owner.AccessToken, otherOrder); n != 1 {
+		t.Errorf("the out-of-scope write must not run: %d payments, want 1", n)
 	}
 }
 

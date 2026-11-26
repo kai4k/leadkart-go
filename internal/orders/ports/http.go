@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -100,8 +99,13 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		// A write is not narrowed by scope (only its answer is): the invoice lookup sees every order.
-		inv, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: orderID, Scope: leadscope.All()})
+		// ADR 0076 W1: the order must be in the caller's scope (404 order_not_found), else the command never runs.
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "mint credit note: scope", err)
+			return
+		}
+		inv, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: orderID, Scope: scope})
 		switch {
 		case errors.Is(err, query.ErrOrderNotFound):
 			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
@@ -218,6 +222,9 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		if !requireQuotationInScope(w, log, r, a, tid, id, "revise quotation") {
+			return
+		}
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
 			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor,
 		})
@@ -229,6 +236,9 @@ func handleApproveQuotation(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, id, ok := actorTenantQuotation(w, r)
 		if !ok {
+			return
+		}
+		if !requireQuotationInScope(w, log, r, a, tid, id, "approve quotation") {
 			return
 		}
 		res, err := a.Commands.ApproveQuotation.Handle(r.Context(), command.ApproveQuotationCommand{
@@ -261,6 +271,9 @@ func handleRejectQuotation(log *slog.Logger, a app.Application) http.Handler {
 		}
 		if strings.TrimSpace(req.Reason) == "" {
 			writeError(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
+			return
+		}
+		if !requireQuotationInScope(w, log, r, a, tid, id, "reject quotation") {
 			return
 		}
 		err := a.Commands.RejectQuotation.Handle(r.Context(), command.RejectQuotationCommand{
@@ -306,6 +319,9 @@ func handleRecordTokenPayment(log *slog.Logger, a app.Application) http.Handler 
 		if !decode(w, r, &req) {
 			return
 		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "record token payment") {
+			return
+		}
 		err := a.Commands.RecordTokenPayment.Handle(r.Context(), command.RecordTokenPaymentCommand{
 			TenantID: tid, OrderID: id, Method: req.Method, AmountPaise: req.AmountPaise,
 			ExternalReference: req.ExternalReference, Notes: req.Notes, RecordedByMembership: actor,
@@ -318,6 +334,9 @@ func handleConfirmOrder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, id, ok := actorTenantOrder(w, r)
 		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "confirm order") {
 			return
 		}
 		err := a.Commands.ConfirmOrder.Handle(r.Context(), command.ConfirmOrderCommand{
@@ -337,6 +356,9 @@ func handlePackOrder(log *slog.Logger, a app.Application) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "pack order") {
+			return
+		}
 		err := a.Commands.PackOrder.Handle(r.Context(), command.PackOrderCommand{
 			TenantID: tid, OrderID: id, CarrierName: req.CarrierName, BoxCount: req.BoxCount,
 			WeightGrams: req.WeightGrams, ExpectedDeliveryAt: req.ExpectedDeliveryAt, PackedByMembership: actor,
@@ -349,6 +371,9 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, id, ok := actorTenantOrder(w, r)
 		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "invoice order") {
 			return
 		}
 		res, err := a.Commands.InvoiceOrder.Handle(r.Context(), command.InvoiceOrderCommand{
@@ -386,6 +411,9 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
 			return
 		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
+			return
+		}
 		err := a.Commands.CancelOrder.Handle(r.Context(), command.CancelOrderCommand{
 			TenantID: tid, OrderID: id, Reason: req.Reason, CancelledByMembership: actor,
 		})
@@ -397,6 +425,9 @@ func handleCompleteOrder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, id, ok := actorTenantOrder(w, r)
 		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "complete order") {
 			return
 		}
 		err := a.Commands.CompleteOrder.Handle(r.Context(), command.CompleteOrderCommand{
@@ -479,6 +510,9 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req RecordPaymentRequest
 		if !decode(w, r, &req) {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "record payment") {
 			return
 		}
 		res, err := a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{
