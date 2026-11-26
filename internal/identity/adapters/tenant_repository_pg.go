@@ -71,7 +71,7 @@ func (r *TenantRepository) UpdateByID(
 ) error {
 	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		t, err := loadTenant(ctx, q, id)
+		t, err := loadTenantForUpdate(ctx, q, id)
 		if err != nil {
 			return err
 		}
@@ -138,6 +138,22 @@ func loadTenant(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenan
 		return nil, fmt.Errorf("tenant repo: get by id: %w", err)
 	}
 	return rowToTenant(row)
+}
+
+// loadTenantForUpdate is [loadTenant] with the row locked until the transaction ends.
+func loadTenantForUpdate(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenant, error) {
+	uid, err := parseTenantID(id)
+	if err != nil {
+		return nil, err
+	}
+	row, err := q.GetTenantByIDForUpdate(ctx, pgconv.PgUUID(uid))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, tenant.ErrNotFound
+		}
+		return nil, fmt.Errorf("tenant repo: lock by id: %w", err)
+	}
+	return rowToTenant(db.IdentityTenant(row))
 }
 
 func insertTenantRow(ctx context.Context, q *db.Queries, t *tenant.Tenant) error {
@@ -227,6 +243,7 @@ func persistTenant(ctx context.Context, q *db.Queries, t *tenant.Tenant) error {
 		TimeZone:                  prefs.TimeZone(),
 		DateFormat:                prefs.DateFormat(),
 		Currency:                  prefs.Currency(),
+		Version:                   t.Version(),
 	})
 	if err != nil {
 		return fmt.Errorf("tenant repo: update: %w", err)
@@ -309,6 +326,7 @@ func rowToTenant(row db.IdentityTenant) (*tenant.Tenant, error) {
 		CreatedAt:          pgconv.TimeFromPg(row.CreatedAt),
 		ActivatedAt:        pgconv.TimeFromPg(row.ActivatedAt),
 		SuspendedAt:        pgconv.TimeFromPg(row.SuspendedAt),
+		Version:            row.Version,
 	}), nil
 }
 

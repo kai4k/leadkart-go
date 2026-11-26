@@ -5380,7 +5380,11 @@ paths:
       tags: [company]
       summary: Read the company commerce policy
       description: |
-        Requires `company_settings.read`. The company's versioned commerce policy:
+        Requires `company_settings.read`. A LeadKart operator reading INSIDE a company
+        (`X-Tenant-Id` read scope) is admitted by `platform.tenants.view` or
+        `platform.tenants.manage` (C5-2); no platform permission writes the policy
+        there (`manage` / `tax.manage` have no platform twin, and a write under the
+        scope header is 403 `tenant_scope_read_only`). The company's versioned commerce policy:
         every business rule a company may choose (expiry, shortage handling, pricing,
         tax and documents, payments and credit, drug schedule), the `version` the next
         save must send as `expected_version`, and the option metadata of every
@@ -6645,9 +6649,10 @@ components:
 
     TenantDto:
       type: object
-      required: [id, slug, legal_name, display_name, status, created_at, admin_address, password_policy]
+      required: [id, slug, legal_name, display_name, status, created_at, admin_address, password_policy, version]
       properties:
         id:           { type: string, format: uuid }
+        version:      { type: integer, format: int64, minimum: 0, description: "C5-1: how many section edits (profile, statutory, admin contact, settings, display preferences) have changed the company; 0 when never edited. Send it back as `expected_version` on a section PATCH." }
         slug:         { type: string }
         legal_name:   { type: string }
         display_name: { type: string }
@@ -6721,6 +6726,7 @@ components:
       properties:
         legal_name:   { type: string, maxLength: 200, description: "Trimmed first, then measured (1 to 200 bytes of UTF-8, not characters) and stored trimmed. A value re-sent unchanged is accepted even if it was stored with padding before names were trimmed." }
         display_name: { type: string, maxLength: 200, description: "Trimmed first, then measured (1 to 200 bytes of UTF-8, not characters) and stored trimmed." }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional on all five section PATCHes (C5-1): the `TenantDto.version` the form was loaded at. When sent and not the company's current version: 409 `tenant_version_conflict` with `current_version`, and nothing changes. A section edit that changes something moves the version by one; one that changes nothing leaves it. Absent: no check (last write wins, as before)." }
 
     UpdateTenantStatutoryRequest:
       type: object
@@ -6730,6 +6736,7 @@ components:
         gst_number:           { type: string }
         pan_number:           { type: string, description: "When `gst_number` is also sent, must equal the PAN embedded in it (characters 3 to 12), else 422 `tenant_invalid` with `errors{pan_number: [\"gstin_pan_mismatch\"]}`." }
         drug_licence_number:  { type: string }
+        expected_version:     { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     UpdateTenantAdminContactRequest:
       type: object
@@ -6738,6 +6745,7 @@ components:
       properties:
         phone:   { type: string }
         address: { $ref: '#/components/schemas/AdminAddressInput' }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     AdminAddressInput:
       type: object
@@ -6757,6 +6765,7 @@ components:
       required: [password_policy]
       properties:
         password_policy: { $ref: '#/components/schemas/PasswordPolicyDto' }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     UpdateTenantDisplayPreferencesRequest:
       type: object
@@ -6767,6 +6776,7 @@ components:
         time_zone:   { type: string }
         date_format: { type: string }
         currency:    { type: string }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     SuspendTenantRequest:
       type: object

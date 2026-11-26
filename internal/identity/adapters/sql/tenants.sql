@@ -33,9 +33,26 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 WHERE  id = $1;
+
+-- name: GetTenantByIDForUpdate :one
+-- UpdateByID's load: locks the row until the transaction ends, so two section edits of one company
+-- serialise and the version check of the second sees the first's commit (C5-1).
+SELECT id, slug, legal_name, display_name, status,
+       created_at, activated_at, suspended_at,
+       gst_number, pan_number, drug_licence_number,
+       admin_phone, admin_address_street, admin_address_city,
+       admin_address_district, admin_address_state, admin_address_state_code,
+       admin_address_pincode,
+       password_min_length, password_require_uppercase, password_require_lowercase,
+       password_require_digit, password_require_symbol,
+       password_max_failed_attempts, password_lockout_minutes,
+       locale, time_zone, date_format, currency, version
+FROM   identity.tenants
+WHERE  id = $1
+FOR UPDATE;
 
 -- name: GetTenantBySlug :one
 SELECT id, slug, legal_name, display_name, status,
@@ -47,7 +64,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 WHERE  slug = $1;
 
@@ -65,7 +82,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 ORDER  BY created_at DESC;
 
@@ -102,7 +119,8 @@ SET    legal_name                  = $2,
        locale                       = $24,
        time_zone                    = $25,
        date_format                  = $26,
-       currency                     = $27
+       currency                     = $27,
+       version                      = $28
 WHERE  id = $1;
 
 -- name: SearchTenantsByText :many

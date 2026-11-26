@@ -6,6 +6,7 @@
 package tenant
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -71,7 +72,12 @@ type Tenant struct {
 	createdAt          time.Time
 	activatedAt        time.Time // zero until first Activate
 	suspendedAt        time.Time // zero until first Suspend; reset on subsequent Activate
-	events             []Event
+	// version counts the section edits that changed something (profile, statutory, admin contact,
+	// settings, display preferences; C5-1): 0 for a tenant never edited. A section PATCH that carries
+	// expected_version is refused when it is not the stored one, so two admins cannot silently overwrite
+	// each other.
+	version int64
+	events  []Event
 }
 
 // New constructs a brand-new Tenant in [StatusPending] and emits a
@@ -146,6 +152,7 @@ type Snapshot struct {
 	CreatedAt          time.Time
 	ActivatedAt        time.Time
 	SuspendedAt        time.Time
+	Version            int64
 }
 
 // UnmarshalFromDB re-hydrates a Tenant from persistence. Used only by the
@@ -165,10 +172,38 @@ func UnmarshalFromDB(s Snapshot) *Tenant {
 		createdAt:          s.CreatedAt,
 		activatedAt:        s.ActivatedAt,
 		suspendedAt:        s.SuspendedAt,
+		version:            s.Version,
 	}
 }
 
 // ----- Getters --------------------------------------------------------------
+
+// Version is how many section edits have changed the tenant (0 when never edited).
+func (t *Tenant) Version() int64 { return t.version }
+
+// ErrVersionConflict is matched (errors.Is) by [VersionConflictError]: a section edit was made against a
+// version of the company that is no longer the current one (C5-1). Callers map it to 409.
+var ErrVersionConflict = errors.New("tenant: version conflict")
+
+// VersionConflictError carries the version the company is at now, so a stale form can re-read and
+// keep the person's edit.
+type VersionConflictError struct{ Current int64 }
+
+func (e VersionConflictError) Error() string {
+	return fmt.Sprintf("%s: the company is at version %d", ErrVersionConflict, e.Current)
+}
+
+// Is makes errors.Is(err, ErrVersionConflict) true.
+func (VersionConflictError) Is(target error) bool { return target == ErrVersionConflict }
+
+// ExpectVersion refuses an edit made against a stale version: nil expected is "no check" (a client
+// that does not send expected_version keeps last-write-wins), otherwise it must be the current version.
+func (t *Tenant) ExpectVersion(expected *int64) error {
+	if expected != nil && *expected != t.version {
+		return VersionConflictError{Current: t.version}
+	}
+	return nil
+}
 
 // ID returns the tenant primary key.
 func (t *Tenant) ID() ID { return t.id }
@@ -255,6 +290,7 @@ func (t *Tenant) UpdateProfile(legalName, displayName string, now time.Time) err
 	old := struct{ legal, display string }{t.legalName, t.displayName}
 	t.legalName = legalName
 	t.displayName = displayName
+	t.version++
 	t.recordEvent(ProfileUpdatedEvent{
 		TenantID:       t.id,
 		OldLegalName:   old.legal,
@@ -317,6 +353,7 @@ func (t *Tenant) UpdateStatutory(s Statutory, now time.Time) error {
 	}
 	old := t.statutory
 	t.statutory = s
+	t.version++
 	t.recordEvent(StatutoryUpdatedEvent{
 		TenantID:     t.id,
 		OldStatutory: old,
@@ -335,6 +372,7 @@ func (t *Tenant) UpdateAdminContact(c AdminContact, now time.Time) error {
 	}
 	old := t.adminContact
 	t.adminContact = c
+	t.version++
 	t.recordEvent(AdminContactUpdatedEvent{
 		TenantID:        t.id,
 		OldAdminContact: old,
@@ -353,6 +391,7 @@ func (t *Tenant) UpdateSettings(s Settings, now time.Time) error {
 	}
 	old := t.settings
 	t.settings = s
+	t.version++
 	t.recordEvent(SettingsUpdatedEvent{
 		TenantID:    t.id,
 		OldSettings: old,
@@ -371,6 +410,7 @@ func (t *Tenant) UpdateDisplayPreferences(d DisplayPreferences, now time.Time) e
 	}
 	old := t.displayPreferences
 	t.displayPreferences = d
+	t.version++
 	t.recordEvent(DisplayPreferencesUpdatedEvent{
 		TenantID:              t.id,
 		OldDisplayPreferences: old,

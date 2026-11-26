@@ -455,6 +455,7 @@ type IdentityTenant struct {
 	TimeZone                  string
 	DateFormat                string
 	Currency                  string
+	Version                   int64
 }
 
 // Per-tenant junction (Person ↔ Tenant). Tenant-scoped, FORCE RLS. Single-Active-Membership invariant via partial unique index.

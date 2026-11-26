@@ -662,6 +662,9 @@ type TenantDto struct {
 	TimeZone          string            `json:"time_zone,omitzero"`
 	DateFormat        string            `json:"date_format,omitzero"`
 	Currency          string            `json:"currency,omitzero"`
+	// Version counts the section edits that changed the company (C5-1; 0 when never edited): send it
+	// back as expected_version on a section PATCH.
+	Version int64 `json:"version"`
 }
 
 // AdminAddressDto is the postal-address slice of [TenantDto].
@@ -689,6 +692,10 @@ type PasswordPolicyDto struct {
 type UpdateTenantProfileRequest struct {
 	LegalName   string `json:"legal_name"`
 	DisplayName string `json:"display_name"`
+	// ExpectedVersion is the TenantDto.version the form was loaded at (C5-1, optional on all five
+	// section PATCHes): a stale one is 409 tenant_version_conflict and nothing changes; absent keeps
+	// last-write-wins.
+	ExpectedVersion *int64 `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantStatutoryRequest — PATCH /api/v1/tenants/{tenantId}/statutory.
@@ -698,17 +705,20 @@ type UpdateTenantStatutoryRequest struct {
 	GSTNumber         string `json:"gst_number"`
 	PANNumber         string `json:"pan_number"`
 	DrugLicenceNumber string `json:"drug_licence_number"`
+	ExpectedVersion   *int64 `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantAdminContactRequest — PATCH .../admin-contact.
 type UpdateTenantAdminContactRequest struct {
-	Phone   string          `json:"phone"`
-	Address AdminAddressDto `json:"address"`
+	Phone           string          `json:"phone"`
+	Address         AdminAddressDto `json:"address"`
+	ExpectedVersion *int64          `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantSettingsRequest — PATCH .../settings.
 type UpdateTenantSettingsRequest struct {
-	PasswordPolicy PasswordPolicyDto `json:"password_policy"`
+	PasswordPolicy  PasswordPolicyDto `json:"password_policy"`
+	ExpectedVersion *int64            `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantDisplayPreferencesRequest — PATCH .../display-preferences.
@@ -717,6 +727,8 @@ type UpdateTenantDisplayPreferencesRequest struct {
 	TimeZone   string `json:"time_zone"`
 	DateFormat string `json:"date_format"`
 	Currency   string `json:"currency"`
+	// ExpectedVersion: see UpdateTenantProfileRequest.
+	ExpectedVersion *int64 `json:"expected_version" optional:"true"`
 }
 
 // SuspendTenantRequest — POST .../suspend. Reason required (data-retention.md audit).
@@ -871,6 +883,10 @@ type ErrorResponse struct {
 	// extension; only 409 role_in_use carries it). HolderNames are up to five of their display names.
 	Holders     *int     `json:"holders,omitzero"`
 	HolderNames []string `json:"holder_names,omitzero"`
+
+	// CurrentVersion is the version a company is at now (RFC 9457 extension; only 409
+	// tenant_version_conflict carries it, C5-1). A pointer so version 0 is still sent.
+	CurrentVersion *int64 `json:"current_version,omitzero"`
 }
 
 // UserPermissionOverridesDto is a member's live permission overrides: the

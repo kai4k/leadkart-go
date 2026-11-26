@@ -21,7 +21,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 WHERE  id = $1
 `
@@ -59,6 +59,63 @@ func (q *Queries) GetTenantByID(ctx context.Context, id pgtype.UUID) (IdentityTe
 		&i.TimeZone,
 		&i.DateFormat,
 		&i.Currency,
+		&i.Version,
+	)
+	return i, err
+}
+
+const getTenantByIDForUpdate = `-- name: GetTenantByIDForUpdate :one
+SELECT id, slug, legal_name, display_name, status,
+       created_at, activated_at, suspended_at,
+       gst_number, pan_number, drug_licence_number,
+       admin_phone, admin_address_street, admin_address_city,
+       admin_address_district, admin_address_state, admin_address_state_code,
+       admin_address_pincode,
+       password_min_length, password_require_uppercase, password_require_lowercase,
+       password_require_digit, password_require_symbol,
+       password_max_failed_attempts, password_lockout_minutes,
+       locale, time_zone, date_format, currency, version
+FROM   identity.tenants
+WHERE  id = $1
+FOR UPDATE
+`
+
+// UpdateByID's load: locks the row until the transaction ends, so two section edits of one company
+// serialise and the version check of the second sees the first's commit (C5-1).
+func (q *Queries) GetTenantByIDForUpdate(ctx context.Context, id pgtype.UUID) (IdentityTenant, error) {
+	row := q.db.QueryRow(ctx, getTenantByIDForUpdate, id)
+	var i IdentityTenant
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.LegalName,
+		&i.DisplayName,
+		&i.Status,
+		&i.CreatedAt,
+		&i.ActivatedAt,
+		&i.SuspendedAt,
+		&i.GstNumber,
+		&i.PanNumber,
+		&i.DrugLicenceNumber,
+		&i.AdminPhone,
+		&i.AdminAddressStreet,
+		&i.AdminAddressCity,
+		&i.AdminAddressDistrict,
+		&i.AdminAddressState,
+		&i.AdminAddressStateCode,
+		&i.AdminAddressPincode,
+		&i.PasswordMinLength,
+		&i.PasswordRequireUppercase,
+		&i.PasswordRequireLowercase,
+		&i.PasswordRequireDigit,
+		&i.PasswordRequireSymbol,
+		&i.PasswordMaxFailedAttempts,
+		&i.PasswordLockoutMinutes,
+		&i.Locale,
+		&i.TimeZone,
+		&i.DateFormat,
+		&i.Currency,
+		&i.Version,
 	)
 	return i, err
 }
@@ -73,7 +130,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 WHERE  slug = $1
 `
@@ -111,6 +168,7 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (IdentityTen
 		&i.TimeZone,
 		&i.DateFormat,
 		&i.Currency,
+		&i.Version,
 	)
 	return i, err
 }
@@ -216,7 +274,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 ORDER  BY created_at DESC
 `
@@ -264,6 +322,7 @@ func (q *Queries) ListAllTenants(ctx context.Context) ([]IdentityTenant, error) 
 			&i.TimeZone,
 			&i.DateFormat,
 			&i.Currency,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -366,7 +425,8 @@ SET    legal_name                  = $2,
        locale                       = $24,
        time_zone                    = $25,
        date_format                  = $26,
-       currency                     = $27
+       currency                     = $27,
+       version                      = $28
 WHERE  id = $1
 `
 
@@ -398,6 +458,7 @@ type UpdateTenantParams struct {
 	TimeZone                  string
 	DateFormat                string
 	Currency                  string
+	Version                   int64
 }
 
 // General-purpose update covering UpdateProfile + UpdateStatutory +
@@ -435,6 +496,7 @@ func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) erro
 		arg.TimeZone,
 		arg.DateFormat,
 		arg.Currency,
+		arg.Version,
 	)
 	return err
 }

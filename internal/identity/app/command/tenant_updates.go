@@ -24,9 +24,12 @@ import (
 
 // UpdateTenantProfileCommand carries new legal + display names.
 type UpdateTenantProfileCommand struct {
-	TenantID    tenant.ID
-	LegalName   string
-	DisplayName string
+	TenantID tenant.ID
+	// ExpectedVersion, when set, is the company version the edit was made against (C5-1); a stale one
+	// is [tenant.ErrVersionConflict]. nil = no check. The same on the four commands below.
+	ExpectedVersion *int64
+	LegalName       string
+	DisplayName     string
 }
 
 // UpdateTenantProfileHandler runs the profile update.
@@ -56,6 +59,9 @@ func (h UpdateTenantProfileHandler) Handle(ctx context.Context, cmd UpdateTenant
 	}
 	now := h.now()
 	return h.tenants.UpdateByID(ctx, cmd.TenantID, func(t *tenant.Tenant) (bool, error) {
+		if err := t.ExpectVersion(cmd.ExpectedVersion); err != nil {
+			return false, err
+		}
 		if err := t.UpdateProfile(cmd.LegalName, cmd.DisplayName, now); err != nil {
 			return false, err
 		}
@@ -72,6 +78,7 @@ func (h UpdateTenantProfileHandler) Handle(ctx context.Context, cmd UpdateTenant
 // builds the Statutory VO from the strings before calling the
 // aggregate so the handler stays thin.
 type UpdateTenantStatutoryCommand struct {
+	ExpectedVersion   *int64
 	TenantID          tenant.ID
 	GSTNumber         string
 	PANNumber         string
@@ -134,6 +141,9 @@ func (h UpdateTenantStatutoryHandler) Handle(ctx context.Context, cmd UpdateTena
 
 	now := h.now()
 	return h.tenants.UpdateByID(ctx, cmd.TenantID, func(t *tenant.Tenant) (bool, error) {
+		if err := t.ExpectVersion(cmd.ExpectedVersion); err != nil {
+			return false, err
+		}
 		if err := t.UpdateStatutory(statutory, now); err != nil {
 			return false, err
 		}
@@ -145,6 +155,7 @@ func (h UpdateTenantStatutoryHandler) Handle(ctx context.Context, cmd UpdateTena
 
 // UpdateTenantAdminContactCommand replaces admin phone + postal address.
 type UpdateTenantAdminContactCommand struct {
+	ExpectedVersion  *int64
 	TenantID         tenant.ID
 	Phone            string
 	AddressStreet    string
@@ -204,6 +215,9 @@ func (h UpdateTenantAdminContactHandler) Handle(ctx context.Context, cmd UpdateT
 
 	now := h.now()
 	return h.tenants.UpdateByID(ctx, cmd.TenantID, func(t *tenant.Tenant) (bool, error) {
+		if err := t.ExpectVersion(cmd.ExpectedVersion); err != nil {
+			return false, err
+		}
 		if err := t.UpdateAdminContact(contact, now); err != nil {
 			return false, err
 		}
@@ -215,6 +229,7 @@ func (h UpdateTenantAdminContactHandler) Handle(ctx context.Context, cmd UpdateT
 
 // UpdateTenantSettingsCommand replaces the password policy block.
 type UpdateTenantSettingsCommand struct {
+	ExpectedVersion   *int64
 	TenantID          tenant.ID
 	MinLength         int
 	RequireUppercase  bool
@@ -260,6 +275,9 @@ func (h UpdateTenantSettingsHandler) Handle(ctx context.Context, cmd UpdateTenan
 
 	now := h.now()
 	return h.tenants.UpdateByID(ctx, cmd.TenantID, func(t *tenant.Tenant) (bool, error) {
+		if err := t.ExpectVersion(cmd.ExpectedVersion); err != nil {
+			return false, err
+		}
 		if err := t.UpdateSettings(settings, now); err != nil {
 			return false, err
 		}
@@ -271,11 +289,12 @@ func (h UpdateTenantSettingsHandler) Handle(ctx context.Context, cmd UpdateTenan
 
 // UpdateTenantDisplayPreferencesCommand replaces locale/tz/format/currency.
 type UpdateTenantDisplayPreferencesCommand struct {
-	TenantID   tenant.ID
-	Locale     string
-	TimeZone   string
-	DateFormat string
-	Currency   string
+	ExpectedVersion *int64
+	TenantID        tenant.ID
+	Locale          string
+	TimeZone        string
+	DateFormat      string
+	Currency        string
 }
 
 // UpdateTenantDisplayPreferencesHandler runs the prefs update.
@@ -307,6 +326,9 @@ func (h UpdateTenantDisplayPreferencesHandler) Handle(ctx context.Context, cmd U
 	}
 	now := h.now()
 	return h.tenants.UpdateByID(ctx, cmd.TenantID, func(t *tenant.Tenant) (bool, error) {
+		if err := t.ExpectVersion(cmd.ExpectedVersion); err != nil {
+			return false, err
+		}
 		if err := t.UpdateDisplayPreferences(prefs, now); err != nil {
 			return false, err
 		}
