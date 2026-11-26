@@ -52,12 +52,13 @@ func TestE2E_RoleMutations_AnswerTheUpdatedRole(t *testing.T) {
 	tok := owner.AccessToken
 
 	r := f.roleWrite(t, http.MethodPost, "/api/v1/roles", tok, ports.CreateRoleRequest{Name: "Dto Role", HierarchyLevel: 40})
-	var created struct {
-		ports.RoleDto
-		RoleID string `json:"role_id"`
+	var created ports.RoleDto
+	if err := json.Unmarshal(r.body, &created); err != nil || created.ID == "" {
+		t.Fatalf("create: %d %s, want 201 with the role (id)", r.status, r.body)
 	}
-	if err := json.Unmarshal(r.body, &created); err != nil || created.ID == "" || created.RoleID != created.ID {
-		t.Fatalf("create: %d %s, want 201 with the role (id) and the legacy role_id", r.status, r.body)
+	// pre-launch: no compatibility alias; the role's id is `id` and only `id`.
+	if _, alias := jsonObject(t, r)["role_id"]; alias {
+		t.Errorf("create: body carries the retired role_id alias: %s", r.body)
 	}
 	id := created.ID
 	f.wantRoleBody(t, "create", r, http.StatusCreated, tok, id)

@@ -123,15 +123,23 @@ type ChangePasswordRequest struct {
 
 // ----- Preferences (GET/PUT /v1/auth/me/preferences) -----------------------
 
-// PreferencesDto is the signed-in person's look: the response of GET and PUT and the PUT body
-// (a full replace, so every key is required). Per person, not per company.
-type PreferencesDto struct {
+// PreferencesRequest is the PUT body: the signed-in person's whole look (a full replace, so
+// every key is required). Per person, not per company.
+type PreferencesRequest struct {
 	Palette      string `json:"palette"`
 	Mode         string `json:"mode"`
 	Dock         string `json:"dock"`
 	AutoHideDock bool   `json:"auto_hide_dock"`
 	Density      string `json:"density"`
 	Transparency string `json:"transparency"`
+}
+
+// PreferencesDto is the response of GET and PUT: the look, plus when it was saved. GET always
+// answers 200; updated_at is null when the person never saved a look (the values are then the
+// server defaults, and the device's own look should be pushed with PUT).
+type PreferencesDto struct {
+	PreferencesRequest
+	UpdatedAt *time.Time `json:"updated_at"`
 }
 
 // ----- Audit-log reads (GET /v1/auth/me/activity, GET /v1/tenants/{id}/audit/events) ----
@@ -522,16 +530,6 @@ type CreateRoleRequest struct {
 	Name           string `json:"name"`
 	HierarchyLevel int    `json:"hierarchy_level"`
 	ParentRoleID   string `json:"parent_role_id,omitzero" optional:"true"`
-}
-
-// CreateRoleResponse — POST /api/v1/roles 201 body.
-//
-// The body is the created role exactly as GET /roles/{id} returns it (ADR 0038
-// web contract: a mutation answers the updated resource); role_id repeats its
-// id for clients written before that, and is the same value.
-type CreateRoleResponse struct {
-	RoleDto
-	RoleID string `json:"role_id"`
 }
 
 // UpdateRoleRequest — PATCH /api/v1/roles/{roleId}. Both optional: empty

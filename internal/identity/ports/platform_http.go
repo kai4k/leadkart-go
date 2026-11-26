@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -9,9 +10,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -99,7 +102,7 @@ func handleGetPerson(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		view, err := a.Queries.GetPerson.Handle(r.Context(), query.GetPersonQuery{PersonID: id})
+		dto, err := readPersonDto(r.Context(), a, id)
 		switch {
 		case errors.Is(err, person.ErrNotFound):
 			writeError(w, http.StatusNotFound, ErrCodePersonNotFound, "")
@@ -109,7 +112,7 @@ func handleGetPerson(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, projectPersonViewToDto(view))
+		writeJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -223,25 +226,32 @@ func parseSessionIDPath(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
-// writePersonResult answers a person write: on success 200 with the person as
-// GET /platform/persons/{personId} returns it (same query, same projection; the
-// response IS the refetch, ADR 0038 web contract); otherwise the mapped refusal.
-func writePersonResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id person.ID, err error) {
+// readPersonDto is the single-person read shared by GET
+// /platform/persons/{personId} and every person write's answer (ADR 0074).
+func readPersonDto(ctx context.Context, a app.Application, id person.ID) (PersonDto, error) {
+	view, err := a.Queries.GetPerson.Handle(ctx, query.GetPersonQuery{PersonID: id})
 	if err != nil {
-		writePersonMutationError(w, log, r, err)
-		return
+		return PersonDto{}, err
 	}
-	view, err := a.Queries.GetPerson.Handle(r.Context(), query.GetPersonQuery{PersonID: id})
-	switch {
-	case errors.Is(err, person.ErrNotFound):
-		writeError(w, http.StatusNotFound, ErrCodePersonNotFound, "")
-		return
-	case err != nil:
-		log.ErrorContext(r.Context(), "read person after write failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, projectPersonViewToDto(view))
+	return projectPersonViewToDto(view), nil
+}
+
+// writePersonResult answers a person write (ADR 0074): the person as GET
+// /platform/persons/{personId} returns it, to a caller who holds
+// platform.users.view; otherwise 204 once the write has committed.
+func writePersonResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id person.ID, err error) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[PersonDto]{
+		Log: log, What: "read person after write", Status: http.StatusOK, Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { writePersonMutationError(w, log, r, err) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.Satisfies(ctx, permission.IdentityPermissions.Platform.UsersView)
+		},
+		Read: func(ctx context.Context) (PersonDto, error) {
+			return readPersonDto(ctx, a, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, person.ErrNotFound) },
+		WriteJSON: writeJSON,
+	})
 }
 
 // writePersonMutationError collapses a failed Person command (err is never nil):

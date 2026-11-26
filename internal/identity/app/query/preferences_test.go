@@ -15,12 +15,20 @@ import (
 
 var at = time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 
+// viewOf is the expected read model of validated values (UpdatedAt unset).
+func viewOf(v preference.Values) query.PreferencesView {
+	return query.PreferencesView{
+		Palette: string(v.Palette), Mode: string(v.Mode), Dock: string(v.Dock),
+		AutoHideDock: v.AutoHideDock, Density: string(v.Density), Transparency: string(v.Transparency),
+	}
+}
+
 func TestGetPreferences_NothingStoredReturnsDefaults(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetPreferencesHandler(preferencetest.NewFakeRepository())
 	got, err := h.Handle(t.Context(), query.GetPreferencesQuery{PersonID: "p1"})
 	require.NoError(t, err)
-	require.Equal(t, query.PreferencesViewOf(preference.Defaults()), got)
+	require.Equal(t, viewOf(preference.Defaults()), got)
 }
 
 func TestGetPreferences_ReturnsStored(t *testing.T) {
@@ -33,7 +41,18 @@ func TestGetPreferences_ReturnsStored(t *testing.T) {
 	require.NoError(t, repo.Add(t.Context(), p))
 	got, err := query.NewGetPreferencesHandler(repo).Handle(t.Context(), query.GetPreferencesQuery{PersonID: "p1"})
 	require.NoError(t, err)
-	require.Equal(t, query.PreferencesViewOf(v), got)
+	want := viewOf(v)
+	want.UpdatedAt = &at
+	require.Equal(t, want, got, "a saved look carries when it was saved")
+}
+
+// Nothing saved yet is the one state the web must tell from a saved look: UpdatedAt is nil.
+func TestGetPreferences_NeverSavedHasNoUpdatedAt(t *testing.T) {
+	t.Parallel()
+	got, err := query.NewGetPreferencesHandler(preferencetest.NewFakeRepository()).
+		Handle(t.Context(), query.GetPreferencesQuery{PersonID: "p1"})
+	require.NoError(t, err)
+	require.Nil(t, got.UpdatedAt)
 }
 
 func TestGetPreferences_OnlyOwnPersonsRow(t *testing.T) {
@@ -45,7 +64,7 @@ func TestGetPreferences_OnlyOwnPersonsRow(t *testing.T) {
 	require.NoError(t, repo.Add(t.Context(), p))
 	got, err := query.NewGetPreferencesHandler(repo).Handle(t.Context(), query.GetPreferencesQuery{PersonID: "p2"})
 	require.NoError(t, err)
-	require.Equal(t, query.PreferencesViewOf(preference.Defaults()), got)
+	require.Equal(t, viewOf(preference.Defaults()), got)
 }
 
 func TestGetPreferences_RepositoryErrorPropagates(t *testing.T) {

@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/common/postaladdress"
@@ -179,7 +181,7 @@ func handleGetTenant(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		view, err := a.Queries.GetTenant.Handle(r.Context(), query.GetTenantQuery{TenantID: id})
+		dto, err := readTenantDto(r.Context(), a, id)
 		switch {
 		case errors.Is(err, tenant.ErrNotFound):
 			writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
@@ -189,8 +191,18 @@ func handleGetTenant(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, projectViewToDto(view))
+		writeJSON(w, http.StatusOK, dto)
 	})
+}
+
+// readTenantDto is the single-tenant read shared by GET /tenants/{tenantId} and
+// every tenant write's answer (ADR 0074).
+func readTenantDto(ctx context.Context, a app.Application, id tenant.ID) (TenantDto, error) {
+	view, err := a.Queries.GetTenant.Handle(ctx, query.GetTenantQuery{TenantID: id})
+	if err != nil {
+		return TenantDto{}, err
+	}
+	return projectViewToDto(view), nil
 }
 
 // ----- UpdateTenantProfile --------------------------------------------------
@@ -349,25 +361,22 @@ func handleActivateTenant(log *slog.Logger, a app.Application) http.Handler {
 
 // ----- Helpers --------------------------------------------------------------
 
-// writeTenantResult answers a tenant write: on success 200 with the tenant as
-// GET /tenants/{tenantId} returns it (same query, same projection; the response
-// IS the refetch, ADR 0038 web contract); otherwise the mapped refusal.
+// writeTenantResult answers a tenant write (ADR 0074): the tenant as GET
+// /tenants/{tenantId} returns it, to a caller who holds tenants.view in that
+// tenant; otherwise 204 once the write has committed.
 func writeTenantResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id tenant.ID, err error) {
-	if err != nil {
-		writeTenantMutationError(w, log, r, err)
-		return
-	}
-	view, err := a.Queries.GetTenant.Handle(r.Context(), query.GetTenantQuery{TenantID: id})
-	switch {
-	case errors.Is(err, tenant.ErrNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
-		return
-	case err != nil:
-		log.ErrorContext(r.Context(), "read tenant after write failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, projectViewToDto(view))
+	httpanswer.Answer(w, r, httpanswer.Mutation[TenantDto]{
+		Log: log, What: "read tenant after write", Status: http.StatusOK, Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { writeTenantMutationError(w, log, r, err) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.SatisfiesInTenant(ctx, tenancy.ID(id), permission.IdentityPermissions.Tenants.View)
+		},
+		Read: func(ctx context.Context) (TenantDto, error) {
+			return readTenantDto(ctx, a, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, tenant.ErrNotFound) },
+		WriteJSON: writeJSON,
+	})
 }
 
 // parseTenantIDPath extracts + validates the {tenantId} path

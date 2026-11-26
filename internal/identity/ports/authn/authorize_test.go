@@ -54,6 +54,35 @@ func TestSatisfies_DecisionTable(t *testing.T) {
 	}
 }
 
+func TestMaySelfOrSatisfy(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	other := "0190a000-0000-7000-8000-0000000000bb"
+	cases := []struct {
+		name   string
+		claims *jwt.Claims
+		target string
+		want   bool
+	}{
+		{"self without the permission", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem}, strings.ToUpper(selfMem), true},
+		{"other with the permission", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Users.View}}, other, true},
+		{"other without the permission", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem}, other, false},
+		{"unparseable target", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem}, "nope", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := tenancy.WithID(authn.WithClaims(t.Context(), tc.claims), tenancy.ID(tenantA))
+			if got := authn.MaySelfOrSatisfy(ctx, tc.target, p.Users.View); got != tc.want {
+				t.Fatalf("MaySelfOrSatisfy = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if authn.MaySelfOrSatisfy(t.Context(), selfMem, p.Users.View) {
+		t.Fatal("no claims must be false")
+	}
+}
+
 func TestSatisfies_NoClaims_False(t *testing.T) {
 	t.Parallel()
 	if authn.Satisfies(t.Context(), permission.IdentityPermissions.Users.View) {
