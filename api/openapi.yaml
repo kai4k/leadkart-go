@@ -114,6 +114,21 @@ info:
     `{ items, has_more, next_cursor }`; pass `cursor=<opaque>` to fetch
     next page. No total counts.
 
+    **What a write answers (ADR 0074):** a successful write that has a read
+    resource answers `200` (a create: `201`) with the resource exactly as its `GET`
+    answers the same caller. A caller who may write but not read (the `GET`'s own
+    permission, own-record rule or lead scope) gets `204` with no body (a create:
+    `201` with only `{ "id" }`); so does a write whose follow-up read failed after
+    it committed. Every operation below that documents a resource body for its
+    success may therefore answer `204`; the web reads the status once.
+
+    **Which orders and quotations a caller sees (ADR 0075):** by permission, never
+    by role name. No scope permission: the records on leads assigned to the
+    caller. `orders.*.read_team`: also those of everyone under the caller in the
+    reporting hierarchy. `orders.*.read_all` (or `tenant.admin`): the whole
+    company. A record outside the scope is `404` on the detail and absent from the
+    list.
+
     **Authorization error codes:** `403` responses carry `forbidden` (missing
     permission or wrong tenant), `self_modification_forbidden` (caller targeted
     their own roles, permission overrides, status or manager) and
@@ -2787,14 +2802,15 @@ paths:
   /api/v1/inventory/product-categories:
     get:
       tags: [inventory]
-      summary: List the product categories and their default GST rates
+      summary: List the product categories
       description: |
         Requires `inventory.catalog.read` OR `inventory.catalog.manage`.
         The option list of the product form: every product category of the
-        platform reference table with the GST rate a new product in it takes
-        when `POST /inventory/products` sends no `gst_rate_bps`. The same
-        list for every company, in category-name order, not paginated.
-        Read-only: no rate or category is changed by this API.
+        platform reference table. A category carries no GST rate: the rate of a
+        product is the company GST rate entry it names (`gst_rate_id`, chosen from
+        `GET /company/gst-rates`). The same list for every company, in
+        category-name order, not paginated. Read-only: no category is changed by
+        this API.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -3786,7 +3802,9 @@ paths:
       tags: [orders]
       summary: List the company's quotations, newest first (cursor-paginated)
       description: |
-        Requires `orders.quotations.read` (the same permission as the single read). Lists only the
+        Requires `orders.quotations.read` (the same permission as the single read), narrowed by the
+        caller's lead scope exactly as the order list is (`orders.quotations.read_team` /
+        `read_all`, ADR 0075; the single read answers 404 outside it). Lists only the
         caller's company; an operator acting in a company through `X-Tenant-Id` lists that company.
 
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
@@ -3937,6 +3955,10 @@ paths:
       description: |
         Requires `orders.orders.read` (the same permission as the single read). Lists only the
         caller's company; an operator acting in a company through `X-Tenant-Id` lists that company.
+        Which orders it shows is the caller's lead scope (ADR 0075): own (the orders on leads
+        assigned to the caller), `orders.orders.read_team` (plus everyone under the caller) or
+        `orders.orders.read_all` (the whole company); the same scope narrows the single read, which
+        answers 404 outside it, and the `customer_lead_id` filter cannot reach past it.
 
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (an order state; anything else is 400 `invalid_status_filter`), `customer_lead_id`
@@ -6041,7 +6063,8 @@ components:
     CreateUserResponse:
       description: |
         The new user exactly as `GET /users/{userId}` returns it to this caller (a mutation answers the
-        updated resource, ADR 0038 web contract), plus `person_existed`.
+        resource, ADR 0074), plus `person_existed`. A creator who may not read users (`identity.users.view`)
+        gets `201` with only `{ "id": "<membership id>" }`.
       allOf:
         - $ref: '#/components/schemas/UserDto'
         - type: object

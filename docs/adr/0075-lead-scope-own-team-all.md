@@ -1,0 +1,34 @@
+# ADR 0075 — Which lead-linked records a caller sees: own, team or all, decided by permissions
+
+**Status:** Accepted (owner ruling, 2026-11-26).
+**Date:** 2026-11-26
+
+## Context
+
+Review of G1 found that the new order and quotation lists showed every order of the company to every holder of `orders.*.read`, while CRM already narrows leads to the member they are assigned to. An order carries a `customer_lead_id`, so a sales executive who cannot see lead X in CRM could list every order and quotation of lead X.
+
+The owner's ruling, verbatim: *"Own lead, team lead can see his team's orders, dispatch team, admin and owner can see all. So keep it permissions and roles based. Role and permission combination decides what is visible to whom."*
+
+## Decision
+
+1. **Three scopes, chosen by permissions on the caller's roles, never by a role name:**
+   * **own** (no scope permission): the records on leads assigned to the caller.
+   * **team**: `orders.orders.read_team` / `orders.quotations.read_team`: the caller's own plus those of everyone under them in the reporting hierarchy (`identity.tenant_memberships.reports_to`, the relation `PUT /users/{id}/manager` maintains; active members, transitively).
+   * **all**: `orders.orders.read_all` / `orders.quotations.read_all`, or operator reach, or `tenant.admin` (which implies every non-reserved permission of its own tenant): the whole company.
+   The permissions widen what `*.read` shows; none of them grants view on its own.
+2. **One resolver.** `internal/common/leadscope` holds the rule (`Resolve`, `Scope`, `LeadFilter`, `CanSeeLead`). `authn.ResolveLeadScope` turns a caller's permissions into the two booleans it needs. CRM's `assigneeScope` (read_all or own) now goes through the same code. Any later lead-linked module uses it, with its own `read_all` / `read_team` names.
+3. **The zero `Scope` sees nothing**, so a scope that was never resolved cannot leak.
+4. **Applied everywhere the record is read:** the order and quotation lists (and so the `customer_lead_id` filter), the order and quotation detail `GET`, and the answer of a write (a write whose result the caller may not see answers 204, ADR 0074). A record outside the scope is `404`, exactly as a record that does not exist. There are no counts on these lists to narrow.
+5. **The data comes in through two interfaces bound in `cmd/api`** (a module may not read another's schema; the Tasks hierarchy bridge is the precedent): the hierarchy walk (Identity) and the lead assignee (CRM, `crm.crm_leads.assignee_membership_id`). The list filters by `customer_lead_id = ANY(lead ids visible to the scope)`; the detail asks the lead's assignee. A scope that sees no lead answers an empty page without reading.
+6. **Seeded defaults:** Sales Executive none (own); Team Lead `orders.quotations.read`, `orders.orders.read` and both `read_team`; Sales Manager and Senior Manager both `read_all`; Dispatch Manager `orders.orders.read_all`; Dispatch Executive `orders.orders.read` and `read_all` (the dispatch team ships every order); Company Owner and the administrators through `tenant.admin`. Company-created roles get the permissions their creator names.
+
+## Fitness function
+
+`TestArch_NoCrossModuleImports` keeps the data on the other side of the two interfaces (a module reaches CRM's assignments and Identity's hierarchy only through `common/leadscope`, bound in `cmd/api`). The rule itself is held by `internal/common/leadscope` (unit), `authn.ResolveLeadScope` (unit), the Orders list and detail handlers (unit), the adapter filter (integration) and `cmd/api/orders_scope_e2e_test.go` (own, team, all; 404 out of scope; permission-driven, not role-name-driven).
+
+## Consequences
+
+* The lead assignment is read synchronously from CRM's table at the composition root; there is no replica to lag. The cost is a lead-id list per scoped list request, bounded by the leads of one member or one team.
+* A lead that is reassigned moves its orders' visibility with it immediately.
+* A role that holds `orders.orders.read` without any scope permission now sees only the orders on its own leads. A role that should see everything must be given `read_all`.
+* CRM leads have no team tier yet (`crm.leads.read_team` is not defined); CRM reads own or all as before. Adding the tier is a CRM change on this resolver.

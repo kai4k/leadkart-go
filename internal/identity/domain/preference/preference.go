@@ -34,7 +34,9 @@ type Density string
 type Transparency string
 
 // The legal values of each axis. Keep in step with the web list and the CHECK constraints of
-// migration 20261126000002.
+// migration 20261126000002: the database repeats these lists as defence in depth, so a NEW value
+// (the palettes will grow with the brand) needs three changes in one pull request: this list, a
+// migration that widens the CHECK, and the web (docs/BFF_API_CHANGES.md section 4g).
 const (
 	PaletteIris    Palette = "iris"
 	PaletteOcean   Palette = "ocean"

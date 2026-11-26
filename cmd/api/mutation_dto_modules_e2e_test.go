@@ -42,6 +42,20 @@ func TestE2E_OrderWrites_AnswerTheGETBody(t *testing.T) {
 	q1, q2 := create(), create()
 	f.wantSameAsGet(t, "revise quotation", f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations/"+q1+"/revise", tok,
 		ordersports.ReviseQuotationRequest{Items: ordersSampleItems(), Note: "second look"}), "/api/v1/orders/quotations/"+q1, tok)
+	// the list reads only the current revision of a revised quotation, and still shows revision 2
+	_, quotes, body := listQuotations(t, f, tok, "", nil)
+	listed := false
+	for _, q := range quotes.Items {
+		if q.ID == q1 {
+			listed = true
+			if q.RevisionNumber != 2 {
+				t.Errorf("revised quotation listed at revision %d, want 2", q.RevisionNumber)
+			}
+		}
+	}
+	if !listed {
+		t.Errorf("revised quotation missing from the list: %s", body)
+	}
 	f.wantSameAsGet(t, "reject quotation", f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations/"+q2+"/reject", tok,
 		ordersports.RejectQuotationRequest{Reason: "price"}), "/api/v1/orders/quotations/"+q2, tok)
 

@@ -4,7 +4,7 @@
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 
-// G2 (ADR 0038 web contract, mutations return the updated resource): every role
+// G2 (ADR 0074, mutations return the updated resource): every role
 // write answers 200 (create: 201) with the SAME RoleDto GET /roles/{id} returns.
 
 package main

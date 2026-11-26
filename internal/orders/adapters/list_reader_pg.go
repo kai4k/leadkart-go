@@ -173,7 +173,8 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 			return fmt.Errorf("orders list: query quotations: %w", qerr)
 		}
 		for _, row := range rows {
-			agg, herr := quotationRowToAggregate(row)
+			// only the current revision left the database (see the statement); the view shows no other
+			agg, herr := quotationRowToAggregate(db.OrdersQuotation(row))
 			if herr != nil {
 				return herr
 			}

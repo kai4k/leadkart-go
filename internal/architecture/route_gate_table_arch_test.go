@@ -32,6 +32,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 var updateRouteGates = flag.Bool("update-route-gates", false, "rewrite the generated route -> gate table in docs/BFF_API_CHANGES.md")
@@ -251,12 +252,14 @@ func (g *gateReader) routeGates(e ast.Expr) []gateUse {
 	return nil
 }
 
+const defaultScopeText = "default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`)"
+
 const scopePathTenant = "path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`)"
 
 // renderGates turns a route's wrappers into the two table cells.
 func renderGates(gates []gateUse) (authz, scope string) {
 	var parts []string
-	scope = "default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`)"
+	scope = defaultScopeText
 	bt := func(ss []string) string {
 		q := make([]string, len(ss))
 		for i, s := range ss {
@@ -360,6 +363,12 @@ func renderIdentityRouteGateTable(t *testing.T) string {
 			}
 			pattern, _ := strconv.Unquote(lit.Value)
 			authz, scope := renderGates(g.routeGates(call.Args[1]))
+			// An unmarked route on the scope-ignore table (`/api/v1/auth/*`) never reads the header:
+			// the default text ("a write is refused") would be wrong for it (review M-7).
+			if method, path, ok := strings.Cut(pattern, " "); ok && scope == defaultScopeText &&
+				authn.ScopeIgnoredByTable(method, scopeWildcardRE.ReplaceAllString(path, "x")) {
+				scope = "ignored: the header is never read, the route is always the caller's own"
+			}
 			rows = append(rows, routeGateRow{pattern: pattern, authz: authz, scope: scope})
 			return true
 		})

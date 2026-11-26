@@ -383,7 +383,8 @@ func handleChangeProductStatus(log *slog.Logger, a app.Application, reactivate b
 }
 
 // handleListProductCategories serves the product form's category list: every
-// category of the shared reference table with its default GST rate.
+// category of the shared reference table. A category carries no GST rate; the
+// rate is chosen from the company list (gst_rate_id).
 func handleListProductCategories(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := authn.EffectiveTenantID(r.Context()); !ok {

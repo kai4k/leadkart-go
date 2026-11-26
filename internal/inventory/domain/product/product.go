@@ -335,9 +335,9 @@ func (p *Product) ReorderLevel() int { return p.reorderLevel }
 // ExpiryScanJob uses to detect batches nearing expiry. BRD default 90.
 func (p *Product) ExpiryAlertThresholdDays() int { return p.expiryAlertThresholdDays }
 
-// ProductCategory returns the product's BRD §6.5 category. Drives the
-// default GST percentage (resolved via shared.product_category_gst_defaults)
-// and matches lead ProductRanges for catalogue browsing.
+// ProductCategory returns the product's BRD §6.5 category. It carries no GST
+// rate (the product takes the rate of its company GST rate entry) and matches
+// lead ProductRanges for catalogue browsing.
 func (p *Product) ProductCategory() string { return p.productCategory }
 
 // CreatedAt returns the creation timestamp (immutable).

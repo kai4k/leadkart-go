@@ -368,9 +368,9 @@ type CreateUserRequest struct {
 // the admin whether the email was attached to an existing global
 // identity vs a fresh Person.
 //
-// The body is the new user exactly as GET /users/{id} returns it (ADR 0038 web
-// contract: a mutation answers the updated resource); person_id, membership_id
-// and person_existed keep their earlier names and values.
+// The body is the new user exactly as GET /users/{id} returns it to this caller
+// (ADR 0074: a mutation answers the resource); a creator who may not read users gets
+// 201 with only {"id"}. person_id, membership_id and person_existed keep their names.
 type CreateUserResponse struct {
 	UserDto
 	PersonExisted bool `json:"person_existed"`

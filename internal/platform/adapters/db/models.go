@@ -497,7 +497,7 @@ type InventoryProduct struct {
 	ReorderLevel int32
 	// Batches with expiry_date <= now() + this days threshold trigger BatchExpiringSoonV1 via the daily ExpiryScanJob. Default 90 per BRD §6.5.
 	ExpiryAlertThresholdDays int32
-	// Drives the default GST percentage via shared.product_category_gst_defaults; also matches lead ProductRanges for catalogue browsing (BRD §6.5 + Appendix C.5).
+	// Catalogue category (BRD §6.5): groups products on the product form and matches lead ProductRanges for catalogue browsing. Carries no GST rate: a product takes the rate of its chosen company GST rate entry (gst_rate_id).
 	ProductCategory      string
 	GstRateID            pgtype.UUID
 	DefaultSaleRatePaise int64
@@ -751,7 +751,7 @@ type PlatformVerificationCall struct {
 	LoggedByMembershipID  pgtype.UUID
 }
 
-// Default GST rate (basis points) per ProductCategory. BRD Appendix C.5 seed. Read-only for tenants; SuperAdmin write endpoint TODO.
+// Reference data from BRD Appendix C.5: a suggested GST rate (basis points) per ProductCategory. NOT applied to a product: the rate is the company GST rate entry the product names. Read-only for tenants; SuperAdmin write endpoint TODO.
 type SharedProductCategoryGstDefault struct {
 	Category          string
 	DefaultGstRateBps int32
