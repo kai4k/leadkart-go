@@ -14,6 +14,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"slices"
 	"testing"
@@ -21,10 +22,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
 )
@@ -146,6 +152,14 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	// L1, L2: the rep leaves; nothing is rewritten, the leads stay theirs and visible to the chain above
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+rep.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
+	}
+	// L4 (review G4 final I-4): the worker applies identity.membership_deactivated.v1 right after the
+	// deactivation and writes the leaver's stand-in (the API process does not consume events, so the
+	// test runs the same refresher the worker's subscriber runs, on the real store and tree reader)
+	custody := crmjobs.NewCustodyRefresher(crmadapters.NewReminderCustodyPG(f.Pool, pg.NewTransactor(f.Pool)),
+		hierarchypg.New(pg.NewTransactor(f.Pool), slog.New(slog.DiscardHandler), otel.Meter("test")))
+	if n, err := custody.Refresh(t.Context(), tenant.ID(owner.TenantID), rep.membershipID); err != nil || n != 1 {
+		t.Fatalf("refresh the leaver's custody = %d, %v; want the one pending reminder", n, err)
 	}
 	// W5: an inactive target is refused
 	if r := assign(leadTok, f.seedCrmLead(t, owner.TenantID, buddy.membershipID, "new"), rep.membershipID); r.status != http.StatusUnprocessableEntity {
