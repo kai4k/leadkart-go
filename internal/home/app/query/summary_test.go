@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,7 @@ type fakeOrders struct {
 	payments    []homefacts.PaymentRow
 	customers   map[string]homefacts.OrderRow
 	topProducts []homefacts.ProductSale
+	sellers     []homefacts.SellerSale
 	err         error
 	gotR        []homefacts.LeadRestriction
 	gotFrom     time.Time
@@ -89,7 +91,7 @@ func (f *fakeOrders) Customers(context.Context, tenancy.ID, []string) (map[strin
 }
 func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.SellerSale, error) {
 	defer f.touch(r)()
-	return nil, f.err
+	return f.sellers, f.err
 }
 
 type fakeLeads struct {
@@ -141,8 +143,16 @@ func handler(o *fakeOrders, l *fakeLeads, a *fakeAssigned) query.SummaryHandler 
 
 func handlerWith(o *fakeOrders, l *fakeLeads, a *fakeAssigned, d *fakeDispatch, i *fakeInventory) query.SummaryHandler {
 	return query.NewSummaryHandler(query.Deps{
-		Orders: o, Leads: l, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: i, Now: func() time.Time { return now },
+		Orders: o, Leads: l, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: i,
+		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
 	})
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return b
 }
 
 const tenantID tenancy.ID = "11111111-1111-1111-1111-111111111111"

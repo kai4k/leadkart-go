@@ -63,6 +63,8 @@ const (
 	permStockRead     = "inventory.stock.read"
 	permCatalogRead   = "inventory.catalog.read"
 	permDispatchRead  = "dispatch.consignment_notes.read"
+	permLeadsRead     = "crm.leads.read"
+	permRolesApprove  = "identity.roles.approve"
 
 	fanOut = 4
 )
@@ -72,7 +74,9 @@ const (
 // it for the answer ("own", "team" or "all").
 type Query struct {
 	TenantID tenancy.ID
-	Kind     Kind
+	// MembershipID is the caller's own membership (their reminders, their approvals).
+	MembershipID string
+	Kind         Kind
 	// Has reports whether the caller holds a permission (the effective set, implications
 	// and the see-everything tier included).
 	Has   func(permission string) bool
@@ -98,6 +102,8 @@ type Deps struct {
 	Assigned  leadscope.LeadSource
 	Dispatch  homefacts.DispatchReader
 	Inventory homefacts.InventoryFacts
+	Reminders homefacts.ReminderReader
+	Identity  homefacts.IdentityReader
 	Now       func() time.Time
 }
 
@@ -109,12 +115,14 @@ type SummaryHandler struct {
 	assigned  leadscope.LeadSource
 	dispatch  homefacts.DispatchReader
 	inventory homefacts.InventoryFacts
+	reminders homefacts.ReminderReader
+	identity  homefacts.IdentityReader
 	now       func() time.Time
 }
 
 // NewSummaryHandler wires the handler.
 func NewSummaryHandler(d Deps) SummaryHandler {
-	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil {
+	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil {
 		panic("query: NewSummaryHandler needs its facts and the lead source")
 	}
 	if d.Now == nil {
@@ -122,7 +130,7 @@ func NewSummaryHandler(d Deps) SummaryHandler {
 	}
 	return SummaryHandler{
 		orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
-		dispatch: d.Dispatch, inventory: d.Inventory, now: d.Now,
+		dispatch: d.Dispatch, inventory: d.Inventory, reminders: d.Reminders, identity: d.Identity, now: d.Now,
 	}
 }
 
@@ -198,6 +206,9 @@ type gathered struct {
 	topSales    []homefacts.ProductSale
 	dispatch    homefacts.DispatchState
 	stock       homefacts.StockAlerts
+	agenda      homefacts.Agenda
+	approvals   homefacts.Approvals
+	sellers     []homefacts.SellerSale
 }
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
@@ -215,6 +226,9 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		topSales    []homefacts.ProductSale
 		dispatch    homefacts.DispatchState
 		stock       homefacts.StockAlerts
+		agenda      homefacts.Agenda
+		approvals   homefacts.Approvals
+		sellers     []homefacts.SellerSale
 	)
 	cutoff := clk.started.AddDate(0, 0, -1) // a day ago: what "waited over 24 h" means
 	group, gctx := errgroup.WithContext(ctx)
@@ -288,12 +302,33 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 			return wrap("stock alerts", err)
 		})
 	}
+	if n.agendaRows > 0 {
+		group.Go(func() error {
+			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), cutoff, n.agendaRows)
+			agenda = v
+			return wrap("reminders", err)
+		})
+	}
+	if n.approvalRows > 0 {
+		group.Go(func() error {
+			v, err := h.identity.PendingApprovals(gctx, q.TenantID, q.MembershipID, n.approvalRows)
+			approvals = v
+			return wrap("approvals", err)
+		})
+	}
+	if n.sellerRows > 0 {
+		group.Go(func() error {
+			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.sellerRows)
+			sellers = v
+			return wrap("sales by seller", err)
+		})
+	}
 	if err := group.Wait(); err != nil {
 		return gathered{}, "", err
 	}
 	return gathered{
 		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
-		topSales: topSales, dispatch: dispatch, stock: stock,
+		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: sellers,
 	}, name, nil
 }
 
@@ -303,6 +338,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 type resolved struct {
 	leads    map[string]homefacts.LeadName
 	products map[string]string
+	members  map[string]homefacts.MemberName
 	// orderLead is the customer lead of each order a dispatch row is about.
 	orderLead map[string]string
 }
@@ -313,8 +349,20 @@ func (n resolved) lead(id string) homefacts.LeadName { return n.leads[id] }
 func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gathered) (resolved, error) {
 	var out resolved
 	var products map[string]string
+	var members map[string]homefacts.MemberName
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
+	if len(g.sellers) > 0 {
+		group.Go(func() error {
+			ids := make([]string, 0, len(g.sellers))
+			for _, s := range g.sellers {
+				ids = append(ids, s.MembershipID)
+			}
+			v, err := h.identity.MemberNames(gctx, tenantID, ids)
+			members = v
+			return wrap("member names", err)
+		})
+	}
 	if ids := g.productIDs(); len(ids) > 0 {
 		group.Go(func() error {
 			v, err := h.inventory.ProductNames(gctx, tenantID, ids)
@@ -346,7 +394,7 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gath
 	if err := group.Wait(); err != nil {
 		return resolved{}, err
 	}
-	out.products = products
+	out.products, out.members = products, members
 	return out, nil
 }
 

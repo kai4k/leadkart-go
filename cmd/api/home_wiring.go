@@ -33,6 +33,8 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 			Leads:     crmadapters.NewHomeFacts(pool, tx),
 			Companies: bridges.CompanyName{Tenants: identityadapters.NewTenantRepository(pool, tx)},
 			Assigned:  newCrmLeadAssignments(pool, tx),
+			Reminders: crmadapters.NewHomeFacts(pool, tx),
+			Identity:  identityadapters.NewHomeFacts(pool, tx),
 			Dispatch:  dispatchadapters.NewHomeFacts(pool, tx),
 			Inventory: inventoryadapters.NewHomeFacts(pool, tx),
 			Now:       now,

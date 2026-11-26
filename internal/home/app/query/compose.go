@@ -23,7 +23,11 @@ const (
 	topProductRows   = 5
 	roadRows         = 8
 	stockPerKind     = 3
+	followUpRows     = 3
+	approvalRows     = 5
+	teamRows         = 5
 	kindPayment      = "payment_received"
+	kindPermission   = "permission"
 )
 
 // orderStateRank is the order's lifecycle, the order its states are listed in.
@@ -36,6 +40,7 @@ var orderStateRank = map[string]int{
 type wanted struct {
 	ordersMonth, myOrders, invoices, paymentsAge, collections, reminders, activity, packing bool
 	onTheRoad, stockAlerts, topProducts                                                     bool
+	followUps, nextVisit, approvals, teamPerf                                               bool
 }
 
 func (h SummaryHandler) widgetsFor(q Query) wanted {
@@ -52,6 +57,10 @@ func (h SummaryHandler) widgetsFor(q Query) wanted {
 		onTheRoad:   office && q.Has(permDispatchRead),
 		stockAlerts: office && q.Has(permStockRead),
 		topProducts: owner && q.Has(permCatalogRead) && q.Has(permOrdersReadAll),
+		followUps:   rep && q.Has(permLeadsRead),
+		nextVisit:   rep && q.Has(permLeadsRead),
+		approvals:   owner && q.Has(permRolesApprove),
+		teamPerf:    owner && q.Has(permUsersView),
 	}
 }
 
@@ -69,6 +78,9 @@ type needs struct {
 	dispatchRoad    int
 	dispatchWaiting int
 	stockPerKind    int
+	agendaRows      int
+	approvalRows    int
+	sellerRows      int
 }
 
 func (w wanted) needs() needs {
@@ -81,6 +93,9 @@ func (w wanted) needs() needs {
 		topProducts:  pick(w.topProducts, topProductRows),
 		dispatchRoad: pick(w.onTheRoad, roadRows),
 		stockPerKind: pick(w.stockAlerts, stockPerKind),
+		agendaRows:   pick(w.followUps || w.nextVisit, followUpRows),
+		approvalRows: pick(w.approvals, approvalRows),
+		sellerRows:   pick(w.teamPerf, teamRows),
 	}
 	n.receivableRows = pick(w.reminders, reminderRows)
 	n.queueRows = 1 // the counts only
@@ -138,6 +153,59 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 	if want.topProducts {
 		w.TopProducts = topProducts(clk, g.topSales, nm)
 	}
+	if want.followUps {
+		w.FollowUps = followUps(clk, g.agenda)
+	}
+	if want.nextVisit && g.agenda.Next != nil {
+		w.NextVisit = nextVisit(clk, *g.agenda.Next)
+	}
+	if want.approvals {
+		w.Approvals = approvals(clk, g.approvals)
+	}
+	if want.teamPerf {
+		w.TeamPerformance = teamPerformance(clk, g.sellers, nm)
+	}
+}
+
+func followUps(clk clock, a homefacts.Agenda) *FollowUps {
+	out := &FollowUps{Count: a.DueToday, Items: make([]FollowUpItem, 0, len(a.Rows))}
+	for _, r := range a.Rows {
+		out.Items = append(out.Items, FollowUpItem{
+			ID: r.ID, Name: r.LeadName, At: r.DueAt.In(clk.loc).Format(time.RFC3339), Stage: r.Stage, Temperature: r.Temperature,
+		})
+	}
+	return out
+}
+
+func nextVisit(clk clock, r homefacts.Reminder) *NextVisit {
+	return &NextVisit{
+		ID: r.ID, Name: r.LeadName, Area: r.Area, City: r.City, At: r.DueAt.In(clk.loc).Format(time.RFC3339), Note: r.Note, LeadID: r.LeadID,
+	}
+}
+
+// approvals lists the permission requests waiting for the caller; Go has no discount or
+// write-off approvals, so permission is the only kind.
+func approvals(clk clock, a homefacts.Approvals) *Approvals {
+	out := &Approvals{Count: a.Count, Items: make([]ApprovalItem, 0, len(a.Oldest))}
+	for i, r := range a.Oldest {
+		if i == 0 {
+			out.OldestAt = r.CreatedAt.In(clk.loc).Format(time.RFC3339)
+		}
+		out.Items = append(out.Items, ApprovalItem{ID: r.ID, Kind: kindPermission, RequesterName: r.RequesterName})
+	}
+	return out
+}
+
+// teamPerformance is what each member sold this month; Go stores no targets, so none is sent.
+// A seller whose name does not resolve is left out.
+func teamPerformance(clk clock, sales []homefacts.SellerSale, nm resolved) *TeamPerformance {
+	out := &TeamPerformance{Period: clk.monthStart.Format(periodLayout), Items: make([]TeamMember, 0, len(sales))}
+	for _, s := range sales {
+		if m, ok := nm.members[s.MembershipID]; ok {
+			out.Items = append(out.Items, TeamMember{PersonID: m.PersonID, Name: m.Name, SoldPaise: s.SoldPaise})
+		}
+	}
+	return out
 }
 
 func ordersMonth(clk clock, g gathered) *OrdersMonth {

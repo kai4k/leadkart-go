@@ -59,9 +59,10 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team leadscope.Team
 			internal(w, log, r, "resolve scope", err)
 			return
 		}
+		claims, _ := authn.ClaimsFromContext(r.Context())
 		has := func(name string) bool { return authn.Satisfies(r.Context(), name) }
 		s, err := h.Handle(r.Context(), query.Query{
-			TenantID: tenancy.ID(tenantID), Kind: kind, Has: has, Scope: scope, Tier: tier(scope, has(p.ReadTeam)),
+			TenantID: tenancy.ID(tenantID), MembershipID: claims.MembershipID, Kind: kind, Has: has, Scope: scope, Tier: tier(scope, has(p.ReadTeam)),
 		})
 		if err != nil {
 			internal(w, log, r, "summary", err)

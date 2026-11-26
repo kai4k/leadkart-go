@@ -51,28 +51,28 @@ func (f *fakeInventory) ProductNames(_ context.Context, _ tenancy.ID, ids []stri
 }
 
 type deps struct {
-	o *fakeOrders
-	l *fakeLeads
-	d *fakeDispatch
-	i *fakeInventory
+	o  *fakeOrders
+	l  *fakeLeads
+	d  *fakeDispatch
+	i  *fakeInventory
+	r  *fakeReminders
+	id *fakeIdentity
 }
 
-// askWith asks the Home with the given fakes; a fake left nil is an empty one.
+// handlerFull builds the handler over the given fakes; a fake left nil is an empty one.
+func handlerFull(f deps) query.SummaryHandler {
+	return query.NewSummaryHandler(query.Deps{
+		Orders: cmpOr(f.o, &fakeOrders{offset: 330}), Leads: cmpOr(f.l, &fakeLeads{}), Companies: fakeCompanies{}, Assigned: &fakeAssigned{},
+		Dispatch: cmpOr(f.d, &fakeDispatch{}), Inventory: cmpOr(f.i, &fakeInventory{}),
+		Reminders: cmpOr(f.r, &fakeReminders{}), Identity: cmpOr(f.id, &fakeIdentity{}),
+		Now: func() time.Time { return now },
+	})
+}
+
+// askWith asks the Home with the given fakes.
 func askWith(t *testing.T, f deps, kind query.Kind, perms ...string) query.Summary {
 	t.Helper()
-	if f.o == nil {
-		f.o = &fakeOrders{offset: 330}
-	}
-	if f.l == nil {
-		f.l = &fakeLeads{}
-	}
-	if f.d == nil {
-		f.d = &fakeDispatch{}
-	}
-	if f.i == nil {
-		f.i = &fakeInventory{}
-	}
-	s, err := handlerWith(f.o, f.l, &fakeAssigned{}, f.d, f.i).Handle(t.Context(), query.Query{
+	s, err := handlerFull(f).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: kind, Has: has(perms...), Scope: leadscope.All(), Tier: "all",
 	})
 	require.NoError(t, err)

@@ -214,6 +214,70 @@ type InventoryFacts interface {
 	ProductNames(ctx context.Context, tenantID tenancy.ID, productIDs []string) (map[string]string, error)
 }
 
+// Reminder is one of the caller's reminders, with the lead it is about (CRM owns both, so
+// the lead's name, place, stage and temperature come with it).
+type Reminder struct {
+	ID          string
+	LeadID      string
+	LeadName    string
+	Area        string
+	City        string
+	Stage       string
+	Temperature string
+	Note        string
+	DueAt       time.Time
+}
+
+// Agenda is the caller's reminders still to do.
+type Agenda struct {
+	// DueToday is how many pending reminders are due before the end of today (the overdue
+	// ones included); OverdueOver24h how many of those were due more than a day ago.
+	DueToday, OverdueOver24h int64
+	// Rows are the first few of them, the earliest due first.
+	Rows []Reminder
+	// Next is the earliest reminder due from now to the end of today; nil when none is left.
+	Next *Reminder
+}
+
+// ReminderReader is what CRM states about the caller's own reminders for the Home.
+type ReminderReader interface {
+	// Agenda reads the reminders assigned to the membership, as of now; dayEnd is the end of
+	// the business day; cutoff the instant before which a reminder is over a day late.
+	Agenda(ctx context.Context, tenantID tenancy.ID, membershipID string, now, dayEnd, cutoff time.Time, rows int) (Agenda, error)
+}
+
+// PendingRequest is a permission request waiting for a decision.
+type PendingRequest struct {
+	ID            string
+	RequesterName string
+	CreatedAt     time.Time
+}
+
+// Approvals are the permission requests waiting for a decision.
+type Approvals struct {
+	Count int64
+	// Oldest are the longest-waiting few, oldest first.
+	Oldest []PendingRequest
+}
+
+// MemberName is how a member of the company is named.
+type MemberName struct {
+	PersonID string
+	Name     string
+}
+
+// IdentityReader is what Identity states about the company's people for the Home.
+type IdentityReader interface {
+	// PendingApprovals reads the permission requests waiting for a decision, leaving out the
+	// caller's own (nobody decides their own), at most rows of them.
+	PendingApprovals(ctx context.Context, tenantID tenancy.ID, callerMembershipID string, rows int) (Approvals, error)
+	// MemberNames answers the name and person of each membership id of the company, any
+	// status (a leaver's name still resolves). One call per Home.
+	MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]MemberName, error)
+	// ActiveMembers counts the company's active members.
+	ActiveMembers(ctx context.Context, tenantID tenancy.ID) (int64, error)
+}
+
 // LeadName is how a lead is named on a Home row.
 type LeadName struct {
 	Name string
