@@ -352,6 +352,19 @@ Measured trigger, no build (N-8): the lead-id list that narrows the orders and q
 | `GET /tasks/work-items/handover-summary?assignee={memberId}` | New. The open tasks one member holds: `{ assignee_membership_id, open, open_by_state: { pending, in_progress, overdue } }`. Gate `tasks.work_items.read`; pair it with the CRM summary on the leaver screen. | 400 `invalid_membership_id`; 403 `forbidden` (member outside the scope) | read: `200` |
 | `POST /tasks/work-items/{id}/cancel`, `/reassign`, `/start`, `/complete` | The scope check now runs inside the command's transaction (ADR 0076 W8), so a task reassigned between the check and the write cannot slip through. Answers unchanged: 404 `work_item_not_found` outside the scope, then 422 `reason_required` (cancel) or `assignee_not_eligible` (reassign). | unchanged | unchanged |
 
+## 4m. G4 fix wave, scope half ([ADR 0076](adr/0076-org-hierarchy-visibility-and-the-people-lifecycle.md), branch `fix/g4-review-scope`)
+
+| Area | Change | Status | What the web does |
+|---|---|---|---|
+| Operator reason on the path door | The reason is needed on `/tenants/{tenantId}/...` too (profile, statutory, admin-contact, settings, display-preferences, lifecycle, and `GET .../audit/events`), not only with `X-Tenant-Id`. A platform operator reaching a company other than their own through the URL sends `X-Tenant-Scope-Reason`; without it the answer is 400 `tenant_scope_reason_required`. Each such request leaves one `platform.scope.read` or `platform.scope.write` row. The reason now refuses control, format and bidi characters (same 400). | 400 | Send the stored reason on every operator call into a company, whichever way the company is named. A company's own admin on its own path needs none. |
+| Task reassignment makes the reassigner the assigner | After `POST /tasks/work-items/{id}/reassign`, the bulk call and the move that follows a reassigned lead, `assigned_by_membership_id` is the one who reassigned. The previous holder no longer sees the task through "assigned by me". `created_by_membership_id` never changes. | 200 body | Read `assigned_by_membership_id` from the answer; do not assume it is the first assigner. |
+| Reassign target, own scope | A member holding `tasks.work_items.reassign` without a team tier may hand a task only to themselves: any other target is 422 `assignee_not_eligible` (it used to reach their reporting subtree). | 422 | Offer own-scope members only themselves. |
+| Tasks dashboard counts | `GET /tasks/work-items/dashboard` counts what the list shows: the scope's members, leavers included, plus the tasks the caller assigned. Without `include_team` it is the caller's own tasks plus the ones they assigned. | 200 | Totals now equal the list for the same scope. |
+| Quotation create, unknown lead | `POST /orders/quotations` answers 404 `lead_not_found` for a lead id that does not exist, also for the whole-company scope (it used to answer 201). | 404 | Handle it as for any out-of-scope lead. |
+| Reminder cancel order | `POST /crm/reminders/{id}/cancel` answers 404 before 422 `reason_required`: a reminder outside the caller's scope is not found whatever the body. | 404 | none |
+| Trusted proxies | Production refuses a `LEADKART_HTTP__TRUSTED_PROXIES` entry that covers more than one host, unless the list also carries `allow-wide-range`. | start-up | Ops: list the BFF's exact `/32`. |
+| Rate limits | Signed-in traffic keeps its member bucket and also counts toward a per-address ceiling of 10 times the general rate. | 429 | none |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

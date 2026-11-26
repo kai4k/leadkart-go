@@ -297,12 +297,26 @@ func TestValidate_ProductionRequiresATrustedProxyDecision(t *testing.T) {
 			t.Errorf("production TrustedProxies=%q: err = %v, want the required-in-production error", in, err)
 		}
 	}
-	for _, in := range []string{"none", "172.16.0.0/12", "10.0.0.0/8, 127.0.0.1, ::1", "fd12:3456::/32"} {
+	// a single host, or a wide range the operator has explicitly allowed (review G4 N-7(a))
+	for _, in := range []string{
+		"none", "10.0.4.12/32", "172.18.0.5", "127.0.0.1, ::1", "fd12:3456::5/128",
+		"172.16.0.0/12, allow-wide-range", "10.0.0.0/8, 127.0.0.1, ::1, ALLOW-WIDE-RANGE", "allow-wide-range,fd12:3456::/32",
+	} {
 		if err := prod(in); err != nil {
 			t.Errorf("production TrustedProxies=%q: %v", in, err)
 		}
 	}
-	for _, in := range []string{"8.8.8.8", "203.0.113.0/24", "10.0.0.0/7", "2001:db8::/32", "fd00::/16", "172.0.0.0/8"} {
+	// a range wider than one host is refused unless allowed explicitly: the BFF's own address is the
+	// only thing the rate limits should believe
+	for _, in := range []string{"172.16.0.0/12", "10.0.0.0/8, 127.0.0.1, ::1", "fd12:3456::/32", "10.0.4.0/24"} {
+		err := prod(in)
+		if err == nil || !strings.Contains(err.Error(), "HTTP.TrustedProxies") || !strings.Contains(err.Error(), "allow-wide-range") {
+			t.Errorf("production TrustedProxies=%q: err = %v, want a refusal naming allow-wide-range", in, err)
+		}
+	}
+	// the allowance widens nothing else: the public and over-wide bounds still hold
+	for _, in := range []string{"8.8.8.8", "203.0.113.0/24", "10.0.0.0/7", "2001:db8::/32", "fd00::/16", "172.0.0.0/8",
+		"203.0.113.0/24, allow-wide-range", "10.0.0.0/7, allow-wide-range", "allow-wide-range"} {
 		if err := prod(in); err == nil || !strings.Contains(err.Error(), "HTTP.TrustedProxies") {
 			t.Errorf("production TrustedProxies=%q: err = %v, want a TrustedProxies error", in, err)
 		}

@@ -66,9 +66,9 @@ type LeadSource interface {
 	// LeadIDsAssignedTo returns the ids of the tenant's leads whose current
 	// assignee is one of members.
 	LeadIDsAssignedTo(ctx context.Context, tenantID tenancy.ID, members []string) ([]string, error)
-	// AssigneeOf returns a lead's current assignee, "" when it is unassigned or
-	// does not exist in the tenant.
-	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (string, error)
+	// AssigneeOf returns a lead's current assignee ("" when it is unassigned) and whether the
+	// lead exists in the tenant at all: an unknown lead is not an unassigned one.
+	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
 }
 
 // Perms names the permissions of one module that widen what its read shows. A
@@ -199,11 +199,24 @@ func (s Scope) CanSeeLead(ctx context.Context, src LeadSource, tenantID tenancy.
 	if len(s.members) == 0 && !s.unassigned {
 		return false, nil
 	}
-	assignee, err := src.AssigneeOf(ctx, tenantID, leadID)
+	_, visible, err := s.leadAccess(ctx, src, tenantID, leadID)
+	return visible, err
+}
+
+// LeadAccess looks one lead up and answers whether it exists in the tenant and whether the scope
+// sees it, for the whole-company scope too (CanSeeLead answers true there without a lookup).
+// Quotation create uses it so an unknown lead id is 404 for every caller.
+func (s Scope) LeadAccess(ctx context.Context, src LeadSource, tenantID tenancy.ID, leadID string) (found, visible bool, err error) {
+	return s.leadAccess(ctx, src, tenantID, leadID)
+}
+
+func (s Scope) leadAccess(ctx context.Context, src LeadSource, tenantID tenancy.ID, leadID string) (found, visible bool, err error) {
+	assignee, found, err := src.AssigneeOf(ctx, tenantID, leadID)
 	if err != nil {
-		return false, fmt.Errorf("leadscope: lead assignee: %w", err)
+		return false, false, fmt.Errorf("leadscope: lead assignee: %w", err)
 	}
-	return s.Allows(assignee), nil
+	// An unknown lead is never visible: it is not "unassigned" (review G4 M-5).
+	return found, found && s.Allows(assignee), nil
 }
 
 func canonical(id string) string { return strings.ToLower(strings.TrimSpace(id)) }

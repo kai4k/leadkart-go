@@ -32,7 +32,7 @@ func TestE2E_OrderWrites_AnswerTheGETBody(t *testing.T) {
 	tok := owner.AccessToken
 	create := func() string {
 		r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok,
-			ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(), Items: ordersSampleItems()})
+			ordersports.CreateQuotationRequest{CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems()})
 		var c ordersports.CreateQuotationResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 			t.Fatalf("create quotation: %d %s", r.status, r.body)

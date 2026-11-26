@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -124,11 +125,10 @@ func TenantScope(lookup TenantLookupFunc, log *slog.Logger, opts ...TenantScopeO
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The request holder exists on EVERY request, header or not: a path-tenant route
+			// (/tenants/{tenantId}/...) enters a foreign company with no header at all and must
+			// reach the same reason check and access record (review G4 I-1).
 			values := r.Header.Values(TenantScopeHeader)
-			if !anyNonBlank(values) {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tenantLookupKey{}, lookup)))
-				return
-			}
 			sr := &scopeRequest{values: values, lookup: lookup, log: log, tableIgnored: scopeIgnoredOn(r)}
 			ctx := context.WithValue(r.Context(), tenantLookupKey{}, lookup)
 			ctx = context.WithValue(ctx, scopeRequestKey{}, sr)
@@ -199,6 +199,9 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 
 // Unwrap lets http.ResponseController reach the real writer (flush, deadlines).
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Flush keeps http.Flusher working for streaming handlers now that every response is wrapped.
+func (w *statusWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
 
 // pathNameRE finds the wildcard names of a ServeMux pattern.
 var pathNameRE = regexp.MustCompile(`\{([A-Za-z0-9_]+)(?:\.\.\.)?\}`)
@@ -345,36 +348,46 @@ func applyScope(w http.ResponseWriter, r *http.Request, c *jwt.Claims) (*http.Re
 		return r, false
 	}
 
-	if len(sr.values) > 1 {
-		return reject(http.StatusBadRequest, errCodeInvalidTenantScope, "X-Tenant-Id must be supplied at most once", "")
-	}
-	// No trimming: a padded value is malformed. CanonicalID is the single
-	// judge of what a tenant id looks like.
-	raw := sr.values[0]
-	id, ok := CanonicalID(raw)
-	if !ok {
-		return reject(http.StatusBadRequest, errCodeInvalidTenantScope, "X-Tenant-Id must be a tenant UUID", raw)
-	}
-	own := sameID(id, c.TenantID)
+	hasHeader := anyNonBlank(sr.values)
+	var id string
+	own := true
+	if hasHeader {
+		if len(sr.values) > 1 {
+			return reject(http.StatusBadRequest, errCodeInvalidTenantScope, "X-Tenant-Id must be supplied at most once", "")
+		}
+		// No trimming: a padded value is malformed. CanonicalID is the single
+		// judge of what a tenant id looks like.
+		raw := sr.values[0]
+		var ok bool
+		id, ok = CanonicalID(raw)
+		if !ok {
+			return reject(http.StatusBadRequest, errCodeInvalidTenantScope, "X-Tenant-Id must be a tenant UUID", raw)
+		}
+		own = sameID(id, c.TenantID)
 
-	if ref := preLookupRefusal(r, c, route, id, own); ref != nil {
-		return reject(ref.status, ref.code, ref.msg, id)
+		if ref := preLookupRefusal(r, c, route, id, own); ref != nil {
+			return reject(ref.status, ref.code, ref.msg, id)
+		}
 	}
-	if own || route.kind.pathTenant() {
-		// Acting in the home tenant, or a path-tenant route (the header equals
-		// the URL tenant, checked above): nothing to select. The route's own
-		// gate decides and attributes ([RequireTenantPermission] re-binds the
-		// path tenant, [RequirePlatformGate] stamps the operator).
+	if route.kind.pathTenant() {
+		// A path-tenant route (a header, if any, equals the URL tenant, checked above): nothing
+		// to select. The route's own gate decides and attributes ([RequireTenantPermission]
+		// re-binds the path tenant, [RequirePlatformGate] stamps the operator). A foreign
+		// company reached through the URL is still entered: it needs the same reason and
+		// leaves the same access row as the header door (ADR 0076 P3, P4; review G4 I-1).
+		return pathTenantAccess(r, c, sr, route, reject)
+	}
+	if own {
+		// Acting in the home tenant: nothing to select.
 		sr.done = true
 		return r, true
 	}
 
 	// Entering a foreign company needs a reason (ADR 0076 P3). Asked before the lookup, like the
 	// refusals above, so an unknown company and a real one answer alike.
-	reason := strings.TrimSpace(r.Header.Get(TenantScopeReasonHeader))
-	if reason == "" || utf8.RuneCountInString(reason) > MaxScopeReasonLen {
-		return reject(http.StatusBadRequest, errCodeTenantScopeReason,
-			"X-Tenant-Scope-Reason is required to enter another company: a reason of 1 to 500 characters", id)
+	reason, reasonOK := scopeReason(r)
+	if !reasonOK {
+		return reject(http.StatusBadRequest, errCodeTenantScopeReason, scopeReasonMsg, id)
 	}
 
 	state, err := sr.lookup(r.Context(), id)
@@ -400,6 +413,47 @@ func applyScope(w http.ResponseWriter, r *http.Request, c *jwt.Claims) (*http.Re
 		PathIDs: pathIDsOf(r), Reason: reason,
 	}
 	return withEffectiveScope(r, c, id), true
+}
+
+const scopeReasonMsg = "X-Tenant-Scope-Reason is required to enter another company: a reason of 1 to 500 characters"
+
+// scopeReason reads the reason header: trimmed, 1 to [MaxScopeReasonLen] characters, and free of
+// control, format and other refused characters, because it is stored verbatim in the access trail.
+func scopeReason(r *http.Request) (string, bool) {
+	reason := strings.TrimSpace(r.Header.Get(TenantScopeReasonHeader))
+	if reason == "" || utf8.RuneCountInString(reason) > MaxScopeReasonLen || !humantext.Valid(reason) {
+		return "", false
+	}
+	return reason, true
+}
+
+// pathTenantAccess is the path door of the platform-access trail: an operator whose URL names a
+// company other than their own needs a reason and leaves one [ScopeAccess] record. Everyone else
+// (the company's own people, the operator in their own company, an unreadable path value that the
+// route's own gate refuses) passes untouched.
+func pathTenantAccess(
+	r *http.Request, c *jwt.Claims, sr *scopeRequest, route scopeRoute,
+	reject func(status int, code, msg, requested string) (*http.Request, bool),
+) (*http.Request, bool) {
+	pathID, ok := CanonicalID(r.PathValue(route.pathVar))
+	if !ok || sameID(pathID, c.TenantID) {
+		sr.done = true
+		return r, true
+	}
+	reason, reasonOK := scopeReason(r)
+	if !reasonOK {
+		return reject(http.StatusBadRequest, errCodeTenantScopeReason, scopeReasonMsg, pathID)
+	}
+	sr.done = true
+	sr.log.InfoContext(r.Context(), "operator tenant scope",
+		"scope_mode", "tenant-via-path", "effective_tenant_id", pathID,
+		"caller_tenant_id", c.TenantID, "operator_person_id", c.Subject,
+		"method", r.Method, "path", r.URL.Path)
+	sr.access = &ScopeAccess{
+		OperatorPersonID: c.Subject, TenantID: pathID, Method: r.Method, Route: cmp.Or(r.Pattern, r.URL.Path),
+		PathIDs: pathIDsOf(r), Reason: reason,
+	}
+	return r, true
 }
 
 type scopeRefusal struct {

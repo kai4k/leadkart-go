@@ -137,32 +137,34 @@ func (l orderLeadLookup) LeadOfOrder(ctx context.Context, tenantID tenancy.ID, o
 }
 
 // AssigneeOf satisfies leadscope.LeadSource.
-func (a *crmLeadAssignments) AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (string, error) {
+func (a *crmLeadAssignments) AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (string, bool, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
-		return "", fmt.Errorf("lead assignments: parse tenant id %q: %w", tenantID, err)
+		return "", false, fmt.Errorf("lead assignments: parse tenant id %q: %w", tenantID, err)
 	}
 	lid, err := uuid.Parse(leadID)
 	if err != nil {
-		return "", fmt.Errorf("lead assignments: parse lead id %q: %w", leadID, err)
+		return "", false, fmt.Errorf("lead assignments: parse lead id %q: %w", leadID, err)
 	}
 	var assignee string
+	found := false
 	err = a.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var id pgtype.UUID
 		qerr := tx.QueryRow(ctx, crmLeadAssigneeSQL, pgtype.UUID{Bytes: tid, Valid: true}, pgtype.UUID{Bytes: lid, Valid: true}).Scan(&id)
 		if errors.Is(qerr, pgx.ErrNoRows) {
-			return nil // a lead that does not exist has no assignee: nobody's scope covers it
+			return nil // a lead that does not exist: not found, and nobody's scope covers it
 		}
 		if qerr != nil {
 			return fmt.Errorf("lead assignments: query: %w", qerr)
 		}
+		found = true
 		if id.Valid {
 			assignee = uuid.UUID(id.Bytes).String()
 		}
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return assignee, nil
+	return assignee, found, nil
 }

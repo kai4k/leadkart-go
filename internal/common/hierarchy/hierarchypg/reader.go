@@ -56,21 +56,27 @@ WITH RECURSIVE up AS (
     JOIN   identity.tenant_memberships m ON m.id = u.id AND m.tenant_id = $1
     WHERE  m.reports_to IS NOT NULL AND u.hops < $3::int
 ) CYCLE id SET is_cycle USING path
-SELECT id FROM (
-    SELECT m.id, u.hops AS rank
-    FROM   up u
-    JOIN   identity.tenant_memberships m ON m.id = u.id AND m.tenant_id = $1
-    WHERE  NOT u.is_cycle AND m.status = 'active'
-  UNION ALL
-    SELECT m.id, $3::int + 1 AS rank
-    FROM   identity.tenant_memberships m
-    JOIN   identity.role_assignments ra ON ra.membership_id = m.id AND ra.tenant_id = m.tenant_id
-    JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = m.tenant_id
-    WHERE  m.tenant_id = $1 AND m.status = 'active' AND m.id <> $2
-      AND  r.is_system_default AND NOT r.is_super_admin AND r.name = 'Company Owner' AND r.is_active
-) found
-ORDER  BY rank, id
-LIMIT  1
+SELECT (
+    SELECT id FROM (
+        SELECT m.id, u.hops AS rank
+        FROM   up u
+        JOIN   identity.tenant_memberships m ON m.id = u.id AND m.tenant_id = $1
+        WHERE  NOT u.is_cycle AND m.id <> $2 AND m.status = 'active'
+      UNION ALL
+        SELECT m.id, $3::int + 1 AS rank
+        FROM   identity.tenant_memberships m
+        JOIN   identity.role_assignments ra ON ra.membership_id = m.id AND ra.tenant_id = m.tenant_id
+        JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = m.tenant_id
+        WHERE  m.tenant_id = $1 AND m.status = 'active' AND m.id <> $2
+          AND  r.is_system_default AND NOT r.is_super_admin AND r.name = 'Company Owner' AND r.is_active
+    ) found
+    ORDER  BY rank, id
+    LIMIT  1
+) AS id,
+(EXISTS (SELECT 1 FROM up WHERE is_cycle)
+ OR EXISTS (SELECT 1 FROM up u2
+            JOIN identity.tenant_memberships m2 ON m2.id = u2.id AND m2.tenant_id = $1
+            WHERE u2.hops >= $3::int AND m2.reports_to IS NOT NULL)) AS truncated
 `
 
 // Reader implements [hierarchy.Reader] on Postgres.
@@ -182,20 +188,26 @@ func (r *Reader) EffectiveManager(ctx context.Context, tenantID tenancy.ID, memb
 		return "", err
 	}
 	var out string
+	var truncated bool
 	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var id pgtype.UUID
-		qerr := tx.QueryRow(ctx, effectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id)
+		qerr := tx.QueryRow(ctx, effectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id, &truncated)
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return nil
 		}
 		if qerr != nil {
 			return fmt.Errorf("hierarchy effective manager: query: %w", qerr)
 		}
-		out = uuid.UUID(id.Bytes).String()
+		if id.Valid {
+			out = uuid.UUID(id.Bytes).String()
+		}
 		return nil
 	})
 	if err != nil {
 		return "", err
+	}
+	if truncated {
+		r.reportTruncated(ctx, tenantID, memberID, 1, 0)
 	}
 	return out, nil
 }

@@ -559,6 +559,10 @@ func (w *WorkItem) ReassignInBatch(newAssigneeID, reassignedByID, reason, batchI
 	}
 	previous := w.assignedToMembershipID
 	w.assignedToMembershipID = newAssigneeID
+	// The reassigner becomes the assigner (review G4 scope I-2): the previous holder, who may also
+	// have been the assigner of a self-assigned task, loses "assigned by me" with the task, while
+	// the chain that moved it keeps it. created_by stays the permanent stamp.
+	w.assignedByMembershipID = reassignedByID
 	w.recordEvent(ReassignedEvent{
 		WorkItemID:               w.id,
 		TenantID:                 w.tenantID,

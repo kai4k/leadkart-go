@@ -21,9 +21,6 @@ func TestReassign_Success_TargetInSubordinateScope(t *testing.T) {
 	subA := uuid.New().String()
 	subB := uuid.New().String()
 
-	hierarchy := &fakeHierarchy{Subordinates: map[string][]string{
-		manager: {manager, subA, subB},
-	}}
 	memberships := newFakeMemberships(manager, subA, subB)
 	repo := workitemtest.NewFakeRepository()
 
@@ -37,10 +34,11 @@ func TestReassign_Success_TargetInSubordinateScope(t *testing.T) {
 		})
 	require.NoError(t, err)
 
-	h := command.NewReassignWorkItemHandler(repo, hierarchy, memberships, func() time.Time { return now })
+	h := command.NewReassignWorkItemHandler(repo, memberships, func() time.Time { return now })
 	err = h.Handle(t.Context(), command.ReassignWorkItemCommand{
 		TenantID: tenantID, WorkItemID: wid, NewAssigneeMembershipID: subB,
 		ReassignedByMembershipID: manager, Reason: "rebalance",
+		MayAssignTo: mayAssign(manager, subA, subB),
 	})
 	require.NoError(t, err)
 	require.Equal(t, subB, repo.ByID[wid].AssignedToMembershipID())
@@ -54,10 +52,6 @@ func TestReassign_ForbiddenWhenTargetOutOfScope(t *testing.T) {
 	managerB := uuid.New().String()
 	subOfB := uuid.New().String()
 
-	hierarchy := &fakeHierarchy{Subordinates: map[string][]string{
-		managerA: {managerA},
-		managerB: {managerB, subOfB},
-	}}
 	memberships := newFakeMemberships(managerA, managerB, subOfB)
 	repo := workitemtest.NewFakeRepository()
 
@@ -72,10 +66,10 @@ func TestReassign_ForbiddenWhenTargetOutOfScope(t *testing.T) {
 	require.NoError(t, err)
 
 	// managerA tries to reassign to subOfB (in managerB's chain) → forbidden.
-	h := command.NewReassignWorkItemHandler(repo, hierarchy, memberships, func() time.Time { return now })
+	h := command.NewReassignWorkItemHandler(repo, memberships, func() time.Time { return now })
 	err = h.Handle(t.Context(), command.ReassignWorkItemCommand{
 		TenantID: tenantID, WorkItemID: wid, NewAssigneeMembershipID: subOfB,
-		ReassignedByMembershipID: managerA,
+		ReassignedByMembershipID: managerA, MayAssignTo: mayAssign(managerA),
 	})
 	require.ErrorIs(t, err, command.ErrForbiddenReassign)
 }
@@ -88,9 +82,6 @@ func TestReassign_RejectsInactiveTarget(t *testing.T) {
 	missing := uuid.New().String()
 	other := uuid.New().String()
 
-	hierarchy := &fakeHierarchy{Subordinates: map[string][]string{
-		manager: {manager, other},
-	}}
 	memberships := newFakeMemberships(manager, other) // missing is not active
 
 	repo := workitemtest.NewFakeRepository()
@@ -104,10 +95,10 @@ func TestReassign_RejectsInactiveTarget(t *testing.T) {
 		})
 	require.NoError(t, err)
 
-	h := command.NewReassignWorkItemHandler(repo, hierarchy, memberships, func() time.Time { return now })
+	h := command.NewReassignWorkItemHandler(repo, memberships, func() time.Time { return now })
 	err = h.Handle(t.Context(), command.ReassignWorkItemCommand{
 		TenantID: tenantID, WorkItemID: wid, NewAssigneeMembershipID: missing,
-		ReassignedByMembershipID: manager,
+		ReassignedByMembershipID: manager, MayAssignTo: mayAssign(manager, other),
 	})
 	require.ErrorIs(t, err, command.ErrInvalidAssignee)
 }

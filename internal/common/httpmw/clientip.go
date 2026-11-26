@@ -28,6 +28,34 @@ const (
 // unset variable is a start-up error there (see [ValidateProductionTrustedProxies]).
 const NoTrustedProxies = "none"
 
+// AllowWideTrustedRange is the token that lets a production list name a range wider than one host
+// (review G4 N-7(a)). Without it production accepts only exact addresses: the BFF's own /32, so a
+// neighbour in the same subnet cannot pick its own rate-limit bucket. It is an entry of the list,
+// next to the ranges it allows, and trusts nothing by itself.
+const AllowWideTrustedRange = "allow-wide-range"
+
+// TrustedProxiesAllowWide reports whether the raw list carries [AllowWideTrustedRange].
+func TrustedProxiesAllowWide(csv string) bool {
+	for raw := range strings.SplitSeq(csv, ",") {
+		if strings.EqualFold(strings.TrimSpace(raw), AllowWideTrustedRange) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateSingleHostTrustedProxies refuses every prefix that covers more than one address (wider
+// than /32 for IPv4 or /128 for IPv6). Production applies it unless the list carries
+// [AllowWideTrustedRange].
+func ValidateSingleHostTrustedProxies(trusted []netip.Prefix) error {
+	for _, p := range trusted {
+		if p.Bits() < p.Addr().BitLen() {
+			return fmt.Errorf("httpmw: trusted proxy %s covers more than one host: list the proxy's exact address, or add %q to the list to allow a wide range", p, AllowWideTrustedRange)
+		}
+	}
+	return nil
+}
+
 // ParseTrustedProxies parses a comma-separated list of CIDRs and bare IPs. The
 // single word "none" ([NoTrustedProxies]) is an explicit empty list.
 //
@@ -42,7 +70,7 @@ func ParseTrustedProxies(csv string) ([]netip.Prefix, error) {
 	}
 	for raw := range strings.SplitSeq(csv, ",") {
 		s := strings.TrimSpace(raw)
-		if s == "" {
+		if s == "" || strings.EqualFold(s, AllowWideTrustedRange) {
 			continue
 		}
 		var p netip.Prefix

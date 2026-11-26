@@ -100,26 +100,20 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 
 	// L6: the bulk transfer of everything the leaver still holds, in a batch the events carry
 	bulk := command.NewBulkReassignWorkItemsHandler(
-		command.NewReassignWorkItemHandler(repo, noSubordinates{}, anyMember{}, clock), repo, uuid.NewString)
+		command.NewReassignWorkItemHandler(repo, anyMember{}, clock), repo, uuid.NewString)
 	res, err := bulk.Handle(ctx, command.BulkReassignWorkItemsCommand{
-		TenantID: tid, ToAssignee: to, ActedBy: by, Reason: "left", FromAssignee: leaver, AnyActiveMember: true,
+		TenantID: tid, ToAssignee: to, ActedBy: by, Reason: "left", FromAssignee: leaver,
 	})
 	if err != nil || res.Moved != 1 || res.Remaining != 0 || assigneeOf(elsewhere) != to {
 		t.Fatalf("bulk = %+v, %v; the leaver's last open task should move", res, err)
 	}
-	if _, err := bulk.Handle(ctx, command.BulkReassignWorkItemsCommand{TenantID: tid, ToAssignee: to, ActedBy: by, Reason: "x", AnyActiveMember: true}); !errors.Is(err, bulktransfer.ErrSelection) {
+	if _, err := bulk.Handle(ctx, command.BulkReassignWorkItemsCommand{TenantID: tid, ToAssignee: to, ActedBy: by, Reason: "x"}); !errors.Is(err, bulktransfer.ErrSelection) {
 		t.Errorf("a call naming neither ids nor a source member: %v, want ErrSelection", err)
 	}
 }
 
-// noSubordinates and anyMember stand in for the composition root's adapters (the identity schema is
-// not part of this package's fixture): the all-scope bulk call asks only whether the target is active.
-type noSubordinates struct{}
-
-func (noSubordinates) ListSubordinateMembershipIDs(context.Context, tenant.ID, string) ([]string, error) {
-	return nil, nil
-}
-
+// anyMember stands in for the composition root's membership adapter (the identity schema is not
+// part of this package's fixture): the all-scope bulk call asks only whether the target is active.
 type anyMember struct{}
 
 func (anyMember) ExistsActiveInTenant(context.Context, tenant.ID, string) (bool, error) {

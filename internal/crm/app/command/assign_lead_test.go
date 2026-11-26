@@ -6,11 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -211,6 +213,78 @@ func TestAssignLead_PendingRemindersFollowTheLead(t *testing.T) {
 	}
 	if owner(follows) != memHeir || owner(elsewhere) != memLeaver || owner(finished) != memLeaver {
 		t.Fatalf("reminders: followed %q (want heir), other lead %q and finished %q (want leaver)", owner(follows), owner(elsewhere), owner(finished))
+	}
+}
+
+// staleListReminders serves the reminder list from a snapshot taken at the first call, as the
+// adapter did when it listed on a second connection that could not see the transaction's own
+// uncommitted moves. A loop that restarts from the first page on every pass would see the same
+// 200 rows forever; the call cap turns that livelock into a failure.
+type staleListReminders struct {
+	*remindertest.FakeRepository
+	snapshot []*reminder.Reminder
+	calls    int
+}
+
+func (s *staleListReminders) ListPagePending(ctx context.Context, tid tenant.ID, f reminder.PendingFilter, c pagination.Cursor, size int) (pagination.Page[*reminder.Reminder], error) {
+	s.calls++
+	if s.snapshot == nil {
+		all, err := s.FakeRepository.ListPagePending(ctx, tid, f, pagination.Cursor{}, 100000)
+		if err != nil {
+			return pagination.Page[*reminder.Reminder]{}, err
+		}
+		s.snapshot = all.Items
+	}
+	if s.calls > 20 {
+		return pagination.Page[*reminder.Reminder]{}, nil
+	}
+	start := 0
+	if c.ID != "" {
+		for i, r := range s.snapshot {
+			if r.ID().String() == c.ID {
+				start = i + 1
+			}
+		}
+	}
+	end := min(start+size, len(s.snapshot))
+	page := pagination.Page[*reminder.Reminder]{Items: s.snapshot[start:end], HasMore: end < len(s.snapshot)}
+	if page.HasMore {
+		last := page.Items[len(page.Items)-1]
+		page.NextCursor = pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()})
+	}
+	return page, nil
+}
+
+// Review G4 lifecycle I-1: with more than one page of pending reminders the move pages with an
+// advancing keyset cursor, so it terminates and moves every one (it never restarts from page one).
+func TestAssignLead_MovesMoreRemindersThanOnePage(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	fake := newFakeReminders()
+	reminders := &staleListReminders{FakeRepository: fake}
+	id := seedLead(t, leads)
+	h := command.NewAssignLeadHandler(leads, newFakeHistory(), reminders, fakeUoW{}, fixedTime, newTestHistoryID)
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memLeaver, AssignedByMembershipID: memActor}); err != nil {
+		t.Fatal(err)
+	}
+	create := command.NewCreateReminderHandler(leads, fake, crmleadtest.InlineTenantUoW{}, fixedTime, newTestReminderID)
+	const total = 2*pagination.MaxPageSize + 50
+	for range total {
+		if _, err := create.Handle(t.Context(), command.CreateReminderCommand{TenantID: testTenantID, LeadID: id, AssignedToMembershipID: memLeaver, CreatedByMembershipID: memActor, Type: reminder.TypeManual, DueAt: dueAt()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor, Reason: "handover"}); err != nil {
+		t.Fatal(err)
+	}
+	moved := 0
+	for _, r := range fake.ByID {
+		if r.AssignedToMembershipID() == memHeir {
+			moved++
+		}
+	}
+	if moved != total || reminders.calls > 5 {
+		t.Fatalf("moved %d of %d reminders in %d list calls (want all, at most 5 calls)", moved, total, reminders.calls)
 	}
 }
 

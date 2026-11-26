@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -18,23 +17,22 @@ type ReassignWorkItemCommand struct {
 	NewAssigneeMembershipID  string
 	ReassignedByMembershipID string
 	Reason                   string
-	// AnyActiveMember is set for an actor whose scope is the whole company (ADR 0076 W5): the
-	// target may be any ACTIVE member, not only someone in the actor's subtree.
-	AnyActiveMember bool
+	// MayAssignTo is the actor's scope as a target rule (ADR 0076 W5, the resolved scope's
+	// MayAssignTo): the target must be an ACTIVE member the rule accepts. nil means the actor's
+	// scope is the whole company: any active member.
+	MayAssignTo func(member string) bool
 	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8) before
 	// the target is looked at; nil = unrestricted.
 	OnlyVisibleTo *Visibility
 }
 
-// ReassignWorkItemHandler runs the hierarchy-gated reassignment flow.
-// Per BRD §6.7: the actor (reassigner) may only move a task to a
-// membership in their subordinate scope (or themselves). Platform
-// callers / SuperUsers short-circuit the check at the HTTP-layer
-// (handler decides whether to pass an open SubordinateSet or rely on
-// the gate here).
+// ReassignWorkItemHandler runs the scope-gated reassignment flow.
+// Per BRD §6.7 and ADR 0076 W5: the actor may only move a task to an
+// ACTIVE member the actor's resolved scope allows ([ReassignWorkItemCommand.MayAssignTo]:
+// themselves, their subtree, or anyone for a whole-company scope). The caller's port resolves
+// the scope once; the handler does no second tree walk.
 type ReassignWorkItemHandler struct {
 	repo        workitem.Repository
-	hierarchy   HierarchyReader
 	memberships MembershipReader
 	now         func() time.Time
 }
@@ -42,15 +40,11 @@ type ReassignWorkItemHandler struct {
 // NewReassignWorkItemHandler wires the handler.
 func NewReassignWorkItemHandler(
 	repo workitem.Repository,
-	hierarchy HierarchyReader,
 	memberships MembershipReader,
 	now func() time.Time,
 ) ReassignWorkItemHandler {
 	if repo == nil {
 		panic("command: NewReassignWorkItemHandler repo required")
-	}
-	if hierarchy == nil {
-		panic("command: NewReassignWorkItemHandler hierarchy required")
 	}
 	if memberships == nil {
 		panic("command: NewReassignWorkItemHandler memberships required")
@@ -58,23 +52,29 @@ func NewReassignWorkItemHandler(
 	if now == nil {
 		now = time.Now
 	}
-	return ReassignWorkItemHandler{repo: repo, hierarchy: hierarchy, memberships: memberships, now: now}
+	return ReassignWorkItemHandler{repo: repo, memberships: memberships, now: now}
 }
 
 // Handle reassigns the task. Order of answers (ADR 0076 W2): a task outside the caller's scope is
 // [ErrWorkItemNotFound]; then a target that is unknown, inactive or outside the actor's scope is
-// [ErrInvalidAssignee] / [ErrForbiddenReassign]. All of it runs inside the update transaction.
+// [ErrInvalidAssignee] / [ErrForbiddenReassign]. The scope is checked inside the update
+// transaction on the locked row; the target is decided before it opens.
 func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkItemCommand) error {
 	if err := validateReassign(cmd); err != nil {
 		return err
 	}
 	now := h.now()
+	// The target does not depend on the row, so it is decided BEFORE the update transaction opens:
+	// no membership probe or tree walk takes another pool connection while the work item's is held
+	// (ADR 0072). The verdict is returned inside the closure only after the scope guard, which keeps
+	// the answer order (404, then the target).
+	targetErr := h.checkTarget(ctx, cmd)
 	err := h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {
 		if err := cmd.OnlyVisibleTo.guard(w); err != nil {
 			return false, err
 		}
-		if err := h.checkTarget(ctx, cmd); err != nil {
-			return false, err
+		if targetErr != nil {
+			return false, targetErr
 		}
 		return reassign(w, cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, cmd.Reason, now)
 	})
@@ -97,16 +97,15 @@ func validateReassign(cmd ReassignWorkItemCommand) error {
 	return nil
 }
 
-// checkTarget is ADR 0076 W5 for one target: an active member, and, unless the actor's scope is the
-// company, inside the actor's subordinate set (self included).
+// checkTarget is ADR 0076 W5 for one target: an active member the actor's scope allows.
 func (h ReassignWorkItemHandler) checkTarget(ctx context.Context, cmd ReassignWorkItemCommand) error {
-	return checkAssignee(ctx, h.memberships, h.hierarchy, cmd.TenantID, cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, cmd.AnyActiveMember)
+	return checkAssignee(ctx, h.memberships, cmd.TenantID, cmd.NewAssigneeMembershipID, cmd.MayAssignTo)
 }
 
-// checkAssignee answers whether actor may hand work to target: target must be active in the
-// tenant (ErrInvalidAssignee) and, unless anyActive, inside actor's subordinate set
-// (ErrForbiddenReassign). Shared by the single and the bulk reassignment.
-func checkAssignee(ctx context.Context, memberships MembershipReader, hierarchy HierarchyReader, tenantID tenant.ID, target, actor string, anyActive bool) error {
+// checkAssignee answers whether the actor may hand work to target: target must be active in the
+// tenant (ErrInvalidAssignee) and the actor's scope rule must accept it (ErrForbiddenReassign; a
+// nil rule is the whole company). Shared by the single and the bulk reassignment.
+func checkAssignee(ctx context.Context, memberships MembershipReader, tenantID tenant.ID, target string, mayAssignTo func(string) bool) error {
 	exists, err := memberships.ExistsActiveInTenant(ctx, tenantID, target)
 	if err != nil {
 		return fmt.Errorf("tasks reassign: membership probe: %w", err)
@@ -114,14 +113,7 @@ func checkAssignee(ctx context.Context, memberships MembershipReader, hierarchy 
 	if !exists {
 		return ErrInvalidAssignee
 	}
-	if anyActive {
-		return nil
-	}
-	visible, err := hierarchy.ListSubordinateMembershipIDs(ctx, tenantID, actor)
-	if err != nil {
-		return fmt.Errorf("tasks reassign: hierarchy lookup: %w", err)
-	}
-	if !slices.Contains(visible, target) {
+	if mayAssignTo != nil && !mayAssignTo(target) {
 		return ErrForbiddenReassign
 	}
 	return nil

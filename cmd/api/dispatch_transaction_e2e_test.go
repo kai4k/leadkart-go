@@ -118,7 +118,7 @@ func line(productID, sku string) ordersports.LineItemDto {
 // consignment note created and pending. The stock stack reserves; nothing else runs on its own.
 func (r txRig) readyOrder(t *testing.T, items []ordersports.LineItemDto, batches []string) readyOrder {
 	t.Helper()
-	q := r.f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", r.tok, ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(), Items: items})
+	q := r.f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", r.tok, ordersports.CreateQuotationRequest{CustomerLeadID: r.f.leadFor(t, r.tok), Items: items})
 	if q.status != http.StatusCreated {
 		t.Fatalf("create quotation: %d %s", q.status, q.body)
 	}

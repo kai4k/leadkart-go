@@ -52,13 +52,12 @@ func newBulkWorld(t *testing.T, nOpen int) *bulkWorld {
 	w.done = add(w.leaver, true)
 	w.otherHolds = add(w.lead, false)
 	mem := newFakeMemberships(w.leaver, w.to, w.lead)
-	hier := &fakeHierarchy{Subordinates: map[string][]string{w.lead: {w.lead, w.leaver, w.to}}}
-	w.h = command.NewBulkReassignWorkItemsHandler(command.NewReassignWorkItemHandler(w.repo, hier, mem, now), w.repo, uuid.NewString)
+	w.h = command.NewBulkReassignWorkItemsHandler(command.NewReassignWorkItemHandler(w.repo, mem, now), w.repo, uuid.NewString)
 	return w
 }
 
 func (w *bulkWorld) cmd() command.BulkReassignWorkItemsCommand {
-	return command.BulkReassignWorkItemsCommand{TenantID: w.tid, ToAssignee: w.to, ActedBy: w.lead, Reason: "leaver", AnyActiveMember: true}
+	return command.BulkReassignWorkItemsCommand{TenantID: w.tid, ToAssignee: w.to, ActedBy: w.lead, Reason: "leaver"} // nil MayAssignTo: the whole company
 }
 
 func TestBulkReassign_EverythingTheSourceMemberHolds(t *testing.T) {
@@ -83,7 +82,7 @@ func TestBulkReassign_ByIDsSkipsWhatTheCallerCannotSeeAndWhatIsFinished(t *testi
 	t.Parallel()
 	w := newBulkWorld(t, 1)
 	cmd := w.cmd()
-	cmd.AnyActiveMember = false
+	cmd.MayAssignTo = mayAssign(w.lead, w.leaver, w.to)
 	cmd.OnlyVisibleTo = &command.Visibility{Members: []string{w.leaver}}
 	cmd.WorkItemIDs = []workitem.ID{w.open[0], w.otherHolds, w.done}
 	out, err := w.h.Handle(t.Context(), cmd)

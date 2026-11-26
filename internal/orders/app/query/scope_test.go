@@ -1,8 +1,11 @@
 package query_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -47,9 +50,10 @@ func (f *leadsFake) LeadIDsAssignedTo(_ context.Context, _ tenancy.ID, members [
 	return out, f.err
 }
 
-func (f *leadsFake) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, error) {
+func (f *leadsFake) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, bool, error) {
 	f.calls++
-	return f.assignee[lead], f.err
+	a, found := f.assignee[lead]
+	return a, found, f.err
 }
 
 type teamFake struct{ under map[string][]string }
@@ -113,6 +117,49 @@ func TestListOrdersPageHandler_LeadSourceErrorFails(t *testing.T) {
 	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{}, &leadsFake{err: boom}).Handle(t.Context(),
 		query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeMe})})
 	require.ErrorIs(t, err, boom)
+}
+
+// Review G4 M-14 (ADR 0076 F3): every scoped list leaves one INFO line with the two numbers the
+// owner-column build waits on (members in scope, lead ids bound) and the duration, so the trigger of
+// the deferred plan can fire. A whole-company list binds no ids and logs nothing.
+func TestScopedLists_LogTheMeasuredTrigger(t *testing.T) {
+	t.Parallel()
+	leads := &leadsFake{assignee: map[string]string{"l-me": scopeMe, "l-report": scopeReport, "l-peer": scopePeer}}
+	team := scopeOf(t, leadscope.Input{MembershipID: scopeMe, Team: true})
+	capture := func() (*bytes.Buffer, *slog.Logger) {
+		buf := &bytes.Buffer{}
+		return buf, slog.New(slog.NewJSONHandler(buf, nil))
+	}
+	for name, run := range map[string]func(*slog.Logger, leadscope.Scope) error{
+		"orders": func(log *slog.Logger, s leadscope.Scope) error {
+			_, err := query.NewListOrdersPageHandler(&fakeOrderReader{rows: orderViews(1)}, leads, query.WithListLog(log)).
+				Handle(t.Context(), query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: s})
+			return err
+		},
+		"quotations": func(log *slog.Logger, s leadscope.Scope) error {
+			_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}, leads, query.WithListLog(log)).
+				Handle(t.Context(), query.ListQuotationsPageQuery{TenantID: scopeTenant, Scope: s})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			buf, log := capture()
+			require.NoError(t, run(log, team))
+			var rec map[string]any
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), "exactly one record: %s", buf.String())
+			require.Equal(t, "INFO", rec["level"])
+			require.Equal(t, "scoped list", rec["msg"])
+			require.Equal(t, name, rec["list"])
+			require.EqualValues(t, 2, rec["members_in_scope"])
+			require.EqualValues(t, 2, rec["lead_ids_bound"])
+			require.Contains(t, rec, "duration_ms")
+
+			buf, log = capture()
+			require.NoError(t, run(log, leadscope.All()))
+			require.Empty(t, buf.String(), "a whole-company list binds no lead ids and logs nothing")
+		})
+	}
 }
 
 func TestListQuotationsPageHandler_ScopeNarrowsToVisibleLeads(t *testing.T) {

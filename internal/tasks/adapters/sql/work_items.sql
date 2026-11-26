@@ -36,8 +36,25 @@ SELECT id, tenant_id, type, priority, state,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
-WHERE  id = $1
+WHERE  tenant_id = $1
+  AND  id = $2
   AND  NOT is_deleted;
+
+-- name: GetWorkItemByIDForUpdate :one
+-- The UpdateByID load path: the row is locked until the transaction ends, so two writers on one
+-- task are serialised and the second sees the first's committed state (no lost update). The tenant
+-- predicate is explicit, not RLS alone.
+SELECT id, tenant_id, type, priority, state,
+       title, description,
+       assigned_to_membership_id, assigned_by_membership_id,
+       due_at, completed_at, cancelled_at, cancellation_reason,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
+       created_at, created_by_membership_id
+FROM   tasks.work_items
+WHERE  tenant_id = $1
+  AND  id = $2
+  AND  NOT is_deleted
+FOR UPDATE;
 
 -- name: GetOpenWorkItemBySource :one
 SELECT id, tenant_id, type, priority, state,
@@ -53,20 +70,26 @@ WHERE  source_entity_type = $1
   AND  NOT is_deleted
 LIMIT  1;
 
--- name: UpdateWorkItem :exec
+-- name: UpdateWorkItem :execrows
 -- Persists the mutable WorkItem state. tenant_id + type + source_* +
--- created_at + created_by_membership_id are aggregate-immutable.
+-- created_at + created_by_membership_id are aggregate-immutable. The write is conditional on the
+-- state the aggregate was loaded in (the row is also locked FOR UPDATE by the load): zero rows
+-- means the task changed under the writer, and the repository answers a conflict, never a
+-- silent overwrite.
 UPDATE tasks.work_items
-SET    priority                  = $2,
-       state                     = $3,
-       title                     = $4,
-       description               = $5,
-       assigned_to_membership_id = $6,
-       due_at                    = $7,
-       completed_at              = $8,
-       cancelled_at              = $9,
-       cancellation_reason       = $10
-WHERE  id = $1
+SET    priority                  = sqlc.arg('priority'),
+       state                     = sqlc.arg('state'),
+       title                     = sqlc.arg('title'),
+       description               = sqlc.arg('description'),
+       assigned_to_membership_id = sqlc.arg('assigned_to_membership_id'),
+       assigned_by_membership_id = sqlc.arg('assigned_by_membership_id'),
+       due_at                    = sqlc.arg('due_at'),
+       completed_at              = sqlc.arg('completed_at'),
+       cancelled_at              = sqlc.arg('cancelled_at'),
+       cancellation_reason       = sqlc.arg('cancellation_reason')
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = sqlc.arg('id')
+  AND  state = sqlc.arg('loaded_state')
   AND  NOT is_deleted;
 
 -- name: ListWorkItemsPage :many
@@ -136,7 +159,8 @@ GROUP  BY state;
 --   total_pending   — tasks in StatePending
 --
 -- visible_membership_ids is an optional uuid[] — when non-NULL the
--- counts span only those memberships (team view); when NULL the counts
+-- counts span only those memberships plus the work items also_assigned_by
+-- made (the same rule as the list, ADR 0076 V8); when NULL the counts
 -- span every membership in the tenant.
 WITH scoped AS (
     SELECT state, due_at, completed_at, assigned_to_membership_id
@@ -144,7 +168,8 @@ WITH scoped AS (
     WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
       AND  NOT is_deleted
       AND  (sqlc.narg('visible_membership_ids')::uuid[] IS NULL
-            OR assigned_to_membership_id = ANY(sqlc.narg('visible_membership_ids')::uuid[]))
+            OR assigned_to_membership_id = ANY(sqlc.narg('visible_membership_ids')::uuid[])
+            OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
 )
 SELECT
     COUNT(*) FILTER (

@@ -97,6 +97,11 @@ type PublicChainConfig struct {
 	MemberKey func(r *http.Request) string
 }
 
+// SignedInAddressMultiplier is how many times the per-address general rate one client address may
+// spend on signed-in requests, over all the members behind it (review G4 M-6). The member bucket
+// is the everyday limit; this is the ceiling that keeps one address with many tokens finite.
+const SignedInAddressMultiplier = 10
+
 func (c PublicChainConfig) limiterClock() func() time.Time {
 	if c.LimiterNow != nil {
 		return c.LimiterNow
@@ -150,6 +155,7 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		}
 	}
 	ipLimiter := newRateLimiter(cfg.IPRateLimit, globalKeyer, cfg.limiterClock())
+	addrCeiling := signedInAddressCeiling(cfg, keyer)
 
 	idemKeyer := cfg.IdempotencyKeyer
 	if idemKeyer == nil {
@@ -168,6 +174,9 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		ClientAddress(cfg.Logger, cfg.TrustedProxies),
 		ipLimiter.Middleware(),
 	}
+	if addrCeiling != nil {
+		mws = append(mws, addrCeiling.Middleware())
+	}
 	if len(cfg.RouteRateLimits) > 0 {
 		mws = append(mws, routeRateLimit(cfg.RouteRateLimits, keyer, cfg.limiterClock()))
 		// A second, coarser bucket per route for IPv6 clients, keyed by /48 at
@@ -180,6 +189,26 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	mws = append(mws, RefuseUnreadableQuery())
 	mws = append(mws, idempotency.Middleware(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger))
 	return Chain(mws...)
+}
+
+// signedInAddressCeiling is the second, generous bucket per client address that counts signed-in
+// requests only (review G4 M-6): the member bucket alone would remove every per-address ceiling for
+// signed-in traffic, since one address holding N member tokens gets N buckets. Anonymous requests
+// have no member key, so the keyer returns "" and the limiter skips them: their address bucket is
+// the general one. nil when the chain keys nothing by member.
+func signedInAddressCeiling(cfg PublicChainConfig, keyer LimiterKeyer) *RateLimiter {
+	if cfg.MemberKey == nil {
+		return nil
+	}
+	ceiling := cfg.IPRateLimit
+	ceiling.RatePerSecond *= SignedInAddressMultiplier
+	ceiling.Burst *= SignedInAddressMultiplier
+	return newRateLimiter(ceiling, func(r *http.Request) LimiterKey {
+		if cfg.MemberKey(r) == "" {
+			return ""
+		}
+		return keyer(r)
+	}, cfg.limiterClock())
 }
 
 // scaledRouteLimits returns routes with every bucket's rate and burst multiplied by

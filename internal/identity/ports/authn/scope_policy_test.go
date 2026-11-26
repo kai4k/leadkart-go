@@ -65,9 +65,11 @@ func scopeServe(t *testing.T, tn *countingTenants, c *jwt.Claims, v authn.StampV
 	h = authn.TenantScope(tn.Lookup, log)(h)
 	r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 	r.Header.Set("Authorization", "Bearer tok")
+	// the web's server sends the reason with every call into a company (ADR 0076 P3), through the
+	// header or through the URL alike
+	r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 	for _, hv := range headers {
 		r.Header.Add(authn.TenantScopeHeader, hv)
-		r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 	}
 	r.SetPathValue("tenantId", pathTenant(path))
 	rec := httptest.NewRecorder()

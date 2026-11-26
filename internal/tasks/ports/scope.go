@@ -65,6 +65,15 @@ func visibilityOf(scope leadscope.Scope, caller string) *command.Visibility {
 	return &command.Visibility{Members: scope.Members(), AssignedBy: by}
 }
 
+// mayAssignTo is the scope as a reassignment's target rule (ADR 0076 W5): nil for the whole company
+// (any active member), otherwise the resolved scope's MayAssignTo, the one rule CRM uses too.
+func mayAssignTo(scope leadscope.Scope) func(string) bool {
+	if scope.Unrestricted() {
+		return nil
+	}
+	return scope.MayAssignTo
+}
+
 // visibilityOr500 resolves the caller's scope into a command's Visibility; when the scope cannot
 // be resolved it logs at ERROR, answers 500 and returns ok false.
 func visibilityOr500(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, caller string) (*command.Visibility, bool) {

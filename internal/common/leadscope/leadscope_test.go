@@ -53,8 +53,9 @@ func (f fakeLeads) LeadIDsAssignedTo(_ context.Context, _ tenancy.ID, members []
 	return out, f.err
 }
 
-func (f fakeLeads) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, error) {
-	return f.assignee[lead], f.err
+func (f fakeLeads) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, bool, error) {
+	a, found := f.assignee[lead]
+	return a, found, f.err
 }
 
 func TestResolve(t *testing.T) {
@@ -220,6 +221,38 @@ func TestLeadFilter(t *testing.T) {
 	ids, restricted, _ = none.LeadFilter(t.Context(), leads, tid)
 	if !restricted || len(ids) != 0 {
 		t.Fatalf("zero scope: ids=%v restricted=%v, want restricted to nothing", ids, restricted)
+	}
+}
+
+// Review G4 scope M-5 and M-1: a lead that does not exist is not "unassigned". A scope that sees the
+// unassigned pool still does not see an unknown lead id, and LeadAccess says whether the lead was
+// found at all, even for the whole-company scope (quotation create answers 404 lead_not_found for it).
+func TestLeadAccess_UnknownLeadIsNotUnassigned(t *testing.T) {
+	t.Parallel()
+	leads := fakeLeads{assignee: map[string]string{"l1": me, "unassigned": ""}}
+	team := &fakeTeam{under: map[string][]string{me: {me}}}
+	pool, _ := leadscope.Resolve(t.Context(), team, tid, leadscope.Input{MembershipID: me, Team: true, Unassigned: true})
+	if ok, err := pool.CanSeeLead(t.Context(), leads, tid, "missing"); err != nil || ok {
+		t.Errorf("CanSeeLead(unknown) with the unassigned pool = %v, %v, want false", ok, err)
+	}
+	if ok, _ := pool.CanSeeLead(t.Context(), leads, tid, "unassigned"); !ok {
+		t.Error("the unassigned pool sees a real unassigned lead")
+	}
+	all, _ := leadscope.Resolve(t.Context(), team, tid, leadscope.Input{MembershipID: me, All: true})
+	for id, want := range map[string]struct{ found, visible bool }{
+		"l1": {true, true}, "unassigned": {true, true}, "missing": {false, false},
+	} {
+		found, visible, err := all.LeadAccess(t.Context(), leads, tid, id)
+		if err != nil || found != want.found || visible != want.visible {
+			t.Errorf("all.LeadAccess(%s) = found %v visible %v, %v, want %+v", id, found, visible, err, want)
+		}
+	}
+	own, _ := leadscope.Resolve(t.Context(), team, tid, leadscope.Input{MembershipID: me})
+	if found, visible, _ := own.LeadAccess(t.Context(), leads, tid, "l1"); !found || !visible {
+		t.Error("own scope sees its own lead")
+	}
+	if found, visible, _ := own.LeadAccess(t.Context(), fakeLeads{assignee: map[string]string{"x": peer}}, tid, "x"); !found || visible {
+		t.Error("a found lead of someone else is found and not visible")
 	}
 }
 

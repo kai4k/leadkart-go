@@ -106,14 +106,6 @@ func (m *recordingMemberships) ExistsActiveInTenant(_ context.Context, _ tenant.
 	return true, nil
 }
 
-// everyoneVisible makes every membership a subordinate, so the hierarchy gate
-// passes for whichever canonical id the command was handed.
-type everyoneVisible struct{ ids []string }
-
-func (h everyoneVisible) ListSubordinateMembershipIDs(context.Context, tenant.ID, string) ([]string, error) {
-	return h.ids, nil
-}
-
 func TestTaskBodyIDs_CanonicalValueReachesTheCommand(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -124,7 +116,7 @@ func TestTaskBodyIDs_CanonicalValueReachesTheCommand(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC) }
 	a := app.Application{Commands: app.Commands{
 		CreateWorkItem:   command.NewCreateWorkItemHandler(repo, members, now, func() workitem.ID { return workitem.ID(uuid.NewString()) }),
-		ReassignWorkItem: command.NewReassignWorkItemHandler(repo, everyoneVisible{ids: []string{newAssignee}}, members, now),
+		ReassignWorkItem: command.NewReassignWorkItemHandler(repo, members, now),
 	}, Queries: app.Queries{GetWorkItem: query.NewGetWorkItemHandler(repo)}}
 	post := func(h http.Handler, body, pathID string) *httptest.ResponseRecorder {
 		r := canonicalTestCtx(t, claims)

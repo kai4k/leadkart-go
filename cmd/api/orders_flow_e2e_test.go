@@ -45,7 +45,7 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 
 	// Create quotation.
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
-		CustomerLeadID: uuid.NewString(),
+		CustomerLeadID: f.leadFor(t, tok),
 		Items:          ordersSampleItems(),
 		Note:           "first quote",
 	})
@@ -193,7 +193,7 @@ func TestE2E_Orders_CancelAndGuards(t *testing.T) {
 	tok := owner.AccessToken
 
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
-		CustomerLeadID: uuid.NewString(), Items: ordersSampleItems(),
+		CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems(),
 	})
 	if resp.status != http.StatusCreated {
 		t.Fatalf("create quotation: status %d body %s", resp.status, resp.body)

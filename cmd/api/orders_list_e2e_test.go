@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -34,7 +32,7 @@ func seedOrdersList(t *testing.T, f e2eFixture, tok string) listFixture {
 	t.Helper()
 	var out listFixture
 	for i := range 3 {
-		lead := uuid.NewString()
+		lead := f.leadFor(t, tok)
 		if i == 0 {
 			out.lead = lead
 		}

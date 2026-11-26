@@ -217,8 +217,12 @@ func (h AssignLeadHandler) moveReminders(ctx context.Context, tenantID tenant.ID
 	if from == "" {
 		return nil
 	}
+	// Page with an ADVANCING keyset cursor, never from page one again: the loop ends after at
+	// most ceil(n / page) passes whatever the list can see of the moves made so far, and the list
+	// joins this transaction (the adapter reads on the ambient tx), so no second connection is held.
+	var cursor pagination.Cursor
 	for {
-		page, err := h.reminders.ListPagePending(ctx, tenantID, reminder.PendingFilter{LeadID: leadID, AssigneeMembershipID: from}, pagination.Cursor{}, pagination.MaxPageSize)
+		page, err := h.reminders.ListPagePending(ctx, tenantID, reminder.PendingFilter{LeadID: leadID, AssigneeMembershipID: from}, cursor, pagination.MaxPageSize)
 		if err != nil {
 			return fmt.Errorf("crm assign: list the previous assignee's reminders: %w", err)
 		}
@@ -232,5 +236,13 @@ func (h AssignLeadHandler) moveReminders(ctx context.Context, tenantID tenant.ID
 		if !page.HasMore {
 			return nil
 		}
+		next, err := pagination.Decode(page.NextCursor)
+		if err != nil {
+			return fmt.Errorf("crm assign: reminder page cursor: %w", err)
+		}
+		if next == (pagination.Cursor{}) {
+			return fmt.Errorf("crm assign: reminder page cursor: %w", pagination.ErrInvalidCursor) // never loop on a page that cannot advance
+		}
+		cursor = next
 	}
 }

@@ -68,11 +68,64 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
        created_at, responsible_membership_id
 FROM   crm.reminders
-WHERE  id = $1
+WHERE  tenant_id = $1
+  AND  id = $2
 `
 
-func (q *Queries) GetReminderByID(ctx context.Context, id pgtype.UUID) (CrmReminder, error) {
-	row := q.db.QueryRow(ctx, getReminderByID, id)
+type GetReminderByIDParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+func (q *Queries) GetReminderByID(ctx context.Context, arg GetReminderByIDParams) (CrmReminder, error) {
+	row := q.db.QueryRow(ctx, getReminderByID, arg.TenantID, arg.ID)
+	var i CrmReminder
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.LeadID,
+		&i.AssignedToMembershipID,
+		&i.CreatedByMembershipID,
+		&i.SourceCallLogID,
+		&i.Type,
+		&i.State,
+		&i.DueAt,
+		&i.Notes,
+		&i.SentAt,
+		&i.MarkedSentByMembershipID,
+		&i.CancelledAt,
+		&i.CancelledByMembershipID,
+		&i.CancelReason,
+		&i.CreatedAt,
+		&i.ResponsibleMembershipID,
+	)
+	return i, err
+}
+
+const getReminderByIDForUpdate = `-- name: GetReminderByIDForUpdate :one
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1
+  AND  id = $2
+FOR UPDATE
+`
+
+type GetReminderByIDForUpdateParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// The UpdateByID load path: the row is locked until the transaction ends, so a lead reassignment
+// that moves a reminder and its assignee marking it sent are serialised and the second sees the
+// first's committed state (no resurrected reminder). Tenant-explicit, not RLS alone.
+func (q *Queries) GetReminderByIDForUpdate(ctx context.Context, arg GetReminderByIDForUpdateParams) (CrmReminder, error) {
+	row := q.db.QueryRow(ctx, getReminderByIDForUpdate, arg.TenantID, arg.ID)
 	var i CrmReminder
 	err := row.Scan(
 		&i.ID,
@@ -398,7 +451,8 @@ SET    state                       = $2,
        cancel_reason               = $7,
        assigned_to_membership_id   = $8,
        responsible_membership_id   = $9
-WHERE  id = $1
+WHERE  tenant_id = $10
+  AND  id = $1
 `
 
 type UpdateReminderStateParams struct {
@@ -411,6 +465,7 @@ type UpdateReminderStateParams struct {
 	CancelReason             string
 	AssignedToMembershipID   pgtype.UUID
 	ResponsibleMembershipID  pgtype.UUID
+	TenantID                 pgtype.UUID
 }
 
 // Rewrites the mutable columns: the lifecycle and the assignee (a pending
@@ -429,6 +484,7 @@ func (q *Queries) UpdateReminderState(ctx context.Context, arg UpdateReminderSta
 		arg.CancelReason,
 		arg.AssignedToMembershipID,
 		arg.ResponsibleMembershipID,
+		arg.TenantID,
 	)
 	return err
 }

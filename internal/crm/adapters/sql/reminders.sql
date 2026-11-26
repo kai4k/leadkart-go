@@ -44,7 +44,24 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
        created_at, responsible_membership_id
 FROM   crm.reminders
-WHERE  id = $1;
+WHERE  tenant_id = $1
+  AND  id = $2;
+
+-- name: GetReminderByIDForUpdate :one
+-- The UpdateByID load path: the row is locked until the transaction ends, so a lead reassignment
+-- that moves a reminder and its assignee marking it sent are serialised and the second sees the
+-- first's committed state (no resurrected reminder). Tenant-explicit, not RLS alone.
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1
+  AND  id = $2
+FOR UPDATE;
 
 -- name: UpdateReminderState :exec
 -- Rewrites the mutable columns: the lifecycle and the assignee (a pending
@@ -61,7 +78,8 @@ SET    state                       = $2,
        cancel_reason               = $7,
        assigned_to_membership_id   = $8,
        responsible_membership_id   = $9
-WHERE  id = $1;
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = $1;
 
 -- name: ListPendingReminderHolders :many
 -- Cross-tenant, for the custody sweep (ADR 0076 L4) under TxScopePlatform: every distinct

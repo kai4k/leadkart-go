@@ -66,6 +66,42 @@ func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 	require.Zero(t, again.Moved)
 }
 
+// Review G4 scope I-2: the rep who logged the call is both assignee and assigner of the callback
+// task. When the lead moves away, the old rep loses the task (404 on start and cancel); the one who
+// moved it keeps it.
+func TestMoveLeadWorkItems_TheOldRepLosesTheTaskWithTheLead(t *testing.T) {
+	t.Parallel()
+	now := func() time.Time { return fixedNow }
+	tid := tenant.ID(uuid.NewString())
+	oldRep, newRep, mover := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	lead := uuid.NewString()
+	repo := workitemtest.NewFakeRepository()
+	id := workitem.ID(uuid.NewString())
+	w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
+		ID: id, TenantID: tid, Type: workitem.TypeCallbackReminder, Title: "Callback",
+		AssignedToMembershipID: oldRep, AssignedByMembershipID: oldRep, CreatedByMembershipID: oldRep,
+		DueAt: fixedNow.Add(time.Hour), Now: fixedNow, LeadID: lead,
+		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), w))
+
+	_, err = command.NewMoveLeadWorkItemsHandler(repo, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
+		TenantID: tid, LeadID: lead, From: oldRep, To: newRep, By: mover, Reason: "reassigned",
+	})
+	require.NoError(t, err)
+	require.Equal(t, mover, repo.ByID[id].AssignedByMembershipID())
+
+	asOldRep := &command.Visibility{Members: []string{oldRep}, AssignedBy: oldRep}
+	require.ErrorIs(t, command.NewStartWorkItemHandler(repo, now).Handle(t.Context(), command.StartWorkItemCommand{
+		TenantID: tid, WorkItemID: id, ActorID: oldRep, OnlyVisibleTo: asOldRep}), command.ErrWorkItemNotFound)
+	require.ErrorIs(t, command.NewCancelWorkItemHandler(repo, now).Handle(t.Context(), command.CancelWorkItemCommand{
+		TenantID: tid, WorkItemID: id, ActorID: oldRep, Reason: "x", OnlyVisibleTo: asOldRep}), command.ErrWorkItemNotFound)
+	asMover := &command.Visibility{Members: []string{mover}, AssignedBy: mover}
+	require.NoError(t, command.NewStartWorkItemHandler(repo, now).Handle(t.Context(), command.StartWorkItemCommand{
+		TenantID: tid, WorkItemID: id, ActorID: mover, OnlyVisibleTo: asMover}))
+}
+
 func TestMoveLeadWorkItems_FirstAssignmentMovesNothing(t *testing.T) {
 	t.Parallel()
 	repo := workitemtest.NewFakeRepository()

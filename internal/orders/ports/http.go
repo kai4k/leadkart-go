@@ -176,11 +176,15 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		}
 		visible := true
 		if lead != "" { // an absent lead is the domain's 422 to give
-			visible, err = scope.CanSeeLead(r.Context(), a.Leads, tenancy.ID(tid), lead)
+			// 404 lead_not_found for a lead that does not exist, whatever the caller's scope
+			// (the whole-company scope included), and for one outside the scope (review G4 M-1)
+			var found bool
+			found, visible, err = scope.LeadAccess(r.Context(), a.Leads, tenancy.ID(tid), lead)
 			if err != nil {
 				internal(w, log, r, "create quotation: scope check", err)
 				return
 			}
+			visible = visible && found
 		}
 		if !visible {
 			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")

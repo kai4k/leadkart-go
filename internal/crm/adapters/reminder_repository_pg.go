@@ -74,21 +74,22 @@ func (r *ReminderRepository) UpdateByID(
 	updateFn func(*reminder.Reminder) (bool, error),
 ) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
-		return r.updateOnTx(ctx, tx, id, updateFn)
+		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	}
 	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		return r.updateOnTx(ctx, tx, id, updateFn)
+		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	})
 }
 
 func (r *ReminderRepository) updateOnTx(
 	ctx context.Context,
 	tx pgx.Tx,
+	tenantID tenant.ID,
 	id reminder.ID,
 	updateFn func(*reminder.Reminder) (bool, error),
 ) error {
 	q := r.q.WithTx(tx)
-	rem, err := loadReminder(ctx, q, id)
+	rem, err := loadReminder(ctx, q, tenantID, id, true)
 	if err != nil {
 		return err
 	}
@@ -111,7 +112,7 @@ func (r *ReminderRepository) GetByID(ctx context.Context, tenantID tenant.ID, id
 	var out *reminder.Reminder
 	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		got, err := loadReminder(ctx, q, id)
+		got, err := loadReminder(ctx, q, tenantID, id, false)
 		if err != nil {
 			return err
 		}
@@ -152,7 +153,9 @@ func (r *ReminderRepository) ListPagePending(
 		PageSize:       int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
 	}
 	var rows []db.CrmReminder
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	// JoinTx: inside a unit of work (the assignment moving a lead's reminders) the list reads on the
+	// caller's transaction, so it sees that transaction's own writes and takes no second connection.
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		got, err := q.ListPendingRemindersPage(ctx, params)
 		if err != nil {
@@ -228,12 +231,23 @@ func (r *ReminderRepository) FindPendingMatureForLead(ctx context.Context, tenan
 
 // ----- Helpers --------------------------------------------------------------
 
-func loadReminder(ctx context.Context, q *db.Queries, id reminder.ID) (*reminder.Reminder, error) {
+// loadReminder reads one reminder by (tenant, id). forUpdate is the UpdateByID load path: the row
+// stays locked until the transaction ends, so concurrent writers on one reminder are serialised.
+func loadReminder(ctx context.Context, q *db.Queries, tenantID tenant.ID, id reminder.ID, forUpdate bool) (*reminder.Reminder, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("crm reminder repo: parse tenant id %q: %w", tenantID, err)
+	}
 	rid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm reminder repo: parse id %q: %w", id, err)
 	}
-	row, err := q.GetReminderByID(ctx, pgconv.PgUUID(rid))
+	var row db.CrmReminder
+	if forUpdate {
+		row, err = q.GetReminderByIDForUpdate(ctx, db.GetReminderByIDForUpdateParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(rid)})
+	} else {
+		row, err = q.GetReminderByID(ctx, db.GetReminderByIDParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(rid)})
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, reminder.ErrNotFound
@@ -301,8 +315,13 @@ func persistReminderState(ctx context.Context, q *db.Queries, r *reminder.Remind
 	if err != nil {
 		return fmt.Errorf("crm reminder repo: parse assignee %q: %w", r.AssignedToMembershipID(), err)
 	}
+	tid, err := uuid.Parse(r.TenantID().String())
+	if err != nil {
+		return fmt.Errorf("crm reminder repo: parse tenant id %q: %w", r.TenantID(), err)
+	}
 	assignedTo := pgconv.PgUUID(to)
 	return q.UpdateReminderState(ctx, db.UpdateReminderStateParams{
+		TenantID:                 pgconv.PgUUID(tid),
 		ID:                       pgconv.PgUUID(rid),
 		State:                    r.State().String(),
 		SentAt:                   pgconv.PgTimestamp(r.SentAt()),

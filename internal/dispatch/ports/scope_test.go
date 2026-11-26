@@ -40,11 +40,11 @@ func (f fakeAssignments) LeadIDsAssignedTo(context.Context, tenancy.ID, []string
 	return []string{f.lead}, nil
 }
 
-func (f fakeAssignments) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, error) {
+func (f fakeAssignments) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, bool, error) {
 	if lead == f.lead {
-		return f.assignee, nil
+		return f.assignee, true, nil
 	}
-	return "", nil
+	return "", false, nil
 }
 
 func TestNotes_OutsideTheOrdersScopeAreNotFoundAndNoCommandRuns(t *testing.T) {

@@ -257,6 +257,11 @@ func validateHTTP(cfg AppConfig) error {
 		if err := httpmw.ValidateProductionTrustedProxies(trusted); err != nil {
 			return fmt.Errorf("config: HTTP.TrustedProxies: %w", err)
 		}
+		if !httpmw.TrustedProxiesAllowWide(cfg.HTTP.TrustedProxies) {
+			if err := httpmw.ValidateSingleHostTrustedProxies(trusted); err != nil {
+				return fmt.Errorf("config: HTTP.TrustedProxies: %w", err)
+			}
+		}
 	}
 	for _, r := range []struct {
 		name  string
