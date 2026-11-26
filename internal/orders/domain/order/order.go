@@ -90,6 +90,9 @@ type Order struct {
 	createdAt             time.Time
 	createdByMembershipID membership.ID
 
+	// numberSeq is the order's place in the company's sales-order sequence (LB-8): SO-1042 is seq 1042.
+	numberSeq int64
+
 	events []Event
 }
 
@@ -104,6 +107,8 @@ type NewInput struct {
 	ConfirmedItems        []quotation.LineItem
 	CreatedByMembershipID membership.ID
 	Now                   time.Time
+	// NumberSeq is the allocated sales-order number (documentnumber.Allocator), positive.
+	NumberSeq int64
 }
 
 // New constructs an Order in state quotation_approved. Sole entry point — an
@@ -130,6 +135,9 @@ func New(in NewInput) (*Order, error) {
 	if in.Now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
+	if in.NumberSeq <= 0 {
+		return nil, fmt.Errorf("%w: number_seq required (allocate via documentnumber.Allocator)", ErrInvalid)
+	}
 	for i := range in.ConfirmedItems {
 		if err := in.ConfirmedItems[i].Validate(); err != nil {
 			return nil, fmt.Errorf("%w: item[%d]: %w", ErrInvalid, i, err)
@@ -152,6 +160,7 @@ func New(in NewInput) (*Order, error) {
 		grandTotalPaise:       grand,
 		createdAt:             in.Now,
 		createdByMembershipID: in.CreatedByMembershipID,
+		numberSeq:             in.NumberSeq,
 	}
 	o.recordEvent(CreatedEvent{
 		OrderID:               o.id,
@@ -205,6 +214,7 @@ type Snapshot struct {
 	CancellationReason    string
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
+	NumberSeq             int64
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -233,10 +243,14 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		cancellationReason:    s.CancellationReason,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
+		numberSeq:             s.NumberSeq,
 	}
 }
 
 // ----- Getters --------------------------------------------------------------
+
+// NumberSeq is the order's place in the company's sales-order sequence (SO-1042 is 1042).
+func (o *Order) NumberSeq() int64 { return o.numberSeq }
 
 // ID returns the aggregate identity.
 func (o *Order) ID() ID { return o.id }

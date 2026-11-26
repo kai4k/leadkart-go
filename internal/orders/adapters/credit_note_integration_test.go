@@ -34,7 +34,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 	invoices := adapters.NewInvoiceRepository(ordersPool(t), tx)
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
 
-	o, err := order.New(order.NewInput{
+	o, err := order.New(order.NewInput{NumberSeq: nextDocSeq(),
 		ID:                    order.ID(uuid.NewString()),
 		TenantID:              tid,
 		ApprovedQuotationID:   quotation.ID(uuid.NewString()),

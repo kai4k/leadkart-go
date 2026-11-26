@@ -43,7 +43,7 @@ func TestQuotationRepository_RoundTrip(t *testing.T) {
 	repo := adapters.NewQuotationRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
 	tid := tenant.ID(uuid.NewString())
 	actor := membership.ID(uuid.NewString())
-	q, err := quotation.New(quotation.NewInput{
+	q, err := quotation.New(quotation.NewInput{NumberSeq: nextDocSeq(),
 		ID:                    quotation.ID(uuid.NewString()),
 		TenantID:              tid,
 		CustomerLeadID:        quotation.CustomerLeadID(uuid.NewString()),
@@ -69,7 +69,7 @@ func TestQuotationRepository_RoundTrip(t *testing.T) {
 // newApprovedOrder builds + persists an Order (state quotation_approved).
 func newApprovedOrder(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, actor membership.ID) *order.Order {
 	t.Helper()
-	o, err := order.New(order.NewInput{
+	o, err := order.New(order.NewInput{NumberSeq: nextDocSeq(),
 		ID:                    order.ID(uuid.NewString()),
 		TenantID:              tid,
 		ApprovedQuotationID:   quotation.ID(uuid.NewString()),

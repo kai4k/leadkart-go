@@ -54,14 +54,17 @@ type ApproveQuotationResponse struct {
 
 // QuotationDto is the wire shape returned by GET /quotations/{id}.
 type QuotationDto struct {
-	ID              string        `json:"id"`
-	TenantID        string        `json:"tenant_id"`
-	CustomerLeadID  string        `json:"customer_lead_id"`
-	State           string        `json:"state"`
-	RevisionNumber  int64         `json:"revision_number"`
-	Items           []LineItemDto `json:"items"`
-	RejectionReason string        `json:"rejection_reason,omitzero"`
-	CreatedAt       time.Time     `json:"created_at"`
+	ID                string        `json:"id"`
+	TenantID          string        `json:"tenant_id"`
+	NumberDisplay     string        `json:"number_display"`
+	CustomerLeadID    string        `json:"customer_lead_id"`
+	CustomerName      string        `json:"customer_name"`
+	CustomerPhoneE164 string        `json:"customer_phone_e164,omitzero"`
+	State             string        `json:"state"`
+	RevisionNumber    int64         `json:"revision_number"`
+	Items             []LineItemDto `json:"items"`
+	RejectionReason   string        `json:"rejection_reason,omitzero"`
+	CreatedAt         time.Time     `json:"created_at"`
 }
 
 // ----- Order ----------------------------------------------------------------
@@ -70,8 +73,11 @@ type QuotationDto struct {
 type OrderDto struct {
 	ID                  string        `json:"id"`
 	TenantID            string        `json:"tenant_id"`
+	NumberDisplay       string        `json:"number_display"`
 	ApprovedQuotationID string        `json:"approved_quotation_id"`
 	CustomerLeadID      string        `json:"customer_lead_id"`
+	CustomerName        string        `json:"customer_name"`
+	CustomerPhoneE164   string        `json:"customer_phone_e164,omitzero"`
 	State               string        `json:"state"`
 	Items               []LineItemDto `json:"items"`
 	SubtotalPaise       int64         `json:"subtotal_paise"`

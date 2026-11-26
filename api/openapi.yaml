@@ -4492,6 +4492,7 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
         - { name: status, in: query, required: false, schema: { type: string, enum: [draft, approved, rejected] } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 }, description: "LB-10: quotations whose customer's name STARTS with this text (case-insensitive), inside the caller's scope, with the other filters. 3 to 100 characters (400 `customer_query_too_short` / `customer_query_too_long`); a start that matches more than 2000 leads is 400 `customer_query_too_broad` (type more of the name). A prefix, not 'contains': behind row-level security Postgres can serve only comparisons from an index, so a prefix range is what stays indexed at any company size." }
         - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: placed_to, in: query, required: false, schema: { type: string, format: date } }
       responses:
@@ -4647,6 +4648,7 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
         - { name: status, in: query, required: false, schema: { type: string, enum: [quotation_draft, quotation_approved, token_paid, confirmed, packed, invoiced, dispatched, delivered, complete, cancelled] } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 }, description: "LB-10: orders whose customer's name STARTS with this text; same rules and errors as on the quotation list." }
         - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: placed_to, in: query, required: false, schema: { type: string, format: date } }
       responses:
@@ -8255,11 +8257,14 @@ components:
 
     QuotationDto:
       type: object
-      required: [id, tenant_id, customer_lead_id, state, revision_number, items, created_at]
+      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, created_at]
       properties:
         id:               { type: string, format: uuid }
         tenant_id:        { type: string, format: uuid }
+        number_display:   { type: string, example: 'QT-0935', description: 'LB-8: the company''s quotation number, gap-free, never reset' }
         customer_lead_id: { type: string, format: uuid }
+        customer_name:    { type: string, description: 'LB-7: the lead''s contact name; empty when the lead is gone' }
+        customer_phone_e164: { type: string }
         state:            { type: string, enum: [draft, approved, rejected] }
         revision_number:  { type: integer, format: int64 }
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
@@ -8268,12 +8273,15 @@ components:
 
     OrderDto:
       type: object
-      required: [id, tenant_id, approved_quotation_id, customer_lead_id, state, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
+      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
       properties:
         id:                    { type: string, format: uuid }
         tenant_id:             { type: string, format: uuid }
+        number_display:        { type: string, example: 'SO-1042', description: 'LB-8: the company''s sales-order number, gap-free, never reset; its own sequence, not the quotation''s' }
         approved_quotation_id: { type: string, format: uuid }
         customer_lead_id:      { type: string, format: uuid }
+        customer_name:         { type: string, description: 'LB-7: the lead''s contact name; empty when the lead is gone' }
+        customer_phone_e164:   { type: string }
         state: { type: string, enum: [quotation_draft, quotation_approved, token_paid, confirmed, packed, invoiced, dispatched, delivered, complete, cancelled] }
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         subtotal_paise:      { type: integer, format: int64 }

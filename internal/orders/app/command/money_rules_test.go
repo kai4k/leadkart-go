@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -30,7 +31,7 @@ import (
 func seedOrderRow(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID) order.ID {
 	t.Helper()
 	actor := membership.ID(uuid.NewString())
-	o, err := order.New(order.NewInput{
+	o, err := order.New(order.NewInput{NumberSeq: 1,
 		ID: oID(), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
 		CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()),
 		ConfirmedItems: []quotation.LineItem{{
@@ -195,12 +196,13 @@ func approvedOrder(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID
 	t.Helper()
 	ctx := t.Context()
 	quotes := quotationtest.NewFakeRepository()
-	quoteID, err := command.NewCreateQuotationHandler(quotes, now, qID).Handle(ctx, command.CreateQuotationCommand{
+	numbers := documentnumbertest.NewFakeAllocator()
+	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID).Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(),
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
-	appr, err := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, now, oID).Handle(ctx, command.ApproveQuotationCommand{
+	appr, err := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)

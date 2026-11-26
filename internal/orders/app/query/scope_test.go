@@ -217,7 +217,7 @@ func scopeItems() []quotation.LineItem {
 func newScopedOrder(t *testing.T, lead string) (*ordertest.FakeRepository, order.ID) {
 	t.Helper()
 	repo := ordertest.NewFakeRepository()
-	o, err := order.New(order.NewInput{
+	o, err := order.New(order.NewInput{NumberSeq: 1042,
 		ID: "0190a000-0000-7000-8000-0000000000e1", TenantID: scopeTenant,
 		ApprovedQuotationID: "0190a000-0000-7000-8000-0000000000d1", CustomerLeadID: quotation.CustomerLeadID(lead),
 		ConfirmedItems:        scopeItems(),
@@ -258,7 +258,7 @@ func TestGetQuotationHandler_OutOfScopeIsNotFound(t *testing.T) {
 	t.Parallel()
 	lead := "0190a000-0000-7000-8000-0000000000a1"
 	repo := quotationtest.NewFakeRepository()
-	q, err := quotation.New(quotation.NewInput{
+	q, err := quotation.New(quotation.NewInput{NumberSeq: 935,
 		ID: "0190a000-0000-7000-8000-0000000000d1", TenantID: scopeTenant, CustomerLeadID: quotation.CustomerLeadID(lead),
 		InitialItems:          scopeItems(),
 		CreatedByMembershipID: scopeMe, Now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),

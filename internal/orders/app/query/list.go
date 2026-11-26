@@ -22,6 +22,9 @@ type OrderListFilter struct {
 	State string
 	// CustomerLeadID is the canonical id of the customer lead ("" = every customer).
 	CustomerLeadID string
+	// Customer is a partial, case-insensitive match on the customer's contact name ("" = every
+	// customer, LB-10). The handler resolves it to lead ids through the lead directory.
+	Customer string
 	// PlacedFrom / PlacedTo bound created_at (the order's placed instant):
 	// created_at >= PlacedFrom and created_at < PlacedTo. Nil = unbounded.
 	PlacedFrom *time.Time
@@ -37,6 +40,7 @@ type OrderListFilter struct {
 type QuotationListFilter struct {
 	State           string
 	CustomerLeadID  string
+	Customer        string
 	PlacedFrom      *time.Time
 	PlacedTo        *time.Time
 	RestrictToLeads bool
@@ -65,13 +69,11 @@ type ListOrdersPageQuery struct {
 	Scope leadscope.Scope
 }
 
-// ListOption configures a list handler.
-type ListOption func(*scopedListLog)
-
 // WithListMeasure wires the scoped-list measurement (ADR 0076 F3): two histograms on meter and a
 // Debug line on log. Either may be nil; the default records nothing.
 func WithListMeasure(meter metric.Meter, log *slog.Logger) ListOption {
-	return func(l *scopedListLog) {
+	return func(s *settings) {
+		l := &s.scopedListLog
 		if log != nil {
 			l.log = log
 		}
@@ -104,12 +106,12 @@ type scopedListLog struct {
 	now          func() time.Time
 }
 
-func newScopedListLog(opts []ListOption) scopedListLog {
-	l := scopedListLog{log: slog.New(slog.DiscardHandler), now: time.Now}
+func newSettings(opts []Option) settings {
+	s := settings{scopedListLog: scopedListLog{log: slog.New(slog.DiscardHandler), now: time.Now}}
 	for _, o := range opts {
-		o(&l)
+		o(&s)
 	}
-	return l
+	return s
 }
 
 // start is the instant a scoped list began, for [scopedListLog.record].
@@ -139,20 +141,22 @@ func (l scopedListLog) record(ctx context.Context, list string, tenantID tenant.
 
 // ListOrdersPageHandler returns a keyset-paginated page of orders.
 type ListOrdersPageHandler struct {
-	orders  OrderReader
-	leads   leadscope.LeadSource
-	measure scopedListLog
+	orders    OrderReader
+	leads     leadscope.LeadSource
+	measure   scopedListLog
+	customers customerNames
 }
 
 // NewListOrdersPageHandler wires the handler. leads answers which leads belong to a scope.
-func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource, opts ...ListOption) ListOrdersPageHandler {
+func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource, opts ...Option) ListOrdersPageHandler {
 	if orders == nil {
 		panic("query: NewListOrdersPageHandler orders required")
 	}
 	if leads == nil {
 		panic("query: NewListOrdersPageHandler leads required")
 	}
-	return ListOrdersPageHandler{orders: orders, leads: leads, measure: newScopedListLog(opts)}
+	st := newSettings(opts)
+	return ListOrdersPageHandler{orders: orders, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}}
 }
 
 // Handle asks the reader for one row more than the page holds;
@@ -167,6 +171,9 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
+	if leadIDs, restricted, err = h.customers.narrow(ctx, q.TenantID, q.Filter.Customer, leadIDs, restricted); err != nil {
+		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
+	}
 	if restricted && len(leadIDs) == 0 {
 		h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[OrderView]{Items: []OrderView{}}, nil
@@ -178,6 +185,9 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	if err := h.customers.nameOrders(ctx, q.TenantID, rows); err != nil {
+		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
+	}
 	page := pagination.BuildPage(rows, size, func(v OrderView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
@@ -201,17 +211,19 @@ type ListQuotationsPageHandler struct {
 	quotations QuotationReader
 	leads      leadscope.LeadSource
 	measure    scopedListLog
+	customers  customerNames
 }
 
 // NewListQuotationsPageHandler wires the handler.
-func NewListQuotationsPageHandler(quotations QuotationReader, leads leadscope.LeadSource, opts ...ListOption) ListQuotationsPageHandler {
+func NewListQuotationsPageHandler(quotations QuotationReader, leads leadscope.LeadSource, opts ...Option) ListQuotationsPageHandler {
 	if quotations == nil {
 		panic("query: NewListQuotationsPageHandler quotations required")
 	}
 	if leads == nil {
 		panic("query: NewListQuotationsPageHandler leads required")
 	}
-	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: newScopedListLog(opts)}
+	st := newSettings(opts)
+	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}}
 }
 
 // Handle mirrors [ListOrdersPageHandler.Handle].
@@ -222,6 +234,9 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 	started := h.measure.start()
 	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
 	if err != nil {
+		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
+	}
+	if leadIDs, restricted, err = h.customers.narrow(ctx, q.TenantID, q.Filter.Customer, leadIDs, restricted); err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	if restricted && len(leadIDs) == 0 {
@@ -235,6 +250,9 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	h.measure.record(ctx, "quotations", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	if err := h.customers.nameQuotations(ctx, q.TenantID, rows); err != nil {
+		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
+	}
 	page := pagination.BuildPage(rows, size, func(v QuotationView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})

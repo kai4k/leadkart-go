@@ -17,7 +17,7 @@ import (
 // seedOrderAt persists an order walked to the given state (packed, invoiced or cancelled).
 func seedOrderAt(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, actor membership.ID, target order.State) order.ID {
 	t.Helper()
-	o, err := order.New(order.NewInput{
+	o, err := order.New(order.NewInput{NumberSeq: 1,
 		ID: order.ID(uuid.NewString()), TenantID: tid,
 		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()),
 		ConfirmedItems: []quotation.LineItem{{

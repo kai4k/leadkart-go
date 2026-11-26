@@ -1,11 +1,13 @@
 package ports
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -22,11 +24,19 @@ type listParams struct {
 	pageSize       int
 	state          string
 	customerLeadID string
+	customer       string // partial customer-name search (LB-10)
 	placedFrom     *time.Time
 	placedTo       *time.Time
 }
 
 const dateLayout = "2006-01-02"
+
+// A customer-name search needs three characters to use the trigram index, and a name is never longer
+// than the lead's contact_name (200); 100 is plenty for what a person types into a search box.
+const (
+	minCustomerQueryChars = 3
+	maxCustomerQueryChars = 100
+)
 
 // parseListParams reads cursor, page_size, status, customer_lead_id, placed_from
 // and placed_to. It answers 400 (ProblemDetails with a code naming the
@@ -69,6 +79,17 @@ func parseListParams(w http.ResponseWriter, r *http.Request, validState func(str
 			return p, false
 		}
 		p.customerLeadID = id
+	}
+	if raw := strings.TrimSpace(q.Get("customer")); raw != "" {
+		switch n := utf8.RuneCountInString(raw); {
+		case n < minCustomerQueryChars:
+			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
+			return p, false
+		case n > maxCustomerQueryChars:
+			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
+			return p, false
+		}
+		p.customer = raw
 	}
 	if raw := strings.TrimSpace(q.Get("placed_from")); raw != "" {
 		d, perr := time.Parse(dateLayout, raw)
@@ -116,9 +137,13 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			PageSize: p.pageSize,
 			Scope:    scope,
 			Filter: query.OrderListFilter{
-				State: p.state, CustomerLeadID: p.customerLeadID, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
+				State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
 			},
 		})
+		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
+			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
+			return
+		}
 		if err != nil {
 			internal(w, log, r, "list orders", err)
 			return
@@ -153,9 +178,13 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			PageSize: p.pageSize,
 			Scope:    scope,
 			Filter: query.QuotationListFilter{
-				State: p.state, CustomerLeadID: p.customerLeadID, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
+				State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
 			},
 		})
+		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
+			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
+			return
+		}
 		if err != nil {
 			internal(w, log, r, "list quotations", err)
 			return

@@ -52,7 +52,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -69,7 +69,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -88,7 +88,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -126,6 +126,27 @@ SET    stage                      = $2,
        profile_updated_at         = $28,
        profile_updated_by_membership_id = $29
 WHERE  id = $1;
+
+-- name: ListLeadContactsByIDs :many
+-- The contact of each lead of a page of orders or quotations, in one read (LB-7): primary-key lookups.
+SELECT id, contact_name, phone_e164
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = ANY(sqlc.arg('lead_ids')::uuid[]);
+
+-- name: SearchLeadIDsByName :many
+-- Leads whose name STARTS with the typed text, case-insensitively, returning ids only (LB-10). A range
+-- over the stored lower-cased key, [from, to): the bounds are computed by the caller (the lower-cased
+-- text and the same text with its last character raised), so the predicate is two plain comparisons
+-- that Postgres lets an index serve behind row-level security (see migration 20261126100033) and that
+-- plan identically with the bounds as parameters. Served by idx_crm_leads_tenant_name_key.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  contact_name_key >= sqlc.arg('key_from')::text
+  AND  contact_name_key <  sqlc.arg('key_to')::text
+ORDER  BY contact_name_key, id
+LIMIT  sqlc.arg('row_limit')::int;
 
 -- name: FindLeadHoldingPhone :one
 -- The company's lead that already holds a phone, the oldest first, other than `except` (the lead being
@@ -175,7 +196,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
@@ -215,7 +236,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL

@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -43,37 +44,45 @@ type LineItemView struct {
 type OrderView struct {
 	ID                  string
 	TenantID            string
+	NumberDisplay       string // SO-1042 (LB-8)
 	ApprovedQuotationID string
 	CustomerLeadID      string
-	State               string
-	Items               []LineItemView
-	SubtotalPaise       int64
-	TaxPaise            int64
-	GrandTotalPaise     int64
-	InvoiceID           string
-	ConsignmentNoteID   string
-	ConfirmedAt         *time.Time
-	PackedAt            *time.Time
-	InvoicedAt          *time.Time
-	DispatchedAt        *time.Time
-	DeliveredAt         *time.Time
-	CompletedAt         *time.Time
-	CancelledAt         *time.Time
-	CancellationReason  string
-	CreatedAt           time.Time
+	// CustomerName and CustomerPhoneE164 are the lead's contact (LB-7), filled by the handlers from the
+	// lead directory; empty where no directory is wired or the lead is gone.
+	CustomerName       string
+	CustomerPhoneE164  string
+	State              string
+	Items              []LineItemView
+	SubtotalPaise      int64
+	TaxPaise           int64
+	GrandTotalPaise    int64
+	InvoiceID          string
+	ConsignmentNoteID  string
+	ConfirmedAt        *time.Time
+	PackedAt           *time.Time
+	InvoicedAt         *time.Time
+	DispatchedAt       *time.Time
+	DeliveredAt        *time.Time
+	CompletedAt        *time.Time
+	CancelledAt        *time.Time
+	CancellationReason string
+	CreatedAt          time.Time
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
 // revision only; full history is an admin concern, not the default read).
 type QuotationView struct {
-	ID              string
-	TenantID        string
-	CustomerLeadID  string
-	State           string
-	RevisionNumber  int64
-	Items           []LineItemView
-	RejectionReason string
-	CreatedAt       time.Time
+	ID                string
+	TenantID          string
+	NumberDisplay     string // QT-0935 (LB-8)
+	CustomerLeadID    string
+	CustomerName      string // the lead's contact name (LB-7)
+	CustomerPhoneE164 string
+	State             string
+	RevisionNumber    int64
+	Items             []LineItemView
+	RejectionReason   string
+	CreatedAt         time.Time
 }
 
 // InvoiceView is the read projection of an Invoice aggregate.
@@ -125,19 +134,20 @@ type GetOrderQuery struct {
 
 // GetOrderHandler runs the single-order read.
 type GetOrderHandler struct {
-	orders order.Repository
-	leads  leadscope.LeadSource
+	orders    order.Repository
+	leads     leadscope.LeadSource
+	customers customerNames
 }
 
 // NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
-func NewGetOrderHandler(orders order.Repository, leads leadscope.LeadSource) GetOrderHandler {
+func NewGetOrderHandler(orders order.Repository, leads leadscope.LeadSource, opts ...Option) GetOrderHandler {
 	if orders == nil {
 		panic("query: NewGetOrderHandler orders required")
 	}
 	if leads == nil {
 		panic("query: NewGetOrderHandler leads required")
 	}
-	return GetOrderHandler{orders: orders, leads: leads}
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{newSettings(opts).customers}}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -156,8 +166,11 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 	if !visible {
 		return nil, ErrOrderNotFound
 	}
-	v := OrderViewOf(o)
-	return &v, nil
+	one := []OrderView{OrderViewOf(o)}
+	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
+		return nil, fmt.Errorf("orders get_order: %w", err)
+	}
+	return &one[0], nil
 }
 
 // ----- GetQuotation ---------------------------------------------------------
@@ -174,17 +187,18 @@ type GetQuotationQuery struct {
 type GetQuotationHandler struct {
 	quotations quotation.Repository
 	leads      leadscope.LeadSource
+	customers  customerNames
 }
 
 // NewGetQuotationHandler wires the handler. leads answers who a lead is assigned to.
-func NewGetQuotationHandler(quotations quotation.Repository, leads leadscope.LeadSource) GetQuotationHandler {
+func NewGetQuotationHandler(quotations quotation.Repository, leads leadscope.LeadSource, opts ...Option) GetQuotationHandler {
 	if quotations == nil {
 		panic("query: NewGetQuotationHandler quotations required")
 	}
 	if leads == nil {
 		panic("query: NewGetQuotationHandler leads required")
 	}
-	return GetQuotationHandler{quotations: quotations, leads: leads}
+	return GetQuotationHandler{quotations: quotations, leads: leads, customers: customerNames{newSettings(opts).customers}}
 }
 
 // Handle returns the quotation read model or [ErrQuotationNotFound].
@@ -203,8 +217,11 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 	if !visible {
 		return nil, ErrQuotationNotFound
 	}
-	v := QuotationViewOf(quo)
-	return &v, nil
+	one := []QuotationView{QuotationViewOf(quo)}
+	if err := h.customers.nameQuotations(ctx, q.TenantID, one); err != nil {
+		return nil, fmt.Errorf("orders get_quotation: %w", err)
+	}
+	return &one[0], nil
 }
 
 // ----- GetInvoiceByOrder ----------------------------------------------------
@@ -335,6 +352,7 @@ func OrderViewOf(o *order.Order) OrderView {
 	return OrderView{
 		ID:                  o.ID().String(),
 		TenantID:            o.TenantID().String(),
+		NumberDisplay:       documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()),
 		ApprovedQuotationID: o.ApprovedQuotationID().String(),
 		CustomerLeadID:      o.CustomerLeadID().String(),
 		State:               o.State().String(),
@@ -362,6 +380,7 @@ func QuotationViewOf(quo *quotation.Quotation) QuotationView {
 	return QuotationView{
 		ID:              quo.ID().String(),
 		TenantID:        quo.TenantID().String(),
+		NumberDisplay:   documentnumber.Format(documentnumber.KindQuotation, quo.NumberSeq()),
 		CustomerLeadID:  quo.CustomerLeadID().String(),
 		State:           quo.State().String(),
 		RevisionNumber:  rev.Number,

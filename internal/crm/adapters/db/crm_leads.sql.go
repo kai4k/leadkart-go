@@ -113,7 +113,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -156,6 +156,7 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.AssignmentVersion,
 		&i.ProfileUpdatedAt,
 		&i.ProfileUpdatedByMembershipID,
+		&i.ContactNameKey,
 	)
 	return i, err
 }
@@ -171,7 +172,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -217,6 +218,7 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.AssignmentVersion,
 		&i.ProfileUpdatedAt,
 		&i.ProfileUpdatedByMembershipID,
+		&i.ContactNameKey,
 	)
 	return i, err
 }
@@ -232,7 +234,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -278,6 +280,7 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.AssignmentVersion,
 		&i.ProfileUpdatedAt,
 		&i.ProfileUpdatedByMembershipID,
+		&i.ContactNameKey,
 	)
 	return i, err
 }
@@ -411,7 +414,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
@@ -531,7 +534,47 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 			&i.AssignmentVersion,
 			&i.ProfileUpdatedAt,
 			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLeadContactsByIDs = `-- name: ListLeadContactsByIDs :many
+SELECT id, contact_name, phone_e164
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = ANY($2::uuid[])
+`
+
+type ListLeadContactsByIDsParams struct {
+	TenantID pgtype.UUID
+	LeadIds  []pgtype.UUID
+}
+
+type ListLeadContactsByIDsRow struct {
+	ID          pgtype.UUID
+	ContactName string
+	PhoneE164   string
+}
+
+// The contact of each lead of a page of orders or quotations, in one read (LB-7): primary-key lookups.
+func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContactsByIDsParams) ([]ListLeadContactsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listLeadContactsByIDs, arg.TenantID, arg.LeadIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeadContactsByIDsRow
+	for rows.Next() {
+		var i ListLeadContactsByIDsRow
+		if err := rows.Scan(&i.ID, &i.ContactName, &i.PhoneE164); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -553,7 +596,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -657,10 +700,58 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 			&i.AssignmentVersion,
 			&i.ProfileUpdatedAt,
 			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchLeadIDsByName = `-- name: SearchLeadIDsByName :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  contact_name_key >= $2::text
+  AND  contact_name_key <  $3::text
+ORDER  BY contact_name_key, id
+LIMIT  $4::int
+`
+
+type SearchLeadIDsByNameParams struct {
+	TenantID pgtype.UUID
+	KeyFrom  string
+	KeyTo    string
+	RowLimit int32
+}
+
+// Leads whose name STARTS with the typed text, case-insensitively, returning ids only (LB-10). A range
+// over the stored lower-cased key, [from, to): the bounds are computed by the caller (the lower-cased
+// text and the same text with its last character raised), so the predicate is two plain comparisons
+// that Postgres lets an index serve behind row-level security (see migration 20261126100033) and that
+// plan identically with the bounds as parameters. Served by idx_crm_leads_tenant_name_key.
+func (q *Queries) SearchLeadIDsByName(ctx context.Context, arg SearchLeadIDsByNameParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByName,
+		arg.TenantID,
+		arg.KeyFrom,
+		arg.KeyTo,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

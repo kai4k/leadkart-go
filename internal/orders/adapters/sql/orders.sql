@@ -7,14 +7,14 @@ INSERT INTO orders.orders (
     invoice_id, consignment_note_id,
     confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
     completed_at, cancelled_at, cancellation_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id, number_seq
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16,
     $17, $18, $19,
-    $20, $21
+    $20, $21, $22
 );
 
 -- name: GetOrderByID :one
@@ -23,8 +23,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id
-FROM   orders.orders
+       created_at, created_by_membership_id, number_seq
+FROM  orders.orders
 WHERE  id = $1;
 
 -- name: GetOrderByIDForUpdate :one
@@ -35,8 +35,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id
-FROM   orders.orders
+       created_at, created_by_membership_id, number_seq
+FROM  orders.orders
 WHERE  id = $1
 FOR UPDATE;
 
@@ -67,8 +67,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id
-FROM   orders.orders
+       created_at, created_by_membership_id, number_seq
+FROM  orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))

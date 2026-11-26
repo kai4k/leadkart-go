@@ -30,6 +30,11 @@ const (
 	errCodeInvalidPlacedFrom   = "invalid_placed_from"
 	errCodeInvalidPlacedTo     = "invalid_placed_to"
 	errCodeInvalidPlacedRange  = "invalid_placed_range"
-	errCodeUnauthenticated     = "unauthenticated"
-	errCodeInternalError       = "internal_error"
+	// the customer-name search (LB-10): too short to use the trigram index, too long to be a name, or
+	// so common that its matches cannot be bound into one list.
+	errCodeCustomerQueryTooShort = "customer_query_too_short"
+	errCodeCustomerQueryTooLong  = "customer_query_too_long"
+	errCodeCustomerQueryTooBroad = "customer_query_too_broad"
+	errCodeUnauthenticated       = "unauthenticated"
+	errCodeInternalError         = "internal_error"
 )

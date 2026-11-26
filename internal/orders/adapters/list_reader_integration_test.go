@@ -25,7 +25,7 @@ import (
 
 func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, lead string, at time.Time) *order.Order {
 	t.Helper()
-	o, err := order.New(order.NewInput{
+	o, err := order.New(order.NewInput{NumberSeq: at.UnixNano(),
 		ID:                    order.ID(uuid.NewString()),
 		TenantID:              tid,
 		ApprovedQuotationID:   quotation.ID(uuid.NewString()),
@@ -41,7 +41,7 @@ func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, le
 
 func seedQuotationAt(t *testing.T, repo *adapters.QuotationRepository, tid tenant.ID, lead string, at time.Time) *quotation.Quotation {
 	t.Helper()
-	q, err := quotation.New(quotation.NewInput{
+	q, err := quotation.New(quotation.NewInput{NumberSeq: at.UnixNano(),
 		ID:                    quotation.ID(uuid.NewString()),
 		TenantID:              tid,
 		CustomerLeadID:        quotation.CustomerLeadID(lead),

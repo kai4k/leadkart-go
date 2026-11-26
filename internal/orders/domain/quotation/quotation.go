@@ -161,6 +161,9 @@ type Quotation struct {
 	createdAt              time.Time
 	createdByMembershipID  membership.ID
 
+	// numberSeq is the quotation's place in the company's quotation sequence (LB-8): QT-0935 is seq 935.
+	numberSeq int64
+
 	events []Event
 }
 
@@ -173,6 +176,8 @@ type NewInput struct {
 	InitialNote           string
 	CreatedByMembershipID membership.ID
 	Now                   time.Time
+	// NumberSeq is the allocated quotation number (documentnumber.Allocator), positive.
+	NumberSeq int64
 }
 
 // New constructs a draft Quotation seeded with revision 1. A nil error
@@ -192,6 +197,9 @@ func New(in NewInput) (*Quotation, error) {
 	}
 	if in.Now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	if in.NumberSeq <= 0 {
+		return nil, fmt.Errorf("%w: number_seq required (allocate via documentnumber.Allocator)", ErrInvalid)
 	}
 	if len(in.InitialItems) == 0 {
 		return nil, fmt.Errorf("%w: initial_items must be non-empty", ErrInvalid)
@@ -222,6 +230,7 @@ func New(in NewInput) (*Quotation, error) {
 		}},
 		createdAt:             in.Now,
 		createdByMembershipID: in.CreatedByMembershipID,
+		numberSeq:             in.NumberSeq,
 	}
 	q.recordEvent(CreatedEvent{
 		QuotationID:           q.id,
@@ -248,6 +257,7 @@ type Snapshot struct {
 	RejectionReason        string
 	CreatedAt              time.Time
 	CreatedByMembershipID  membership.ID
+	NumberSeq              int64
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating; the
@@ -268,6 +278,7 @@ func UnmarshalFromDB(s Snapshot) *Quotation {
 		rejectionReason:        s.RejectionReason,
 		createdAt:              s.CreatedAt,
 		createdByMembershipID:  s.CreatedByMembershipID,
+		numberSeq:              s.NumberSeq,
 	}
 }
 
@@ -275,6 +286,9 @@ func UnmarshalFromDB(s Snapshot) *Quotation {
 
 // ID returns the aggregate identity.
 func (q *Quotation) ID() ID { return q.id }
+
+// NumberSeq is the quotation's place in the company's quotation sequence (QT-0935 is 935).
+func (q *Quotation) NumberSeq() int64 { return q.numberSeq }
 
 // TenantID returns the owning tenant.
 func (q *Quotation) TenantID() tenant.ID { return q.tenantID }

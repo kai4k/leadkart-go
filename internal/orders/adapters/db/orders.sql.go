@@ -17,8 +17,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id
-FROM   orders.orders
+       created_at, created_by_membership_id, number_seq
+FROM  orders.orders
 WHERE  id = $1
 `
 
@@ -47,6 +47,7 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.CancellationReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.NumberSeq,
 	)
 	return i, err
 }
@@ -57,8 +58,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id
-FROM   orders.orders
+       created_at, created_by_membership_id, number_seq
+FROM  orders.orders
 WHERE  id = $1
 FOR UPDATE
 `
@@ -90,6 +91,7 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.CancellationReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.NumberSeq,
 	)
 	return i, err
 }
@@ -102,14 +104,14 @@ INSERT INTO orders.orders (
     invoice_id, consignment_note_id,
     confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
     completed_at, cancelled_at, cancellation_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id, number_seq
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16,
     $17, $18, $19,
-    $20, $21
+    $20, $21, $22
 )
 `
 
@@ -135,6 +137,7 @@ type InsertOrderParams struct {
 	CancellationReason    string
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	NumberSeq             int64
 }
 
 // Orders module — Order queries (ADR 0063). Tenant scoping via RLS.
@@ -161,6 +164,7 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 		arg.CancellationReason,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
+		arg.NumberSeq,
 	)
 	return err
 }
@@ -171,8 +175,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id
-FROM   orders.orders
+       created_at, created_by_membership_id, number_seq
+FROM  orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
 AND    ($3::uuid IS NULL OR customer_lead_id = $3)
@@ -243,6 +247,7 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.CancellationReason,
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
+			&i.NumberSeq,
 		); err != nil {
 			return nil, err
 		}

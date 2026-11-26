@@ -1,0 +1,124 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
+// package's shared testcontainer, whose startup is bounded in TestMain.
+// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:raw-sql-justified — seeds 300,000 leads (6 companies x 50,000: the trigram index only beats a
+// company-wide scan once a company is that large) in one statement as the schema owner and reads the plans of
+// the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
+
+package adapters_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// LB-7 and LB-10 on a real database: one read names a page of leads, a name search finds leads by a
+// partial, case-insensitive match (wildcard characters are literal), and neither crosses a company.
+func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
+	pool := crmRepoFixture(t)
+	ctx := t.Context()
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCrmLeadRepository(pool, tx)
+	dir := adapters.NewLeadDirectory(pool, tx)
+	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	actor := uuid.NewString()
+
+	add := func(tid tenant.ID, name, phone string) crmlead.ID {
+		l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name, PhoneE164: phone, Pincode: "452001"}, actor, now)
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(withTenantCtxFromString(ctx, tid.String()), l))
+		return l.ID()
+	}
+	gupta := add(tid, "Gupta Medical Store", "+919800000001")
+	sai := add(tid, "Sai Chemist", "+919800000002")
+	pct := add(tid, "50% Off Pharma", "+919800000003")
+	foreign := add(other, "Gupta Elsewhere", "+919800000004")
+	tctx := tenancy.WithID(ctx, tenancy.ID(tid.String()))
+
+	got, err := dir.Contacts(tctx, tenancy.ID(tid), []string{gupta.String(), sai.String(), foreign.String(), uuid.NewString()})
+	require.NoError(t, err)
+	require.Len(t, got, 2, "the foreign company's lead and the unknown id are absent")
+	require.Equal(t, "Gupta Medical Store", got[gupta.String()].Name)
+	require.Equal(t, "+919800000002", got[sai.String()].PhoneE164)
+
+	found := func(q string) []string {
+		out, err := dir.SearchByName(tctx, tenancy.ID(tid), q, 10)
+		require.NoError(t, err)
+		return out
+	}
+	require.ElementsMatch(t, []string{gupta.String()}, found("GUP"), "starts-with, case-insensitive, own company only")
+	require.ElementsMatch(t, []string{gupta.String()}, found("gupta med"), "the whole name so far, spaces included")
+	require.Empty(t, found("medical"), "a prefix of the name, not a word inside it")
+	require.ElementsMatch(t, []string{pct.String()}, found("50%"), "a % typed by a person is a character, not a wildcard")
+	require.Empty(t, found("5_"), "and so is _")
+	require.Len(t, found("s"), 1, "Sai Chemist only (Store is the second word of Gupta's name)")
+	two, err := dir.SearchByName(tctx, tenancy.ID(tid), "", 1)
+	require.NoError(t, err)
+	require.Empty(t, two, "an empty query matches nothing (the port refuses it before)")
+}
+
+// The batched contact read is a point lookup, and the name search is a range over the (tenant, name key)
+// index: both under a custom and a generic plan, never a scan of the leads of a company or of every
+// company. A trigram index could not serve this behind row-level security (lower() and LIKE are not
+// leakproof: measured on this schema, the plan fell back to a bitmap scan of the whole company).
+func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(ctx) })
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
+		SELECT gen_random_uuid(), md5('dt' || (g % 6))::uuid, 'new', 'warm', 'Store ' || md5(g::text),
+		       '+9197' || lpad(g::text, 8, '0'), now() - (g || ' minutes')::interval
+		FROM generate_series(1, 300000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
+	require.NoError(t, err)
+	var tenantID, leadID uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dt0')::uuid, id FROM crm.crm_leads WHERE tenant_id = md5('dt0')::uuid LIMIT 1`).Scan(&tenantID, &leadID))
+
+	contacts := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadContactsByIDs")
+	search := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByName")
+	cases := []struct {
+		name    string
+		st      pgtest.Statement
+		args    []any
+		index   string // required under the custom plan
+		bounded string // required under both: the table is never scanned from the start
+	}{
+		{"contacts", contacts, contacts.Args([]any{tenantID}, map[string]any{"lead_ids": []string{leadID.String()}}), "uq_crm_leads_id_tenant", ""},
+		{"search", search, search.Args([]any{tenantID}, map[string]any{"key_from": "store a3f", "key_to": "store a3g", "row_limit": 2001}), "idx_crm_leads_tenant_name_key", ""},
+	}
+	for _, tc := range cases {
+		for mode, plan := range map[string]func(pgx.Tx) (string, error){
+			"custom":  func(tx pgx.Tx) (string, error) { return tc.st.Plan(ctx, tx, tc.args...) },
+			"generic": func(tx pgx.Tx) (string, error) { return tc.st.GenericPlan(ctx, tx, tc.args...) },
+		} {
+			tx, err := sharedPG.Pool().Begin(ctx)
+			require.NoError(t, err)
+			rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+			got, err := plan(tx)
+			require.NoError(t, tx.Rollback(ctx))
+			require.NoError(t, err)
+			require.Contains(t, got, tc.index, "%s %s plan does not use %s:\n%s", tc.name, mode, tc.index, got)
+			require.NotContains(t, got, "Seq Scan", "%s %s plan scans the whole table:\n%s", tc.name, mode, got)
+		}
+	}
+}

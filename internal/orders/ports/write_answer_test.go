@@ -54,7 +54,7 @@ func TestWriteQuotationResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 	tid, id, lead := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	caller := uuid.NewString()
 	repo := quotationtest.NewFakeRepository()
-	quo, err := quotation.New(quotation.NewInput{
+	quo, err := quotation.New(quotation.NewInput{NumberSeq: 1,
 		ID: quotation.ID(id), TenantID: tenant.ID(tid), CustomerLeadID: quotation.CustomerLeadID(lead),
 		InitialItems:          []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Description: "d", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100, GstRateBps: 500}},
 		CreatedByMembershipID: "0190a000-0000-7000-8000-0000000000aa", Now: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC),

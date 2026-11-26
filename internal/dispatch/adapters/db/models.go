@@ -187,6 +187,7 @@ type CrmCrmLead struct {
 	AssignmentVersion            int64
 	ProfileUpdatedAt             pgtype.Timestamptz
 	ProfileUpdatedByMembershipID pgtype.UUID
+	ContactNameKey               *string
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -593,6 +594,13 @@ type OrdersCreditNote struct {
 	IssuedByMembershipID pgtype.UUID
 }
 
+// Gap-free QT-/SO- counters per (tenant, kind). The allocator upserts last_used + 1 inside the document's own transaction; rollback gives the number back (LB-8).
+type OrdersDocumentNumberSequence struct {
+	TenantID pgtype.UUID
+	Kind     string
+	LastUsed int64
+}
+
 // Invoice aggregate per BRD §A-014. Append-only — one per order; gapless number allocated via orders.invoice_number_sequences.
 type OrdersInvoice struct {
 	ID                   pgtype.UUID
@@ -642,6 +650,7 @@ type OrdersOrder struct {
 	CancellationReason    string
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	NumberSeq             int64
 }
 
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
@@ -681,6 +690,7 @@ type OrdersQuotation struct {
 	RejectionReason        string
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	NumberSeq              int64
 }
 
 // Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.

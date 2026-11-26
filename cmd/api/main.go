@@ -1227,6 +1227,10 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	creditNotes := ordersadapters.NewCreditNoteRepository(pool, tx)
 	payments := ordersadapters.NewPaymentRepository(pool, tx)
 	allocator := ordersadapters.NewInvoiceNumberAllocator(pool)
+	documentNumbers := ordersadapters.NewDocumentNumberAllocator(pool)
+	// the customer's name and phone on every order and quotation, and the customer-name search, come
+	// from CRM's lead directory (Orders keeps only the lead id)
+	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
 	enqueuer := ordersadapters.NewOutboxEnqueuer()
 	// Inventory knows which batches an order holds and when they expire; this module
 	// cannot read its schema, so the composition root binds the pack gate to an
@@ -1248,9 +1252,9 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		LeadTeam: newProductionHierarchyReader(tx),
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
-			CreateQuotation:    orderscommand.NewCreateQuotationHandler(quotations, now, newQuotationID),
+			CreateQuotation:    orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, now, newQuotationID),
 			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
-			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, now, newOrderID),
+			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, now, newOrderID),
 			RejectQuotation:    orderscommand.NewRejectQuotationHandler(quotations, now),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, enqueuer, now),
@@ -1264,10 +1268,10 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
 		},
 		Queries: ordersapp.Queries{
-			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments),
-			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments),
+			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
+			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
 			GetInvoiceByOrder:      ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
 			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
 			ListCreditNotesByOrder: ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
