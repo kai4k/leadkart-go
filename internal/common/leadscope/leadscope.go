@@ -111,6 +111,9 @@ func (s Scope) SeesUnassigned() bool { return s.all || s.unassigned }
 // Members returns the assignees whose records are visible (nil when unrestricted).
 func (s Scope) Members() []string { return slices.Clone(s.members) }
 
+// MemberCount is how many assignees the scope holds, without the copy [Scope.Members] makes.
+func (s Scope) MemberCount() int { return len(s.members) }
+
 // Allows reports whether a record owned by assignee is visible. An unassigned
 // lead ("") is visible only to a scope that [Scope.SeesUnassigned].
 func (s Scope) Allows(assignee string) bool {

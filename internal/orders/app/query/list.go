@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -65,18 +68,40 @@ type ListOrdersPageQuery struct {
 // ListOption configures a list handler.
 type ListOption func(*scopedListLog)
 
-// WithListLog sets the logger of the scoped-list measurement (ADR 0076 F3). The default discards it.
-func WithListLog(log *slog.Logger) ListOption {
-	return func(l *scopedListLog) { l.log = log }
+// WithListMeasure wires the scoped-list measurement (ADR 0076 F3): two histograms on meter and a
+// Debug line on log. Either may be nil; the default records nothing.
+func WithListMeasure(meter metric.Meter, log *slog.Logger) ListOption {
+	return func(l *scopedListLog) {
+		if log != nil {
+			l.log = log
+		}
+		if meter == nil {
+			return
+		}
+		var err error
+		if l.leadIDsBound, err = meter.Int64Histogram("leadkart.orders.scoped_list.lead_ids_bound",
+			metric.WithDescription("Lead ids a scoped orders or quotations list was bound to (ADR 0076 F3: build the owner column past 50,000)."),
+			metric.WithUnit("{lead}")); err != nil {
+			l.log.Error("orders: cannot create the lead_ids_bound histogram", "err", err)
+		}
+		if l.duration, err = meter.Float64Histogram("leadkart.orders.scoped_list.duration",
+			metric.WithDescription("Duration of a scoped orders or quotations list (ADR 0076 F3: build the owner column past a p95 of 150 ms)."),
+			metric.WithUnit("ms")); err != nil {
+			l.log.Error("orders: cannot create the scoped list duration histogram", "err", err)
+		}
+	}
 }
 
 // scopedListLog is the measurement ADR 0076 F3 waits on: for every list restricted to a caller's
-// scope, how many members the scope holds, how many lead ids the list was bound to, and how long the
-// list took. When a scoped list binds more than 50,000 lead ids or its 95th percentile passes 150 ms,
-// the owner column on orders and quotations is built; until then this line is the only evidence.
+// scope, how many lead ids the list was bound to and how long it took, as two histograms (a log line
+// per page of every rep would be the cost of measuring, review G4 final M-8). When a scoped list binds
+// more than 50,000 lead ids or its 95th percentile passes 150 ms, the owner column on orders and
+// quotations is built; until then these are the only evidence.
 type scopedListLog struct {
-	log *slog.Logger
-	now func() time.Time
+	log          *slog.Logger
+	leadIDsBound metric.Int64Histogram
+	duration     metric.Float64Histogram
+	now          func() time.Time
 }
 
 func newScopedListLog(opts []ListOption) scopedListLog {
@@ -90,15 +115,26 @@ func newScopedListLog(opts []ListOption) scopedListLog {
 // start is the instant a scoped list began, for [scopedListLog.record].
 func (l scopedListLog) start() time.Time { return l.now() }
 
-// record logs one scoped list; a whole-company list (restricted false) binds no ids and is not logged.
+// record measures one scoped list; a whole-company list (restricted false) binds no ids and is not
+// measured.
 func (l scopedListLog) record(ctx context.Context, list string, tenantID tenant.ID, scope leadscope.Scope, restricted bool, leadIDsBound int, started time.Time) {
 	if !restricted {
 		return
 	}
-	l.log.InfoContext(ctx, "scoped list",
-		"list", list, "tenant_id", tenantID.String(),
-		"members_in_scope", len(scope.Members()), "lead_ids_bound", leadIDsBound,
-		"duration_ms", l.now().Sub(started).Milliseconds())
+	elapsed := l.now().Sub(started)
+	attrs := metric.WithAttributes(attribute.String("list", list))
+	if l.leadIDsBound != nil {
+		l.leadIDsBound.Record(ctx, int64(leadIDsBound), attrs)
+	}
+	if l.duration != nil {
+		l.duration.Record(ctx, float64(elapsed.Microseconds())/1000, attrs)
+	}
+	if l.log.Enabled(ctx, slog.LevelDebug) {
+		l.log.DebugContext(ctx, "scoped list",
+			"list", list, "tenant_id", tenantID.String(),
+			"members_in_scope", scope.MemberCount(), "lead_ids_bound", leadIDsBound,
+			"duration_ms", elapsed.Milliseconds())
+	}
 }
 
 // ListOrdersPageHandler returns a keyset-paginated page of orders.

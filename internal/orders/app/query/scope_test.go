@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
@@ -117,47 +119,84 @@ func TestListOrdersPageHandler_LeadSourceErrorFails(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 }
 
-// Review G4 M-14 (ADR 0076 F3): every scoped list leaves one INFO line with the two numbers the
-// owner-column build waits on (members in scope, lead ids bound) and the duration, so the trigger of
-// the deferred plan can fire. A whole-company list binds no ids and logs nothing.
-func TestScopedLists_LogTheMeasuredTrigger(t *testing.T) {
+// Review G4 M-14 (ADR 0076 F3), reworked by final M-8: every scoped list records the number the
+// owner-column build waits on (lead ids bound) and its duration as two histograms, so the trigger of
+// the deferred plan can fire without a log line per page of every rep. At most a Debug line is
+// written (members in scope, lead ids bound, duration). A whole-company list binds no ids and records
+// nothing.
+func TestScopedLists_RecordTheMeasuredTrigger(t *testing.T) {
 	t.Parallel()
 	leads := &leadsFake{assignee: map[string]string{"l-me": scopeMe, "l-report": scopeReport, "l-peer": scopePeer}}
 	team := scopeOf(t, leadscope.Input{MembershipID: scopeMe, Team: true})
-	capture := func() (*bytes.Buffer, *slog.Logger) {
-		buf := &bytes.Buffer{}
-		return buf, slog.New(slog.NewJSONHandler(buf, nil))
-	}
-	for name, run := range map[string]func(*slog.Logger, leadscope.Scope) error{
-		"orders": func(log *slog.Logger, s leadscope.Scope) error {
-			_, err := query.NewListOrdersPageHandler(&fakeOrderReader{rows: orderViews(1)}, leads, query.WithListLog(log)).
+	for name, run := range map[string]func(query.ListOption, leadscope.Scope) error{
+		"orders": func(opt query.ListOption, s leadscope.Scope) error {
+			_, err := query.NewListOrdersPageHandler(&fakeOrderReader{rows: orderViews(1)}, leads, opt).
 				Handle(t.Context(), query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: s})
 			return err
 		},
-		"quotations": func(log *slog.Logger, s leadscope.Scope) error {
-			_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}, leads, query.WithListLog(log)).
+		"quotations": func(opt query.ListOption, s leadscope.Scope) error {
+			_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}, leads, opt).
 				Handle(t.Context(), query.ListQuotationsPageQuery{TenantID: scopeTenant, Scope: s})
 			return err
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			buf, log := capture()
-			require.NoError(t, run(log, team))
+			reader := sdkmetric.NewManualReader()
+			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { require.NoError(t, mp.Shutdown(t.Context())) })
+			logs := &bytes.Buffer{}
+			opt := query.WithListMeasure(mp.Meter("test"), slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+			require.NoError(t, run(opt, team))
+			got := collectScopedListMetrics(t, reader, name)
+			require.Equal(t, scopedListMetrics{lists: 1, leadIDs: 2, durations: 1}, got, "one list that bound the two lead ids of this scope")
 			var rec map[string]any
-			require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), "exactly one record: %s", buf.String())
-			require.Equal(t, "INFO", rec["level"])
-			require.Equal(t, "scoped list", rec["msg"])
-			require.Equal(t, name, rec["list"])
+			require.NoError(t, json.Unmarshal(logs.Bytes(), &rec), "exactly one record: %s", logs.String())
+			require.Equal(t, "DEBUG", rec["level"], "never INFO: that is a line per page of every rep")
 			require.EqualValues(t, 2, rec["members_in_scope"])
 			require.EqualValues(t, 2, rec["lead_ids_bound"])
-			require.Contains(t, rec, "duration_ms")
 
-			buf, log = capture()
-			require.NoError(t, run(log, leadscope.All()))
-			require.Empty(t, buf.String(), "a whole-company list binds no lead ids and logs nothing")
+			logs.Reset()
+			require.NoError(t, run(opt, leadscope.All()))
+			require.Equal(t, got, collectScopedListMetrics(t, reader, name), "a whole-company list binds no lead ids and records nothing more")
+			require.Empty(t, logs.String())
 		})
 	}
+}
+
+// scopedListMetrics is what the two histograms of one list hold: how many lists bound lead ids and
+// how many ids in all, and how many durations were recorded.
+type scopedListMetrics struct {
+	lists, leadIDs uint64
+	durations      uint64
+}
+
+func collectScopedListMetrics(t *testing.T, reader sdkmetric.Reader, list string) scopedListMetrics {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	var out scopedListMetrics
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch data := m.Data.(type) {
+			case metricdata.Histogram[int64]:
+				for _, dp := range data.DataPoints {
+					if v, ok := dp.Attributes.Value("list"); ok && v.AsString() == list && m.Name == "leadkart.orders.scoped_list.lead_ids_bound" {
+						out.lists += dp.Count
+						out.leadIDs += uint64(dp.Sum) //nolint:gosec // a count of ids, never negative
+					}
+				}
+			case metricdata.Histogram[float64]:
+				for _, dp := range data.DataPoints {
+					if v, ok := dp.Attributes.Value("list"); ok && v.AsString() == list && m.Name == "leadkart.orders.scoped_list.duration" {
+						out.durations += dp.Count
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 func TestListQuotationsPageHandler_ScopeNarrowsToVisibleLeads(t *testing.T) {

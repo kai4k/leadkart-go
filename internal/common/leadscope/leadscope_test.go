@@ -256,6 +256,22 @@ func TestLeadAccess_UnknownLeadIsNotUnassigned(t *testing.T) {
 	}
 }
 
+// MemberCount answers the number of assignees in scope without the defensive copy Members makes.
+func TestMemberCount(t *testing.T) {
+	t.Parallel()
+	team := &fakeTeam{under: map[string][]string{me: {me, report}}}
+	scope, err := leadscope.Resolve(t.Context(), team, tid, leadscope.Input{MembershipID: me, Team: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := scope.MemberCount(), len(scope.Members()); got != want || got != 2 {
+		t.Errorf("MemberCount = %d, Members = %d, want 2", got, want)
+	}
+	if got := leadscope.All().MemberCount(); got != 0 {
+		t.Errorf("the whole-company scope lists no members, MemberCount = %d", got)
+	}
+}
+
 func TestCanSeeLead(t *testing.T) {
 	t.Parallel()
 	leads := fakeLeads{assignee: map[string]string{"l1": me, "l2": report, "l3": peer, "unassigned": ""}}
