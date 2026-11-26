@@ -1,6 +1,8 @@
 package ports
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -42,14 +45,27 @@ func newBodyIDWorld() *bodyIDWorld {
 			CreateQuotation: command.NewCreateQuotationHandler(repo, now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
 			ReviseQuotation: command.NewReviseQuotationHandler(repo, now),
 		}, Queries: app.Queries{
-			GetQuotation: query.NewGetQuotationHandler(repo),
+			GetQuotation: query.NewGetQuotationHandler(repo, unusedLeadSource{}),
 		}},
 	}
 }
 
+// unusedLeadSource backs a caller whose scope is the whole company, which never asks it anything.
+type unusedLeadSource struct{}
+
+func (unusedLeadSource) LeadIDsAssignedTo(context.Context, tenancy.ID, []string) ([]string, error) {
+	return nil, errors.New("unexpected lead lookup: the test caller sees every quotation")
+}
+
+func (unusedLeadSource) AssigneeOf(context.Context, tenancy.ID, string) (string, error) {
+	return "", errors.New("unexpected lead lookup: the test caller sees every quotation")
+}
+
 func (w *bodyIDWorld) post(t *testing.T, h http.Handler, body string, pathID string) *httptest.ResponseRecorder {
 	t.Helper()
-	c := &jwt.Claims{MembershipID: uuid.NewString(), TenantID: w.tid, TenantSlug: "acme"}
+	// quotations.read + read_all: a write answers the quotation body only to a caller who may GET it (ADR 0074, 0075)
+	q := permission.IdentityPermissions.Orders.Quotations
+	c := &jwt.Claims{MembershipID: uuid.NewString(), TenantID: w.tid, TenantSlug: "acme", Permissions: []string{q.Read, q.ReadAll}}
 	ctx := tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(w.tid))
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
 	if pathID != "" {

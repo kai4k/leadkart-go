@@ -106,6 +106,15 @@ func TestOrderReader_ListOrders(t *testing.T) {
 		got := list(tidA, query.OrderListFilter{PlacedFrom: &from, PlacedTo: &to}, pagination.Cursor{}, 50)
 		require.Equal(t, []string{o2.ID().String()}, ids(got))
 	})
+	t.Run("lead scope: restricted to the visible leads, and to nothing when none", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
+		got := list(tidA, query.OrderListFilter{RestrictToLeads: true, LeadIDs: []string{leadY}}, pagination.Cursor{}, 50)
+		require.Equal(t, []string{o2.ID().String()}, ids(got))
+		both := list(tidA, query.OrderListFilter{RestrictToLeads: true, LeadIDs: []string{leadX, leadY}}, pagination.Cursor{}, 50)
+		require.Len(t, both, 3)
+		require.Empty(t, list(tidA, query.OrderListFilter{RestrictToLeads: true, LeadIDs: nil}, pagination.Cursor{}, 50))
+		// the customer filter and the scope both apply: a lead outside the scope stays out
+		require.Empty(t, list(tidA, query.OrderListFilter{CustomerLeadID: leadX, RestrictToLeads: true, LeadIDs: []string{leadY}}, pagination.Cursor{}, 50))
+	})
 	t.Run("keyset paging walks every row once", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
 		first := list(tidA, query.OrderListFilter{}, pagination.Cursor{}, 2)
 		require.Equal(t, []string{o3.ID().String(), o2.ID().String()}, ids(first))
@@ -148,6 +157,8 @@ func TestQuotationReader_ListQuotations(t *testing.T) {
 	require.Empty(t, list(tidA, query.QuotationListFilter{State: "approved"}, pagination.Cursor{}, 50))
 	from := day(2)
 	require.Equal(t, []string{q2.ID().String()}, ids(list(tidA, query.QuotationListFilter{PlacedFrom: &from}, pagination.Cursor{}, 50)))
+	require.Equal(t, []string{q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{RestrictToLeads: true, LeadIDs: []string{leadX}}, pagination.Cursor{}, 50)), "lead scope")
+	require.Empty(t, list(tidA, query.QuotationListFilter{RestrictToLeads: true}, pagination.Cursor{}, 50), "a scope with no lead sees nothing")
 	first := list(tidA, query.QuotationListFilter{}, pagination.Cursor{}, 1)
 	rest := list(tidA, query.QuotationListFilter{}, pagination.Cursor{SortValue: first[0].CreatedAt, ID: first[0].ID}, 1)
 	require.Equal(t, []string{q1.ID().String()}, ids(rest), fmt.Sprint("keyset page 2"))

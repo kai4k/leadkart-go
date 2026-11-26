@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -210,7 +212,7 @@ func handleGetWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		got, err := a.Queries.GetWorkItem.Handle(r.Context(), query.GetWorkItemQuery{TenantID: tid, WorkItemID: id})
+		dto, err := readWorkItemDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrWorkItemNotFound):
 			writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
@@ -220,8 +222,18 @@ func handleGetWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, workItemToDto(*got))
+		writeJSON(w, http.StatusOK, dto)
 	})
+}
+
+// readWorkItemDto is the single-work-item read shared by GET /tasks/work-items/{id}
+// and every work-item write's answer (ADR 0074).
+func readWorkItemDto(ctx context.Context, a app.Application, tid tenant.ID, id workitem.ID) (WorkItemDto, error) {
+	got, err := a.Queries.GetWorkItem.Handle(ctx, query.GetWorkItemQuery{TenantID: tid, WorkItemID: id})
+	if err != nil {
+		return WorkItemDto{}, err
+	}
+	return workItemToDto(*got), nil
 }
 
 func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
@@ -244,7 +256,7 @@ func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.StartWorkItem.Handle(r.Context(), command.StartWorkItemCommand{
 			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID,
 		})
-		writeWorkItemResult(w, log, r, a, tid, id, err, "start work item")
+		writeWorkItemResult(w, log, r, a, tid, id, "start work item", err)
 	})
 }
 
@@ -268,7 +280,7 @@ func handleCompleteWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CompleteWorkItem.Handle(r.Context(), command.CompleteWorkItemCommand{
 			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID,
 		})
-		writeWorkItemResult(w, log, r, a, tid, id, err, "complete work item")
+		writeWorkItemResult(w, log, r, a, tid, id, "complete work item", err)
 	})
 }
 
@@ -301,7 +313,7 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CancelWorkItem.Handle(r.Context(), command.CancelWorkItemCommand{
 			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID, Reason: req.Reason,
 		})
-		writeWorkItemResult(w, log, r, a, tid, id, err, "cancel work item")
+		writeWorkItemResult(w, log, r, a, tid, id, "cancel work item", err)
 	})
 }
 
@@ -346,7 +358,7 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeInactive,
 				"new assignee membership is not active in this tenant")
 		default:
-			writeWorkItemResult(w, log, r, a, tid, id, err, "reassign work item")
+			writeWorkItemResult(w, log, r, a, tid, id, "reassign work item", err)
 		}
 	})
 }
@@ -455,24 +467,22 @@ func parseListFilter(params url.Values) (workitem.ListFilter, error) {
 	return f, nil
 }
 
-// writeWorkItemResult answers a work-item write: on success 200 with the work
-// item as GET /tasks/work-items/{id} returns it (same query, same projection;
-// the response IS the refetch, ADR 0038 web contract); otherwise the mapped refusal.
-func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id workitem.ID, err error, op string) {
-	if err != nil {
-		mapMutationErr(w, log, r, err, op)
-		return
-	}
-	got, err := a.Queries.GetWorkItem.Handle(r.Context(), query.GetWorkItemQuery{TenantID: tid, WorkItemID: id})
-	switch {
-	case errors.Is(err, query.ErrWorkItemNotFound):
-		writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
-	case err != nil:
-		log.ErrorContext(r.Context(), "tasks: read work item after "+op, "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
-	default:
-		writeJSON(w, http.StatusOK, workItemToDto(*got))
-	}
+// writeWorkItemResult answers a work-item write (ADR 0074): the work item as GET
+// /tasks/work-items/{id} returns it, to a caller who holds tasks.work_items.read;
+// otherwise 204 once the write committed.
+func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id workitem.ID, op string, err error) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[WorkItemDto]{
+		Log: log, What: "tasks: read work item after " + op, Status: http.StatusOK, Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { mapMutationErr(w, log, r, err, op) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.Satisfies(ctx, permission.IdentityPermissions.Tasks.WorkItems.Read)
+		},
+		Read: func(ctx context.Context) (WorkItemDto, error) {
+			return readWorkItemDto(ctx, a, tid, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, query.ErrWorkItemNotFound) },
+		WriteJSON: writeJSON,
+	})
 }
 
 // mapMutationErr maps a failed work-item write (err is never nil); success is [writeWorkItemResult].

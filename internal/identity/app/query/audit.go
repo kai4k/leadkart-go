@@ -144,13 +144,13 @@ func (h ListAuditEventsByUserHandler) Handle(ctx context.Context, q ListAuditEve
 // falling back to the audit package's first-page sentinel when empty or malformed.
 func cursorOrAuditSentinel(c pagination.Cursor) (time.Time, uuid.UUID) {
 	if c.ID == "" && c.SortValue.IsZero() {
-		return audit.FirstPageBefore, audit.FirstPageBeforeID
+		return pagination.FirstPageSortValue(), uuid.Max
 	}
 	id, err := uuid.Parse(c.ID)
 	if err != nil {
 		// Malformed cursor ID — fall back to sentinel (belt-and-braces;
 		// HTTP boundary should already reject invalid cursors).
-		return audit.FirstPageBefore, audit.FirstPageBeforeID
+		return pagination.FirstPageSortValue(), uuid.Max
 	}
 	return c.SortValue, id
 }

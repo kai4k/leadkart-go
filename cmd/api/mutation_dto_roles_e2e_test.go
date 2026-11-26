@@ -4,7 +4,7 @@
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 
-// G2 (ADR 0038 web contract, mutations return the updated resource): every role
+// G2 (ADR 0074, mutations return the updated resource): every role
 // write answers 200 (create: 201) with the SAME RoleDto GET /roles/{id} returns.
 
 package main
@@ -52,12 +52,13 @@ func TestE2E_RoleMutations_AnswerTheUpdatedRole(t *testing.T) {
 	tok := owner.AccessToken
 
 	r := f.roleWrite(t, http.MethodPost, "/api/v1/roles", tok, ports.CreateRoleRequest{Name: "Dto Role", HierarchyLevel: 40})
-	var created struct {
-		ports.RoleDto
-		RoleID string `json:"role_id"`
+	var created ports.RoleDto
+	if err := json.Unmarshal(r.body, &created); err != nil || created.ID == "" {
+		t.Fatalf("create: %d %s, want 201 with the role (id)", r.status, r.body)
 	}
-	if err := json.Unmarshal(r.body, &created); err != nil || created.ID == "" || created.RoleID != created.ID {
-		t.Fatalf("create: %d %s, want 201 with the role (id) and the legacy role_id", r.status, r.body)
+	// pre-launch: no compatibility alias; the role's id is `id` and only `id`.
+	if _, alias := jsonObject(t, r)["role_id"]; alias {
+		t.Errorf("create: body carries the retired role_id alias: %s", r.body)
 	}
 	id := created.ID
 	f.wantRoleBody(t, "create", r, http.StatusCreated, tok, id)

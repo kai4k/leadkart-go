@@ -16,13 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// First-page keyset sentinel: (maxTime, maxUUID) is strictly greater than
-// every real (joined_at, id) pair, admitting all rows (ADR 0038).
-var (
-	pageStartSortValue = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-	pageStartID        = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-)
-
 // UserView composes per-Membership context with the Person's global identity fields.
 // A "user" in HTTP vocabulary is one (Person, Tenant) Membership row.
 type UserView struct {
@@ -191,8 +184,8 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 	beforeAt := q.Cursor.SortValue
 	beforeID := q.Cursor.ID
 	if beforeID == "" && beforeAt.IsZero() {
-		beforeAt = pageStartSortValue
-		beforeID = pageStartID
+		beforeAt = pagination.FirstPageSortValue()
+		beforeID = pagination.FirstPageID
 	}
 
 	// Fetch page_size+1; BuildPage sets HasMore + NextCursor accordingly.

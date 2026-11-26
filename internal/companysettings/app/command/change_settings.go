@@ -35,7 +35,7 @@ type ChangeSettingsCommand struct {
 }
 
 // SettingsResult is the policy after a command: the response IS the refetch
-// (ADR 0038), so a caller never reads again to learn the new version.
+// (ADR 0074), so a caller never reads again to learn the new version.
 type SettingsResult struct {
 	Version   int64
 	Policy    commercepolicy.Policy

@@ -47,8 +47,10 @@ WHERE id = $1;
 
 -- name: ListQuotationsPage :many
 -- Read model for the quotation list. Keyset on (created_at, id) DESC per ADR
--- 0038; same filter semantics as ListOrdersPage.
-SELECT id, tenant_id, customer_lead_id, state, revisions,
+-- 0038; same filter semantics as ListOrdersPage. The list shows only the CURRENT
+-- revision, so only the last element of the revision history leaves the database
+-- (a one-element array: the history of a long-negotiated quotation is never read here).
+SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
        created_at, created_by_membership_id
@@ -56,6 +58,7 @@ FROM   orders.quotations
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
 AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)

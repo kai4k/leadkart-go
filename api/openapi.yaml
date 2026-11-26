@@ -114,6 +114,21 @@ info:
     `{ items, has_more, next_cursor }`; pass `cursor=<opaque>` to fetch
     next page. No total counts.
 
+    **What a write answers (ADR 0074):** a successful write that has a read
+    resource answers `200` (a create: `201`) with the resource exactly as its `GET`
+    answers the same caller. A caller who may write but not read (the `GET`'s own
+    permission, own-record rule or lead scope) gets `204` with no body (a create:
+    `201` with only `{ "id" }`); so does a write whose follow-up read failed after
+    it committed. Every operation below that documents a resource body for its
+    success may therefore answer `204`; the web reads the status once.
+
+    **Which orders and quotations a caller sees (ADR 0075):** by permission, never
+    by role name. No scope permission: the records on leads assigned to the
+    caller. `orders.*.read_team`: also those of everyone under the caller in the
+    reporting hierarchy. `orders.*.read_all` (or `tenant.admin`): the whole
+    company. A record outside the scope is `404` on the detail and absent from the
+    list.
+
     **Authorization error codes:** `403` responses carry `forbidden` (missing
     permission or wrong tenant), `self_modification_forbidden` (caller targeted
     their own roles, permission overrides, status or manager) and
@@ -529,21 +544,27 @@ paths:
         Needs only a signed-in session: the person is the token's subject, so no permission is
         involved and no other person's look can be named. The look belongs to the PERSON, not to a
         company: it is the same in every company they act in. A person who never saved one gets the
-        defaults (`iris`, `light`, `bottom`, `auto_hide_dock` false, `comfortable`, `glass`).
+        defaults (`iris`, `light`, `bottom`, `auto_hide_dock` false, `comfortable`, `glass`) with
+        `updated_at: null`: always 200, and `updated_at` is how the web tells defaults from a saved
+        look (null means push the device's own look with PUT; otherwise the newer side wins).
+        An impersonation session is refused (`403 impersonation_not_allowed`): the look is the
+        person's own.
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: The saved look, or the defaults
+          description: The saved look, or the defaults with `updated_at` null
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PreferencesDto' }
+        '403': { $ref: '#/components/responses/ImpersonationNotAllowed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     put:
       tags: [preferences]
       summary: Save the signed-in person's look (full replace)
       description: |
-        Replaces the whole look and answers the stored resource (200, ADR 0038). Every key is
+        Replaces the whole look and answers the stored resource exactly as the GET does (200, ADR
+        0074; 204 in the rare case the follow-up read fails after the save committed). Every key is
         required (a missing or mistyped key is 400 `invalid_body` naming the field). A value outside
         its list is 422 `validation_failed` with `errors.<field>: ["not_in_list"]` (an empty one is
         `required`) for every refused field, and nothing is written. The row is created on the first
@@ -552,7 +573,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/PreferencesDto' }
+            schema: { $ref: '#/components/schemas/PreferencesRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -560,6 +581,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PreferencesDto' }
+        '204': { description: The look was saved; the follow-up read failed (the client refetches) }
+        '403': { $ref: '#/components/responses/ImpersonationNotAllowed' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { description: "`validation_failed` with the refused fields in `errors`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1435,10 +1458,10 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: Role created
+          description: The new role exactly as `GET /roles/{roleId}` returns it (`id`); `201` with only `{ "id" }` for a caller without `identity.roles.view`
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CreateRoleResponse' }
+              schema: { $ref: '#/components/schemas/RoleDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '409':
@@ -2779,14 +2802,15 @@ paths:
   /api/v1/inventory/product-categories:
     get:
       tags: [inventory]
-      summary: List the product categories and their default GST rates
+      summary: List the product categories
       description: |
         Requires `inventory.catalog.read` OR `inventory.catalog.manage`.
         The option list of the product form: every product category of the
-        platform reference table with the GST rate a new product in it takes
-        when `POST /inventory/products` sends no `gst_rate_bps`. The same
-        list for every company, in category-name order, not paginated.
-        Read-only: no rate or category is changed by this API.
+        platform reference table. A category carries no GST rate: the rate of a
+        product is the company GST rate entry it names (`gst_rate_id`, chosen from
+        `GET /company/gst-rates`). The same list for every company, in
+        category-name order, not paginated. Read-only: no category is changed by
+        this API.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -3778,7 +3802,9 @@ paths:
       tags: [orders]
       summary: List the company's quotations, newest first (cursor-paginated)
       description: |
-        Requires `orders.quotations.read` (the same permission as the single read). Lists only the
+        Requires `orders.quotations.read` (the same permission as the single read), narrowed by the
+        caller's lead scope exactly as the order list is (`orders.quotations.read_team` /
+        `read_all`, ADR 0075; the single read answers 404 outside it). Lists only the
         caller's company; an operator acting in a company through `X-Tenant-Id` lists that company.
 
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
@@ -3929,6 +3955,10 @@ paths:
       description: |
         Requires `orders.orders.read` (the same permission as the single read). Lists only the
         caller's company; an operator acting in a company through `X-Tenant-Id` lists that company.
+        Which orders it shows is the caller's lead scope (ADR 0075): own (the orders on leads
+        assigned to the caller), `orders.orders.read_team` (plus everyone under the caller) or
+        `orders.orders.read_all` (the whole company); the same scope narrows the single read, which
+        answers 404 outside it, and the `customer_lead_id` filter cannot reach past it.
 
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (an order state; anything else is 400 `invalid_status_filter`), `customer_lead_id`
@@ -5643,8 +5673,9 @@ components:
         token: { type: string }
 
     # ===== Capabilities ================================================
-    PreferencesDto:
+    PreferencesRequest:
       type: object
+      description: The PUT body, a full replace (every key required).
       required: [palette, mode, dock, auto_hide_dock, density, transparency]
       properties:
         palette:        { type: string, enum: [iris, ocean, coral, emerald] }
@@ -5653,6 +5684,22 @@ components:
         auto_hide_dock: { type: boolean }
         density:        { type: string, enum: [comfortable, compact] }
         transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
+
+    PreferencesDto:
+      description: |
+        The look as GET and PUT answer it. The enum lists are also CHECK constraints in the
+        database (migration 20261126000002): a new palette needs the domain list, a migration and
+        the web in the same change.
+      allOf:
+        - $ref: '#/components/schemas/PreferencesRequest'
+        - type: object
+          required: [updated_at]
+          properties:
+            updated_at:
+              type: string
+              format: date-time
+              nullable: true
+              description: When the look was last saved; null means never saved (the other fields are then the server defaults).
 
     CapabilitiesDto:
       type: object
@@ -6016,7 +6063,8 @@ components:
     CreateUserResponse:
       description: |
         The new user exactly as `GET /users/{userId}` returns it to this caller (a mutation answers the
-        updated resource, ADR 0038 web contract), plus `person_existed`.
+        resource, ADR 0074), plus `person_existed`. A creator who may not read users (`identity.users.view`)
+        gets `201` with only `{ "id": "<membership id>" }`.
       allOf:
         - $ref: '#/components/schemas/UserDto'
         - type: object
@@ -6117,17 +6165,6 @@ components:
             + the rolehierarchy.Edge are inserted in one transaction;
             cross-tenant + self-reference + cycle prevention runs at
             the DB layer (composite FK + check + cycle trigger).
-
-    CreateRoleResponse:
-      description: |
-        The new role exactly as `GET /roles/{roleId}` returns it (a mutation answers the updated
-        resource, ADR 0038 web contract). `role_id` repeats `id` for clients written before that.
-      allOf:
-        - $ref: '#/components/schemas/RoleDto'
-        - type: object
-          required: [role_id]
-          properties:
-            role_id: { type: string, format: uuid }
 
     UpdateRoleRequest:
       type: object

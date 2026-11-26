@@ -26,13 +26,13 @@ import (
 func (f e2eFixture) createRoleVia(t *testing.T, token string, body any) (httpResp, string) {
 	t.Helper()
 	r := f.roleWrite(t, http.MethodPost, "/api/v1/roles", token, body)
-	var out ports.CreateRoleResponse
+	var out ports.RoleDto
 	if r.status == http.StatusCreated {
 		if err := json.Unmarshal(r.body, &out); err != nil {
 			t.Fatalf("decode create role: %v", err)
 		}
 	}
-	return r, out.RoleID
+	return r, out.ID
 }
 
 func (f e2eFixture) roleDto(t *testing.T, token, id string) ports.RoleDto {

@@ -168,7 +168,7 @@ func TestBodyID_ManagerIDReachesCommandCanonical(t *testing.T) {
 			var a app.Application
 			a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, repo, roles, bodyPersons{}, func() time.Time { return bodyNow })
 			a.Queries.GetUser = query.NewGetUserHandler(repo, bodyPersons{})
-			rec := azServeApp(t, a, bodyAdminClaims(permission.IdentityPermissions.Users.Update), "PUT",
+			rec := azServeApp(t, a, bodyAdminClaims(permission.IdentityPermissions.Users.Update, permission.IdentityPermissions.Users.View), "PUT",
 				"/api/v1/users/"+azOther+"/manager", `{"manager_id":"`+spelled+`"}`)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d %s", rec.Code, rec.Body.String())
@@ -193,7 +193,7 @@ func TestBodyID_ManagerIDSelfSpellingRejected(t *testing.T) {
 			newBodyMembership(t, repo, azOther)
 			var a app.Application
 			a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, repo, roletest.NewFakeRepository(), bodyPersons{}, func() time.Time { return bodyNow })
-			rec := azServeApp(t, a, bodyAdminClaims(permission.IdentityPermissions.Users.Update), "PUT",
+			rec := azServeApp(t, a, bodyAdminClaims(permission.IdentityPermissions.Users.Update, permission.IdentityPermissions.Users.View), "PUT",
 				"/api/v1/users/"+azOther+"/manager", `{"manager_id":"`+spelled+`"}`)
 			if rec.Code != http.StatusUnprocessableEntity {
 				t.Fatalf("status %d %s, want 422", rec.Code, rec.Body.String())
@@ -243,7 +243,8 @@ func TestBodyID_RoleIDReachesCommandCanonicalAndDedups(t *testing.T) {
 			var a app.Application
 			a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, func() time.Time { return bodyNow })
 			a.Queries.GetUser = query.NewGetUserHandler(mems, bodyPersons{})
-			claims := bodyAdminClaims(permission.IdentityPermissions.Roles.Assign)
+			// users.view too: the 200 is the GET's body, which only a viewer receives (ADR 0074)
+			claims := bodyAdminClaims(permission.IdentityPermissions.Roles.Assign, permission.IdentityPermissions.Users.View)
 			path := "/api/v1/users/" + azOther + "/roles"
 			// Canonical assignment first, then the spelled one: the second must
 			// dedup (one assignment, canonical) exactly like a canonical repeat.
@@ -274,7 +275,7 @@ func TestBodyID_ParentRoleIDReachesCommandCanonical(t *testing.T) {
 			a.Commands.SetRoleParent = command.NewSetRoleParentHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, edges,
 				func() time.Time { return bodyNow }, func() rolehierarchy.ID { return "0190a000-0000-7000-8000-0000000000f1" })
 			a.Queries.GetRole = query.NewGetRoleHandler(roles, edges)
-			rec := azServeApp(t, a, bodyImpersonating(permission.IdentityPermissions.Roles.Update), "PATCH",
+			rec := azServeApp(t, a, bodyImpersonating(permission.IdentityPermissions.Roles.Update, permission.IdentityPermissions.Roles.View), "PATCH",
 				"/api/v1/roles/"+azRole+"/parent", `{"parent_role_id":"`+spelled+`","reason":"reorganise the tree"}`)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d %s", rec.Code, rec.Body.String())

@@ -35,11 +35,11 @@ func TestE2E_PathTenantRoutes_MatchingHeaderEqualsNoHeader(t *testing.T) {
 	}
 
 	susp := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "path header test"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
-		t.Errorf("identity.tenants.suspend POST suspend with matching header: %d %s, want 200", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "path header test"}, scopeHdr(v.TenantID)); r.status != http.StatusNoContent { // suspend without tenants.view: committed, no body (ADR 0074)
+		t.Errorf("identity.tenants.suspend POST suspend with matching header: %d %s, want 204", r.status, r.body)
 	}
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/activate", susp, nil, scopeHdr(v.TenantID)); r.status != http.StatusOK {
-		t.Errorf("identity.tenants.activate POST activate with matching header: %d %s, want 200", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/activate", susp, nil, scopeHdr(v.TenantID)); r.status != http.StatusNoContent {
+		t.Errorf("identity.tenants.activate POST activate with matching header: %d %s, want 204", r.status, r.body)
 	}
 }
 

@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -35,70 +37,77 @@ func handleGetUser(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		dto, ok := loadUserDto(w, log, r, a, tenant.ID(tid), id, "get user failed")
-		if !ok {
+		dto, err := readUserDto(r.Context(), a, tenant.ID(tid), id)
+		if err != nil {
+			writeUserReadError(w, log, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, dto)
 	})
 }
 
-// loadUserDto is the single-user read shared by GET /users/{id} and every user
-// write's answer, so both carry the same body under the same scoping. On failure it
-// writes the error and reports false.
-func loadUserDto(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id membership.ID, what string) (UserDto, bool) {
-	view, err := a.Queries.GetUser.Handle(r.Context(), query.GetUserQuery{TenantID: tid, MembershipID: id})
-	switch {
-	case errors.Is(err, membership.ErrNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
-		return UserDto{}, false
-	case err != nil:
-		log.ErrorContext(r.Context(), what, "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-		return UserDto{}, false
+// readUserDto is the single-user read shared by GET /users/{id} and every user
+// write's answer (ADR 0074), so both carry the same body under the same
+// scoping and field gates.
+func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membership.ID) (UserDto, error) {
+	view, err := a.Queries.GetUser.Handle(ctx, query.GetUserQuery{TenantID: tid, MembershipID: id})
+	if err != nil {
+		return UserDto{}, err
 	}
 	dto := projectUserViewToDto(view)
 	// The overrides ride the single read for a caller who holds the permission
 	// that changes them AND may act on this member (rank, not self). Anyone else
 	// gets the user without the field: no error, nothing to learn from.
-	if authn.Satisfies(r.Context(), permission.IdentityPermissions.Users.UpdatePermissions) {
-		ov, oerr := a.Queries.GetUserOverrides.Handle(r.Context(), query.GetUserOverridesQuery{
-			TenantID: tid, MembershipID: id, Actor: authn.AuthorityFrom(r.Context())})
-		switch {
-		case errors.Is(oerr, membership.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
-			return UserDto{}, false
-		case oerr != nil:
-			log.ErrorContext(r.Context(), "get user overrides failed", "err", oerr)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return UserDto{}, false
-		case ov.Visible:
+	if authn.Satisfies(ctx, permission.IdentityPermissions.Users.UpdatePermissions) {
+		ov, oerr := a.Queries.GetUserOverrides.Handle(ctx, query.GetUserOverridesQuery{
+			TenantID: tid, MembershipID: id, Actor: authn.AuthorityFrom(ctx)})
+		if oerr != nil {
+			return UserDto{}, oerr
+		}
+		if ov.Visible {
 			dto.PermissionOverrides = projectOverridesToDto(ov)
 			// the version of exactly the overrides returned: the save sends it back
 			dto.OverridesVersion = ov.Version
 		}
 	}
-	return dto, true
+	return dto, nil
 }
 
-// writeUserResult answers a user write: on success 200 with the user as GET
-// /users/{id} returns it (the response IS the refetch, ADR 0038 web contract);
-// otherwise the mapped refusal.
-func writeUserResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id membership.ID, err error) {
-	if err != nil {
-		writeUserMutationError(w, log, r, err)
+// writeUserReadError answers a failed GET /users/{id}.
+func writeUserReadError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+	if errors.Is(err, membership.ErrNotFound) {
+		writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
 		return
 	}
-	tid, ok := tenancy.FromContext(r.Context())
-	if !ok || tid == "" {
-		writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
-		return
-	}
-	dto, ok := loadUserDto(w, log, r, a, tenant.ID(tid), id, "read user after write failed")
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, dto)
+	log.ErrorContext(r.Context(), "get user failed", "err", err)
+	writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+}
+
+// answerUser is the shared answer for a user write (ADR 0074): the user as GET
+// /users/{id} returns it to this caller, under that route's own self-or-view
+// gate. mk wraps the read for a create's extra fields; status is 200 or 201.
+func answerUser[T any](w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id membership.ID, status int, err error, mk func(UserDto) T) { // arch-test:bare-any-generic — response wrapper; T is only marshalled.
+	httpanswer.Answer(w, r, httpanswer.Mutation[T]{
+		Log: log, What: "read user after write", Status: status, CreatedID: string(id), Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { writeUserMutationError(w, log, r, err) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.MaySelfOrSatisfy(ctx, string(id), permission.IdentityPermissions.Users.View)
+		},
+		Read: func(ctx context.Context) (T, error) {
+			dto, rerr := readUserDto(ctx, a, tid, id)
+			if rerr != nil {
+				var zero T
+				return zero, rerr
+			}
+			return mk(dto), nil
+		},
+		WriteJSON: writeJSON,
+	})
+}
+
+// writeUserResult answers an update of an existing user: 200 with the GET's body.
+func writeUserResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id membership.ID, err error) {
+	answerUser(w, log, r, a, tid, id, http.StatusOK, err, func(d UserDto) UserDto { return d })
 }
 
 // ----- ListUsers ------------------------------------------------------------
@@ -198,7 +207,7 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 			StatusMessage: req.StatusMessage,
 			Actor:         authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, id, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -226,7 +235,7 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			Reason:       req.Reason,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, id, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -248,7 +257,7 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			MembershipID: id,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, id, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -281,7 +290,7 @@ func handleAssignUserRole(log *slog.Logger, a app.Application) http.Handler {
 			RoleID:       roleID,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, mid, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
 	})
 }
 
@@ -308,7 +317,7 @@ func handleRevokeUserRole(log *slog.Logger, a app.Application) http.Handler {
 			RoleID:       rid,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, mid, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
 	})
 }
 
@@ -366,7 +375,7 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 				map[string][]string{"revoked": {FieldCodeAlsoGranted}})
 			return
 		}
-		writeUserResult(w, log, r, a, mid, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
 	})
 }
 
@@ -399,7 +408,7 @@ func handleAssignUserManager(log *slog.Logger, a app.Application) http.Handler {
 			ManagerID:    managerID,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, mid, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
 	})
 }
 
@@ -421,7 +430,7 @@ func handleRemoveUserManager(log *slog.Logger, a app.Application) http.Handler {
 			MembershipID: mid,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, mid, err)
+		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
 	})
 }
 
@@ -484,11 +493,10 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		dto, ok := loadUserDto(w, log, r, a, tenant.ID(tid), out.MembershipID, "read user after create failed")
-		if !ok {
-			return
-		}
-		writeJSON(w, http.StatusCreated, CreateUserResponse{UserDto: dto, PersonExisted: out.PersonExisted})
+		answerUser(w, log, r, a, tenant.ID(tid), out.MembershipID, http.StatusCreated, nil,
+			func(d UserDto) CreateUserResponse {
+				return CreateUserResponse{UserDto: d, PersonExisted: out.PersonExisted}
+			})
 	})
 }
 

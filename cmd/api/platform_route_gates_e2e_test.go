@@ -182,11 +182,11 @@ func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 
 	susp := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
 	w := f.registerAndLogin(t, "oksusp")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "gate test reason"}); r.status != http.StatusOK {
-		t.Errorf("operator with identity.tenants.suspend: %d %s, want 200", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "gate test reason"}); r.status != http.StatusNoContent { // no tenants.view: committed, no body (ADR 0074)
+		t.Errorf("operator with identity.tenants.suspend: %d %s, want 204", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/activate", susp, nil); r.status != http.StatusOK {
-		t.Errorf("operator with identity.tenants.activate: %d %s, want 200", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/activate", susp, nil); r.status != http.StatusNoContent {
+		t.Errorf("operator with identity.tenants.activate: %d %s, want 204", r.status, r.body)
 	}
 
 	users := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersManage}, false)

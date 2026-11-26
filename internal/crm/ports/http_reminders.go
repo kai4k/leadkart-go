@@ -60,7 +60,7 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 			Type:                   reminder.TypeManual,
 			DueAt:                  req.DueAt,
 			Notes:                  req.Notes,
-			OnlyAssignedTo:         assigneeScope(r),
+			OnlyAssignedTo:         assigneeScope(r.Context()),
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
@@ -136,7 +136,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 			filter.LeadID = crmlead.ID(canon)
 		}
 
-		selfFilter := assigneeScope(r)
+		selfFilter := assigneeScope(r.Context())
 		// Mirror of the leads-list privilege-probe guard (reviewer H8):
 		// caller without read_all + an explicit assignee= that doesn't
 		// match their own membership is a probe.
@@ -186,7 +186,7 @@ func handleMarkReminderSent(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.MarkReminderSent.Handle(r.Context(), command.MarkReminderSentCommand{
 			TenantID: tid, ReminderID: id, MarkedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r),
+			OnlyAssignedTo: assigneeScope(r.Context()),
 		})
 		mapReminderMutationErr(w, log, r, err, "mark reminder sent")
 	})
@@ -221,7 +221,7 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.CancelReminder.Handle(r.Context(), command.CancelReminderCommand{
 			TenantID: tid, ReminderID: id, CancelledByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r),
+			OnlyAssignedTo: assigneeScope(r.Context()),
 		})
 		mapReminderMutationErr(w, log, r, err, "cancel reminder")
 	})

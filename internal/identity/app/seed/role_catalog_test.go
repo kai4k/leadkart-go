@@ -118,23 +118,29 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	crmManager := []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign, p.Crm.Leads.Manage}
 	crmExec := []string{p.Crm.Leads.Read, p.Crm.Leads.Manage}
 	invRead := []string{p.Inventory.Catalog.Read, p.Inventory.Stock.Read}
+	// Which orders and quotations a role sees is its permissions (ADR 0075): none of these =
+	// the records on the caller's own leads; team = plus the reporting hierarchy; all = everything.
+	ordersAll := []string{p.Orders.Quotations.ReadAll, p.Orders.Orders.ReadAll}
+	ordersTeam := []string{p.Orders.Quotations.ReadTeam, p.Orders.Orders.ReadTeam}
 	want := map[string][]string{
 		role.SystemRoles.Tenant.Administrator:       slices.Concat([]string{p.Meta.TenantAdmin}, tasksManager),
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksManager, ordersRead),
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksManager, directory, approver, crmManager, invRead,
-			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead),
+			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersAll),
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
-		role.SystemRoles.Tenant.SalesManager:    slices.Concat(invRead, tasksManager, ordersFull, directory, approver, crmManager),
+		role.SystemRoles.Tenant.SalesManager:    slices.Concat(invRead, tasksManager, ordersFull, ordersAll, directory, approver, crmManager),
 		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
 		role.SystemRoles.Tenant.PurchaseManager: slices.Concat([]string{p.Inventory.Catalog.Manage, p.Inventory.Stock.Manage},
 			tasksManager, directory, approver),
 		role.SystemRoles.Tenant.PurchaseExecutive: tasksMember,
 		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksManager, dispatchOps, directory, approver,
-			[]string{p.Orders.Orders.Read, p.Inventory.Stock.Read}),
-		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps),
+			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}),
+		// the dispatch team packs and ships every order of the company
+		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksManager, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       tasksMember,
-		role.SystemRoles.Tenant.TeamLead: slices.Concat(directory, approver, crmExec,
+		role.SystemRoles.Tenant.TeamLead: slices.Concat(directory, approver, crmExec, ordersTeam,
+			[]string{p.Orders.Quotations.Read, p.Orders.Orders.Read},
 			[]string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign}),
 	}
 	// Every tenant role additionally carries the self-service notification

@@ -167,10 +167,10 @@ func TestListAuditByTenant_HappyPath_BuildsView(t *testing.T) {
 	if len(r.tenantArgs) != 1 {
 		t.Fatalf("reader calls = %d, want 1", len(r.tenantArgs))
 	}
-	if !r.tenantArgs[0].before.Equal(audit.FirstPageBefore) {
+	if !r.tenantArgs[0].before.Equal(pagination.FirstPageSortValue()) {
 		t.Errorf("before = %v, want sentinel", r.tenantArgs[0].before)
 	}
-	if r.tenantArgs[0].beforeID != audit.FirstPageBeforeID {
+	if r.tenantArgs[0].beforeID != uuid.Max {
 		t.Errorf("beforeID = %v, want sentinel", r.tenantArgs[0].beforeID)
 	}
 	if r.tenantArgs[0].limit != 51 {
@@ -237,7 +237,7 @@ func TestListAuditByTenant_MalformedCursorIDFallsBackToSentinel(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if !r.tenantArgs[0].before.Equal(audit.FirstPageBefore) {
+	if !r.tenantArgs[0].before.Equal(pagination.FirstPageSortValue()) {
 		t.Errorf("before should fall back to sentinel; got %v", r.tenantArgs[0].before)
 	}
 }
@@ -309,7 +309,7 @@ func TestListAuditByUser_HappyPath_CallsReaderWithSentinel(t *testing.T) {
 	if r.userArgs[0].limit != 51 {
 		t.Errorf("limit = %d, want 51", r.userArgs[0].limit)
 	}
-	if !r.userArgs[0].before.Equal(audit.FirstPageBefore) {
+	if !r.userArgs[0].before.Equal(pagination.FirstPageSortValue()) {
 		t.Errorf("before = %v, want sentinel", r.userArgs[0].before)
 	}
 }

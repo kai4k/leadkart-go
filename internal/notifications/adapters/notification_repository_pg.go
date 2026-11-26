@@ -28,19 +28,6 @@ import (
 // suppressed (at-least-once replay safety). Matches notificationtest.DedupWindow.
 const DedupWindow = 5 * time.Minute
 
-// maxCursorTime is the sentinel upper bound for the keyset cursor's first page
-// (created_at, id) < (max, max).
-func maxCursorTime() time.Time { return time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC) }
-
-// maxCursorUUID is the all-FF first-page tiebreak cursor (greater than every
-// realistic UUIDv7). Byte-array literal — no MustParse in the request path.
-func maxCursorUUID() uuid.UUID {
-	return uuid.UUID{
-		0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-		0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-	}
-}
-
 // NotificationRepository is the pgx/sqlc-backed [notification.Repository].
 type NotificationRepository struct {
 	pool *pgxpool.Pool
@@ -202,8 +189,8 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 		return pagination.Page[*notification.Notification]{}, fmt.Errorf("notification repo: parse recipient id: %w", err)
 	}
 
-	cursorCreatedAt := pgconv.PgRequiredTimestamp(maxCursorTime())
-	cursorID := pgconv.PgUUID(maxCursorUUID())
+	cursorCreatedAt := pgconv.PgRequiredTimestamp(pagination.FirstPageSortValue())
+	cursorID := pgconv.PgUUID(uuid.Max)
 	if cursor.ID != "" {
 		cursorCreatedAt = pgconv.PgRequiredTimestamp(cursor.SortValue)
 		cid, perr := uuid.Parse(cursor.ID)

@@ -4,7 +4,7 @@
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 
-// G2 (ADR 0038 web contract, mutations return the updated resource): tenant,
+// G2 (ADR 0074, mutations return the updated resource): tenant,
 // person and permission-request writes answer 200 with the SAME body their GET
 // returns.
 

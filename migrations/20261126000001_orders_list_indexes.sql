@@ -1,9 +1,12 @@
 -- Orders and quotations lists (GET /api/v1/orders/orders, GET /api/v1/orders/quotations).
 --
 -- The unfiltered, newest-first page of a company (and the placed-date range) walks
--- (tenant_id, created_at DESC, id DESC) with no sort step. The existing (tenant_id, state, ...) and
--- (tenant_id, customer_lead_id, ...) indexes serve the filtered pages; nothing served the page with
--- no filter, which would have read and sorted every order of the company.
+-- (tenant_id, created_at DESC, id DESC) with no sort step; nothing served the page with no filter,
+-- which would have read and sorted every order of the company. The list statements keep their
+-- optional filters as `($n = '' OR state = $n)` terms, which a generic (prepared) plan cannot fold
+-- away, so a filtered page is NOT guaranteed to use the (tenant_id, state, ...) or
+-- (tenant_id, customer_lead_id, ...) index: the planner may walk this index and filter, which is
+-- the pinned and acceptable shape (the plan test runs the shipped statement under a forced generic plan).
 
 -- +goose Up
 -- +goose StatementBegin

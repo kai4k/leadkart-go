@@ -8,6 +8,7 @@
 package app
 
 import (
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -16,6 +17,9 @@ import (
 type Application struct {
 	Commands Commands
 	Queries  Queries
+	// LeadTeam answers who reports to a member. The HTTP port needs it to resolve a
+	// caller's team scope (leadscope, ADR 0075) before it calls the scoped queries.
+	LeadTeam leadscope.TeamReader
 }
 
 // Commands aggregates all Orders command handlers (BRD §6.4 + ADR 0063 saga).

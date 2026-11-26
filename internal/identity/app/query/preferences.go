@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/preference"
 )
@@ -19,10 +20,13 @@ type PreferencesView struct {
 	AutoHideDock bool
 	Density      string
 	Transparency string
+	// UpdatedAt is when the look was last saved; nil means it was never saved and the
+	// values are the server defaults, which the web must tell apart from a saved look.
+	UpdatedAt *time.Time
 }
 
-// PreferencesViewOf maps validated values to the read model.
-func PreferencesViewOf(v preference.Values) PreferencesView {
+// preferencesViewOf maps validated values to the read model.
+func preferencesViewOf(v preference.Values) PreferencesView {
 	return PreferencesView{
 		Palette: string(v.Palette), Mode: string(v.Mode), Dock: string(v.Dock),
 		AutoHideDock: v.AutoHideDock, Density: string(v.Density), Transparency: string(v.Transparency),
@@ -47,10 +51,13 @@ func (h GetPreferencesHandler) Handle(ctx context.Context, q GetPreferencesQuery
 	}
 	p, err := h.repo.GetByPersonID(ctx, q.PersonID)
 	if errors.Is(err, preference.ErrNotFound) {
-		return PreferencesViewOf(preference.Defaults()), nil
+		return preferencesViewOf(preference.Defaults()), nil
 	}
 	if err != nil {
 		return PreferencesView{}, fmt.Errorf("get_preferences: %w", err)
 	}
-	return PreferencesViewOf(p.Values()), nil
+	view := preferencesViewOf(p.Values())
+	savedAt := p.UpdatedAt()
+	view.UpdatedAt = &savedAt
+	return view, nil
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -181,6 +182,16 @@ func TestE2E_OrdersList_Orders(t *testing.T) {
 	if st, _, body := listOrders(t, f, tok, "?cursor=%21%21", nil); st != http.StatusBadRequest {
 		t.Fatalf("bad cursor: %d %s", st, body)
 	}
+	// a cursor that decodes but names no UUID is as invalid as one that does not decode (it was a 500)
+	notUUID := url.QueryEscape(pagination.Encode(pagination.Cursor{SortValue: time.Now().UTC(), ID: "not-a-uuid"}))
+	for path, list := range map[string]func() int{
+		"orders":     func() int { st, _, _ := listOrders(t, f, tok, "?cursor="+notUUID, nil); return st },
+		"quotations": func() int { st, _, _ := listQuotations(t, f, tok, "?cursor="+notUUID, nil); return st },
+	} {
+		if st := list(); st != http.StatusBadRequest {
+			t.Fatalf("%s: a cursor whose id is not a UUID answers %d, want 400", path, st)
+		}
+	}
 }
 
 func TestE2E_OrdersList_TenantScopeAndPermissions(t *testing.T) {
@@ -200,10 +211,11 @@ func TestE2E_OrdersList_TenantScopeAndPermissions(t *testing.T) {
 	if _, got, _ := listQuotations(t, f, b.AccessToken, "?customer_lead_id="+seedA.lead, nil); len(got.Items) != 0 {
 		t.Fatalf("B filter by A's lead leaked: %+v", got)
 	}
-	// B's browser-supplied X-Tenant-Id naming A grants nothing (tenant users are not operators):
-	// the request is refused, or answered from B's own tenant (A's order never shows).
-	if st, got, body := listOrders(t, f, b.AccessToken, "", map[string]string{"X-Tenant-Id": a.TenantID}); st == http.StatusOK && len(got.Items) != 0 {
-		t.Fatalf("a tenant user acted in another tenant through X-Tenant-Id: %s", body)
+	// B's browser-supplied X-Tenant-Id naming A grants nothing: for a tenant member the header is
+	// IGNORED (openapi: "The header is IGNORED ... for every other caller"), so the list is answered
+	// from B's own tenant, which holds no order.
+	if st, got, body := listOrders(t, f, b.AccessToken, "", map[string]string{"X-Tenant-Id": a.TenantID}); st != http.StatusOK || len(got.Items) != 0 {
+		t.Fatalf("X-Tenant-Id from a tenant member: %d %s, want 200 from the member's own tenant with no item", st, body)
 	}
 
 	// A member without a role holds neither orders.orders.read nor orders.quotations.read.

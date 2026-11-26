@@ -302,11 +302,11 @@ func TestAttack_Inputs_ExtraFieldsConferNothing(t *testing.T) {
 	if r.status != http.StatusCreated {
 		t.Fatalf("create role with extra fields: %d %s, want 201 (the extra fields are ignored)", r.status, r.body)
 	}
-	var created ports.CreateRoleResponse
+	var created ports.RoleDto
 	if err := json.Unmarshal(r.body, &created); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	got := f.roleDto(t, w.owner.AccessToken, created.RoleID)
+	got := f.roleDto(t, w.owner.AccessToken, created.ID)
 	if got.IsSuperAdmin || got.IsSystemDefault || got.TenantID != w.owner.TenantID || len(got.Permissions) != 0 || got.HierarchyLevel != 60 {
 		t.Errorf("the smuggled fields took effect: %+v", got)
 	}

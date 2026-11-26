@@ -88,8 +88,8 @@ func (r *StockMovementRepository) ListByBatchPage(ctx context.Context, tenantID 
 		return pagination.Page[*stockmovement.Movement]{}, fmt.Errorf("movement repo: parse batch id: %w", err)
 	}
 
-	cursorOccurredAt := pgconv.PgRequiredTimestamp(maxCursorTime())
-	cursorID := pgconv.PgUUID(maxCursorUUID())
+	cursorOccurredAt := pgconv.PgRequiredTimestamp(pagination.FirstPageSortValue())
+	cursorID := pgconv.PgUUID(uuid.Max)
 	if req.Cursor.ID != "" {
 		cursorOccurredAt = pgconv.PgRequiredTimestamp(req.Cursor.SortValue)
 		uid, perr := uuid.Parse(req.Cursor.ID)

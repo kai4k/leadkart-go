@@ -545,14 +545,14 @@ func TestE2E_CrossTenant_RoleRouteHiddenAsNotFound(t *testing.T) {
 	if createInB.status != http.StatusCreated {
 		t.Fatalf("create role in B: status %d body %s", createInB.status, createInB.body)
 	}
-	var bRole ports.CreateRoleResponse
+	var bRole ports.RoleDto
 	if err := json.Unmarshal(createInB.body, &bRole); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 
 	// Tenant A tries to read it → 404.
 	read := f.authedJSON(t, http.MethodGet,
-		"/api/v1/roles/"+bRole.RoleID, tenantA.AccessToken, nil)
+		"/api/v1/roles/"+bRole.ID, tenantA.AccessToken, nil)
 	if read.status != http.StatusNotFound {
 		t.Errorf("GET cross-tenant role: status %d, want 404; body=%s", read.status, read.body)
 	}
@@ -560,7 +560,7 @@ func TestE2E_CrossTenant_RoleRouteHiddenAsNotFound(t *testing.T) {
 	// Tenant A's own caller cannot write any role (LeadKart platform authority, ADR 0073 addendum): the
 	// route gate answers 403 before the role is looked up, so there is nothing to hide.
 	for _, verb := range []string{"deactivate", "reactivate"} {
-		res := f.doWithHeaders(t, http.MethodPost, "/api/v1/roles/"+bRole.RoleID+"/"+verb, tenantA.AccessToken, nil, asCompanyHdr)
+		res := f.doWithHeaders(t, http.MethodPost, "/api/v1/roles/"+bRole.ID+"/"+verb, tenantA.AccessToken, nil, asCompanyHdr)
 		if res.status != http.StatusForbidden {
 			t.Errorf("company POST %s cross-tenant role: status %d, want 403 (the gate); body=%s", verb, res.status, res.body)
 		}
@@ -568,7 +568,7 @@ func TestE2E_CrossTenant_RoleRouteHiddenAsNotFound(t *testing.T) {
 	// The platform operator scoped to tenant A reaches A's roles only: B's role is a 404 (a role is
 	// never deleted, ADR 0073).
 	for _, verb := range []string{"deactivate", "reactivate"} {
-		res := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+bRole.RoleID+"/"+verb, tenantA.AccessToken, nil)
+		res := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+bRole.ID+"/"+verb, tenantA.AccessToken, nil)
 		if res.status != http.StatusNotFound {
 			t.Errorf("operator scoped to A: POST %s on B's role: status %d, want 404; body=%s", verb, res.status, res.body)
 		}
@@ -586,7 +586,7 @@ func TestE2E_CrossTenant_RoleRouteHiddenAsNotFound(t *testing.T) {
 		t.Fatalf("list decode: %v", err)
 	}
 	for _, r := range lr.Roles {
-		if r.ID == bRole.RoleID {
+		if r.ID == bRole.ID {
 			t.Errorf("Tenant A's listing leaked Tenant B role %s", r.ID)
 		}
 	}

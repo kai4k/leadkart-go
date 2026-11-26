@@ -171,12 +171,16 @@ type dispatchPermissions struct {
 }
 
 // ordersQuotationsPermissions cover the Quotation aggregate (BRD §6.4):
-// Read = view; Manage = create / revise / approve / reject.
-type ordersQuotationsPermissions struct{ Read, Manage string }
+// Read = view; Manage = create / revise / approve / reject. Which quotations
+// Read shows is decided by two more permissions (ADR 0075): none = those on
+// leads assigned to me; ReadTeam = mine plus my reporting hierarchy's;
+// ReadAll = the whole company. Neither grants view on its own.
+type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll string }
 
 // ordersOrdersPermissions cover the Order aggregate: Read = view; Manage =
 // drive the fulfillment lifecycle (token / confirm / pack / invoice / cancel).
-type ordersOrdersPermissions struct{ Read, Manage string }
+// ReadTeam / ReadAll widen which orders Read shows, as for quotations (ADR 0075).
+type ordersOrdersPermissions struct{ Read, Manage, ReadTeam, ReadAll string }
 
 // ordersPaymentsPermissions cover the Payment ledger: Read = view; Record =
 // record a receipt.
@@ -354,12 +358,16 @@ var IdentityPermissions = struct {
 
 	Orders: ordersPermissions{
 		Quotations: ordersQuotationsPermissions{
-			Read:   "orders.quotations.read",
-			Manage: "orders.quotations.manage",
+			Read:     "orders.quotations.read",
+			Manage:   "orders.quotations.manage",
+			ReadTeam: "orders.quotations.read_team",
+			ReadAll:  "orders.quotations.read_all",
 		},
 		Orders: ordersOrdersPermissions{
-			Read:   "orders.orders.read",
-			Manage: "orders.orders.manage",
+			Read:     "orders.orders.read",
+			Manage:   "orders.orders.manage",
+			ReadTeam: "orders.orders.read_team",
+			ReadAll:  "orders.orders.read_all",
 		},
 		Payments: ordersPaymentsPermissions{
 			Read:   "orders.payments.read",
@@ -420,7 +428,9 @@ func allNames() []string {
 
 		// Orders bounded context (ADR 0063).
 		p.Orders.Quotations.Read, p.Orders.Quotations.Manage,
+		p.Orders.Quotations.ReadTeam, p.Orders.Quotations.ReadAll,
 		p.Orders.Orders.Read, p.Orders.Orders.Manage,
+		p.Orders.Orders.ReadTeam, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
 

@@ -1,19 +1,22 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"log/slog"
 	"net/http"
 	"strconv"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -33,10 +36,7 @@ func handleGetRole(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		view, err := a.Queries.GetRole.Handle(r.Context(), query.GetRoleQuery{
-			TenantID: tenant.ID(tid),
-			RoleID:   id,
-		})
+		dto, err := readRoleDto(r.Context(), a, tenant.ID(tid), id)
 		switch {
 		case errors.Is(err, role.ErrNotFound):
 			writeError(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
@@ -46,7 +46,34 @@ func handleGetRole(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, projectRoleViewToDto(view))
+		writeJSON(w, http.StatusOK, dto)
+	})
+}
+
+// readRoleDto is the single-role read shared by GET /roles/{id} and every role
+// write's answer (ADR 0074).
+func readRoleDto(ctx context.Context, a app.Application, tid tenant.ID, id role.ID) (RoleDto, error) {
+	view, err := a.Queries.GetRole.Handle(ctx, query.GetRoleQuery{TenantID: tid, RoleID: id})
+	if err != nil {
+		return RoleDto{}, err
+	}
+	return projectRoleViewToDto(view), nil
+}
+
+// answerRole is the shared answer for a role write (ADR 0074): the role as GET
+// /roles/{id} returns it, to a caller who holds roles.view. status is 200 or 201.
+func answerRole(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id role.ID, status int, err error) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[RoleDto]{
+		Log: log, What: "read role after write", Status: status, CreatedID: id.String(), Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { writeRoleMutationError(w, log, r, err) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.Satisfies(ctx, permission.IdentityPermissions.Roles.View)
+		},
+		Read: func(ctx context.Context) (RoleDto, error) {
+			return readRoleDto(ctx, a, tid, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, role.ErrNotFound) },
+		WriteJSON: writeJSON,
 	})
 }
 
@@ -149,11 +176,7 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		dto, ok := loadRoleDto(w, log, r, a, out.RoleID, "read role after create failed")
-		if !ok {
-			return
-		}
-		writeJSON(w, http.StatusCreated, CreateRoleResponse{RoleDto: dto, RoleID: out.RoleID.String()})
+		answerRole(w, log, r, a, tenant.ID(tid), out.RoleID, http.StatusCreated, nil)
 	})
 }
 
@@ -193,7 +216,7 @@ func handleSetRoleParent(log *slog.Logger, a app.Application) http.Handler {
 			Reason:            req.Reason,
 			Actor:             authn.AuthorityFrom(r.Context()),
 		})
-		writeRoleResult(w, log, r, a, id, err)
+		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -234,7 +257,7 @@ func handleUpdateRole(log *slog.Logger, a app.Application) http.Handler {
 			HierarchyLevel: hl,
 			Actor:          authn.AuthorityFrom(r.Context()),
 		})
-		writeRoleResult(w, log, r, a, id, err)
+		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -264,7 +287,7 @@ func handleReplaceRolePermissions(log *slog.Logger, a app.Application) http.Hand
 				PermissionNames: req.Permissions,
 				Actor:           authn.AuthorityFrom(r.Context()),
 			})
-		writeRoleResult(w, log, r, a, id, err)
+		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -293,7 +316,7 @@ func handleGrantRolePermission(log *slog.Logger, a app.Application) http.Handler
 				PermissionName: req.Permission,
 				Actor:          authn.AuthorityFrom(r.Context()),
 			})
-		writeRoleResult(w, log, r, a, id, err)
+		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -322,7 +345,7 @@ func handleRevokeRolePermission(log *slog.Logger, a app.Application) http.Handle
 				PermissionName: req.Permission,
 				Actor:          authn.AuthorityFrom(r.Context()),
 			})
-		writeRoleResult(w, log, r, a, id, err)
+		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -359,7 +382,7 @@ func handleChangeRoleStatus(log *slog.Logger, a app.Application, reactivate bool
 		} else {
 			err = a.Commands.DeactivateRole.Handle(r.Context(), cmd)
 		}
-		writeRoleResult(w, log, r, a, id, err)
+		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
 	})
 }
 
@@ -395,36 +418,9 @@ func actorMembershipFromContext(r *http.Request) membership.ID {
 	return membership.ID(authn.ActorMembershipID(r.Context()))
 }
 
-// writeRoleResult answers a role write: on success 200 with the role as
-// GET /roles/{id} returns it (the response IS the refetch, ADR 0038 web
-// contract), through the same query and projection; otherwise the mapped refusal.
-func writeRoleResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id role.ID, err error) {
-	if err != nil {
-		writeRoleMutationError(w, log, r, err)
-		return
-	}
-	dto, ok := loadRoleDto(w, log, r, a, id, "read role after write failed")
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, dto)
-}
-
-// loadRoleDto reads the role in the request's tenant scope, the read GET
-// /roles/{id} serves; on failure it writes the error and reports false.
-func loadRoleDto(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id role.ID, what string) (RoleDto, bool) {
-	tid, ok := tenancy.FromContext(r.Context())
-	if !ok || tid == "" {
-		writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
-		return RoleDto{}, false
-	}
-	view, err := a.Queries.GetRole.Handle(r.Context(), query.GetRoleQuery{TenantID: tenant.ID(tid), RoleID: id})
-	if err != nil {
-		log.ErrorContext(r.Context(), what, "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-		return RoleDto{}, false
-	}
-	return projectRoleViewToDto(view), true
+// writeRoleResult answers an update of an existing role (see [answerRole]).
+func writeRoleResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id role.ID, err error) {
+	answerRole(w, log, r, a, tid, id, http.StatusOK, err)
 }
 
 // writeRoleMutationError maps a failed role write (err is never nil) to its HTTP refusal.

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
 
@@ -31,6 +33,18 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	}
 	if decoded.ID != original.ID {
 		t.Errorf("id = %q, want %q", decoded.ID, original.ID)
+	}
+}
+
+func TestFirstPageSentinels(t *testing.T) {
+	t.Parallel()
+
+	want := time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+	if got := pagination.FirstPageSortValue(); !got.Equal(want) {
+		t.Errorf("FirstPageSortValue = %v, want %v", got, want)
+	}
+	if pagination.FirstPageID != uuid.Max.String() {
+		t.Errorf("FirstPageID = %q, want uuid.Max %q", pagination.FirstPageID, uuid.Max.String())
 	}
 }
 

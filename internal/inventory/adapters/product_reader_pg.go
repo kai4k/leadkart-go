@@ -75,7 +75,7 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, fi
 	if err != nil {
 		return nil, fmt.Errorf("product reader: parse tenant id: %w", err)
 	}
-	cursorCreatedAt, cursorID := maxCursorTime(), maxCursorUUID()
+	cursorCreatedAt, cursorID := pagination.FirstPageSortValue(), uuid.Max
 	if cursor.ID != "" {
 		uid, perr := uuid.Parse(cursor.ID)
 		if perr != nil {

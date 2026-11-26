@@ -9,10 +9,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
+
+// noLeads is a lead source for tests of an unrestricted scope, which never asks it anything.
+var noLeads = &leadsFake{}
 
 type fakeOrderReader struct {
 	rows   []query.OrderView
@@ -53,8 +57,8 @@ func orderViews(n int) []query.OrderView {
 func TestListOrdersPageHandler_PeeksOneExtraRowAndBuildsCursor(t *testing.T) {
 	t.Parallel()
 	r := &fakeOrderReader{rows: orderViews(3)} // page size 2 -> reader returned 3 (peek)
-	h := query.NewListOrdersPageHandler(r)
-	page, err := h.Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 2})
+	h := query.NewListOrdersPageHandler(r, noLeads)
+	page, err := h.Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 2, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, 3, r.gotLim, "handler asks for page size + 1")
 	require.Equal(t, tenant.ID("t1"), r.gotTID)
@@ -67,8 +71,8 @@ func TestListOrdersPageHandler_PeeksOneExtraRowAndBuildsCursor(t *testing.T) {
 
 func TestListOrdersPageHandler_EmptyIsNonNilSlice(t *testing.T) {
 	t.Parallel()
-	h := query.NewListOrdersPageHandler(&fakeOrderReader{})
-	page, err := h.Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1"})
+	h := query.NewListOrdersPageHandler(&fakeOrderReader{}, noLeads)
+	page, err := h.Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.NotNil(t, page.Items)
 	require.False(t, page.HasMore)
@@ -77,21 +81,21 @@ func TestListOrdersPageHandler_EmptyIsNonNilSlice(t *testing.T) {
 func TestListOrdersPageHandler_DefaultPageSizeClamped(t *testing.T) {
 	t.Parallel()
 	r := &fakeOrderReader{}
-	_, err := query.NewListOrdersPageHandler(r).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 9999})
+	_, err := query.NewListOrdersPageHandler(r, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 9999, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, pagination.MaxPageSize+1, r.gotLim)
 }
 
 func TestListOrdersPageHandler_RequiresTenant(t *testing.T) {
 	t.Parallel()
-	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{}).Handle(t.Context(), query.ListOrdersPageQuery{})
+	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{}, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{Scope: leadscope.All()})
 	require.Error(t, err)
 }
 
 func TestListOrdersPageHandler_ReaderErrorWrapped(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
-	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{err: boom}).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1"})
+	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{err: boom}, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Scope: leadscope.All()})
 	require.ErrorIs(t, err, boom)
 }
 
@@ -100,7 +104,7 @@ func TestListOrdersPageHandler_PassesFilter(t *testing.T) {
 	r := &fakeOrderReader{}
 	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	f := query.OrderListFilter{State: "packed", CustomerLeadID: "lead-1", PlacedFrom: &from}
-	_, err := query.NewListOrdersPageHandler(r).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Filter: f})
+	_, err := query.NewListOrdersPageHandler(r, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Filter: f, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, f, r.gotF)
 }
@@ -111,8 +115,8 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 	r := &fakeQuotationReader{rows: []query.QuotationView{
 		{ID: "q-0", CreatedAt: base}, {ID: "q-1", CreatedAt: base.Add(-time.Hour)},
 	}}
-	page, err := query.NewListQuotationsPageHandler(r).Handle(t.Context(), query.ListQuotationsPageQuery{
-		TenantID: "t1", PageSize: 1, Filter: query.QuotationListFilter{State: "draft"},
+	page, err := query.NewListQuotationsPageHandler(r, noLeads).Handle(t.Context(), query.ListQuotationsPageQuery{
+		TenantID: "t1", PageSize: 1, Filter: query.QuotationListFilter{State: "draft"}, Scope: leadscope.All(),
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, r.gotLim)
@@ -123,6 +127,6 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 
 func TestListQuotationsPageHandler_RequiresTenant(t *testing.T) {
 	t.Parallel()
-	_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}).Handle(t.Context(), query.ListQuotationsPageQuery{})
+	_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}, noLeads).Handle(t.Context(), query.ListQuotationsPageQuery{Scope: leadscope.All()})
 	require.Error(t, err)
 }

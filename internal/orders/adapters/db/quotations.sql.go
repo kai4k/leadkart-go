@@ -123,7 +123,7 @@ func (q *Queries) InsertQuotation(ctx context.Context, arg InsertQuotationParams
 }
 
 const listQuotationsPage = `-- name: ListQuotationsPage :many
-SELECT id, tenant_id, customer_lead_id, state, revisions,
+SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
        created_at, created_by_membership_id
@@ -131,17 +131,20 @@ FROM   orders.quotations
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
 AND    ($3::uuid IS NULL OR customer_lead_id = $3)
-AND    ($4::timestamptz IS NULL OR created_at >= $4)
-AND    ($5::timestamptz IS NULL OR created_at < $5)
-AND    (created_at, id) < ($6::timestamptz, $7::uuid)
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+AND    ($6::timestamptz IS NULL OR created_at >= $6)
+AND    ($7::timestamptz IS NULL OR created_at < $7)
+AND    (created_at, id) < ($8::timestamptz, $9::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $8
+LIMIT  $10
 `
 
 type ListQuotationsPageParams struct {
 	TenantID        pgtype.UUID
 	State           string
 	CustomerLeadID  pgtype.UUID
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
 	PlacedFrom      pgtype.Timestamptz
 	PlacedTo        pgtype.Timestamptz
 	CursorCreatedAt pgtype.Timestamptz
@@ -149,13 +152,32 @@ type ListQuotationsPageParams struct {
 	RowLimit        int32
 }
 
+type ListQuotationsPageRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	CustomerLeadID         pgtype.UUID
+	State                  string
+	Revisions              []byte
+	ApprovedAt             pgtype.Timestamptz
+	ApprovedByMembershipID pgtype.UUID
+	RejectedAt             pgtype.Timestamptz
+	RejectedByMembershipID pgtype.UUID
+	RejectionReason        string
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+}
+
 // Read model for the quotation list. Keyset on (created_at, id) DESC per ADR
-// 0038; same filter semantics as ListOrdersPage.
-func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPageParams) ([]OrdersQuotation, error) {
+// 0038; same filter semantics as ListOrdersPage. The list shows only the CURRENT
+// revision, so only the last element of the revision history leaves the database
+// (a one-element array: the history of a long-negotiated quotation is never read here).
+func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPageParams) ([]ListQuotationsPageRow, error) {
 	rows, err := q.db.Query(ctx, listQuotationsPage,
 		arg.TenantID,
 		arg.State,
 		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
 		arg.PlacedFrom,
 		arg.PlacedTo,
 		arg.CursorCreatedAt,
@@ -166,9 +188,9 @@ func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPage
 		return nil, err
 	}
 	defer rows.Close()
-	var items []OrdersQuotation
+	var items []ListQuotationsPageRow
 	for rows.Next() {
-		var i OrdersQuotation
+		var i ListQuotationsPageRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,

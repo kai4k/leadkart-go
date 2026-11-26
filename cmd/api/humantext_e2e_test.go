@@ -117,11 +117,11 @@ func TestE2E_HumanText_RoleNamesRefused_NothingWritten(t *testing.T) {
 	if ok.status != http.StatusCreated {
 		t.Fatalf("create a clean role: %d %s", ok.status, ok.body)
 	}
-	var created ports.CreateRoleResponse
+	var created ports.RoleDto
 	if err := json.Unmarshal(ok.body, &created); err != nil {
 		t.Fatal(err)
 	}
-	r = f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+created.RoleID, tn.AccessToken, ports.UpdateRoleRequest{Name: "Plain" + rlo + "Role"})
+	r = f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+created.ID, tn.AccessToken, ports.UpdateRoleRequest{Name: "Plain" + rlo + "Role"})
 	requireInvalidCharacters(t, "rename role", r, "role_invalid", "name")
 
 	rolesAfter := f.authedJSON(t, http.MethodGet, "/api/v1/roles", tn.AccessToken, nil)
@@ -133,7 +133,7 @@ func TestE2E_HumanText_RoleNamesRefused_NothingWritten(t *testing.T) {
 		t.Errorf("roles %d -> %d; want +1 (the clean role only)", len(before.Roles), len(after.Roles))
 	}
 	for _, ro := range after.Roles {
-		if ro.ID == created.RoleID && ro.Name != "Plain Role" {
+		if ro.ID == created.ID && ro.Name != "Plain Role" {
 			t.Errorf("the refused rename changed the role to %q", ro.Name)
 		}
 	}

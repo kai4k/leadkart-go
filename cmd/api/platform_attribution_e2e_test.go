@@ -58,8 +58,8 @@ func TestE2E_PlatformRoutes_DestructiveWritesCarryOperatorAttribution(t *testing
 		v := f.registerAndLogin(t, "attrsusp")
 		opID := "0197c4a0-7000-7000-8000-00000000a001"
 		op := mintOperatorJWTExact(t, f.Issuer, f.persons, opID, []string{p.Tenants.Suspend}, false)
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", op, ports.SuspendTenantRequest{Reason: "attribution test"}); r.status != http.StatusOK {
-			t.Fatalf("suspend: %d %s", r.status, r.body)
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", op, ports.SuspendTenantRequest{Reason: "attribution test"}); r.status != http.StatusNoContent { // no tenants.view: committed, no body
+			t.Fatalf("suspend: %d %s, want 204", r.status, r.body)
 		}
 		assertAttributed(t, outboxActFor(t, f, "tenant_suspended"), opID, "suspend")
 	})

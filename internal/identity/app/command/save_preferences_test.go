@@ -23,25 +23,22 @@ func TestSavePreferences_FirstSaveAdds(t *testing.T) {
 	t.Parallel()
 	repo := preferencetest.NewFakeRepository()
 	h := command.NewSavePreferencesHandler(repo, prefNow)
-	got, err := h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: prefRaw()})
-	require.NoError(t, err)
+	require.NoError(t, h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: prefRaw()}))
+	got := repo.Store["p1"].Values()
 	require.Equal(t, preference.PaletteCoral, got.Palette)
 	require.True(t, got.AutoHideDock)
 	require.Equal(t, 1, repo.AddCalls)
-	require.Equal(t, got, repo.Store["p1"].Values())
+	require.Equal(t, prefNow(), repo.Store["p1"].UpdatedAt())
 }
 
 func TestSavePreferences_SecondSaveReplaces(t *testing.T) {
 	t.Parallel()
 	repo := preferencetest.NewFakeRepository()
 	h := command.NewSavePreferencesHandler(repo, prefNow)
-	_, err := h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: prefRaw()})
-	require.NoError(t, err)
+	require.NoError(t, h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: prefRaw()}))
 	r := prefRaw()
 	r.Palette = "emerald"
-	got, err := h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: r})
-	require.NoError(t, err)
-	require.Equal(t, preference.PaletteEmerald, got.Palette)
+	require.NoError(t, h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: r}))
 	require.Equal(t, preference.PaletteEmerald, repo.Store["p1"].Values().Palette)
 	require.Equal(t, 1, repo.AddCalls)
 	require.Equal(t, 2, repo.UpdateCalls, "each save tries the update first; the first one adds")
@@ -55,10 +52,8 @@ func TestSavePreferences_LostFirstSaveRaceUpdatesInstead(t *testing.T) {
 	other, err := preference.New("p1", preference.Defaults(), prefNow())
 	require.NoError(t, err)
 	h := command.NewSavePreferencesHandler(&racingRepo{FakeRepository: repo, insertBeforeAdd: other}, prefNow)
-	got, err := h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: prefRaw()})
-	require.NoError(t, err)
+	require.NoError(t, h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: prefRaw()}))
 	require.Equal(t, preference.PaletteCoral, repo.Store["p1"].Values().Palette)
-	require.Equal(t, preference.PaletteCoral, got.Palette)
 }
 
 // racingRepo makes Add lose: the winner's row appears just before our Add runs.
@@ -78,7 +73,7 @@ func TestSavePreferences_InvalidNamesFieldsAndWritesNothing(t *testing.T) {
 	h := command.NewSavePreferencesHandler(repo, prefNow)
 	r := prefRaw()
 	r.Mode = "sepia"
-	_, err := h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: r})
+	err := h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: r})
 	require.ErrorIs(t, err, preference.ErrInvalid)
 	var ve *preference.ValidationError
 	require.ErrorAs(t, err, &ve)
@@ -88,7 +83,7 @@ func TestSavePreferences_InvalidNamesFieldsAndWritesNothing(t *testing.T) {
 
 func TestSavePreferences_RequiresPerson(t *testing.T) {
 	t.Parallel()
-	_, err := command.NewSavePreferencesHandler(preferencetest.NewFakeRepository(), prefNow).
+	err := command.NewSavePreferencesHandler(preferencetest.NewFakeRepository(), prefNow).
 		Handle(t.Context(), command.SavePreferencesCommand{Raw: prefRaw()})
 	require.Error(t, err)
 }

@@ -1,12 +1,14 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -218,43 +220,41 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 		if !ok {
 			return
 		}
-		dto, ok := loadPermissionRequestDto(w, log, r, a, tenant.ID(tid), id, "get permission request failed")
-		if !ok {
+		dto, err := readPermissionRequestDto(r.Context(), a, tenant.ID(tid), id)
+		switch {
+		case isPermissionRequestHidden(err):
+			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
+			return
+		case err != nil:
+			log.ErrorContext(r.Context(), "get permission request failed", "err", err)
+			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		writeJSON(w, http.StatusOK, dto)
 	})
 }
 
-// loadPermissionRequestDto is the single-request read shared by GET and the
-// approve / deny / cancel answers, so both carry the same body under the same
-// visibility rule. On failure it writes the error and reports false.
-func loadPermissionRequestDto(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id permissionrequest.ID, what string) (PermissionRequestDto, bool) {
-	// Visible to the requester and to anyone who may deny the request;
-	// everyone else (and a missing id) gets the same 404.
-	if err := a.Commands.AuthorizePermissionRequestView.Handle(r.Context(), command.AuthorizePermissionRequestViewCommand{
-		TenantID: tid, RequestID: id, Actor: authn.AuthorityFrom(r.Context()),
+// readPermissionRequestDto is the single-request read shared by GET and the
+// approve / deny / cancel answers (ADR 0074), so both carry the same body under
+// the same visibility rule: the requester and anyone who may deny the request
+// see it; everyone else, and a missing id, get the same not-found.
+func readPermissionRequestDto(ctx context.Context, a app.Application, tid tenant.ID, id permissionrequest.ID) (PermissionRequestDto, error) {
+	if err := a.Commands.AuthorizePermissionRequestView.Handle(ctx, command.AuthorizePermissionRequestViewCommand{
+		TenantID: tid, RequestID: id, Actor: authn.AuthorityFrom(ctx),
 	}); err != nil {
-		if errors.Is(err, command.ErrPermissionRequestNotFound) {
-			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
-			return PermissionRequestDto{}, false
-		}
-		log.ErrorContext(r.Context(), "authorize permission request view failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-		return PermissionRequestDto{}, false
+		return PermissionRequestDto{}, err
 	}
-	view, err := a.Queries.GetPermissionRequest.Handle(r.Context(),
+	view, err := a.Queries.GetPermissionRequest.Handle(ctx,
 		query.GetPermissionRequestQuery{TenantID: tid, RequestID: id})
-	switch {
-	case errors.Is(err, permissionrequest.ErrNotFound):
-		writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
-		return PermissionRequestDto{}, false
-	case err != nil:
-		log.ErrorContext(r.Context(), what, "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-		return PermissionRequestDto{}, false
+	if err != nil {
+		return PermissionRequestDto{}, err
 	}
-	return projectPermissionRequestViewToDto(view), true
+	return projectPermissionRequestViewToDto(view), nil
+}
+
+// isPermissionRequestHidden reports the read's own "not yours or not there".
+func isPermissionRequestHidden(err error) bool {
+	return errors.Is(err, command.ErrPermissionRequestNotFound) || errors.Is(err, permissionrequest.ErrNotFound)
 }
 
 // ----- POST /api/v1/permission-requests/{requestId}/approve ---------------
@@ -406,15 +406,18 @@ func handleCancelPermissionRequest(log *slog.Logger, a app.Application) http.Han
 	})
 }
 
-// writePermissionRequestResult answers a successful decision or cancel: 200
-// with the request as GET /permission-requests/{requestId} returns it (the
-// response IS the refetch, ADR 0038 web contract).
+// writePermissionRequestResult answers a successful decision or cancel (ADR
+// 0074): the request as GET /permission-requests/{requestId} returns it, under
+// the same visibility rule; a decider the rule hides it from gets 204.
 func writePermissionRequestResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id permissionrequest.ID) {
-	dto, ok := loadPermissionRequestDto(w, log, r, a, tid, id, "read permission request after write failed")
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, dto)
+	httpanswer.Answer(w, r, httpanswer.Mutation[PermissionRequestDto]{
+		Log: log, What: "read permission request after write", Status: http.StatusOK,
+		Read: func(ctx context.Context) (PermissionRequestDto, error) {
+			return readPermissionRequestDto(ctx, a, tid, id)
+		},
+		Hidden:    isPermissionRequestHidden,
+		WriteJSON: writeJSON,
+	})
 }
 
 // ----- helpers --------------------------------------------------------------

@@ -22,7 +22,7 @@ import (
 // empty cursor maps to the sentinel MAX values so page 1 matches every row.
 func listCursor(c pagination.Cursor) (time.Time, uuid.UUID, error) {
 	if c.ID == "" {
-		return maxCursorTime(), maxCursorUUID(), nil
+		return pagination.FirstPageSortValue(), uuid.Max, nil
 	}
 	id, err := uuid.Parse(c.ID)
 	if err != nil {
@@ -41,6 +41,21 @@ func listLead(lead string) (pgtype.UUID, error) {
 		return pgtype.UUID{}, fmt.Errorf("orders list: parse customer lead id: %w", err)
 	}
 	return pgconv.PgUUID(id), nil
+}
+
+// listLeadIDs maps the scope's lead ids to the uuid array of the list statements. Never
+// nil: a nil array binds as NULL and `= ANY(NULL)` would match nothing by accident
+// rather than by rule.
+func listLeadIDs(ids []string) ([]pgtype.UUID, error) {
+	out := make([]pgtype.UUID, 0, len(ids))
+	for _, s := range ids {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("orders list: parse scoped lead id %q: %w", s, err)
+		}
+		out = append(out, pgconv.PgUUID(id))
+	}
+	return out, nil
 }
 
 // OrderReader is the pgx/sqlc-backed [query.OrderReader]. Tenant-scoped twice:
@@ -71,12 +86,18 @@ func (r *OrderReader) ListOrders(ctx context.Context, tenantID tenant.ID, f quer
 	if err != nil {
 		return nil, err
 	}
+	leadIDs, err := listLeadIDs(f.LeadIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := []query.OrderView{}
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListOrdersPage(ctx, db.ListOrdersPageParams{
 			TenantID:        pgconv.PgUUID(tid),
 			State:           f.State,
 			CustomerLeadID:  lead,
+			RestrictLeads:   f.RestrictToLeads,
+			LeadIds:         leadIDs,
 			PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
 			PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
 			CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
@@ -129,12 +150,18 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 	if err != nil {
 		return nil, err
 	}
+	leadIDs, err := listLeadIDs(f.LeadIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := []query.QuotationView{}
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListQuotationsPage(ctx, db.ListQuotationsPageParams{
 			TenantID:        pgconv.PgUUID(tid),
 			State:           f.State,
 			CustomerLeadID:  lead,
+			RestrictLeads:   f.RestrictToLeads,
+			LeadIds:         leadIDs,
 			PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
 			PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
 			CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
@@ -146,7 +173,8 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 			return fmt.Errorf("orders list: query quotations: %w", qerr)
 		}
 		for _, row := range rows {
-			agg, herr := quotationRowToAggregate(row)
+			// only the current revision left the database (see the statement); the view shows no other
+			agg, herr := quotationRowToAggregate(db.OrdersQuotation(row))
 			if herr != nil {
 				return herr
 			}

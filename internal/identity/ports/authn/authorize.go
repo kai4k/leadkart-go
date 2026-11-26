@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -198,22 +199,49 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 	auth := RequireFreshStamp(verifier, validator)
 	return func(next http.Handler) http.Handler {
 		return auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			c, ok := ClaimsFromContext(r.Context())
-			if !ok {
+			if _, ok := ClaimsFromContext(r.Context()); !ok {
 				writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "missing claims")
 				return
 			}
-			if sameID(r.PathValue(pathVar), c.MembershipID) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if Satisfies(r.Context(), permName) {
+			if MaySelfOrSatisfy(r.Context(), r.PathValue(pathVar), permName) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			writeError(w, http.StatusForbidden, errCodeForbidden, "missing permission: "+permName)
 		}))
 	}
+}
+
+// ResolveLeadScope is the ONE place a caller's permissions become the scope of
+// lead-linked records they may read (ADR 0075): allPerm (or operator reach, or
+// tenant.admin through [Satisfies]) = the whole company; teamPerm = the caller
+// and everyone under them; neither = the caller's own. teamPerm "" means the
+// module has no team tier, and team may then be nil. Roles are never inspected,
+// only permissions. Without claims the scope sees nothing.
+func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, allPerm, teamPerm string) (leadscope.Scope, error) {
+	c, ok := ClaimsFromContext(ctx)
+	if !ok {
+		return leadscope.Scope{}, nil
+	}
+	tenantID, _ := EffectiveTenantID(ctx)
+	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), leadscope.Input{
+		MembershipID: c.MembershipID,
+		All:          CanActAcrossTenants(c) || Satisfies(ctx, allPerm),
+		Team:         teamPerm != "" && Satisfies(ctx, teamPerm),
+	})
+}
+
+// MaySelfOrSatisfy is the predicate behind RequirePermissionOrSelf: the target
+// membership id is the caller's own, or permName is satisfied. A write's
+// answer uses it to apply the GET route's own gate to the resource it would
+// return. False without claims or for an unparseable target that is not
+// covered by the permission.
+func MaySelfOrSatisfy(ctx context.Context, targetMembershipID, permName string) bool {
+	c, ok := ClaimsFromContext(ctx)
+	if !ok {
+		return false
+	}
+	return sameID(targetMembershipID, c.MembershipID) || Satisfies(ctx, permName)
 }
 
 // DenySelfTarget refuses requests whose path membership id is the caller's

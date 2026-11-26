@@ -45,9 +45,16 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 	owner := f.registerAndLogin(t, "prefs")
 	tok := owner.AccessToken
 
-	want := ports.PreferencesDto{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
-	if got := getPrefs(t, f, tok); got != want {
-		t.Fatalf("defaults = %+v, want %+v", got, want)
+	want := ports.PreferencesRequest{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
+	first := getPrefs(t, f, tok) // always 200, even with nothing saved
+	if first.PreferencesRequest != want {
+		t.Fatalf("defaults = %+v, want %+v", first.PreferencesRequest, want)
+	}
+	if first.UpdatedAt != nil {
+		t.Fatalf("never saved: updated_at = %v, want null", first.UpdatedAt)
+	}
+	if raw := jsonObject(t, f.authedJSON(t, http.MethodGet, prefsPath, tok, nil)); raw["updated_at"] != nil || len(raw) != 7 {
+		t.Fatalf("never saved: body keys %v, want updated_at present and null", raw)
 	}
 
 	r := f.authedJSON(t, http.MethodPut, prefsPath, tok, prefsBody("ocean", "dark", "side", true, "compact", "reduced"))
@@ -58,12 +65,13 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 	if err := json.Unmarshal(r.body, &put); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	saved := ports.PreferencesDto{Palette: "ocean", Mode: "dark", Dock: "side", AutoHideDock: true, Density: "compact", Transparency: "reduced"}
-	if put != saved {
-		t.Fatalf("PUT returned %+v, want the stored resource %+v", put, saved)
+	saved := ports.PreferencesRequest{Palette: "ocean", Mode: "dark", Dock: "side", AutoHideDock: true, Density: "compact", Transparency: "reduced"}
+	if put.PreferencesRequest != saved || put.UpdatedAt == nil {
+		t.Fatalf("PUT returned %+v, want the stored resource %+v with updated_at set", put, saved)
 	}
-	if got := getPrefs(t, f, tok); got != saved {
-		t.Fatalf("GET after PUT = %+v, want %+v", got, saved)
+	got := getPrefs(t, f, tok)
+	if got.PreferencesRequest != saved || got.UpdatedAt == nil || !got.UpdatedAt.Equal(*put.UpdatedAt) {
+		t.Fatalf("GET after PUT = %+v, want the PUT's body %+v", got, put)
 	}
 
 	// A second PUT replaces the whole look (upsert, one row per person).
@@ -71,8 +79,8 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 	if r.status != http.StatusOK {
 		t.Fatalf("second PUT: %d %s", r.status, r.body)
 	}
-	second := ports.PreferencesDto{Palette: "emerald", Mode: "auto", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "off"}
-	if got := getPrefs(t, f, tok); got != second {
+	second := ports.PreferencesRequest{Palette: "emerald", Mode: "auto", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "off"}
+	if got := getPrefs(t, f, tok); got.PreferencesRequest != second {
 		t.Fatalf("GET after second PUT = %+v, want %+v", got, second)
 	}
 }
@@ -87,11 +95,11 @@ func TestE2E_Preferences_PerPersonNotPerTenant(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodPut, prefsPath, a.AccessToken, prefsBody("coral", "dark", "side", true, "compact", "off")); r.status != http.StatusOK {
 		t.Fatalf("owner PUT: %d %s", r.status, r.body)
 	}
-	defaults := ports.PreferencesDto{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
-	if got := getPrefs(t, f, b.AccessToken); got != defaults {
+	defaults := ports.PreferencesRequest{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
+	if got := getPrefs(t, f, b.AccessToken); got.PreferencesRequest != defaults || got.UpdatedAt != nil {
 		t.Fatalf("another company's owner sees %+v, want defaults", got)
 	}
-	if got := getPrefs(t, f, memberTok); got != defaults {
+	if got := getPrefs(t, f, memberTok); got.PreferencesRequest != defaults || got.UpdatedAt != nil {
 		t.Fatalf("another member of the same company sees %+v, want defaults", got)
 	}
 	if r := f.authedJSON(t, http.MethodPut, prefsPath, memberTok, prefsBody("ocean", "light", "bottom", false, "comfortable", "glass")); r.status != http.StatusOK {
