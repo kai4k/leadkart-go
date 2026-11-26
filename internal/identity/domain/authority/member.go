@@ -23,7 +23,10 @@ type Member struct {
 	superAdmin bool
 	active     bool
 	reportsTo  membership.ID
-	overrides  Overrides
+	// effectiveManager, when set, is the nearest active member above (ADR 0076 H5); see
+	// WithEffectiveManager. Unset means the stored link.
+	effectiveManager membership.ID
+	overrides        Overrides
 	// statusActive is the membership's own status (active), without the person
 	// state `active` also folds in: a locked or suspended person still holds
 	// their roles, so a role edit acts on them.
@@ -222,3 +225,21 @@ func (m Member) Overrides() Overrides {
 
 // ReportsTo is the member's current manager (zero when none).
 func (m Member) ReportsTo() membership.ID { return m.reportsTo }
+
+// WithEffectiveManager returns a copy of m that names who stands in for the stored manager:
+// the nearest ACTIVE member above m (ADR 0076 H5). The command that loads m computes it; the
+// policy then decides "the requester's manager" with it (W10, amending ADR 0069 D8). The
+// receiver is unchanged and the stored link is never written.
+func (m Member) WithEffectiveManager(id membership.ID) Member {
+	m.effectiveManager = id
+	return m
+}
+
+// EffectiveManager is the member who approves for m: the one set by [Member.WithEffectiveManager],
+// else the stored manager.
+func (m Member) EffectiveManager() membership.ID {
+	if !m.effectiveManager.IsZero() {
+		return m.effectiveManager
+	}
+	return m.reportsTo
+}

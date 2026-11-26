@@ -163,6 +163,35 @@ func (q *Queries) GetMembershipByIDForUpdate(ctx context.Context, id pgtype.UUID
 	return i, err
 }
 
+const getMembershipSubtreeHeight = `-- name: GetMembershipSubtreeHeight :one
+WITH RECURSIVE tree AS (
+    SELECT m.id, 0 AS depth
+    FROM   identity.tenant_memberships m
+    WHERE  m.id = $1::uuid
+  UNION ALL
+    SELECT c.id, t.depth + 1
+    FROM   identity.tenant_memberships c
+    JOIN   tree t ON c.reports_to = t.id
+    WHERE  t.depth < $2::int
+) CYCLE id SET is_cycle USING path
+SELECT COALESCE(MAX(depth) FILTER (WHERE NOT is_cycle), 0)::int AS height
+FROM   tree
+`
+
+type GetMembershipSubtreeHeightParams struct {
+	Column1 pgtype.UUID
+	Column2 int32
+}
+
+// How many levels sit under one membership in the reporting tree, any status (ADR 0076 H8).
+// CYCLE stops a loop written by raw SQL; the depth predicate caps the walk at $2 levels.
+func (q *Queries) GetMembershipSubtreeHeight(ctx context.Context, arg GetMembershipSubtreeHeightParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getMembershipSubtreeHeight, arg.Column1, arg.Column2)
+	var height int32
+	err := row.Scan(&height)
+	return height, err
+}
+
 const getSessionTarget = `-- name: GetSessionTarget :one
 SELECT m.person_id, m.tenant_id, m.status AS membership_status, t.status AS tenant_status
 FROM   identity.tenant_memberships m
@@ -710,6 +739,49 @@ ORDER  BY m.joined_at, m.id
 // the manager side is a primary-key lookup per listed member.
 func (q *Queries) ListMembershipsLinkedTo(ctx context.Context, dollar_1 []pgtype.UUID) ([]IdentityTenantMembership, error) {
 	rows, err := q.db.Query(ctx, listMembershipsLinkedTo, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityTenantMembership
+	for rows.Next() {
+		var i IdentityTenantMembership
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+			&i.JoinedAt,
+			&i.LeftAt,
+			&i.Designation,
+			&i.Department,
+			&i.StatusMessage,
+			&i.ReportsTo,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembershipsReportingTo = `-- name: ListMembershipsReportingTo :many
+SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
+       m.designation, m.department, m.status_message, m.reports_to,
+       m.created_by_membership_id
+FROM   identity.tenant_memberships m
+WHERE  m.reports_to = $1::uuid
+ORDER  BY m.joined_at, m.id
+`
+
+// The direct reports of one membership, any status (RLS scopes them to the transaction
+// tenant). Powers the leaver's reports transfer (ADR 0076 L8). idx_memberships_reports_to.
+func (q *Queries) ListMembershipsReportingTo(ctx context.Context, dollar_1 pgtype.UUID) ([]IdentityTenantMembership, error) {
+	rows, err := q.db.Query(ctx, listMembershipsReportingTo, dollar_1)
 	if err != nil {
 		return nil, err
 	}

@@ -354,6 +354,29 @@ type AssignUserManagerRequest struct {
 	ManagerID string `json:"manager_id"`
 }
 
+// TransferReportsRequest — POST /api/v1/users/{userId}/reports/transfer (ADR 0076 L8).
+// ManagerID is the member the direct reports of {userId} move under; empty means the
+// leaver's effective manager (the nearest active member above them, else the Company
+// Owner). Reason is required.
+type TransferReportsRequest struct {
+	ManagerID string `json:"manager_id"`
+	Reason    string `json:"reason"`
+}
+
+// SkippedReportDto is a direct report that did not move: manager_not_eligible,
+// insufficient_rank or forbidden.
+type SkippedReportDto struct {
+	UserID string `json:"user_id"`
+	Code   string `json:"code"`
+}
+
+// TransferReportsResponse — 200 of the reports transfer: who moved and who did not. A
+// skipped report is not an error; the others moved.
+type TransferReportsResponse struct {
+	Moved   []string           `json:"moved"`
+	Skipped []SkippedReportDto `json:"skipped"`
+}
+
 // CreateUserRequest — POST /api/v1/users. Find-or-create-by-email
 // (Auth0/Entra): the server attaches to an existing global Person or
 // creates one.

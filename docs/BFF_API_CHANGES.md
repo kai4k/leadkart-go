@@ -326,6 +326,7 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `PATCH /api/v1/users/{userId}/permission-overrides` | `identity.users.update_permissions` | honoured; writes allowed |
 | `PUT /api/v1/users/{userId}/manager` | `identity.users.update` | honoured; writes allowed |
 | `DELETE /api/v1/users/{userId}/manager` | `identity.users.update` | honoured; writes allowed |
+| `POST /api/v1/users/{userId}/reports/transfer` | `identity.users.update` | honoured; writes allowed |
 | `POST /api/v1/users` | `identity.users.create` | honoured; writes allowed |
 | `GET /api/v1/roles` | `identity.roles.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/roles/{roleId}` | `identity.roles.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |

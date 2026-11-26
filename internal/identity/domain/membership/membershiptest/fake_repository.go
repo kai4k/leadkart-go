@@ -252,6 +252,48 @@ func (f *FakeRepository) ListReportingLinks(_ context.Context, tenantID tenant.I
 	return out, nil
 }
 
+// ListDirectReports returns the memberships of the tenant (any status) that report to
+// managerID, joined_at then id ascending (the adapter order).
+func (f *FakeRepository) ListDirectReports(_ context.Context, tenantID tenant.ID, managerID membership.ID) ([]*membership.Membership, error) {
+	var out []*membership.Membership
+	for _, m := range f.rows {
+		if m.TenantID() == tenantID && m.ReportsTo() == managerID {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b *membership.Membership) int {
+		return cmp.Or(a.JoinedAt().Compare(b.JoinedAt()), cmp.Compare(a.ID().String(), b.ID().String()))
+	})
+	return out, nil
+}
+
+// GetSubtreeHeight is the number of levels under id, any status, cycle-safe and capped at 64
+// levels (hierarchy.MaxReportingDepth), like the adapter.
+func (f *FakeRepository) GetSubtreeHeight(_ context.Context, tenantID tenant.ID, id membership.ID) (int, error) {
+	seen := map[membership.ID]struct{}{id: {}}
+	level := []membership.ID{id}
+	height := 0
+	for height < 64 {
+		var next []membership.ID
+		for _, m := range f.rows {
+			if m.TenantID() != tenantID || !slices.Contains(level, m.ReportsTo()) {
+				continue
+			}
+			if _, dup := seen[m.ID()]; dup {
+				continue
+			}
+			seen[m.ID()] = struct{}{}
+			next = append(next, m.ID())
+		}
+		if len(next) == 0 {
+			break
+		}
+		level = next
+		height++
+	}
+	return height, nil
+}
+
 // ListForTenantPage returns the keyset-paginated slice of ACTIVE
 // Memberships per ADR 0038. Mirrors the SQL adapter's
 // ListActiveMembershipsInTenantPage:

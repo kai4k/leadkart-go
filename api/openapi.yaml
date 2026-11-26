@@ -1419,6 +1419,49 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /api/v1/users/{userId}/reports/transfer:
+    post:
+      tags: [users]
+      summary: Move every direct report of a member to a new manager (a leaver's reports)
+      description: |
+        ADR 0076 L8. The prompt a deactivation offers: deactivation itself is never blocked by the reports a member
+        has and rewrites nothing, so a leaver's reports keep their link and the managers above still see them (the
+        reporting tree includes inactive members). This call moves them in one transaction under the tenant's authority
+        lock. `{userId}` may be active or inactive.
+
+        `manager_id` is the member the reports move under; omitted, it is the leaver's effective manager (the nearest
+        ACTIVE member above them, else the company's Company Owner). The new manager must be an active member other than
+        `{userId}` (else the whole call is `422 manager_not_eligible` and nothing moves). Each direct report is then decided
+        exactly as a single `PUT /users/{userId}/manager` would be: the caller must outrank the report, the new manager must be
+        strictly more senior than the report, no cycle, no tree deeper than 64 levels, and no authority over the departed
+        manager is needed (ADR 0069 D3 as amended). A report that fails is returned in `skipped` with its code
+        (`manager_not_eligible`, `insufficient_rank`, `forbidden`); the others move. `reason` is required.
+
+        Requires `identity.users.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*`
+        equivalents for platform operators; ADR 0068). This route answers its own envelope, not the member (ADR 0074 section 4).
+      x-required-permissions: [identity.users.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferReportsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Who moved and who did not
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferReportsResponse' }
+        '400': { description: "`invalid_body`, `invalid_manager_id`, `invalid_user_id` or `reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { $ref: '#/components/responses/AuthorityForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`member_roles_inconsistent` — the new manager's or the leaver's assigned roles cannot be loaded as this tenant's roles; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`manager_not_eligible` — the new manager is unknown, inactive, or the leaver; or nobody active is above the leaver and the company has no active Company Owner", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
   # ===== ROLES ==========================================================
   /api/v1/roles:
     get:
@@ -6112,6 +6155,34 @@ components:
       required: [manager_id]
       properties:
         manager_id: { type: string, format: uuid }
+
+    TransferReportsRequest:
+      type: object
+      required: [reason]
+      properties:
+        manager_id:
+          type: string
+          format: uuid
+          description: The member the reports move under. Omitted (or empty), the leaver's effective manager.
+        reason: { type: string, minLength: 1 }
+
+    TransferReportsResponse:
+      type: object
+      required: [moved, skipped]
+      properties:
+        moved:
+          type: array
+          description: Membership ids of the reports that now report to the new manager
+          items: { type: string, format: uuid }
+        skipped:
+          type: array
+          description: Reports that stayed where they were, with why
+          items:
+            type: object
+            required: [user_id, code]
+            properties:
+              user_id: { type: string, format: uuid }
+              code: { type: string, enum: [manager_not_eligible, insufficient_rank, forbidden] }
 
     ReplaceUserPermissionOverridesRequest:
       type: object

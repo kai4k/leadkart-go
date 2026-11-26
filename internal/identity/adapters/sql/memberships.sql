@@ -143,6 +143,32 @@ WHERE  NOT (m.id = ANY($1::uuid[]))
                     WHERE s.id = ANY($1::uuid[]) AND s.reports_to IS NOT NULL))
 ORDER  BY m.joined_at, m.id;
 
+-- name: ListMembershipsReportingTo :many
+-- The direct reports of one membership, any status (RLS scopes them to the transaction
+-- tenant). Powers the leaver's reports transfer (ADR 0076 L8). idx_memberships_reports_to.
+SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
+       m.designation, m.department, m.status_message, m.reports_to,
+       m.created_by_membership_id
+FROM   identity.tenant_memberships m
+WHERE  m.reports_to = $1::uuid
+ORDER  BY m.joined_at, m.id;
+
+-- name: GetMembershipSubtreeHeight :one
+-- How many levels sit under one membership in the reporting tree, any status (ADR 0076 H8).
+-- CYCLE stops a loop written by raw SQL; the depth predicate caps the walk at $2 levels.
+WITH RECURSIVE tree AS (
+    SELECT m.id, 0 AS depth
+    FROM   identity.tenant_memberships m
+    WHERE  m.id = $1::uuid
+  UNION ALL
+    SELECT c.id, t.depth + 1
+    FROM   identity.tenant_memberships c
+    JOIN   tree t ON c.reports_to = t.id
+    WHERE  t.depth < $2::int
+) CYCLE id SET is_cycle USING path
+SELECT COALESCE(MAX(depth) FILTER (WHERE NOT is_cycle), 0)::int AS height
+FROM   tree;
+
 -- name: ListMembershipsHoldingRole :many
 -- Every membership of the current tenant (active or not) that holds the role.
 -- Powers the role-in-use rule of DeleteRole (ADR 0069 A5). The role id is

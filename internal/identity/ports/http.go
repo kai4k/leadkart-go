@@ -184,6 +184,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 			writable(usersUpdate(handleAssignUserManager(log, a))))
 		mux.Handle("DELETE /api/v1/users/{userId}/manager",
 			writable(usersUpdate(handleRemoveUserManager(log, a))))
+		// ADR 0076 L8: the prompt a deactivation offers; works for an active or an inactive {userId}.
+		mux.Handle("POST /api/v1/users/{userId}/reports/transfer",
+			writable(usersUpdate(handleTransferReports(log, a))))
 		mux.Handle("POST /api/v1/users", writable(usersCreate(handleCreateUser(log, a))))
 
 		// Role management — permission-gated per ADR 0036/0068.

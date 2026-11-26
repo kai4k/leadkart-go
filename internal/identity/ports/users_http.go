@@ -434,6 +434,59 @@ func handleRemoveUserManager(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+// ----- TransferReports ------------------------------------------------------
+
+// handleTransferReports is POST /api/v1/users/{userId}/reports/transfer (ADR 0076 L8): the
+// one call that moves every direct report of a leaver to a new manager. It answers its own
+// envelope (who moved, who was skipped and why), not the member: ADR 0074 section 4.
+func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		from, ok := parseUserIDPath(w, r)
+		if !ok {
+			return
+		}
+		var req TransferReportsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		var managerID membership.ID
+		if strings.TrimSpace(req.ManagerID) != "" {
+			id, err := membership.ParseID(req.ManagerID)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
+				return
+			}
+			managerID = id
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			writeError(w, http.StatusBadRequest, ErrCodeReasonRequired, "reason is required")
+			return
+		}
+		res, err := a.Commands.TransferReports.Handle(r.Context(), command.TransferReportsCommand{
+			TenantID: tenant.ID(tid), FromMembershipID: from, NewManagerID: managerID,
+			Reason: req.Reason, Actor: authn.AuthorityFrom(r.Context()),
+		})
+		if err != nil {
+			writeUserMutationError(w, log, r, err)
+			return
+		}
+		out := TransferReportsResponse{Moved: make([]string, 0, len(res.Moved)), Skipped: make([]SkippedReportDto, 0, len(res.Skipped))}
+		for _, id := range res.Moved {
+			out.Moved = append(out.Moved, id.String())
+		}
+		for _, s := range res.Skipped {
+			out.Skipped = append(out.Skipped, SkippedReportDto{UserID: s.MembershipID.String(), Code: s.Code})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
+
 // ----- CreateUser -----------------------------------------------------------
 
 func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {

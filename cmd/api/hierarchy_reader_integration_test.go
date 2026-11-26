@@ -31,6 +31,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // hierarchyWorld is a fixture plus a reader whose log and counter the tests can read.
@@ -315,6 +318,57 @@ func TestHierarchyReader_GuardsAgainstCyclesAndDepth(t *testing.T) {
 			t.Errorf("a chain over %d levels was accepted: %v", hierarchy.MaxReportingDepth, err)
 		}
 	})
+}
+
+// The membership repository's two reads behind the manager commands (ADR 0076 H8, L8): the
+// height of the subtree under a member, cycle-safe and capped, and a member's direct reports of
+// any status.
+func TestMembershipRepository_SubtreeHeightAndDirectReports(t *testing.T) {
+	w := newHierarchyWorld(t)
+	tid := tenancy.ID(w.owner.TenantID)
+	repo := adapters.NewMembershipRepository(w.f.Pool, pg.NewTransactor(w.f.Pool))
+	a, b, c, d := w.member(t, "a"), w.member(t, "b"), w.member(t, "c"), w.member(t, "d")
+	w.reportsTo(t, b, a)
+	w.reportsTo(t, c, b)
+	w.reportsTo(t, d, a)
+	w.leave(t, b) // a leaver is still part of the tree
+
+	height := func(id string) int {
+		t.Helper()
+		h, err := repo.GetSubtreeHeight(t.Context(), tenant.ID(tid), membership.ID(id))
+		if err != nil {
+			t.Fatalf("SubtreeHeight(%s): %v", id, err)
+		}
+		return h
+	}
+	for name, tc := range map[string]struct {
+		id   string
+		want int
+	}{"a leaf": {c, 0}, "one level": {b, 1}, "two levels through an inactive member": {a, 2}, "an unknown member": {uuid.NewString(), 0}} {
+		if got := height(tc.id); got != tc.want {
+			t.Errorf("%s: height = %d, want %d", name, got, tc.want)
+		}
+	}
+
+	reports, err := repo.ListDirectReports(t.Context(), tenant.ID(tid), membership.ID(a))
+	if err != nil {
+		t.Fatalf("ListDirectReports: %v", err)
+	}
+	got := make([]string, 0, len(reports))
+	for _, m := range reports {
+		got = append(got, m.ID().String())
+	}
+	if want := sortedCopy([]string{b, d}); !slices.Equal(sortedCopy(got), want) {
+		t.Errorf("direct reports of a = %v, want %v (the inactive one included)", got, want)
+	}
+
+	// a cycle written around the trigger ends the walk instead of looping
+	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.reportsTo(t, a, c)
+	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+	if h := height(a); h < 2 || h > hierarchy.MaxReportingDepth {
+		t.Errorf("height of a member inside a cycle = %d, want it to terminate within the cap", h)
+	}
 }
 
 func sortedCopy(in []string) []string {

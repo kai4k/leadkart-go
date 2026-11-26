@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
@@ -301,6 +302,59 @@ func (r *MembershipRepository) ListReportingLinks(
 		return nil, err
 	}
 	return out, nil
+}
+
+// ListDirectReports satisfies [membership.Repository]: every membership of the
+// tenant, any status, whose manager is managerID. One indexed query
+// (idx_memberships_reports_to) plus the per-row hydration.
+func (r *MembershipRepository) ListDirectReports(
+	ctx context.Context,
+	tenantID tenant.ID,
+	managerID membership.ID,
+) ([]*membership.Membership, error) {
+	mid, err := uuid.Parse(managerID.String())
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: parse manager id %q: %w", managerID, err)
+	}
+	var out []*membership.Membership
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		rows, qerr := q.ListMembershipsReportingTo(ctx, pgconv.PgUUID(mid))
+		if qerr != nil {
+			return fmt.Errorf("membership repo: list direct reports: %w", qerr)
+		}
+		var herr error
+		out, herr = hydrateMemberships(ctx, q, rows)
+		return herr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetSubtreeHeight satisfies [membership.Repository]: the number of levels under id,
+// any status, by a cycle-safe recursive walk capped at hierarchy.MaxReportingDepth.
+func (r *MembershipRepository) GetSubtreeHeight(ctx context.Context, tenantID tenant.ID, id membership.ID) (int, error) {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return 0, fmt.Errorf("membership repo: parse id %q: %w", id, err)
+	}
+	var height int32
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		h, qerr := r.q.WithTx(tx).GetMembershipSubtreeHeight(ctx, db.GetMembershipSubtreeHeightParams{
+			Column1: pgconv.PgUUID(uid), Column2: hierarchy.MaxReportingDepth,
+		})
+		if qerr != nil {
+			return fmt.Errorf("membership repo: subtree height: %w", qerr)
+		}
+		height = h
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(height), nil
 }
 
 // hydrateMemberships turns membership rows into aggregates: N+2 reads per row

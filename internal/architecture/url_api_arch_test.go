@@ -249,6 +249,7 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		// (POST /charges/{id}/capture). ADR 0060 + URL design rule (Wave 8):
 		// state transitions are POSTs to a verb-segment under the parent.
 		"convert":     true,
+		"transfer":    true, // POST /users/{userId}/reports/transfer: a verb sub-action under a collection (ADR 0076 L8, same canon as /capture)
 		"assign":      true,
 		"lose":        true,
 		"stage":       true,

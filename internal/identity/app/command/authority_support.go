@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -50,9 +51,6 @@ func (e *memberRolesInconsistentError) Error() string {
 func (e *memberRolesInconsistentError) Is(target error) bool {
 	return target == ErrMemberRolesInconsistent
 }
-
-// maxManagerChainDepth bounds the reports-to walk (cycle prevention).
-const maxManagerChainDepth = 64
 
 // authorityFacts loads the authority-relevant projection of memberships. One
 // loader serves every authority command (membership, role, permission
@@ -267,6 +265,42 @@ func (f authorityFacts) currentManager(ctx context.Context, tenantID tenant.ID, 
 	return cur, true, nil
 }
 
+// withEffectiveManager returns mem (the projection of m) carrying the nearest ACTIVE member above
+// it as its approver (ADR 0076 H5, W10; amends ADR 0069 D8): the stored manager when they are
+// still active, else the manager above them, and so on, stopping at the reporting-depth cap. A
+// member with nobody active above keeps the stored link, and the Administrator tier decides by
+// rank. The stored link is never written. A manager whose roles do not load consistently is not
+// guessed about: the walk stops and the stored link stands.
+func (f authorityFacts) withEffectiveManager(ctx context.Context, tenantID tenant.ID, m *membership.Membership, mem authority.Member, now time.Time) (authority.Member, error) {
+	id, found, err := f.effectiveManagerID(ctx, tenantID, m, now)
+	if err != nil || !found {
+		return mem, err
+	}
+	return mem.WithEffectiveManager(id), nil
+}
+
+// effectiveManagerID walks up from m and returns the nearest active member above it. found is
+// false when nobody above is active (or the chain cannot be read), which is not an error.
+func (f authorityFacts) effectiveManagerID(ctx context.Context, tenantID tenant.ID, m *membership.Membership, now time.Time) (id membership.ID, found bool, err error) {
+	cur := m.ReportsTo()
+	for range hierarchy.MaxReportingDepth {
+		if cur.IsZero() {
+			return "", false, nil
+		}
+		up, upMember, err := f.memberByID(ctx, tenantID, cur, now)
+		switch {
+		case errors.Is(err, membership.ErrNotFound), errors.Is(err, ErrMemberRolesInconsistent):
+			return "", false, nil
+		case err != nil:
+			return "", false, err
+		case upMember.IsActive():
+			return up.ID(), true, nil
+		}
+		cur = up.ReportsTo()
+	}
+	return "", false, nil
+}
+
 // asCurrent is the policy's "current manager" argument: nil only when there is
 // none to give.
 func asCurrent(cur authority.Member, found bool) *authority.Member {
@@ -278,26 +312,44 @@ func asCurrent(cur authority.Member, found bool) *authority.Member {
 
 // rejectManagerCycle walks the proposed manager's chain upward; reaching the
 // subordinate means the new link would close a cycle. Rank ordering alone
-// cannot prevent cycles because ranks change after links exist.
+// cannot prevent cycles because ranks change after links exist. It also refuses
+// a tree deeper than [hierarchy.MaxReportingDepth] (ADR 0076 H8): the manager's
+// depth from its root, plus one, plus the height of the subtree under the
+// subordinate.
 func (f authorityFacts) rejectManagerCycle(ctx context.Context, tenantID tenant.ID, manager *membership.Membership, subordinate membership.ID) error {
 	cur := manager.ReportsTo()
-	for range maxManagerChainDepth {
+	depth := 0 // how many members sit above the manager
+	for range hierarchy.MaxReportingDepth {
 		if cur.IsZero() {
-			return nil
+			return f.rejectTooDeep(ctx, tenantID, subordinate, depth)
 		}
 		if cur == subordinate {
 			return fmt.Errorf("%w: the reporting line would form a cycle", authority.ErrManagerNotEligible)
 		}
 		next, err := f.memberships.GetByID(ctx, tenantID, cur)
 		if errors.Is(err, membership.ErrNotFound) {
-			return nil
+			return f.rejectTooDeep(ctx, tenantID, subordinate, depth)
 		}
 		if err != nil {
 			return fmt.Errorf("authority facts: manager chain: %w", err)
 		}
+		depth++
 		cur = next.ReportsTo()
 	}
-	return fmt.Errorf("%w: reporting line deeper than %d levels", authority.ErrManagerNotEligible, maxManagerChainDepth)
+	return fmt.Errorf("%w: reporting line deeper than %d levels", authority.ErrManagerNotEligible, hierarchy.MaxReportingDepth)
+}
+
+// rejectTooDeep refuses the link when the subordinate, sitting one below a manager that has
+// managerDepth members above it, would put the deepest member under them past the cap.
+func (f authorityFacts) rejectTooDeep(ctx context.Context, tenantID tenant.ID, subordinate membership.ID, managerDepth int) error {
+	height, err := f.memberships.GetSubtreeHeight(ctx, tenantID, subordinate)
+	if err != nil {
+		return fmt.Errorf("authority facts: subtree height: %w", err)
+	}
+	if managerDepth+1+height > hierarchy.MaxReportingDepth {
+		return fmt.Errorf("%w: reporting line deeper than %d levels", authority.ErrManagerNotEligible, hierarchy.MaxReportingDepth)
+	}
+	return nil
 }
 
 // loadedHolders is a role's holders as one command loaded them: the raw

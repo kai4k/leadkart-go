@@ -68,6 +68,14 @@ func (f *fakeMembershipRepo) ListReportingLinks(context.Context, tenant.ID, []me
 	return nil, errors.New("fake: ListReportingLinks unused")
 }
 
+func (f *fakeMembershipRepo) ListDirectReports(context.Context, tenant.ID, membership.ID) ([]*membership.Membership, error) {
+	return nil, errors.New("fake: ListDirectReports unused")
+}
+
+func (f *fakeMembershipRepo) GetSubtreeHeight(context.Context, tenant.ID, membership.ID) (int, error) {
+	return 0, errors.New("fake: GetSubtreeHeight unused")
+}
+
 func (f *fakeMembershipRepo) ListAllForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListAllForPerson unused")
 }

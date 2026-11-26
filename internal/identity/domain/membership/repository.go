@@ -166,6 +166,19 @@ type Repository interface {
 	// tenant. Powers the re-level reporting rule; the caller holds the tenant
 	// authority lock.
 	ListReportingLinks(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Membership, error)
+
+	// ListDirectReports returns the Memberships of the tenant (any status) whose
+	// manager is managerID, joined_at then id ascending, fully hydrated. Powers the
+	// leaver's reports transfer (ADR 0076 L8); the caller holds the tenant
+	// authority lock.
+	ListDirectReports(ctx context.Context, tenantID tenant.ID, managerID ID) ([]*Membership, error)
+
+	// GetSubtreeHeight is the number of levels under id in the reporting tree, any
+	// status: 0 for a member nobody reports to, 1 when only direct reports exist, and so
+	// on. The walk is cycle-safe and capped at hierarchy.MaxReportingDepth. Powers the
+	// tree-depth rule of the manager command (ADR 0076 H8); the caller holds the
+	// tenant authority lock.
+	GetSubtreeHeight(ctx context.Context, tenantID tenant.ID, id ID) (int, error)
 }
 
 // StatusFilter selects which Memberships a tenant listing returns; the one vocabulary every

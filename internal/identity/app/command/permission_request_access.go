@@ -93,8 +93,11 @@ func (h AuthorizePermissionRequestViewHandler) Handle(ctx context.Context, cmd A
 		if req.RequesterMembershipID() == actor.MembershipID() {
 			return nil
 		}
-		_, requester, err := h.facts.memberByID(ctx, cmd.TenantID, req.RequesterMembershipID(), now)
+		requesterM, requester, err := h.facts.memberByID(ctx, cmd.TenantID, req.RequesterMembershipID(), now)
 		if err != nil {
+			return ErrPermissionRequestNotFound
+		}
+		if requester, err = h.facts.withEffectiveManager(ctx, cmd.TenantID, requesterM, requester, now); err != nil {
 			return ErrPermissionRequestNotFound
 		}
 		if actor.MayDeny(requester) != nil {
@@ -238,9 +241,19 @@ func (h ListDecidablePermissionRequestsHandler) requesters(ctx context.Context, 
 	}
 	out := make(map[membership.ID]authority.Member, len(results))
 	for i, r := range results {
-		if r.err == nil {
-			out[loaded[i].ID()] = r.member
+		if r.err != nil {
+			continue
 		}
+		member := r.member
+		// An actor who is the stored manager is the effective manager (they are active, they are
+		// acting); only the others pay for the walk up. The Admin tier decides by rank, not by link.
+		if !actor.DecidesWholeTenant(tenantID) && loaded[i].ReportsTo() != actor.MembershipID() {
+			var werr error
+			if member, werr = h.facts.withEffectiveManager(ctx, tenantID, loaded[i], member, now); werr != nil {
+				return nil, werr
+			}
+		}
+		out[loaded[i].ID()] = member
 	}
 	return out, nil
 }

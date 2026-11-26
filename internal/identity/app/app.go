@@ -59,6 +59,7 @@ type Commands struct {
 	ReplaceUserPermissionOverrides command.ReplaceUserPermissionOverridesHandler
 	AssignUserManager              command.AssignUserManagerHandler
 	RemoveUserManager              command.RemoveUserManagerHandler
+	TransferReports                command.TransferReportsHandler
 	CreateUser                     command.CreateUserHandler
 
 	// Role management.

@@ -283,6 +283,10 @@ func (w authorityWriter) loadForDecision(ctx context.Context, requests permissio
 		}
 		return req, nil, authority.Member{}, err
 	}
+	requester, err = w.facts.withEffectiveManager(ctx, tenantID, m, requester, now)
+	if err != nil {
+		return req, nil, authority.Member{}, err
+	}
 	return req, m, requester, nil
 }
 

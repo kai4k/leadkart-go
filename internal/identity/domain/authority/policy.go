@@ -927,12 +927,15 @@ func (a Actor) maySetManager(sub, mgr Member) error {
 
 // mayUnlinkManager - the hierarchy is strict: to remove or replace sub's
 // current manager the actor must be that manager, or strictly outrank it (or be
-// exempt). An equal-rank manager is not enough.
+// exempt). An equal-rank manager is not enough. A manager who has left is the
+// exception (ADR 0076 L8, amending ADR 0069 D3): a departed manager has no claim
+// on the link, so the actor needs authority over the member and an eligible new
+// manager, and nothing over the one who left.
 func (a Actor) mayUnlinkManager(sub, current Member) error {
 	if !current.valid || !sameTenant(current.tenantID, sub.tenantID) {
 		return ErrNoAuthority
 	}
-	if a.exemptIn(sub.tenantID) || current.id == a.membershipID || a.outranks(current.rank) {
+	if !current.active || a.exemptIn(sub.tenantID) || current.id == a.membershipID || a.outranks(current.rank) {
 		return nil
 	}
 	return fmt.Errorf("%w: the current manager is not more junior than you", ErrInsufficientRank)
@@ -1060,7 +1063,7 @@ func (a Actor) mayDecide(req Member, perm string, approving bool) error {
 			return fmt.Errorf("%w: an admin must hold %s to approve it", ErrGrantExceedsAuthority, perm)
 		}
 		return nil
-	case req.reportsTo != a.membershipID || !a.hasOwn(permission.IdentityPermissions.Roles.Approve):
+	case req.EffectiveManager() != a.membershipID || !a.hasOwn(permission.IdentityPermissions.Roles.Approve):
 		return ErrNotApprover
 	case approving && !a.holds(perm, req.tenantID):
 		return fmt.Errorf("%w: approver does not hold %s", ErrGrantExceedsAuthority, perm)

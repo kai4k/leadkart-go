@@ -170,6 +170,13 @@ func (q *Queries) ListPendingPermissionRequestsForMembership(ctx context.Context
 }
 
 const listPendingPermissionRequestsInTenantPage = `-- name: ListPendingPermissionRequestsInTenantPage :many
+WITH RECURSIVE under AS (
+    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $5::uuid
+  UNION
+    SELECT c.id, c.status
+    FROM   identity.tenant_memberships c
+    JOIN   under u ON c.reports_to = u.id AND u.status <> 'active'
+)
 SELECT pr.id, pr.tenant_id, pr.requester_membership_id, pr.permission_constant,
        pr.duration_days, pr.reason, pr.state, pr.approver_membership_id,
        pr.decided_at, pr.decision_reason, pr.granted_override_id, pr.expires_at,
@@ -178,8 +185,7 @@ FROM   identity.permission_requests pr
 WHERE  pr.tenant_id = $1
   AND  pr.state     = 'pending'
   AND  (pr.created_at, pr.id) < ($2::timestamptz, $3::uuid)
-  AND  ($5::uuid IS NULL OR pr.requester_membership_id IN (
-         SELECT m.id FROM identity.tenant_memberships m WHERE m.reports_to = $5::uuid))
+  AND  ($5::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
 ORDER  BY pr.created_at DESC, pr.id DESC
 LIMIT  $4
 `
@@ -197,8 +203,10 @@ type ListPendingPermissionRequestsInTenantPageParams struct {
 // Backed by idx_permission_requests_tenant_pending (migration 20261120000003).
 // RLS already scopes the rows to the transaction's tenant; the explicit
 // tenant_id predicate keeps the plan on the partial index.
-// $5 (nullable): only the requests of members who report to that membership
-// (the approver queue of a non-admin manager), via idx_memberships_reports_to.
+// $5 (nullable): only the requests of members whose EFFECTIVE manager is that membership
+// (the approver queue of a non-admin manager, ADR 0076 W10): the direct reports, plus
+// the reports of any report who has left, at any depth, through idx_memberships_reports_to.
+// UNION (not UNION ALL) dedupes, so a cycle written around the trigger still terminates.
 func (q *Queries) ListPendingPermissionRequestsInTenantPage(ctx context.Context, arg ListPendingPermissionRequestsInTenantPageParams) ([]IdentityPermissionRequest, error) {
 	rows, err := q.db.Query(ctx, listPendingPermissionRequestsInTenantPage,
 		arg.TenantID,

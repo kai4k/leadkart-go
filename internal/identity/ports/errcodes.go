@@ -203,6 +203,9 @@ const (
 	// 400 surface.
 	ErrCodeInvalidManagerID = "invalid_manager_id"
 
+	// ErrCodeReasonRequired — the reports transfer needs a non-blank reason (ADR 0076 L8). 400.
+	ErrCodeReasonRequired = "reason_required"
+
 	// ErrCodeGrantExceedsAuthority — caller tried to confer a permission
 	// (directly, via role permission edit, or via role assignment) they do
 	// not hold (ADR 0068 D4). 403.
