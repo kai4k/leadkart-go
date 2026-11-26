@@ -35,6 +35,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -411,13 +412,20 @@ func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *test
 		_, err := tx2.Exec(t.Context(), set, b, a) // b -> a would close the cycle once tx1 commits
 		second <- err
 	}()
+	// Deterministic, no timing window: either the second write completes while the first is open (the
+	// trigger does not serialise: fail) or pg_stat_activity shows it queued on the authority lock.
+	blocked := make(chan error, 1)
+	go func() {
+		blocked <- pgtest.WaitUntilBlocked(t.Context(), dsn.(string), "UPDATE identity.tenant_memberships SET reports_to%")
+	}()
 	select {
 	case err := <-second:
 		t.Errorf("the second write ran while the first was open (err %v): the trigger does not serialise writers", err)
 		require.NoError(t, tx2.Rollback(t.Context()))
 		require.NoError(t, tx1.Rollback(t.Context()))
 		return
-	case <-time.After(750 * time.Millisecond):
+	case err := <-blocked:
+		require.NoError(t, err, "the second write never queued behind the first's authority lock")
 	}
 	if err := tx1.Commit(t.Context()); err != nil {
 		t.Fatalf("commit first: %v", err)

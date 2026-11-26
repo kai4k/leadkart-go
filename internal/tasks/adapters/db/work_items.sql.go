@@ -654,7 +654,6 @@ SET    priority                  = $1,
        cancellation_reason       = $10
 WHERE  tenant_id = $11
   AND  id = $12
-  AND  state = $13
   AND  NOT is_deleted
 `
 
@@ -671,7 +670,6 @@ type UpdateWorkItemParams struct {
 	CancellationReason     string
 	TenantID               pgtype.UUID
 	ID                     pgtype.UUID
-	LoadedState            string
 }
 
 // Persists the mutable WorkItem state. tenant_id + type + source_* +
@@ -693,7 +691,6 @@ func (q *Queries) UpdateWorkItem(ctx context.Context, arg UpdateWorkItemParams) 
 		arg.CancellationReason,
 		arg.TenantID,
 		arg.ID,
-		arg.LoadedState,
 	)
 	if err != nil {
 		return 0, err

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -84,11 +85,18 @@ func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
 		})
 	}()
 
+	// Deterministic, no timing window: either the second writer reads the row (no lock: fail at once) or
+	// pg_stat_activity shows its load statement queued on a lock held by the first.
+	blocked := make(chan error, 1)
+	go func() {
+		blocked <- pgtest.WaitUntilBlocked(t.Context(), sharedPG.OwnerDSN(), "%tasks.work_items%FOR UPDATE%")
+	}()
 	select {
 	case <-secondRead:
 		close(release)
 		t.Fatal("the second writer read the task while the first held it: UpdateByID does not lock the row")
-	case <-time.After(750 * time.Millisecond):
+	case err := <-blocked:
+		require.NoError(t, err, "the second writer never queued behind the first's row lock")
 	}
 	close(release)
 	require.NoError(t, <-firstDone)

@@ -87,7 +87,6 @@ func (r *WorkItemRepository) updateOnTx(
 	if err != nil {
 		return err
 	}
-	loadedState := w.State()
 	persist, err := updateFn(w)
 	if err != nil {
 		return err
@@ -96,7 +95,7 @@ func (r *WorkItemRepository) updateOnTx(
 		_ = w.PullEvents()
 		return nil
 	}
-	if err := persistWorkItemState(ctx, q, w, loadedState); err != nil {
+	if err := persistWorkItemState(ctx, q, w); err != nil {
 		return err
 	}
 	return drainWorkItemEvents(ctx, tx, w)
@@ -427,9 +426,10 @@ func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem)
 	return nil
 }
 
-// persistWorkItemState writes the aggregate back, conditional on the state it was loaded in. Zero
-// rows affected means the task changed under the writer: a conflict, never a silent overwrite.
-func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkItem, loadedState workitem.State) error {
+// persistWorkItemState writes the aggregate back. The one guard against a concurrent writer is the row
+// lock the load took (GetWorkItemByIDForUpdate): the task cannot change between that load and this
+// write, so exactly one row is affected; anything else is a defect, never a conflict to report.
+func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkItem) error {
 	tid, lid, err := parseTenantAndID(w.TenantID(), w.ID())
 	if err != nil {
 		return err
@@ -437,7 +437,6 @@ func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkIt
 	n, err := q.UpdateWorkItem(ctx, db.UpdateWorkItemParams{
 		TenantID:               pgconv.PgUUID(tid),
 		ID:                     pgconv.PgUUID(lid),
-		LoadedState:            loadedState.String(),
 		Priority:               w.Priority().String(),
 		State:                  w.State().String(),
 		Title:                  w.Title(),
@@ -453,7 +452,7 @@ func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkIt
 		return fmt.Errorf("tasks repo: update: %w", err)
 	}
 	if n != 1 {
-		return fmt.Errorf("%w: the task changed while it was being updated", workitem.ErrConflict)
+		return fmt.Errorf("tasks repo: update of the locked task %s affected %d rows, want 1", w.ID(), n)
 	}
 	return nil
 }

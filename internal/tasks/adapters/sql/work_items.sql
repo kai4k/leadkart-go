@@ -89,7 +89,6 @@ SET    priority                  = sqlc.arg('priority'),
        cancellation_reason       = sqlc.arg('cancellation_reason')
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  id = sqlc.arg('id')
-  AND  state = sqlc.arg('loaded_state')
   AND  NOT is_deleted;
 
 -- name: ListWorkItemsPage :many
