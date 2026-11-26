@@ -159,16 +159,10 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id remin
 	return rem, nil
 }
 
-// matchesCustody is the list's reminded-in / stand-in part: the reminders that remind one of
-// RemindedIn, or whose custody projection names ResponsibleFor, or (WithoutStandIn) that carry none.
+// matchesCustody is the list's "mine" part: the reminders that remind Mine, or whose custody
+// projection names them. An empty Mine matches everything.
 func matchesCustody(rem *reminder.Reminder, filter reminder.PendingFilter) bool {
-	if filter.WithoutStandIn && rem.ResponsibleMembershipID() != "" {
-		return false
-	}
-	if filter.RemindedIn == nil || slices.Contains(filter.RemindedIn, rem.AssignedToMembershipID()) {
-		return true
-	}
-	return filter.ResponsibleFor != "" && rem.ResponsibleMembershipID() == filter.ResponsibleFor
+	return filter.Mine == "" || rem.AssignedToMembershipID() == filter.Mine || rem.ResponsibleMembershipID() == filter.Mine
 }
 
 // ListPagePending returns the pending reminders matching filter, sorted

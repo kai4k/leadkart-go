@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -52,6 +53,35 @@ func TestListPendingReminders_HappyPath(t *testing.T) {
 	}
 	if len(page.Items) != 3 {
 		t.Fatalf("items: %d (want 3)", len(page.Items))
+	}
+}
+
+// ADR 0076 L4 (review G4 final I-4): "my reminders" is the reminders that remind the member plus
+// those whose custody projection names them, inside the lead scope the caller already resolved.
+func TestListPendingReminders_MineIsRemindedPlusStoodInFor(t *testing.T) {
+	t.Parallel()
+	reminders := remindertest.NewFakeRepository()
+	reminders.LeadAssignee = func(crmlead.ID) string { return assigneeA }
+	const leaver = "01923400-0000-7000-8000-aaaaaaaa0013"
+	own := seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
+	standIn := seedReminder(t, reminders, leaver, pinnedNow().Add(2*time.Hour))
+	if err := reminders.ByID[standIn].StandInFor(assigneeA); err != nil {
+		t.Fatal(err)
+	}
+	seedReminder(t, reminders, leaver, pinnedNow().Add(3*time.Hour)) // a leaver nobody stands in for yet
+	seedReminder(t, reminders, assigneeB, pinnedNow().Add(4*time.Hour))
+	page, err := query.NewListPendingRemindersHandler(reminders).Handle(t.Context(), query.ListPendingRemindersQuery{
+		TenantID: testTenantID, Mine: assigneeA, SelfFilter: []string{assigneeA},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, v := range page.Items {
+		got = append(got, v.ID)
+	}
+	if len(got) != 2 || !slices.Contains(got, own.String()) || !slices.Contains(got, standIn.String()) {
+		t.Fatalf("mine = %v, want exactly the member's own reminder and the one they stand in for", got)
 	}
 }
 

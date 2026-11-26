@@ -303,6 +303,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
 		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now, newCrmLeadID), logger)
 	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder, logger)
+	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
+	// it at creation, the membership events refresh it the moment a member leaves or returns, and the
+	// hourly custody sweep repairs the rest. All three read the shared tree reader.
+	reminderTree := hierarchypg.New(tx, logger, otel.Meter(hierarchypg.MeterName))
+	reminderCustody := crmadapters.NewReminderCustodyPG(pool, tx)
+	crmMembershipCustody := crmsubscribers.NewMembershipCustodySubscriber(crmjobs.NewCustodyRefresher(reminderCustody, reminderTree), logger)
 
 	// Platform subscriber: identity.tenant_registered.v1 → init a zero-balance
 	// LeadCredit row for the new tenant (BRD §6.2). Cross-module consumer of
@@ -459,7 +465,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	// call-logged event (callback reminders); Platform consumes the
 	// Identity tenant-registered event.
 	cqrsHandlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, buildEmailSender(logger), logger, time.Now)
-	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback)...)
+	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody)...)
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub)...)
@@ -484,16 +490,13 @@ func run(ctx context.Context, stdout *os.File) error {
 	workers := river.NewWorkers()
 	// CRM mature-lead daily scan (BRD §4.7) — flags converted leads
 	// with no reorder activity in the configured window.
-	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
-	// it at creation; the hourly custody sweep keeps rows current. Both read the shared tree reader.
-	reminderTree := hierarchypg.New(tx, logger, otel.Meter(hierarchypg.MeterName))
 	if err := river.AddWorkerSafely(workers, crmjobs.NewMatureLeadScanWorker(
 		crmMatureScanner, crmCreateReminder, logger, time.Now,
 	).WithCustody(reminderTree)); err != nil {
 		return fmt.Errorf("register crm mature-lead scan worker: %w", err)
 	}
 	if err := river.AddWorkerSafely(workers, crmjobs.NewReminderCustodyWorker(
-		crmadapters.NewReminderCustodyPG(pool, tx), reminderTree, logger,
+		reminderCustody, reminderTree, logger,
 	)); err != nil {
 		return fmt.Errorf("register crm reminder custody worker: %w", err)
 	}

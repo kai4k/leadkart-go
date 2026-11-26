@@ -116,12 +116,39 @@ FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
   AND  (sqlc.narg('assignee')::uuid IS NULL OR rem.assigned_to_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('reminded_in')::uuid[] IS NULL
-        OR rem.assigned_to_membership_id = ANY(sqlc.narg('reminded_in')::uuid[])
-        -- the custody projection (ADR 0076 H5, L4): served by idx_crm_reminders_pending_responsible_due
-        OR rem.responsible_membership_id = sqlc.narg('responsible_for')::uuid)
-  AND  (NOT sqlc.arg('without_stand_in')::bool OR rem.responsible_membership_id IS NULL)
   -- the caller's lead scope (ADR 0076 V6): a reminder is visible exactly when its lead is
+  AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR rem.lead_id IN (
+            SELECT l.id FROM crm.crm_leads l
+            WHERE  l.tenant_id = $1
+              AND  (l.assignee_membership_id = ANY(sqlc.narg('lead_assignees')::uuid[])
+                    OR (sqlc.arg('lead_unassigned')::bool AND l.assignee_membership_id IS NULL))))
+  AND  (sqlc.narg('type')::text IS NULL OR type = sqlc.narg('type')::text)
+  AND  (sqlc.narg('lead_id')::uuid IS NULL OR lead_id = sqlc.narg('lead_id')::uuid)
+  AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR
+        (due_at, id) > (sqlc.narg('cursor_due_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY due_at ASC, id ASC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListMyPendingRemindersPage :many
+-- "My reminders" (the Home read, ADR 0076 L4): the pending reminders that remind $mine plus those whose
+-- custody projection names $mine. A statement of its own so each arm is a plain equality that the
+-- planner serves from its own partial index (idx_crm_reminders_pending_assignee_due,
+-- idx_crm_reminders_pending_responsible_due) under a custom AND a generic plan; folded into the
+-- catch-all list as "$n IS NULL OR ..." arms, a generic plan scanned the tenant's whole pending set.
+-- Same (due_at ASC, id ASC) keyset and lead scope as ListPendingRemindersPage.
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id
+FROM   crm.reminders rem
+WHERE  rem.tenant_id = $1
+  AND  rem.state = 'pending'
+  AND  (rem.assigned_to_membership_id = sqlc.arg('mine')::uuid
+        OR rem.responsible_membership_id = sqlc.arg('mine')::uuid)
+  AND  (sqlc.narg('assignee')::uuid IS NULL OR rem.assigned_to_membership_id = sqlc.narg('assignee')::uuid)
   AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR rem.lead_id IN (
             SELECT l.id FROM crm.crm_leads l
             WHERE  l.tenant_id = $1

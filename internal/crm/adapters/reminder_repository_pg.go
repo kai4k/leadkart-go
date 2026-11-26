@@ -143,9 +143,6 @@ func (r *ReminderRepository) ListPagePending(
 	params := db.ListPendingRemindersPageParams{
 		TenantID:       pgconv.PgUUID(tid),
 		Assignee:       uuidParamOpt(filter.AssigneeMembershipID),
-		RemindedIn:     uuidArrayOpt(filter.RemindedIn),
-		ResponsibleFor: uuidParamOpt(filter.ResponsibleFor),
-		WithoutStandIn: filter.WithoutStandIn,
 		LeadAssignees:  uuidArrayOpt(filter.LeadAssigneeIn),
 		LeadUnassigned: slices.Contains(filter.LeadAssigneeIn, crmlead.UnassignedPool),
 		Type:           pgconv.ZeroToNil(filter.Type.String()),
@@ -154,12 +151,25 @@ func (r *ReminderRepository) ListPagePending(
 		CursorID:       uuidParamOpt(cursor.ID),
 		PageSize:       int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
 	}
+	read := func(ctx context.Context, q *db.Queries) ([]db.CrmReminder, error) {
+		return q.ListPendingRemindersPage(ctx, params)
+	}
+	if filter.Mine != "" {
+		// the Home read has a statement of its own so both its index arms survive a generic plan
+		mineParams := db.ListMyPendingRemindersPageParams{
+			TenantID: params.TenantID, Mine: uuidParamOpt(filter.Mine), Assignee: params.Assignee,
+			LeadAssignees: params.LeadAssignees, LeadUnassigned: params.LeadUnassigned, Type: params.Type,
+			LeadID: params.LeadID, CursorDueAt: params.CursorDueAt, CursorID: params.CursorID, PageSize: params.PageSize,
+		}
+		read = func(ctx context.Context, q *db.Queries) ([]db.CrmReminder, error) {
+			return q.ListMyPendingRemindersPage(ctx, mineParams)
+		}
+	}
 	var rows []db.CrmReminder
 	// JoinTx: inside a unit of work (the assignment moving a lead's reminders) the list reads on the
 	// caller's transaction, so it sees that transaction's own writes and takes no second connection.
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		got, err := q.ListPendingRemindersPage(ctx, params)
+		got, err := read(ctx, r.q.WithTx(tx))
 		if err != nil {
 			return fmt.Errorf("crm reminder repo: list page: %w", err)
 		}

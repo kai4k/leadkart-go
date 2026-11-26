@@ -287,6 +287,101 @@ func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context,
 	return items, nil
 }
 
+const listMyPendingRemindersPage = `-- name: ListMyPendingRemindersPage :many
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id
+FROM   crm.reminders rem
+WHERE  rem.tenant_id = $1
+  AND  rem.state = 'pending'
+  AND  (rem.assigned_to_membership_id = $2::uuid
+        OR rem.responsible_membership_id = $2::uuid)
+  AND  ($3::uuid IS NULL OR rem.assigned_to_membership_id = $3::uuid)
+  AND  ($4::uuid[] IS NULL OR rem.lead_id IN (
+            SELECT l.id FROM crm.crm_leads l
+            WHERE  l.tenant_id = $1
+              AND  (l.assignee_membership_id = ANY($4::uuid[])
+                    OR ($5::bool AND l.assignee_membership_id IS NULL))))
+  AND  ($6::text IS NULL OR type = $6::text)
+  AND  ($7::uuid IS NULL OR lead_id = $7::uuid)
+  AND  ($8::timestamptz IS NULL OR
+        (due_at, id) > ($8::timestamptz, $9::uuid))
+ORDER  BY due_at ASC, id ASC
+LIMIT  $10::int
+`
+
+type ListMyPendingRemindersPageParams struct {
+	TenantID       pgtype.UUID
+	Mine           pgtype.UUID
+	Assignee       pgtype.UUID
+	LeadAssignees  []pgtype.UUID
+	LeadUnassigned bool
+	Type           *string
+	LeadID         pgtype.UUID
+	CursorDueAt    pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	PageSize       int32
+}
+
+// "My reminders" (the Home read, ADR 0076 L4): the pending reminders that remind $mine plus those whose
+// custody projection names $mine. A statement of its own so each arm is a plain equality that the
+// planner serves from its own partial index (idx_crm_reminders_pending_assignee_due,
+// idx_crm_reminders_pending_responsible_due) under a custom AND a generic plan; folded into the
+// catch-all list as "$n IS NULL OR ..." arms, a generic plan scanned the tenant's whole pending set.
+// Same (due_at ASC, id ASC) keyset and lead scope as ListPendingRemindersPage.
+func (q *Queries) ListMyPendingRemindersPage(ctx context.Context, arg ListMyPendingRemindersPageParams) ([]CrmReminder, error) {
+	rows, err := q.db.Query(ctx, listMyPendingRemindersPage,
+		arg.TenantID,
+		arg.Mine,
+		arg.Assignee,
+		arg.LeadAssignees,
+		arg.LeadUnassigned,
+		arg.Type,
+		arg.LeadID,
+		arg.CursorDueAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmReminder
+	for rows.Next() {
+		var i CrmReminder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.AssignedToMembershipID,
+			&i.CreatedByMembershipID,
+			&i.SourceCallLogID,
+			&i.Type,
+			&i.State,
+			&i.DueAt,
+			&i.Notes,
+			&i.SentAt,
+			&i.MarkedSentByMembershipID,
+			&i.CancelledAt,
+			&i.CancelledByMembershipID,
+			&i.CancelReason,
+			&i.CreatedAt,
+			&i.ResponsibleMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingReminderHolders = `-- name: ListPendingReminderHolders :many
 SELECT DISTINCT tenant_id, assigned_to_membership_id, responsible_membership_id
 FROM   crm.reminders
@@ -333,31 +428,23 @@ FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
   AND  ($2::uuid IS NULL OR rem.assigned_to_membership_id = $2::uuid)
-  AND  ($3::uuid[] IS NULL
-        OR rem.assigned_to_membership_id = ANY($3::uuid[])
-        -- the custody projection (ADR 0076 H5, L4): served by idx_crm_reminders_pending_responsible_due
-        OR rem.responsible_membership_id = $4::uuid)
-  AND  (NOT $5::bool OR rem.responsible_membership_id IS NULL)
   -- the caller's lead scope (ADR 0076 V6): a reminder is visible exactly when its lead is
-  AND  ($6::uuid[] IS NULL OR rem.lead_id IN (
+  AND  ($3::uuid[] IS NULL OR rem.lead_id IN (
             SELECT l.id FROM crm.crm_leads l
             WHERE  l.tenant_id = $1
-              AND  (l.assignee_membership_id = ANY($6::uuid[])
-                    OR ($7::bool AND l.assignee_membership_id IS NULL))))
-  AND  ($8::text IS NULL OR type = $8::text)
-  AND  ($9::uuid IS NULL OR lead_id = $9::uuid)
-  AND  ($10::timestamptz IS NULL OR
-        (due_at, id) > ($10::timestamptz, $11::uuid))
+              AND  (l.assignee_membership_id = ANY($3::uuid[])
+                    OR ($4::bool AND l.assignee_membership_id IS NULL))))
+  AND  ($5::text IS NULL OR type = $5::text)
+  AND  ($6::uuid IS NULL OR lead_id = $6::uuid)
+  AND  ($7::timestamptz IS NULL OR
+        (due_at, id) > ($7::timestamptz, $8::uuid))
 ORDER  BY due_at ASC, id ASC
-LIMIT  $12::int
+LIMIT  $9::int
 `
 
 type ListPendingRemindersPageParams struct {
 	TenantID       pgtype.UUID
 	Assignee       pgtype.UUID
-	RemindedIn     []pgtype.UUID
-	ResponsibleFor pgtype.UUID
-	WithoutStandIn bool
 	LeadAssignees  []pgtype.UUID
 	LeadUnassigned bool
 	Type           *string
@@ -378,9 +465,6 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 	rows, err := q.db.Query(ctx, listPendingRemindersPage,
 		arg.TenantID,
 		arg.Assignee,
-		arg.RemindedIn,
-		arg.ResponsibleFor,
-		arg.WithoutStandIn,
 		arg.LeadAssignees,
 		arg.LeadUnassigned,
 		arg.Type,

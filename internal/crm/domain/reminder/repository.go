@@ -93,19 +93,10 @@ type PendingFilter struct {
 	// membership when the caller lacks crm.leads.read_all.
 	AssigneeMembershipID string
 
-	// RemindedIn restricts to reminders that remind one of these memberships when
-	// non-nil: "my reminders" plus those of the leavers the caller stands in for
-	// (ADR 0076 L4). Narrows further than AssigneeMembershipID's single member.
-	RemindedIn []string
-
-	// ResponsibleFor, with RemindedIn, adds the reminders whose custody projection
-	// (responsible_membership_id, ADR 0076 H5/L4) names this member: the reminders of the leavers
-	// they stand in for. It widens RemindedIn (OR), never narrows; it is one indexed read.
-	ResponsibleFor string
-
-	// WithoutStandIn keeps only reminders whose custody projection is empty: the reminders of
-	// leavers the custody sweep has not reached yet, which the reader resolves by the live walk.
-	WithoutStandIn bool
+	// Mine, when non-empty, is "my reminders" (ADR 0076 L4): the reminders that remind this member
+	// plus those whose custody projection (responsible_membership_id, ADR 0076 H5/L4) names them,
+	// the reminders of the leavers they stand in for. Two indexed arms, no tree walk.
+	Mine string
 
 	// LeadAssigneeIn restricts to reminders on leads assigned to one of these
 	// memberships when non-nil: the caller's lead scope (ADR 0075, 0076 V6, a

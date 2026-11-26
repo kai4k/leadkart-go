@@ -132,17 +132,17 @@ func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t
 		}
 		reminders.ByID[rem.ID()] = rem
 	}
-	// The projection serves myLeaver (one indexed read). freshLeaver left since the last sweep: the
-	// walk runs for that leaver only, so the manager sees the reminders at once, not within the hour.
-	// otherLeaver is swept to somebody else and is never walked.
+	// The projection serves myLeaver: one indexed read, no walk. No directory is wired at all, which
+	// proves the read needs none (review G4 final I-4): the custody subscriber refreshes the
+	// projection when a member leaves, so nothing is discovered at read time. freshLeaver's custody
+	// has not been written (the event is in flight), so the manager sees it after the refresh.
 	a := app.Application{
-		Queries:   app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
-		LeadTeam:  directoryTeam{active: map[string]bool{self: true, myLeaver: false, freshLeaver: false}, under: map[string][]string{self: {myLeaver, freshLeaver}}},
-		Directory: fakeDirectory{inactive: []string{myLeaver, otherLeaver, freshLeaver}, manager: map[string]string{freshLeaver: self, myLeaver: uuid.NewString()}},
+		Queries:  app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
+		LeadTeam: directoryTeam{active: map[string]bool{self: true, myLeaver: false, freshLeaver: false}, under: map[string][]string{self: {myLeaver, freshLeaver}}},
 	}
 	for query, want := range map[string]int{
 		"":                      4, // no narrowing beyond the lead scope: the lead is in scope, every reminder shows
-		"?responsible=me":       3, // the caller's own, the swept leaver, and the leaver not swept yet
+		"?responsible=me":       2, // the caller's own and the one the projection names the caller for
 		"?responsible=everyone": -1,
 	} {
 		claims := h8Claims(self, false)

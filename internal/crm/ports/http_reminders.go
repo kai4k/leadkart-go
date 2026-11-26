@@ -1,18 +1,14 @@
 package ports
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -148,19 +144,17 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		var remindedIn []string
-		var responsibleFor string
+		var mine string
 		switch strings.TrimSpace(params.Get("responsible")) {
 		case "":
 		case "me":
 			// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest
-			// active manager: mine, plus those whose custody projection names me (the sweep wrote
-			// it; one indexed read, no walk per leaver). The caller's lead scope still applies.
-			var rerr error
-			if remindedIn, responsibleFor, rerr = responsibleReminded(r.Context(), a, tid, c.MembershipID); rerr != nil {
-				log.ErrorContext(r.Context(), "crm: reminders of the leavers I stand in for", "err", rerr)
-				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
-				return
+			// active manager: mine, plus those whose custody projection names me. The projection is
+			// refreshed when a member leaves (membership events) and by the hourly sweep, so this is
+			// one indexed read. The caller's lead scope, resolved once above, still applies.
+			mine = noAssignee
+			if canon, ok := authn.CanonicalID(c.MembershipID); ok {
+				mine = canon
 			}
 		default:
 			writeError(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
@@ -172,7 +166,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		// is nothing to probe: no 403.
 
 		page, err := a.Queries.ListPendingReminders.Handle(r.Context(), query.ListPendingRemindersQuery{
-			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter, RemindedIn: remindedIn, ResponsibleFor: responsibleFor,
+			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter, Mine: mine,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list reminders", "err", err)
@@ -255,77 +249,6 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 		})
 		mapReminderMutationErr(w, log, r, err, "cancel reminder")
 	})
-}
-
-// responsibleReminded is ?responsible=me: the members whose reminders reach the caller (the caller,
-// plus a leaver the sweep has not reached yet whose effective manager the caller is) and the
-// member the custody projection is read for. A leaver the sweep already reached is served by the
-// projection (one indexed read).
-func responsibleReminded(ctx context.Context, a app.Application, tid tenant.ID, self string) (remindedIn []string, responsibleFor string, err error) {
-	me, ok := authn.CanonicalID(self)
-	if !ok {
-		me = noAssignee
-	}
-	ls, err := resolveScope(ctx, a)
-	if err != nil {
-		return nil, "", err
-	}
-	extra, err := unsweptStandIns(ctx, a, tid, me, ls)
-	if err != nil {
-		return nil, "", err
-	}
-	return append([]string{me}, extra...), me, nil
-}
-
-// maxUnsweptPages bounds the discovery of leavers whose custody projection is still empty.
-const maxUnsweptPages = 5
-
-// unsweptStandIns answers who, among the leavers in the caller's scope whose pending reminders
-// carry no custody projection yet (they left since the last sweep), the caller stands in for: the
-// leavers whose effective manager is the caller (ADR 0076 H5, L4). The projection serves every
-// other leaver by one indexed read; once the sweep is current this finds no reminder and walks
-// nobody, so the live walk costs one query per read, not one per leaver.
-func unsweptStandIns(ctx context.Context, a app.Application, tid tenant.ID, me string, scope leadscope.Scope) ([]string, error) {
-	if a.Directory == nil {
-		return nil, nil
-	}
-	leavers, err := inactiveInScope(ctx, a, tid, scope)
-	if err != nil || len(leavers) == 0 {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []string
-	var cursor pagination.Cursor
-	for range maxUnsweptPages {
-		page, err := a.Queries.ListPendingReminders.Handle(ctx, query.ListPendingRemindersQuery{
-			TenantID: tid, Cursor: cursor, PageSize: pagination.MaxPageSize,
-			Filter: reminder.PendingFilter{WithoutStandIn: true}, RemindedIn: leavers,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("crm: reminders of unswept leavers: %w", err)
-		}
-		for _, rem := range page.Items {
-			who := rem.AssignedToMembershipID
-			if seen[who] {
-				continue
-			}
-			seen[who] = true
-			mgr, err := a.Directory.EffectiveManager(ctx, tenancy.ID(tid), who)
-			if err != nil {
-				return nil, fmt.Errorf("crm: effective manager of %s: %w", who, err)
-			}
-			if strings.EqualFold(mgr, me) {
-				out = append(out, who)
-			}
-		}
-		if !page.HasMore {
-			break
-		}
-		if cursor, err = pagination.Decode(page.NextCursor); err != nil {
-			return nil, fmt.Errorf("crm: next page: %w", err)
-		}
-	}
-	return out, nil
 }
 
 // ----- Helpers --------------------------------------------------------------
