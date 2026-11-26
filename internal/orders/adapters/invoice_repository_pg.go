@@ -50,14 +50,18 @@ func (r *InvoiceRepository) addOnTx(ctx context.Context, tx pgx.Tx, inv *invoice
 	if err != nil {
 		return err
 	}
-	if err := r.q.WithTx(tx).InsertInvoice(ctx, params); err != nil {
+	q := r.q.WithTx(tx)
+	if err := lockOrderForReceivable(ctx, q, params.TenantID, params.OrderID); err != nil {
+		return err
+	}
+	if err := q.InsertInvoice(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_invoices_order" {
 			return invoice.ErrAlreadyExistsForOrder
 		}
 		return fmt.Errorf("orders repo: insert invoice: %w", err)
 	}
-	return nil
+	return refreshReceivable(ctx, q, params.TenantID, params.OrderID)
 }
 
 // GetByID returns the invoice or [invoice.ErrNotFound], tenant-scoped.

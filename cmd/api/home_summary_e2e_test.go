@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/home/app/query"
 	"github.com/leadkart/leadkart-go/internal/home/ports"
 )
 
@@ -38,7 +39,7 @@ func TestE2E_HomeSummary_AnswersTheKindsWidgetsOfTheOwner_AndOnlyThose(t *testin
 	require.NotEmpty(t, got.CompanyName)
 	require.NotNil(t, got.Widgets.OrdersMonth)
 	require.EqualValues(t, 1, got.Widgets.OrdersMonth.Total)
-	require.Equal(t, []ports.StateCountDto{{State: "quotation_approved", Count: 1}}, got.Widgets.OrdersMonth.ByState)
+	require.Equal(t, []query.StateCount{{State: "quotation_approved", Count: 1}}, got.Widgets.OrdersMonth.ByState)
 	require.EqualValues(t, 1, got.Widgets.OrdersMonth.Open)
 	require.Nil(t, got.Widgets.MyOrders, "the owner Home carries no rep widget")
 	require.Nil(t, got.Widgets.InvoicesToRaise)
@@ -48,7 +49,10 @@ func TestE2E_HomeSummary_AnswersTheKindsWidgetsOfTheOwner_AndOnlyThose(t *testin
 		Widgets map[string]json.RawMessage `json:"widgets"`
 	}
 	require.NoError(t, json.Unmarshal(body, &raw))
-	require.Equal(t, []string{"orders_month"}, keys(raw.Widgets))
+	require.Contains(t, keys(raw.Widgets), "orders_month")
+	for _, other := range []string{"my_orders", "invoices_to_raise", "collections", "payment_reminders", "follow_ups"} {
+		require.NotContains(t, keys(raw.Widgets), other, "another Home's widget is absent on the wire")
+	}
 
 	// The rep Home names the customer of the newest order.
 	st, body = f.homeSummary(t, owner.AccessToken, "rep")

@@ -33,8 +33,11 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, tea
 	}
 	// The route needs at least one permission some widget needs; each widget then checks
 	// its own. A member who holds none has no Home widget to show and is told 403.
-	o := permission.IdentityPermissions.Orders
-	anyWidget := authn.RequireAnyPermission(verifier, stampValidator, o.Orders.ReadAll, o.Orders.Read, o.Invoices.Read)
+	p := permission.IdentityPermissions
+	anyWidget := authn.RequireAnyPermission(verifier, stampValidator,
+		p.Orders.Orders.ReadAll, p.Orders.Orders.Read, p.Orders.Invoices.Read, p.Orders.Payments.Read,
+		p.Users.View, p.Inventory.Stock.Read, p.Inventory.Catalog.Read, p.Dispatch.ConsignmentNotes.Read,
+		p.Crm.Leads.Read, p.Roles.Approve)
 	mux.Handle("GET /api/v1/home/summary", anyWidget(handleSummary(log, h, team)))
 }
 

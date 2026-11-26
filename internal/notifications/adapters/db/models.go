@@ -681,6 +681,22 @@ type OrdersQuotation struct {
 	CreatedByMembershipID  pgtype.UUID
 }
 
+// What customers owe, one row per invoice: billed, received (payments less refunds), credited and outstanding. A projection written in the transaction of the invoice, payment or credit note that changes it; read by the Home summary.
+type OrdersReceivable struct {
+	TenantID              pgtype.UUID
+	InvoiceID             pgtype.UUID
+	OrderID               pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	InvoiceNumber         string
+	IssuedAt              pgtype.Timestamptz
+	BilledPaise           int64
+	ReceivedPaise         int64
+	CreditedPaise         int64
+	OutstandingPaise      int64
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 // Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.
 type PlatformLeadCredit struct {
 	TenantID  pgtype.UUID

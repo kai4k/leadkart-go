@@ -26,13 +26,13 @@ type homeWiring struct {
 func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 	tx := pg.NewTransactor(pool)
 	return homeWiring{
-		handler: homequery.NewSummaryHandler(
-			ordersadapters.NewHomeFacts(pool, tx),
-			crmadapters.NewHomeFacts(pool, tx),
-			bridges.CompanyName{Tenants: identityadapters.NewTenantRepository(pool, tx)},
-			newCrmLeadAssignments(pool, tx),
-			now,
-		),
+		handler: homequery.NewSummaryHandler(homequery.Deps{
+			Orders:    ordersadapters.NewHomeFacts(pool, tx),
+			Leads:     crmadapters.NewHomeFacts(pool, tx),
+			Companies: bridges.CompanyName{Tenants: identityadapters.NewTenantRepository(pool, tx)},
+			Assigned:  newCrmLeadAssignments(pool, tx),
+			Now:       now,
+		}),
 		team: newProductionHierarchyReader(tx),
 	}
 }

@@ -21,40 +21,69 @@ import (
 type fakeOrders struct {
 	mu        sync.Mutex // the handler reads the widgets concurrently
 	offset    int
+	terms     int
 	counts    []homefacts.StateCount
-	packed    homefacts.WaitingOrders
+	queues    map[string]homefacts.WaitingOrders
 	recent    []homefacts.OrderRow
+	recv      homefacts.Receivables
+	collected []homefacts.DayAmount
+	payments  []homefacts.PaymentRow
 	err       error
 	gotR      []homefacts.LeadRestriction
 	gotFrom   time.Time
 	gotTo     time.Time
 	gotCutoff time.Time
+	gotStates []string
+	gotAsOf   time.Time
+	gotRows   int
 	calls     atomic.Int32
 }
 
-func (f *fakeOrders) BusinessOffsetMinutes(context.Context, tenancy.ID) (int, error) {
-	return f.offset, nil
+func (f *fakeOrders) touch(r homefacts.LeadRestriction) func() {
+	f.calls.Add(1)
+	f.mu.Lock()
+	f.gotR = append(f.gotR, r)
+	return f.mu.Unlock
+}
+
+func (f *fakeOrders) Policy(context.Context, tenancy.ID) (homefacts.BusinessPolicy, error) {
+	return homefacts.BusinessPolicy{OffsetMinutes: f.offset, CreditTermsDays: f.terms}, nil
 }
 func (f *fakeOrders) StateCounts(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, from, to time.Time) ([]homefacts.StateCount, error) {
-	f.calls.Add(1)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.gotR, f.gotFrom, f.gotTo = append(f.gotR, r), from, to
+	defer f.touch(r)()
+	f.gotFrom, f.gotTo = from, to
 	return f.counts, f.err
 }
-func (f *fakeOrders) PackedWaitingForInvoice(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, cutoff time.Time, _ int) (homefacts.WaitingOrders, error) {
-	f.calls.Add(1)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.gotR, f.gotCutoff = append(f.gotR, r), cutoff
-	return f.packed, f.err
+func (f *fakeOrders) Queues(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, cutoff time.Time, states []string, perState int) (map[string]homefacts.WaitingOrders, error) {
+	defer f.touch(r)()
+	f.gotCutoff, f.gotStates, f.gotRows = cutoff, states, perState
+	return f.queues, f.err
 }
 func (f *fakeOrders) Recent(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ int) ([]homefacts.OrderRow, error) {
-	f.calls.Add(1)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.gotR = append(f.gotR, r)
+	defer f.touch(r)()
 	return f.recent, f.err
+}
+func (f *fakeOrders) Receivables(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, asOf time.Time, _, _ int) (homefacts.Receivables, error) {
+	defer f.touch(r)()
+	f.gotAsOf = asOf
+	return f.recv, f.err
+}
+func (f *fakeOrders) CollectedByDay(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, _ int) ([]homefacts.DayAmount, error) {
+	defer f.touch(r)()
+	f.gotFrom, f.gotTo = from, to
+	return f.collected, f.err
+}
+func (f *fakeOrders) RecentPayments(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ int) ([]homefacts.PaymentRow, error) {
+	defer f.touch(r)()
+	return f.payments, f.err
+}
+func (f *fakeOrders) TopProducts(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.ProductSale, error) {
+	defer f.touch(r)()
+	return nil, f.err
+}
+func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.SellerSale, error) {
+	defer f.touch(r)()
+	return nil, f.err
 }
 
 type fakeLeads struct {
@@ -101,7 +130,7 @@ func has(perms ...string) func(string) bool {
 }
 
 func handler(o *fakeOrders, l *fakeLeads, a *fakeAssigned) query.SummaryHandler {
-	return query.NewSummaryHandler(o, l, fakeCompanies{}, a, func() time.Time { return now })
+	return query.NewSummaryHandler(query.Deps{Orders: o, Leads: l, Companies: fakeCompanies{}, Assigned: a, Now: func() time.Time { return now }})
 }
 
 const tenantID tenancy.ID = "11111111-1111-1111-1111-111111111111"
@@ -123,7 +152,7 @@ func TestOwnerHome_OrdersMonth_IsGroupedInLifecycleOrder_WithoutCancelled(t *tes
 	t.Parallel()
 	o := &fakeOrders{offset: 330,
 		counts: []homefacts.StateCount{{State: "complete", Count: 46}, {State: "cancelled", Count: 9}, {State: "confirmed", Count: 7}, {State: "quotation_approved", Count: 18}, {State: "packed", Count: 11}, {State: "invoiced", Count: 5}},
-		packed: homefacts.WaitingOrders{Total: 11, OverCutoff: 3},
+		queues: map[string]homefacts.WaitingOrders{"packed": {Total: 11, OverCutoff: 3}},
 	}
 	s, err := handler(o, &fakeLeads{}, &fakeAssigned{}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindOwner, Has: has("orders.orders.read_all"), Scope: leadscope.All(), Tier: "all",
@@ -196,10 +225,10 @@ func TestTheZeroScopeSeesNothing_NotEverything(t *testing.T) {
 
 func TestAccountsHome_InvoiceQueue_FlagsTheOnesPastTheCutoff_AndNamesThemInOneCall(t *testing.T) {
 	t.Parallel()
-	o := &fakeOrders{packed: homefacts.WaitingOrders{Total: 11, OverCutoff: 1, Oldest: []homefacts.OrderRow{
+	o := &fakeOrders{queues: map[string]homefacts.WaitingOrders{"packed": {Total: 11, OverCutoff: 1, Oldest: []homefacts.OrderRow{
 		{ID: "o1", CustomerLeadID: "l1", Items: 6, TotalPaise: 4230000, At: now.Add(-30 * time.Hour)},
 		{ID: "o2", CustomerLeadID: "l1", Items: 2, TotalPaise: 100, At: now.Add(-2 * time.Hour)},
-	}}}
+	}}}}
 	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Sai Medicals", City: "Pune"}}}
 	s, err := handler(o, l, &fakeAssigned{}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindAccounts, Has: has("orders.invoices.read"), Scope: leadscope.All(), Tier: "all",
@@ -210,7 +239,7 @@ func TestAccountsHome_InvoiceQueue_FlagsTheOnesPastTheCutoff_AndNamesThemInOneCa
 	w := s.Widgets.InvoicesToRaise
 	require.EqualValues(t, 11, w.Count)
 	require.Equal(t, []query.InvoiceToRaise{
-		{ID: "o1", Name: "Sai Medicals", Place: "Pune", Items: 6, Flag: "over_24h", AmountPaise: 4230000},
+		{ID: "o1", Name: "Sai Medicals", Place: "Pune", Items: 6, Flag: new("over_24h"), AmountPaise: 4230000},
 		{ID: "o2", Name: "Sai Medicals", Place: "Pune", Items: 2, AmountPaise: 100},
 	}, w.Items)
 }

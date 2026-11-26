@@ -1,0 +1,95 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:sql-contract — the receivables projection and the Home reads over it, on real Postgres under RLS.
+
+package adapters_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+)
+
+func addPayment(t *testing.T, repo *adapters.PaymentRepository, tid tenant.ID, orderID string, kind payment.Kind, paise int64, at time.Time) {
+	t.Helper()
+	p, err := payment.New(payment.NewInput{
+		ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: order.ID(orderID), Kind: kind, Method: payment.MethodUPI,
+		AmountPaise: paise, ReceivedAt: at, RecordedAt: at, RecordedByMembership: membership.ID(uuid.NewString()),
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), p))
+}
+
+// What customers owe is kept as a projection written in the same transaction as the
+// invoice, the payment and the credit note, so the Home never scans every invoice.
+func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	facts := adapters.NewHomeFacts(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	notes := adapters.NewCreditNoteRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	seedInvoiceGraph(t, tx, other, actor)
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(t.Context(), tid, invID)
+	require.NoError(t, err)
+	total := inv.GrandTotalPaise()
+	require.Positive(t, total)
+
+	asOf := nowUTC().AddDate(0, 0, 40) // the invoice is 40 days old; default terms 30 days
+	read := func(t *testing.T) homefacts.Receivables {
+		t.Helper()
+		got, rerr := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, asOf, 30, 3)
+		require.NoError(t, rerr)
+		return got
+	}
+
+	got := read(t)
+	require.Equal(t, total, got.ToCollectPaise)
+	require.Equal(t, total, got.OverduePaise, "40 days old against 30-day terms is overdue")
+	require.Equal(t, total, got.Buckets.D31to60)
+	require.EqualValues(t, 1, got.OverdueInvoices)
+	require.EqualValues(t, 1, got.OverdueCustomers)
+	require.EqualValues(t, 1, got.CustomersOver30)
+	require.Len(t, got.Oldest, 1)
+	require.Equal(t, inv.Number().String(), got.Oldest[0].InvoiceNumber)
+
+	addPayment(t, payments, tid, inv.OrderID().String(), payment.KindFull, 1000, nowUTC())
+	require.Equal(t, total-1000, read(t).ToCollectPaise, "a payment lowers what is owed")
+
+	addPayment(t, payments, tid, inv.OrderID().String(), payment.KindRefund, 400, nowUTC())
+	require.Equal(t, total-600, read(t).ToCollectPaise, "a refund puts money back on the invoice")
+
+	require.NoError(t, mintNote(t, tx, notes, tid, invID, invoicenumber.KindCreditNote, 500))
+	require.Equal(t, total-1100, read(t).ToCollectPaise, "a credit note lowers it too")
+
+	notYet := asOf.AddDate(0, 0, -30) // 10 days old: owed but not overdue, in the first bucket
+	young, err := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, notYet, 30, 3)
+	require.NoError(t, err)
+	require.Equal(t, total-1100, young.ToCollectPaise)
+	require.Zero(t, young.OverduePaise)
+	require.Empty(t, young.Oldest)
+	require.Equal(t, total-1100, young.Buckets.D0to15)
+
+	none, err := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{Restricted: true}, asOf, 30, 3)
+	require.NoError(t, err)
+	require.Zero(t, none.ToCollectPaise, "a restricted scope with no leads reaches nothing")
+
+	addPayment(t, payments, tid, inv.OrderID().String(), payment.KindFull, total-1100, nowUTC())
+	require.Zero(t, read(t).ToCollectPaise, "a paid invoice leaves the receivables")
+}

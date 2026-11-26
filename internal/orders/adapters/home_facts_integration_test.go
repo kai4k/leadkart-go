@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
@@ -76,18 +77,19 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 	require.Empty(t, counts(none), "a restricted scope with no leads reaches nothing")
 
 	cutoff := day(10, 0)
-	q, err := facts.PackedWaitingForInvoice(t.Context(), tenancy.ID(tid), own, cutoff, 1)
+	queues, err := facts.Queues(t.Context(), tenancy.ID(tid), own, cutoff, []string{"packed", "confirmed"}, 1)
 	require.NoError(t, err)
+	require.Len(t, queues, 1, "a state with no orders is absent")
+	q := queues["packed"]
 	require.EqualValues(t, 2, q.Total)
 	require.EqualValues(t, 1, q.OverCutoff, "one of the two packed orders of mine is older than the cut-off")
 	require.Len(t, q.Oldest, 1)
 	require.Equal(t, oldPacked, q.Oldest[0].ID, "the oldest waits first")
 	require.EqualValues(t, 1, q.Oldest[0].Items)
 
-	empty, err := facts.PackedWaitingForInvoice(t.Context(), tenancy.ID(tid), none, cutoff, 4)
+	empty, err := facts.Queues(t.Context(), tenancy.ID(tid), none, cutoff, []string{"packed"}, 4)
 	require.NoError(t, err)
-	require.Zero(t, empty.Total)
-	require.Empty(t, empty.Oldest)
+	require.Empty(t, empty)
 
 	recent, err := facts.Recent(t.Context(), tenancy.ID(tid), own, 2)
 	require.NoError(t, err)
@@ -96,12 +98,12 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 	require.Equal(t, mine, recent[0].CustomerLeadID)
 }
 
-func TestHomeFacts_BusinessOffsetIsTheStoredPolicys_OrTheDefault(t *testing.T) {
+func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {
 	pool := ordersPool(t)
 	facts := adapters.NewHomeFacts(pool, pg.NewTransactor(pool))
-	got, err := facts.BusinessOffsetMinutes(t.Context(), tenancy.ID(uuid.NewString()))
+	got, err := facts.Policy(t.Context(), tenancy.ID(uuid.NewString()))
 	require.NoError(t, err)
-	require.Equal(t, 330, got, "no stored policy: the default India offset")
+	require.Equal(t, homefacts.BusinessPolicy{OffsetMinutes: 330, CreditTermsDays: 30}, got, "no stored policy: the defaults (India offset, 30-day terms)")
 }
 
 // The Home statements as the application runs them, under RLS: the month count and the
@@ -120,32 +122,71 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Release()
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid.String())
-	_, err = conn.Exec(t.Context(), "ANALYZE orders.orders")
+	// Payments and open receivables behind the orders, so the planner sees rows to choose among.
+	_, err = conn.Exec(t.Context(), `
+		INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
+		SELECT gen_random_uuid(), tenant_id, id, 'full', 'upi', 1000, created_at, created_at, created_by_membership_id
+		FROM orders.orders WHERE tenant_id = $1`, tid.String())
 	require.NoError(t, err)
+	_, err = conn.Exec(t.Context(), `
+		INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display,
+		                             subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id)
+		SELECT gen_random_uuid(), tenant_id, id, 'invoice', '2025-26', row_number() OVER (ORDER BY created_at), 'INV-' || id,
+		       grand_total_paise, 0, grand_total_paise, created_at, created_by_membership_id
+		FROM orders.orders WHERE tenant_id = $1`, tid.String())
+	require.NoError(t, err)
+	_, err = conn.Exec(t.Context(), `
+		INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
+		                                billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id)
+		SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, 5000, 0, 0, 5000, i.issued_by_membership_id
+		FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+		WHERE i.tenant_id = $1`, tid.String())
+	require.NoError(t, err)
+	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables"} {
+		_, err = conn.Exec(t.Context(), "ANALYZE "+table)
+		require.NoError(t, err)
+	}
 	// At a few hundred rows the planner may price a scan below an index walk; production
 	// tables are far larger. Turning the sequential scan off asks the real question: can an
 	// index serve the statement at all.
 	_, err = conn.Exec(t.Context(), "SET enable_seqscan = off")
 	require.NoError(t, err)
 
+	now := base.AddDate(0, 3, 0)
 	named := map[string]any{
-		"tenant_id": tid.String(), "placed_from": base, "placed_to": base.AddDate(0, 3, 0), "cutoff": base,
+		"tenant_id": tid.String(), "placed_from": base, "placed_to": now, "cutoff": base,
 		"restrict_leads": false, "lead_ids": []string{}, "row_limit": int32(4),
+		"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
+		"due_cutoff": now, "cut_16": now, "cut_31": now, "cut_61": now,
+		"received_from": base, "received_to": now, "offset_minutes": int32(330),
 	}
-	// Either tenant index serves the month count (the state-first one covers it as an
-	// index-only scan); the queue needs the state-first one, the newest list the created one.
+	// Either tenant index serves the month reads (the state-first one covers the count as an
+	// index-only scan); the queues need the state-first one, the newest list the created one;
+	// the money reads walk the receivables and payments indexes added for them.
 	for name, index := range map[string]string{
-		"HomeOrderStateCounts": `"Index Name": "idx_orders_orders_tenant_`,
-		"HomePackedWaiting":    `"Index Name": "idx_orders_orders_tenant_state_created"`,
-		"HomeRecentOrders":     `"Index Name": "idx_orders_orders_tenant_created"`,
+		"HomeOrderStateCounts":      `"Index Name": "idx_orders_orders_tenant_`,
+		"HomeQueues":                `"Index Name": "idx_orders_orders_tenant_`,
+		"HomeRecentPaymentsOfLeads": `"Index Name": "idx_orders_`,
+		"HomeRecentOrders":          `"Index Name": "idx_orders_orders_tenant_created"`,
+		"HomeTopProducts":           `"Index Name": "idx_orders_orders_tenant_`,
+		"HomeSalesBySeller":         `"Index Name": "idx_orders_orders_tenant_`,
+		"HomeReceivablesTotals":     `"Index Name": "idx_orders_receivables_tenant_open_issued"`,
+		"HomeOverdueReceivables":    `"Index Name": "idx_orders_receivables_tenant_open_issued"`,
+		"HomeCollectedByDay":        `"Index Name": "idx_orders_payments_tenant_received"`,
+		"HomeRecentPayments":        `"Index Name": "idx_orders_payments_tenant_received"`,
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
-		dbtx, err := conn.Begin(t.Context())
-		require.NoError(t, err)
-		plan, err := st.Plan(t.Context(), dbtx, st.Args(nil, named)...)
-		require.NoError(t, dbtx.Rollback(t.Context()))
-		require.NoError(t, err)
-		require.Contains(t, plan, index, "%s does not use %s:\n%s", name, index, plan)
-		require.False(t, strings.Contains(plan, `"Node Type": "Seq Scan"`), "%s seq-scans:\n%s", name, plan)
+		for mode, plan := range map[string]func(pgx.Tx) (string, error){
+			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, st.Args(nil, named)...) },
+			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, st.Args(nil, named)...) },
+		} {
+			dbtx, err := conn.Begin(t.Context())
+			require.NoError(t, err)
+			got, err := plan(dbtx)
+			require.NoError(t, dbtx.Rollback(t.Context()))
+			require.NoError(t, err)
+			require.Contains(t, got, index, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
+		}
 	}
 }

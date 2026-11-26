@@ -53,18 +53,91 @@ type WaitingOrders struct {
 	Oldest     []OrderRow
 }
 
+// BusinessPolicy is the part of the company's commerce policy the Home reads: the
+// business-day offset from UTC (the clock "today" and "this month" run on) and the
+// default credit terms (the only due date Go knows: per-customer terms do not exist).
+type BusinessPolicy struct {
+	OffsetMinutes   int
+	CreditTermsDays int
+}
+
+// ReceivableBuckets is how many paise are owed, by the age of the invoice in whole days
+// since it was issued: 0-15, 16-30, 31-60 and over 60.
+type ReceivableBuckets struct{ D0to15, D16to30, D31to60, Over60 int64 }
+
+// ReceivableRow is one invoice that is overdue by the default credit terms.
+type ReceivableRow struct {
+	InvoiceID      string
+	InvoiceNumber  string
+	CustomerLeadID string
+	IssuedAt       time.Time
+	// OutstandingPaise is what is still owed on the invoice.
+	OutstandingPaise int64
+}
+
+// Receivables is what customers owe, read from the denormalised outstanding projection
+// (never a scan of every invoice): the total, what is past the default terms, the
+// ageing, and the oldest overdue invoices.
+type Receivables struct {
+	ToCollectPaise   int64
+	OverduePaise     int64
+	Buckets          ReceivableBuckets
+	OverdueInvoices  int64
+	OverdueCustomers int64
+	CustomersOver30  int64
+	Oldest           []ReceivableRow
+}
+
+// DayAmount is what came in on one business day (date is YYYY-MM-DD).
+type DayAmount struct {
+	Date  string
+	Paise int64
+}
+
+// PaymentRow is one payment received.
+type PaymentRow struct {
+	ID             string
+	CustomerLeadID string
+	AmountPaise    int64
+	At             time.Time
+}
+
+// ProductSale is what one product sold for in a window (quantity times sale price).
+type ProductSale struct {
+	ProductID string
+	SoldPaise int64
+}
+
+// SellerSale is what one team member's orders sold for in a window.
+type SellerSale struct {
+	MembershipID string
+	SoldPaise    int64
+}
+
 // OrdersFacts is what Orders states about its own orders for the Home.
 type OrdersFacts interface {
-	// BusinessOffsetMinutes is the company's business-day offset from UTC (its
-	// commerce policy), the clock the Home's "today" and "this month" are read on.
-	BusinessOffsetMinutes(ctx context.Context, tenantID tenancy.ID) (int, error)
+	// Policy is the company's commerce policy as the Home reads it.
+	Policy(ctx context.Context, tenantID tenancy.ID) (BusinessPolicy, error)
 	// StateCounts counts the orders placed in [from, to) by state.
 	StateCounts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time) ([]StateCount, error)
-	// PackedWaitingForInvoice is the queue of packed orders with no invoice yet; the
-	// cut-off is the instant before which an order has waited too long.
-	PackedWaitingForInvoice(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, cutoff time.Time, limit int) (WaitingOrders, error)
+	// Queues is, per asked state, the orders standing in it: how many in all, how many
+	// have waited longer than the cut-off, and the oldest perState of them. A state with
+	// no orders is absent from the answer. One statement for every state.
+	Queues(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, cutoff time.Time, states []string, perState int) (map[string]WaitingOrders, error)
 	// Recent returns the newest orders placed, at most limit.
 	Recent(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]OrderRow, error)
+	// Receivables reads what is owed as of the instant, ageing it by the invoice's
+	// age and calling an invoice overdue once termsDays have passed since it was issued.
+	Receivables(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, asOf time.Time, termsDays, rows int) (Receivables, error)
+	// CollectedByDay is what came in per business day over [from, to), days with
+	// nothing left out; refunds are not collections.
+	CollectedByDay(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, offsetMinutes int) ([]DayAmount, error)
+	// RecentPayments returns the newest payments received, at most limit.
+	RecentPayments(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]PaymentRow, error)
+	// TopProducts is the best-selling products of the orders placed in [from, to).
+	TopProducts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]ProductSale, error)
+	// SalesBySeller is what each team member's orders placed in [from, to) sold for.
+	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
 }
 
 // LeadName is how a lead is named on a Home row.
