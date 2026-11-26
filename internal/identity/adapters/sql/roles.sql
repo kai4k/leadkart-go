@@ -80,3 +80,15 @@ SET    name            = $2,
        permissions     = $4,
        is_active       = $5
 WHERE  id = $1;
+
+-- name: CountActiveHoldersByRole :many
+-- C4-1: how many ACTIVE members of the tenant hold each role, one grouped read for the whole
+-- catalog. Both sides are bound to the tenant (idx_role_assignments_tenant, idx_memberships_tenant), so
+-- no other company's rows are read; a member who left no longer counts. A role nobody holds has no row.
+SELECT ra.role_id, count(*) AS holders
+FROM   identity.role_assignments   ra
+JOIN   identity.tenant_memberships m ON m.id = ra.membership_id
+WHERE  ra.tenant_id = sqlc.arg('tenant_id')
+  AND  m.tenant_id  = sqlc.arg('tenant_id')
+  AND  m.status     = 'active'
+GROUP  BY ra.role_id;

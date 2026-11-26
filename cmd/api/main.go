@@ -874,6 +874,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				CountUsersByStatus:        query.NewCountUsersByStatusHandler(memberships),
 				GetRole:                   query.NewGetRoleHandler(roles, roleHierarchyEdges),
 				ListRoles:                 query.NewListRolesHandler(roles, roleHierarchyEdges),
+				CountRoleHolders:          query.NewCountRoleHoldersHandler(adapters.NewRoleHoldersPG(pool, tx)),
 				GetPerson:                 query.NewGetPersonHandler(persons),
 				GetPersonByEmail:          query.NewGetPersonByEmailHandler(persons),
 				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons),

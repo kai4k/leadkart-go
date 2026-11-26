@@ -7070,6 +7070,7 @@ components:
           type: array
           items: { type: string }
         created_at:       { type: string, format: date-time }
+        member_count:     { type: integer, minimum: 0, description: 'C4-1: how many ACTIVE members of the company hold the role (one grouped read for a whole list). Omitted when the caller lacks identity.users.view, the roster rule; 0 is a real answer.' }
         parent_role_id:
           type: string
           format: uuid

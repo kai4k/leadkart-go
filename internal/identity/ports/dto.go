@@ -598,6 +598,9 @@ type RoleDto struct {
 	// IsActive is false for an inactive role: it confers nothing, takes no new holder and cannot
 	// be edited until it is reactivated (ADR 0073). A role is never deleted.
 	IsActive bool `json:"is_active"`
+	// MemberCount is how many ACTIVE members hold the role (C4-1). Absent when the caller lacks
+	// identity.users.view, the rule the roster read has; 0 is a real answer, so it is a pointer.
+	MemberCount *int `json:"member_count,omitzero"`
 }
 
 // ListRolesResponse — GET /api/v1/roles. ?status=active|inactive|all (default active).
