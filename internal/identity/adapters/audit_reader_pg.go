@@ -45,18 +45,29 @@ var _ audit.Reader = (*AuditReaderPG)(nil)
 func (r *AuditReaderPG) ListByTenant(
 	ctx context.Context,
 	tenantID uuid.UUID,
+	f audit.TenantFilter,
 	before time.Time,
 	beforeID uuid.UUID,
 	limit int32,
 ) ([]audit.Entry, error) {
+	params := db.ListAuditEventsByTenantPageParams{
+		TenantID:       pgconv.PgUUID(tenantID),
+		BeforeOccurred: pgconv.PgRequiredTimestamp(before),
+		BeforeID:       pgconv.PgUUID(beforeID),
+		Limit:          limit,
+	}
+	if f.ActorMembershipID != uuid.Nil {
+		params.ActorMembershipID = pgconv.PgUUID(f.ActorMembershipID)
+	}
+	if !f.From.IsZero() {
+		params.FromAt = pgconv.PgRequiredTimestamp(f.From)
+	}
+	if !f.To.IsZero() {
+		params.ToAt = pgconv.PgRequiredTimestamp(f.To)
+	}
 	var rows []db.CommonAuditLogEntry
 	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		out, qerr := r.q.WithTx(tx).ListAuditEventsByTenantPage(ctx, db.ListAuditEventsByTenantPageParams{
-			TenantID:       pgconv.PgUUID(tenantID),
-			BeforeOccurred: pgconv.PgRequiredTimestamp(before),
-			BeforeID:       pgconv.PgUUID(beforeID),
-			Limit:          limit,
-		})
+		out, qerr := r.q.WithTx(tx).ListAuditEventsByTenantPage(ctx, params)
 		if qerr != nil {
 			return qerr
 		}

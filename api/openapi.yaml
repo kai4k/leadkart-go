@@ -1049,13 +1049,30 @@ paths:
       tags: [audit]
       summary: Tenant-scoped audit-event feed (keyset-paginated)
       description: |
-        Requires `identity.tenants.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+        Requires `identity.tenants.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). That is the Company Owner and the Administrator tier, and platform staff in the company: a manager does not read the raw log (ADR 0076 A4).
+
+        Optional filters (ADR 0076 A3), combined with AND: `actor` is a membership id and keeps what that member of the company did ("everything X did in this company"), active or not, so a member who has left still has their trail; `from` (inclusive) and `to` (exclusive) are RFC 3339 times. An `actor` that is not a member of this company, or unknown, matches nothing (an empty page, the same answer for both). A value that does not parse is 400 `invalid_filter`. The platform-access rows (`platform.scope.read` / `.write`) are never part of this feed; they are read through `GET /platform/audit/access`.
       x-required-permissions: [identity.tenants.view]
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
+        - name: actor
+          in: query
+          required: false
+          description: "A membership id of this company: only the events that member's person acted in this company."
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          required: false
+          description: "Inclusive lower bound of `occurred_at` (RFC 3339)."
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          description: "Exclusive upper bound of `occurred_at` (RFC 3339)."
+          schema: { type: string, format: date-time }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -1064,7 +1081,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListAuditEventsResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { description: "`invalid_filter` — `actor` is not a UUID or `from` / `to` is not an RFC 3339 time; `invalid_cursor`; `invalid_tenant_id`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   # ===== USERS ==========================================================
   /api/v1/users:

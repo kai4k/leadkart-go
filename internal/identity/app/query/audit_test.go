@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -31,13 +32,14 @@ type fakeAuditReader struct {
 
 type readerArgs struct {
 	id       uuid.UUID
+	filter   audit.TenantFilter
 	before   time.Time
 	beforeID uuid.UUID
 	limit    int32
 }
 
-func (f *fakeAuditReader) ListByTenant(_ context.Context, tID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int32) ([]audit.Entry, error) {
-	f.tenantArgs = append(f.tenantArgs, readerArgs{id: tID, before: before, beforeID: beforeID, limit: limit})
+func (f *fakeAuditReader) ListByTenant(_ context.Context, tID uuid.UUID, flt audit.TenantFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]audit.Entry, error) {
+	f.tenantArgs = append(f.tenantArgs, readerArgs{id: tID, filter: flt, before: before, beforeID: beforeID, limit: limit})
 	if f.tenantErr != nil {
 		return nil, f.tenantErr
 	}
@@ -154,6 +156,42 @@ func TestListAuditByTenant_RejectsNonUUIDTenant(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected error on malformed tenant uuid")
+	}
+}
+
+// ADR 0076 A3: "everything X did in this company" is the tenant feed filtered by actor (a
+// membership, active or not) and by time; the filter reaches the reader as given.
+func TestListAuditByTenant_ForwardsTheActorAndTimeFilter(t *testing.T) {
+	t.Parallel()
+	r := &fakeAuditReader{}
+	h := query.NewListAuditEventsByTenantHandler(r)
+	actor := membership.ID("33333333-3333-3333-3333-333333333333")
+	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
+		TenantID: tenant.ID(auditTenantUUID), ActorMembershipID: actor, From: from, To: to,
+	}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if len(r.tenantArgs) != 1 {
+		t.Fatalf("reader calls = %d, want 1", len(r.tenantArgs))
+	}
+	got := r.tenantArgs[0].filter
+	if got.ActorMembershipID != uuid.MustParse(string(actor)) || !got.From.Equal(from) || !got.To.Equal(to) {
+		t.Errorf("filter = %+v, want actor %s from %s to %s", got, actor, from, to)
+	}
+	// no filter: the zero filter, so the feed is unchanged
+	r2 := &fakeAuditReader{}
+	if _, err := query.NewListAuditEventsByTenantHandler(r2).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenant.ID(auditTenantUUID)}); err != nil {
+		t.Fatal(err)
+	}
+	if f := r2.tenantArgs[0].filter; f != (audit.TenantFilter{}) {
+		t.Errorf("filter = %+v, want the zero filter", f)
+	}
+	// a malformed actor id is refused before the reader is asked
+	r3 := &fakeAuditReader{}
+	if _, err := query.NewListAuditEventsByTenantHandler(r3).Handle(t.Context(), query.ListAuditEventsByTenantQuery{
+		TenantID: tenant.ID(auditTenantUUID), ActorMembershipID: "nope"}); err == nil || len(r3.tenantArgs) != 0 {
+		t.Errorf("a malformed actor id: err=%v reader calls=%d, want an error and no call", err, len(r3.tenantArgs))
 	}
 }
 

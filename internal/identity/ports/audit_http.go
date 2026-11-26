@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -69,6 +70,10 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 // only when it names the same tenant as the path; a different one is a 400
 // (ADR 0039). The gate re-binds the request tenant to the canonical path
 // tenant; this handler only parses that path value (400 on a non-UUID).
+//
+// Filters, all optional (ADR 0076 A3): actor=<membership id> keeps what that member of the company
+// did, active or not ("everything X did"); from (inclusive) and to (exclusive) are RFC 3339 times.
+// A value that does not parse is 400 invalid_filter; an actor that is not the company's matches nothing.
 func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := parseTenantIDPath(w, r)
@@ -81,10 +86,35 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 
+		q := r.URL.Query()
+		var actor membership.ID
+		if v := q.Get("actor"); v != "" {
+			id, ok := authn.CanonicalID(v)
+			if !ok {
+				writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "actor must be a membership id (UUID)")
+				return
+			}
+			actor = membership.ID(id)
+		}
+		var from, to time.Time
+		for name, dst := range map[string]*time.Time{"from": &from, "to": &to} {
+			if v := q.Get(name); v != "" {
+				at, err := time.Parse(time.RFC3339, v)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be an RFC 3339 time")
+					return
+				}
+				*dst = at
+			}
+		}
+
 		page, err := a.Queries.ListAuditEventsByTenant.Handle(r.Context(), query.ListAuditEventsByTenantQuery{
-			TenantID: tid,
-			Cursor:   cursor,
-			PageSize: pageSize,
+			TenantID:          tid,
+			Cursor:            cursor,
+			PageSize:          pageSize,
+			ActorMembershipID: actor,
+			From:              from,
+			To:                to,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "audit/tenant failed", "err", err)
