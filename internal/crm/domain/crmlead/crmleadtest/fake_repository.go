@@ -220,6 +220,8 @@ func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {
 	switch {
 	case f.Stage != "" && l.Stage() != f.Stage:
 		return false
+	case f.Stages != nil && !slices.Contains(f.Stages, l.Stage()):
+		return false
 	case f.Temperature != "" && l.Temperature() != f.Temperature:
 		return false
 	case f.AssigneeMembershipID != "" && l.AssigneeMembershipID() != f.AssigneeMembershipID:

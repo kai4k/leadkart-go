@@ -19,8 +19,12 @@ import (
 var ErrLeadNotFound = errors.New("crm: lead not found")
 
 // ErrLeadTerminal surfaces when a mutating command targets a lead in a
-// terminal stage (converted / lost).
+// terminal stage (converted / lost). Assigning is never one of them (W6).
 var ErrLeadTerminal = errors.New("crm: lead is in a terminal stage")
+
+// ErrLeadMoved surfaces when the lead no longer sits with [AssignLeadCommand.ExpectedAssignee]:
+// a concurrent assignment won.
+var ErrLeadMoved = errors.New("crm: lead moved to another assignee")
 
 // AssignLeadCommand carries a manual-assignment request. AssignedBy is
 // the actor (manager / admin) issuing the change; AssigneeMembershipID
@@ -46,6 +50,9 @@ type AssignLeadCommand struct {
 	EligibleAssignee AssigneeEligibility
 	// BatchID, when set, stamps the history row with the bulk call that wrote it (L6).
 	BatchID string
+	// ExpectedAssignee, when set, is who the caller selected the lead from (the bulk call's
+	// "everything member A holds"): a lead that moved since is [ErrLeadMoved], not overridden.
+	ExpectedAssignee string
 }
 
 // AssigneeEligibility answers whether member may receive a lead from the caller.
@@ -140,8 +147,6 @@ func mapAssignError(err error) error {
 		return nil
 	case errors.Is(err, crmlead.ErrNotFound):
 		return ErrLeadNotFound
-	case errors.Is(err, crmlead.ErrTerminal):
-		return ErrLeadTerminal
 	default:
 		return err
 	}
@@ -160,6 +165,9 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 			return false, crmlead.ErrNotFound
 		}
 		captured.previous = l.AssigneeMembershipID()
+		if cmd.ExpectedAssignee != "" && captured.previous != cmd.ExpectedAssignee {
+			return false, ErrLeadMoved
+		}
 		if cmd.EligibleAssignee != nil && l.AssigneeMembershipID() != cmd.AssigneeMembershipID {
 			ok, err := cmd.EligibleAssignee(ctx, cmd.AssigneeMembershipID)
 			if err != nil {

@@ -44,6 +44,11 @@ func TestHandleBulkAssignLeads_AnswersInOrder(t *testing.T) {
 		{"a source member outside the scope", nil, `{"to_assignee_membership_id":"__OTHER__","reason":"r","from_assignee_membership_id":"__OWNER__"}`, 403, "forbidden"},
 		{"no reason", []string{p.ReadAll}, `{"to_assignee_membership_id":"__OTHER__","reason":" ","lead_ids":["__LEAD__"]}`, 422, "reason_required"},
 		{"a target outside the scope", nil, `{"to_assignee_membership_id":"__OWNER__","reason":"r","lead_ids":["__LEAD__"]}`, 422, "assignee_not_eligible"},
+		// I-6: a reason the history cannot hold is a 422 with the single assignment's codes, not a 500
+		{"a reason holding NUL", []string{p.ReadAll}, `{"to_assignee_membership_id":"__OTHER__","reason":"a\u0000b","lead_ids":["__LEAD__"]}`, 422, "reason_invalid_characters"},
+		{"a reason over the limit", []string{p.ReadAll}, `{"to_assignee_membership_id":"__OTHER__","reason":"` + strings.Repeat("a", 1001) + `","lead_ids":["__LEAD__"]}`, 422, "reason_too_long"},
+		// M-4: moving a member's leads to the same member
+		{"source is the target", []string{p.ReadAll}, `{"to_assignee_membership_id":"__OWNER__","reason":"r","from_assignee_membership_id":"__OWNER__"}`, 422, "same_assignee"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

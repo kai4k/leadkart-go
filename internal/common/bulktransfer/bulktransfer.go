@@ -8,7 +8,6 @@ package bulktransfer
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
@@ -50,7 +49,13 @@ func Pick[ID comparable, Item any](
 ) (ids []ID, remaining int, err error) {
 	limit = Limit(limit)
 	if len(named) > 0 {
-		ids = slices.Compact(slices.Clone(named))
+		seen := make(map[ID]struct{}, len(named))
+		for _, id := range named {
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				ids = append(ids, id)
+			}
+		}
 		if len(ids) > limit {
 			return nil, 0, fmt.Errorf("bulk transfer: %d records named, at most %d: %w", len(ids), limit, ErrSelection)
 		}

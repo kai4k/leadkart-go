@@ -45,20 +45,15 @@ type BulkAssignLeadsCommand struct {
 	EligibleAssignee AssigneeEligibility
 }
 
-// BulkSkip is a lead the call did not move and why.
-type BulkSkip struct {
-	LeadID crmlead.ID
-	Code   string
-}
+// SkipCodeLeadMoved marks a lead that left the source member between the selection and its turn
+// (mode 2): someone else's assignment wins, the bulk call does not pull it back.
+const SkipCodeLeadMoved = "lead_moved"
 
-// BulkAssignLeadsResult is the answer of one call. Remaining is how many more leads of the source
-// member match (mode 2): call again while it is above zero.
-type BulkAssignLeadsResult struct {
-	BatchID   string
-	Assigned  int
-	Skipped   []BulkSkip
-	Remaining int
-}
+// BulkSkip is a lead the call did not move and why: the one skip shape of every bulk transfer.
+type BulkSkip = bulktransfer.Skip[crmlead.ID]
+
+// BulkAssignLeadsResult is the answer of one call, the one result shape of every bulk transfer.
+type BulkAssignLeadsResult = bulktransfer.Result[crmlead.ID]
 
 // BulkAssignLeadsHandler runs the bulk transfer in ONE transaction: each lead goes through the same
 // single-lead assignment (scope, history row, reminders), the history rows share a batch id.
@@ -106,6 +101,9 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 	if err != nil {
 		return BulkAssignLeadsResult{}, err
 	}
+	// Lock order: every call takes its leads in id order, so two overlapping calls queue instead
+	// of deadlocking (40P01).
+	slices.Sort(ids)
 	out := BulkAssignLeadsResult{BatchID: h.newBatchID(), Remaining: remaining}
 	now := h.assign.now()
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -113,13 +111,15 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 			_, err := h.assign.assignWithinTx(ctx, AssignLeadCommand{
 				TenantID: cmd.TenantID, LeadID: id, AssigneeMembershipID: cmd.ToAssignee,
 				AssignedByMembershipID: cmd.ActedBy, Reason: cmd.Reason,
-				OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: out.BatchID,
+				OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: out.BatchID, ExpectedAssignee: cmd.FromAssignee,
 			}, now)
 			switch {
 			case err == nil:
 				out.Assigned++
 			case errors.Is(err, crmlead.ErrNotFound):
-				out.Skipped = append(out.Skipped, BulkSkip{LeadID: id, Code: SkipCodeLeadNotFound})
+				out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeLeadNotFound})
+			case errors.Is(err, ErrLeadMoved):
+				out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeLeadMoved})
 			default:
 				return err
 			}
@@ -134,15 +134,12 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 
 // selectLeads picks the leads of this call and, for "everything of member A", how many more match.
 func (h BulkAssignLeadsHandler) selectLeads(ctx context.Context, cmd BulkAssignLeadsCommand, limit int) (ids []crmlead.ID, remaining int, err error) {
-	filter := crmlead.ListFilter{AssigneeMembershipID: cmd.FromAssignee, SelfFilter: cmd.OnlyAssignedTo}
-	if len(cmd.Stages) == 1 {
-		filter.Stage = cmd.Stages[0]
-	}
+	// The stages narrow the list query itself (stage = ANY), so a member's whole book is never
+	// paged through to find a few leads.
+	filter := crmlead.ListFilter{AssigneeMembershipID: cmd.FromAssignee, SelfFilter: cmd.OnlyAssignedTo, Stages: cmd.Stages}
 	return bulktransfer.Pick(cmd.LeadIDs, limit,
 		func(cursor pagination.Cursor) (pagination.Page[*crmlead.CrmLead], error) {
 			return h.leads.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)
 		},
-		func(l *crmlead.CrmLead) (crmlead.ID, bool) {
-			return l.ID(), len(cmd.Stages) <= 1 || slices.Contains(cmd.Stages, l.Stage())
-		})
+		func(l *crmlead.CrmLead) (crmlead.ID, bool) { return l.ID(), true })
 }

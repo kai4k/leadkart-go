@@ -159,6 +159,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
+  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
   AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
   AND  (sqlc.narg('assignee')::uuid IS NULL OR assignee_membership_id = sqlc.narg('assignee')::uuid)
   AND  (sqlc.narg('self_assignees')::uuid[] IS NULL

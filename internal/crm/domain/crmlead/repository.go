@@ -77,7 +77,8 @@ type Repository interface {
 // ALL listed values, matching GIN @> behaviour.
 type ListFilter struct {
 	Stage                Stage
-	Temperature          Temperature
+	Stages               []Stage // any of these stages (ANDed with Stage); nil = no narrowing
+	Temperature         Temperature
 	AssigneeMembershipID string // zero string means no filter (use OnlyAssignedToMe via SelfFilter)
 	City                 string
 	Pincode              string

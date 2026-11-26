@@ -408,9 +408,6 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrAssigneeNotEligible):
 			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
 			return
-		case errors.Is(err, command.ErrLeadTerminal):
-			writeError(w, http.StatusConflict, errCodeLeadTerminal, "")
-			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return
