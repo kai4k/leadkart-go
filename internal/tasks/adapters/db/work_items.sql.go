@@ -390,29 +390,32 @@ WHERE  tenant_id = $1
   AND  ($3::text     IS NULL OR type     = $3::text)
   AND  ($4::text IS NULL OR priority = $4::text)
   AND  ($5::uuid IS NULL OR assigned_to_membership_id = $5::uuid)
-  AND  ($6::uuid IS NULL OR assigned_to_membership_id = $6::uuid)
-  AND  ($7::uuid IS NULL OR batch_id = $7::uuid)
-  AND  ($8::timestamptz IS NULL OR due_at <  $8::timestamptz)
-  AND  ($9::timestamptz  IS NULL OR due_at >  $9::timestamptz)
-  AND  ($10::timestamptz IS NULL OR
-        (due_at, id) < ($10::timestamptz, $11::uuid))
+  AND  ($6::uuid[] IS NULL
+        OR assigned_to_membership_id = ANY($6::uuid[])
+        OR assigned_by_membership_id = $7::uuid)
+  AND  ($8::uuid IS NULL OR batch_id = $8::uuid)
+  AND  ($9::timestamptz IS NULL OR due_at <  $9::timestamptz)
+  AND  ($10::timestamptz  IS NULL OR due_at >  $10::timestamptz)
+  AND  ($11::timestamptz IS NULL OR
+        (due_at, id) < ($11::timestamptz, $12::uuid))
 ORDER  BY due_at DESC, id DESC
-LIMIT  $12::int
+LIMIT  $13::int
 `
 
 type ListWorkItemsPageParams struct {
-	TenantID     pgtype.UUID
-	State        *string
-	Type         *string
-	Priority     *string
-	Assignee     pgtype.UUID
-	SelfAssignee pgtype.UUID
-	BatchID      pgtype.UUID
-	DueBefore    pgtype.Timestamptz
-	DueAfter     pgtype.Timestamptz
-	CursorDueAt  pgtype.Timestamptz
-	CursorID     pgtype.UUID
-	PageSize     int32
+	TenantID       pgtype.UUID
+	State          *string
+	Type           *string
+	Priority       *string
+	Assignee       pgtype.UUID
+	SelfAssignees  []pgtype.UUID
+	AlsoAssignedBy pgtype.UUID
+	BatchID        pgtype.UUID
+	DueBefore      pgtype.Timestamptz
+	DueAfter       pgtype.Timestamptz
+	CursorDueAt    pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	PageSize       int32
 }
 
 type ListWorkItemsPageRow struct {
@@ -446,7 +449,8 @@ func (q *Queries) ListWorkItemsPage(ctx context.Context, arg ListWorkItemsPagePa
 		arg.Type,
 		arg.Priority,
 		arg.Assignee,
-		arg.SelfAssignee,
+		arg.SelfAssignees,
+		arg.AlsoAssignedBy,
 		arg.BatchID,
 		arg.DueBefore,
 		arg.DueAfter,

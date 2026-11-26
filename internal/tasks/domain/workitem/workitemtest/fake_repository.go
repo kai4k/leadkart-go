@@ -268,11 +268,11 @@ func matchesFilter(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if f.Priority != "" && w.Priority() != f.Priority {
 		return false
 	}
-	if f.SelfFilter != "" {
-		if w.AssignedToMembershipID() != f.SelfFilter {
-			return false
-		}
-	} else if f.AssignedToMembershipID != "" && w.AssignedToMembershipID() != f.AssignedToMembershipID {
+	if f.SelfFilter != nil && !slices.Contains(f.SelfFilter, w.AssignedToMembershipID()) &&
+		(f.AlsoAssignedBy == "" || w.AssignedByMembershipID() != f.AlsoAssignedBy) {
+		return false
+	}
+	if f.AssignedToMembershipID != "" && w.AssignedToMembershipID() != f.AssignedToMembershipID {
 		return false
 	}
 	if f.BatchID != "" && w.BatchID() != f.BatchID {

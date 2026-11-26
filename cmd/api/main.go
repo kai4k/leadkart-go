@@ -1068,6 +1068,8 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
 
 	return tasksapp.Application{
+		// the team tier of the work-item scope walks the reporting tree (ADR 0076 section 2.3)
+		Team: hierarchy.tree,
 		Commands: tasksapp.Commands{
 			CreateWorkItem:        taskscommand.NewCreateWorkItemHandler(repo, members, now, newWorkItemID),
 			StartWorkItem:         taskscommand.NewStartWorkItemHandler(repo, now),

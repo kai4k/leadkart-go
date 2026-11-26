@@ -85,7 +85,9 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('type')::text     IS NULL OR type     = sqlc.narg('type')::text)
   AND  (sqlc.narg('priority')::text IS NULL OR priority = sqlc.narg('priority')::text)
   AND  (sqlc.narg('assignee')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('self_assignee')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('self_assignee')::uuid)
+  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
+        OR assigned_to_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
+        OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
   AND  (sqlc.narg('batch_id')::uuid IS NULL OR batch_id = sqlc.narg('batch_id')::uuid)
   AND  (sqlc.narg('due_before')::timestamptz IS NULL OR due_at <  sqlc.narg('due_before')::timestamptz)
   AND  (sqlc.narg('due_after')::timestamptz  IS NULL OR due_at >  sqlc.narg('due_after')::timestamptz)

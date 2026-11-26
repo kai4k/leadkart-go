@@ -165,18 +165,19 @@ func (r *WorkItemRepository) ListPage(
 	}
 
 	params := db.ListWorkItemsPageParams{
-		TenantID:     pgconv.PgUUID(tid),
-		PageSize:     int32(clamped) + 1, //nolint:gosec // clamped ≤ 200
-		State:        pgconv.ZeroToNil(filter.State.String()),
-		Type:         pgconv.ZeroToNil(filter.Type.String()),
-		Priority:     pgconv.ZeroToNil(filter.Priority.String()),
-		Assignee:     pgUUIDOpt(filter.AssignedToMembershipID),
-		SelfAssignee: pgUUIDOpt(filter.SelfFilter),
-		BatchID:      pgUUIDOpt(filter.BatchID),
-		DueBefore:    pgconv.PgTimestamp(filter.DueBefore),
-		DueAfter:     pgconv.PgTimestamp(filter.DueAfter),
-		CursorDueAt:  pgconv.PgTimestamp(cursor.SortValue),
-		CursorID:     pgUUIDOpt(cursor.ID),
+		TenantID:       pgconv.PgUUID(tid),
+		PageSize:       int32(clamped) + 1, //nolint:gosec // clamped ≤ 200
+		State:          pgconv.ZeroToNil(filter.State.String()),
+		Type:           pgconv.ZeroToNil(filter.Type.String()),
+		Priority:       pgconv.ZeroToNil(filter.Priority.String()),
+		Assignee:       pgUUIDOpt(filter.AssignedToMembershipID),
+		SelfAssignees:  uuidArrayOpt(filter.SelfFilter),
+		AlsoAssignedBy: pgUUIDOpt(filter.AlsoAssignedBy),
+		BatchID:        pgUUIDOpt(filter.BatchID),
+		DueBefore:      pgconv.PgTimestamp(filter.DueBefore),
+		DueAfter:       pgconv.PgTimestamp(filter.DueAfter),
+		CursorDueAt:    pgconv.PgTimestamp(cursor.SortValue),
+		CursorID:       pgUUIDOpt(cursor.ID),
 	}
 
 	var rows []db.ListWorkItemsPageRow

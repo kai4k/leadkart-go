@@ -3117,6 +3117,9 @@ paths:
         adds everyone under the caller in the reporting hierarchy; `crm.leads.read_all`
         (or `tenant.admin`, operator reach) sees the full tenant set. `?assignee=` outside
         the caller's scope is 403 `forbidden`. A lead outside it is 404 on the detail.
+        The team includes members who have left and everyone under them (ADR 0076 H4).
+        `crm.leads.read_unassigned` adds the pool of leads with no assignee yet (V5), which
+        the holder may assign (within the assignment target rule).
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -3340,6 +3343,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '204': { description: "The write committed but the caller may not read the lead (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: Lead is in a terminal stage OR transition is not allowed
@@ -3378,6 +3382,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '204': { description: "The write committed but the caller may not read the lead (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: Lead is in a terminal stage
@@ -3446,6 +3451,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CrmLeadDto' }
+        '204': { description: "The write committed but the caller may not read the lead (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3495,9 +3501,12 @@ paths:
       tags: [tasks]
       summary: List work items (cursor-paginated, filterable)
       description: |
-        Cursor-paginated list. Callers WITHOUT `tasks.work_items.read_all`
-        see only their own tasks (a `?assignee=` that points elsewhere
-        returns 403).
+        Cursor-paginated list, scoped by permission (ADR 0076 section 2.3). Own (no
+        scope permission): the tasks assigned to the caller plus the ones the caller assigned
+        to someone else. `tasks.work_items.read_team` adds the caller's whole reporting subtree
+        at any depth, leavers included. `tasks.work_items.read_all` (or `tenant.admin`,
+        operator reach) sees the company. A `?assignee=` outside the caller's scope is 403.
+        A scope that cannot be resolved is 500, never an empty list.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -3549,9 +3558,9 @@ paths:
       summary: Dashboard counts (today / upcoming / overdue / completed-today / total-pending)
       description: |
         Returns the BRD §6.8 dashboard tallies. By default scoped to the
-        caller's own tasks; pass `?include_team=true` to expand to the
-        actor's subordinate scope via the hierarchy traversal (requires
-        `tasks.work_items.read_all`).
+        caller's own tasks; pass `?include_team=true` to count the caller's scope
+        (requires `tasks.work_items.read_team` or `tasks.work_items.read_all`): the
+        reporting subtree for a team caller, the whole company for an all-scope caller.
       parameters:
         - name: include_team
           in: query
@@ -3575,6 +3584,9 @@ paths:
     get:
       tags: [tasks]
       summary: Get a single work item
+      description: |
+        A work item outside the caller's scope (see the list) is 404 `work_item_not_found`,
+        exactly like an unknown id (ADR 0076 V10), and so is every write on it (W1).
       parameters:
         - { $ref: '#/components/parameters/WorkItemId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -3610,6 +3622,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '204': { description: "The write committed but the caller may not read the work item (no `tasks.work_items.read`), or the follow-up read failed (ADR 0074)" }
         '409':
           description: Work item is in a terminal / overdue state
           content:
@@ -3636,6 +3649,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '204': { description: "The write committed but the caller may not read the work item (no `tasks.work_items.read`), or the follow-up read failed (ADR 0074)" }
         '409':
           description: Cannot complete a cancelled task
           content:
@@ -3667,6 +3681,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '204': { description: "The write committed but the caller may not read the work item (no `tasks.work_items.read`), or the follow-up read failed (ADR 0074)" }
         '409':
           description: Cannot cancel a completed task
           content:
@@ -3681,12 +3696,15 @@ paths:
   /api/v1/tasks/work-items/{workItemId}/reassign:
     post:
       tags: [tasks]
-      summary: Reassign a work item (hierarchy-gated per BRD §6.7)
+      summary: Reassign a work item
       description: |
         Moves the task to a new membership. The caller must hold
-        `tasks.work_items.reassign` AND the new assignee must be in the
-        caller's subordinate scope (or be the caller themselves). 403
-        `reassign_forbidden` otherwise.
+        `tasks.work_items.reassign`, the task must be inside the caller's scope (else 404
+        `work_item_not_found`, nothing runs), and the new assignee must be an ACTIVE member
+        inside the caller's scope: the caller or their reporting subtree, or any active member
+        for a caller who sees the whole company. Anything else (unknown, inactive, outside the
+        team) is one answer, 422 `assignee_not_eligible` (ADR 0076 W5; it replaces 403
+        `reassign_forbidden` and 422 `assignee_inactive`).
       parameters:
         - { $ref: '#/components/parameters/WorkItemId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -3707,13 +3725,14 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '204': { description: "The write committed but the caller may not read the work item (no `tasks.work_items.read`), or the follow-up read failed (ADR 0074)" }
         '409':
           description: Cannot reassign a terminal task
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
-          description: New assignee not active in tenant
+          description: "`assignee_not_eligible` — the new assignee is unknown, inactive or outside the caller's scope (ADR 0076 W5)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -4480,6 +4499,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CrmLeadDto' }
+        '204': { description: "The write committed but the caller may not read the lead (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }

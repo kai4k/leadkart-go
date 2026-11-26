@@ -101,7 +101,7 @@ func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t
 	t.Parallel()
 	p := permission.IdentityPermissions.Crm.Leads
 	self, myLeaver, otherLeaver, tid := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	now :=time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	reminders := remindertest.NewFakeRepository()
 	reminders.LeadAssignee = func(crmlead.ID) string { return myLeaver } // every lead sits with a leaver inside the caller's team
 	leadID := crmlead.ID(uuid.NewString())

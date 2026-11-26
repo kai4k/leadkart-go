@@ -102,11 +102,13 @@ type ListFilter struct {
 	DueBefore              time.Time
 	DueAfter               time.Time
 
-	// SelfFilter constrains the result set to a single assignee. When
-	// set + non-zero, overrides AssignedToMembershipID. Used by the
-	// app layer to enforce the "only my tasks" rule for callers
-	// without [tasks.work_items.read_all].
-	SelfFilter string
+	// SelfFilter constrains the result set to work items assigned to one of these
+	// members: the caller's scope (ADR 0076 section 2.3: themselves, or their
+	// reporting subtree). nil = the whole company. ANDed with AssignedToMembershipID.
+	SelfFilter []string
+	// AlsoAssignedBy keeps work items that member ASSIGNED visible even when they sit
+	// outside SelfFilter ("assigned by me"); only meaningful with a SelfFilter.
+	AlsoAssignedBy string
 }
 
 // DashboardCounts is the BRD §6.8 dashboard tally bundle.
