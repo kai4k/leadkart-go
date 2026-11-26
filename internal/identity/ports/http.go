@@ -256,6 +256,11 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("GET /api/v1/platform/impersonation/sessions",
 			platform(p.Platform.ImpersonationManage)(handleListImpersonationSessions(log, a)))
 
+		// The platform-access trail (ADR 0076 P5): what LeadKart staff did inside companies, with the
+		// reason they gave at entry. Platform-reserved permission; the company never reads it.
+		mux.Handle("GET /api/v1/platform/audit/access",
+			platform(p.Platform.AuditView)(handleListPlatformAccess(log, a)))
+
 		// Operator dashboard at-a-glance stats.
 		mux.Handle("GET /api/v1/platform/stats",
 			platform(p.Platform.TenantsView)(handlePlatformStats(log, a)))

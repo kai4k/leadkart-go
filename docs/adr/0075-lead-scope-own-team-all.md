@@ -1,7 +1,15 @@
 # ADR 0075 — Which lead-linked records a caller sees: own, team or all, decided by permissions
 
-**Status:** Accepted (owner ruling, 2026-11-26).
+**Status:** Accepted (owner ruling, 2026-11-26). **Amended by [ADR 0076](0076-org-hierarchy-visibility-and-the-people-lifecycle.md)** (2026-11-26): see "Amendments" below.
 **Date:** 2026-11-26
+
+## Amendments (ADR 0076)
+
+* **The team walk includes inactive members and passes through them** (decision 1 and the Tasks hierarchy bridge): a leaver's records stay visible to the managers above them (H4, closes N-3). The walk is cycle-guarded and capped at 64 levels (H9, closes N-2). Both are one reader, `internal/common/hierarchy`.
+* **A write follows the read scope** (decision 4's sentence "Writes themselves are not narrowed by scope" is withdrawn, W1, closes N-1): a write on a record outside the caller's scope answers 404 exactly as an unknown record, and the command does not run. Built in Phase B (G4c).
+* **Seeded defaults** (decision 6) are replaced by ADR 0076 section 3: Sales Manager and Senior Manager hold the team tier, not `read_all` (V4, closes N-6); Team Lead gains `crm.leads.assign`; the accounts roles are new.
+* **Reminders follow the lead's scope**, not the reminder's assignee (V6); consignment notes follow their order's scope (closes N-9). Phase B.
+* **The resolver** takes `leadscope.Perms{ReadAll, ReadTeam, ReadUnassigned}` and adds `SeesUnassigned` and `MayAssignTo`.
 
 ## Context
 

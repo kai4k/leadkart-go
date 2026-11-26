@@ -118,6 +118,7 @@ type Queries struct {
 	PlatformStats             query.CachedPlatformStatsHandler
 	Search                    query.CachedSearchHandler
 	ListAuditEventsByTenant   query.ListAuditEventsByTenantHandler
+	ListPlatformAccess        query.ListPlatformAccessHandler
 	ListAuditEventsByUser     query.ListAuditEventsByUserHandler
 
 	// Permission-elevation approval workflow (ADR 0055).

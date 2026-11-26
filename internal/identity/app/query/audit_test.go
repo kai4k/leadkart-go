@@ -24,6 +24,9 @@ type fakeAuditReader struct {
 	userEntries   []audit.Entry
 	tenantErr     error
 	userErr       error
+	accessArgs    []accessArgs
+	accessEntries []audit.Entry
+	accessErr     error
 }
 
 type readerArgs struct {
@@ -49,7 +52,75 @@ func (f *fakeAuditReader) ListByUser(_ context.Context, uID uuid.UUID, before ti
 	return f.userEntries, nil
 }
 
+type accessArgs struct {
+	filter   audit.AccessFilter
+	before   time.Time
+	beforeID uuid.UUID
+	limit    int32
+}
+
+func (f *fakeAuditReader) ListPlatformAccess(_ context.Context, flt audit.AccessFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]audit.Entry, error) {
+	f.accessArgs = append(f.accessArgs, accessArgs{filter: flt, before: before, beforeID: beforeID, limit: limit})
+	if f.accessErr != nil {
+		return nil, f.accessErr
+	}
+	return f.accessEntries, nil
+}
+
 var _ audit.Reader = (*fakeAuditReader)(nil)
+
+// ADR 0076 P5: the platform-access trail is read through one query; the payload the middleware
+// wrote becomes typed fields, filters reach the reader as given, and a reader failure is returned.
+func TestListPlatformAccess_ProjectsThePayloadAndForwardsTheFilter(t *testing.T) {
+	t.Parallel()
+	op, tn := uuid.MustParse(auditUserUUID), uuid.MustParse(auditTenantUUID)
+	at := time.Date(2026, 11, 26, 9, 30, 0, 0, time.UTC)
+	r := &fakeAuditReader{accessEntries: []audit.Entry{{
+		ID: uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), Action: audit.ActionPlatformScopeRead, UserID: op, TenantID: tn,
+		OccurredAtUTC: at, Duration: 12 * time.Millisecond, Succeeded: true,
+		Payload: []byte(`{"method":"GET","route":"GET /api/v1/users/{userId}","path_ids":{"userId":"u-1"},"status":200,"reason":"ticket 4412"}`),
+	}}}
+	h := query.NewListPlatformAccessHandler(r)
+	page, err := h.Handle(t.Context(), query.ListPlatformAccessQuery{
+		Filter: audit.AccessFilter{OperatorID: op, TenantID: tn, From: at.Add(-time.Hour)}, PageSize: 20,
+	})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if len(page.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(page.Items))
+	}
+	v := page.Items[0]
+	if v.OperatorPersonID != op.String() || v.TenantID != tn.String() || v.Method != "GET" || v.Route != "GET /api/v1/users/{userId}" ||
+		v.PathIDs["userId"] != "u-1" || v.Status != 200 || v.Reason != "ticket 4412" || !v.OccurredAt.Equal(at) || v.DurationMs != 12 || v.Action != audit.ActionPlatformScopeRead {
+		t.Errorf("view = %+v", v)
+	}
+	if len(r.accessArgs) != 1 || r.accessArgs[0].filter.OperatorID != op || r.accessArgs[0].limit != 21 || r.accessArgs[0].beforeID != uuid.Max {
+		t.Errorf("reader args = %+v", r.accessArgs)
+	}
+	// a row whose payload is not what the middleware writes still lists, with the typed fields empty
+	r2 := &fakeAuditReader{accessEntries: []audit.Entry{{Action: audit.ActionPlatformScopeWrite, OccurredAtUTC: at, Payload: []byte(`not json`)}}}
+	page, err = query.NewListPlatformAccessHandler(r2).Handle(t.Context(), query.ListPlatformAccessQuery{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Route != "" {
+		t.Errorf("a malformed payload must list, empty: %+v err %v", page.Items, err)
+	}
+	boom := errors.New("boom")
+	if _, err := query.NewListPlatformAccessHandler(&fakeAuditReader{accessErr: boom}).Handle(t.Context(), query.ListPlatformAccessQuery{}); !errors.Is(err, boom) {
+		t.Errorf("reader error: %v", err)
+	}
+}
+
+func TestAccessActions_AreThePlatformScopePair(t *testing.T) {
+	t.Parallel()
+	for a, want := range map[string]bool{
+		audit.ActionPlatformScopeRead: true, audit.ActionPlatformScopeWrite: true,
+		"platform.scope.other": false, "tenant.suspended": false, "": false,
+	} {
+		if got := audit.IsPlatformAccessAction(a); got != want {
+			t.Errorf("IsPlatformAccessAction(%q) = %v, want %v", a, got, want)
+		}
+	}
+}
 
 const auditTenantUUID = "11111111-1111-1111-1111-111111111111"
 const auditUserUUID = "22222222-2222-2222-2222-222222222222"

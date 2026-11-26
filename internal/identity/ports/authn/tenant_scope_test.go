@@ -37,6 +37,9 @@ func scopeReq(t *testing.T, header string) *http.Request {
 	r.Pattern = "GET /api/v1/users"
 	if header != "" {
 		r.Header.Set(authn.TenantScopeHeader, header)
+		// the web's server sends the reason with every scoped call (ADR 0076 P3); the cases
+		// that exercise its absence build their own request (scope_reason_test.go)
+		r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 	}
 	return r
 }

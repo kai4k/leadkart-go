@@ -97,6 +97,28 @@ func IdempotencyCallerKeyer(verifier Verifier) idempotency.CallerKeyer {
 	}
 }
 
+// MemberKey returns the function the public chain's global rate limiter uses to key a
+// signed-in request by the member behind it (final review N-7(b)): the membership id of a
+// VERIFIED bearer token, or "" when there is none (anonymous, an unverifiable token, a token
+// with no membership), in which case the limiter keys the request by client address. It checks
+// the signature and expiry only, not the security stamp: it picks a bucket, it grants nothing.
+func MemberKey(verifier Verifier) func(*http.Request) string {
+	if verifier == nil {
+		panic("authn: MemberKey verifier required")
+	}
+	return func(r *http.Request) string {
+		token := extractBearer(r.Header)
+		if token == "" {
+			return ""
+		}
+		c, err := verifier.Verify(token)
+		if err != nil || c == nil {
+			return ""
+		}
+		return strings.TrimSpace(c.MembershipID)
+	}
+}
+
 // tenantScopeOf is the acted-on tenant this request names, "" when it names none
 // (or only the caller's own). Blank values count as absent, exactly as the scope
 // middleware reads them.

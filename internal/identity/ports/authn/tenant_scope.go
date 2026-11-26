@@ -1,10 +1,14 @@
 package authn
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -33,7 +37,17 @@ const ScopeActReasonPath = "tenant-via-path"
 // id durable on every outbox and audit row those routes write.
 const ScopeActReasonPlatform = "platform-route"
 
+// TenantScopeReasonHeader carries the reason an operator gives for entering a company through
+// [TenantScopeHeader] (ADR 0076 P3). It is required whenever the header selects a company other
+// than the operator's own; the web's server keeps the reason with the scope cookie and sends it
+// on every scoped call. The reason is stored with the platform-access record of each request.
+const TenantScopeReasonHeader = "X-Tenant-Scope-Reason"
+
+// MaxScopeReasonLen is the longest reason accepted, in characters.
+const MaxScopeReasonLen = 500
+
 const (
+	errCodeTenantScopeReason       = "tenant_scope_reason_required"
 	errCodeInvalidTenantScope      = "invalid_tenant_scope"
 	errCodeTenantScopeNotFound     = "tenant_scope_not_found"
 	errCodeTenantScopeConflict     = "tenant_scope_conflict"
@@ -72,6 +86,9 @@ type scopeRequest struct {
 	values []string
 	lookup TenantLookupFunc
 	log    *slog.Logger
+	// access is set by the auth gate when it accepts a foreign company for this request; the
+	// outermost TenantScope wrapper completes it with the answer and hands it to the recorder.
+	access *ScopeAccess
 	// tableIgnored: the central table says the header does not apply to this
 	// route. It binds only a route that carries no registration marker.
 	tableIgnored bool
@@ -97,9 +114,13 @@ type tenantLookupKey struct{}
 // gate ([RequireFreshStamp]) applies it after the token and security stamp
 // pass: X-Tenant-Id is honoured only for slug-anchored, non-impersonation
 // platform operators and ignored for everyone else. Wrap the whole mux.
-func TenantScope(lookup TenantLookupFunc, log *slog.Logger) func(http.Handler) http.Handler {
+func TenantScope(lookup TenantLookupFunc, log *slog.Logger, opts ...TenantScopeOption) func(http.Handler) http.Handler {
 	if lookup == nil || log == nil {
 		panic("authn: TenantScope lookup and log required")
+	}
+	var cfg tenantScopeConfig
+	for _, o := range opts {
+		o(&cfg)
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,13 +129,89 @@ func TenantScope(lookup TenantLookupFunc, log *slog.Logger) func(http.Handler) h
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tenantLookupKey{}, lookup)))
 				return
 			}
+			sr := &scopeRequest{values: values, lookup: lookup, log: log, tableIgnored: scopeIgnoredOn(r)}
 			ctx := context.WithValue(r.Context(), tenantLookupKey{}, lookup)
-			ctx = context.WithValue(ctx, scopeRequestKey{}, &scopeRequest{
-				values: values, lookup: lookup, log: log, tableIgnored: scopeIgnoredOn(r),
-			})
-			next.ServeHTTP(w, r.WithContext(ctx))
+			ctx = context.WithValue(ctx, scopeRequestKey{}, sr)
+			if cfg.record == nil {
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+			started := time.Now()
+			next.ServeHTTP(sw, r.WithContext(ctx))
+			if sr.access != nil {
+				sr.access.Status = sw.status
+				sr.access.Duration = time.Since(started)
+				// the response is out; the record must not die with a canceled request
+				cfg.record(context.WithoutCancel(r.Context()), *sr.access)
+			}
 		})
 	}
+}
+
+// ScopeAccess is the durable record of one request an operator ran in a foreign company
+// through the X-Tenant-Id header (ADR 0076 P4).
+type ScopeAccess struct {
+	OperatorPersonID string
+	TenantID         string
+	Method           string
+	// Route is the matched pattern ("GET /api/v1/users/{userId}"), never the raw path.
+	Route string
+	// PathIDs are the path values of that pattern by name.
+	PathIDs  map[string]string
+	Status   int
+	Reason   string
+	Duration time.Duration
+}
+
+// ScopeAccessRecorder persists one [ScopeAccess] after the response was written. It must not
+// fail the request: a failed write is the recorder's to log and count.
+type ScopeAccessRecorder func(ctx context.Context, a ScopeAccess)
+
+// TenantScopeOption configures [TenantScope].
+type TenantScopeOption func(*tenantScopeConfig)
+
+type tenantScopeConfig struct{ record ScopeAccessRecorder }
+
+// WithScopeAccessRecorder makes [TenantScope] hand every accepted foreign-company request to rec.
+func WithScopeAccessRecorder(rec ScopeAccessRecorder) TenantScopeOption {
+	return func(c *tenantScopeConfig) { c.record = rec }
+}
+
+// statusWriter remembers the status a handler wrote, for the access record.
+type statusWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.status, w.wroteHeader = code, true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	w.wroteHeader = true
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the real writer (flush, deadlines).
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// pathNameRE finds the wildcard names of a ServeMux pattern.
+var pathNameRE = regexp.MustCompile(`\{([A-Za-z0-9_]+)(?:\.\.\.)?\}`)
+
+// pathIDsOf lists the path values the matched pattern names.
+func pathIDsOf(r *http.Request) map[string]string {
+	out := map[string]string{}
+	for _, m := range pathNameRE.FindAllStringSubmatch(r.Pattern, -1) {
+		if v := r.PathValue(m[1]); v != "" {
+			out[m[1]] = v
+		}
+	}
+	return out
 }
 
 func anyNonBlank(values []string) bool {
@@ -272,6 +369,14 @@ func applyScope(w http.ResponseWriter, r *http.Request, c *jwt.Claims) (*http.Re
 		return r, true
 	}
 
+	// Entering a foreign company needs a reason (ADR 0076 P3). Asked before the lookup, like the
+	// refusals above, so an unknown company and a real one answer alike.
+	reason := strings.TrimSpace(r.Header.Get(TenantScopeReasonHeader))
+	if reason == "" || utf8.RuneCountInString(reason) > MaxScopeReasonLen {
+		return reject(http.StatusBadRequest, errCodeTenantScopeReason,
+			"X-Tenant-Scope-Reason is required to enter another company: a reason of 1 to 500 characters", id)
+	}
+
 	state, err := sr.lookup(r.Context(), id)
 	if err != nil {
 		sr.log.ErrorContext(r.Context(), "tenant scope lookup failed", "err", err)
@@ -290,6 +395,10 @@ func applyScope(w http.ResponseWriter, r *http.Request, c *jwt.Claims) (*http.Re
 		"caller_tenant_id", c.TenantID, "operator_person_id", c.Subject,
 		"method", r.Method, "path", r.URL.Path)
 	sr.done, sr.effective = true, id
+	sr.access = &ScopeAccess{
+		OperatorPersonID: c.Subject, TenantID: id, Method: r.Method, Route: cmp.Or(r.Pattern, r.URL.Path),
+		PathIDs: pathIDsOf(r), Reason: reason,
+	}
 	return withEffectiveScope(r, c, id), true
 }
 

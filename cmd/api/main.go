@@ -426,7 +426,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		return err
 	}
 	publicHandler := otelhttp.NewHandler(
-		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator)),
+		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
+			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))))),
 		"leadkart-api",
 	)
 	srv := &http.Server{
@@ -506,6 +507,7 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		TrustedProxies:   trustedProxies,
 		RouteRateLimits:  routeRateLimits(cfg.RateLimit),
 		IdempotencyKeyer: authn.IdempotencyCallerKeyer(verifier),
+		MemberKey:        authn.MemberKey(verifier),
 	})), nil
 }
 
@@ -562,7 +564,12 @@ func newServer(
 	companySettingsApp companysettingsapp.Application,
 	verifier authn.Verifier,
 	validator authn.StampValidator,
+	opts ...serverOption,
 ) http.Handler {
+	var cfg serverConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	mux := http.NewServeMux()
 	addRootHelpers(mux)
 	ports.AddRoutes(mux, log, identityApp, verifier, validator)
@@ -580,8 +587,23 @@ func newServer(
 	// ADR 0039 per-request scope selection (ADR 0068 D7): the single place
 	// X-Tenant-Id is read, wrapping the whole mux.
 	// Every actor knows LeadKart's own tenant id, read from the database (G2p).
+	// Every request an operator runs in a company that is not theirs is recorded (ADR 0076 P4).
+	var scopeOpts []authn.TenantScopeOption
+	if cfg.scopeAccess != nil {
+		scopeOpts = append(scopeOpts, authn.WithScopeAccessRecorder(cfg.scopeAccess))
+	}
 	return authn.PlatformTenant(ports.NewPlatformTenantResolver(log, identityApp))(
-		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log)(mux))
+		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log, scopeOpts...)(mux))
+}
+
+type serverConfig struct{ scopeAccess authn.ScopeAccessRecorder }
+
+// serverOption configures newServer; tests that build the tree without a database pass none.
+type serverOption func(*serverConfig)
+
+// withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
+func withScopeAccessRecorder(rec authn.ScopeAccessRecorder) serverOption {
+	return func(c *serverConfig) { c.scopeAccess = rec }
 }
 
 // addRootHelpers registers humane handlers for the cross-cutting URLs
@@ -863,6 +885,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 					hybridCache,
 				),
 				ListAuditEventsByTenant: query.NewListAuditEventsByTenantHandler(auditReader),
+				ListPlatformAccess:      query.NewListPlatformAccessHandler(auditReader),
 				ListAuditEventsByUser:   query.NewListAuditEventsByUserHandler(auditReader),
 
 				// Permission-elevation approval workflow (ADR 0055).

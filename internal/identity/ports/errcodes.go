@@ -369,6 +369,9 @@ const (
 	// surface; clients should retry without the cursor (loads page 1).
 	ErrCodeInvalidCursor = "invalid_cursor"
 
+	// ErrCodeInvalidFilter — a list filter (operator, tenant, from, to) failed to parse. 400.
+	ErrCodeInvalidFilter = "invalid_filter"
+
 	// ErrCodeSearchQueryTooShort — GET /v1/search ?q= was empty or
 	// fewer than 2 characters after trim. 400 surface.
 	ErrCodeSearchQueryTooShort = "search_query_too_short"

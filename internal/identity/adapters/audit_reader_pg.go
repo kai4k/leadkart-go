@@ -98,6 +98,47 @@ func (r *AuditReaderPG) ListByUser(
 	return rowsToEntries(rows), nil
 }
 
+// ListPlatformAccess returns up to limit platform-access entries matching f,
+// keyset-paginated (occurred_at_utc DESC, id DESC).
+func (r *AuditReaderPG) ListPlatformAccess(
+	ctx context.Context,
+	f audit.AccessFilter,
+	before time.Time,
+	beforeID uuid.UUID,
+	limit int32,
+) ([]audit.Entry, error) {
+	params := db.ListPlatformAccessPageParams{
+		BeforeOccurred: pgconv.PgRequiredTimestamp(before),
+		BeforeID:       pgconv.PgUUID(beforeID),
+		Limit:          limit,
+	}
+	if f.OperatorID != uuid.Nil {
+		params.OperatorID = pgconv.PgUUID(f.OperatorID)
+	}
+	if f.TenantID != uuid.Nil {
+		params.TenantID = pgconv.PgUUID(f.TenantID)
+	}
+	if !f.From.IsZero() {
+		params.FromAt = pgconv.PgRequiredTimestamp(f.From)
+	}
+	if !f.To.IsZero() {
+		params.ToAt = pgconv.PgRequiredTimestamp(f.To)
+	}
+	var rows []db.CommonAuditLogEntry
+	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		out, qerr := r.q.WithTx(tx).ListPlatformAccessPage(ctx, params)
+		if qerr != nil {
+			return qerr
+		}
+		rows = out
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("audit reader: list platform access: %w", err)
+	}
+	return rowsToEntries(rows), nil
+}
+
 func rowsToEntries(rows []db.CommonAuditLogEntry) []audit.Entry {
 	out := make([]audit.Entry, 0, len(rows))
 	for _, r := range rows {

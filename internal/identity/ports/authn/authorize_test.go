@@ -297,6 +297,7 @@ func TestTenantScope_PathTenantRoutes(t *testing.T) {
 				r := tenantReq(t, tc.path)
 				if tc.header != "" {
 					r.Header.Set(authn.TenantScopeHeader, tc.header)
+					r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 				}
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, r)
@@ -324,6 +325,7 @@ func TestTenantScope_SelfTargetUsesCallerMembership(t *testing.T) {
 		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log)(authn.RequireFreshStamp(v, alwaysFresh{})(authn.DenySelfTarget("id")(s.handler())))
 		r := userReqWithVar(t, "id", target)
 		r.Header.Set(authn.TenantScopeHeader, tenantB)
+		r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		if rec.Code != want {

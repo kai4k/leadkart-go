@@ -165,6 +165,7 @@ func scopeWithTenantHeader(t *testing.T, k idempotency.CallerKeyer, bearer strin
 	r.Header.Set("Authorization", "Bearer "+bearer)
 	for _, h := range header {
 		r.Header.Add("X-Tenant-Id", h)
+		r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 	}
 	return k(r)
 }

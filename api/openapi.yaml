@@ -2003,6 +2003,37 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
+  /api/v1/platform/audit/access:
+    get:
+      tags: [platform]
+      summary: The platform-access trail (what LeadKart staff did inside companies)
+      description: |
+        ADR 0076 P4/P5. One row per request a platform operator ran in a company that is not theirs
+        through the `X-Tenant-Id` operator scope, written after the response: who (`operator_person_id`),
+        which company, `kind` (`read` for GET/HEAD, `write` otherwise), the matched route pattern (never the
+        raw path), the ids in the path, the answer, and the `reason` the operator gave at entry
+        (`X-Tenant-Scope-Reason`). Newest first, keyset-paginated. A company's own activity feed
+        never shows these rows.
+
+        Requires `platform.audit.view`, a platform-reserved permission that `tenant.admin` never implies.
+      x-required-permissions: [platform.audit.view]
+      parameters:
+        - { name: operator, in: query, required: false, schema: { type: string, format: uuid }, description: The operator's person id }
+        - { name: tenant, in: query, required: false, schema: { type: string, format: uuid }, description: The company that was entered }
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time }, description: Rows at or after this time (RFC 3339) }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time }, description: Rows before this time (RFC 3339) }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of the trail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListPlatformAccessResponse' }
+        '400': { description: "`invalid_filter` (operator, tenant, from or to does not parse) or `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /api/v1/platform/stats:
     get:
       tags: [platform]
@@ -5068,8 +5099,15 @@ components:
         authority is needed and no tenant is looked up, so the answer is the
         route's own permission gate whether or not the header is sent.
 
+        Entering a company that is not the operator's own needs a reason (ADR 0076
+        P3): `X-Tenant-Scope-Reason`, 1 to 500 characters, given once per entry (the
+        web's server keeps it with the scope cookie and sends it on every scoped
+        call). Without one the request is 400 `tenant_scope_reason_required`,
+        decided before any tenant lookup. Every accepted request is then recorded
+        in the platform-access trail (`GET /api/v1/platform/audit/access`) with that reason.
+
         Errors for an honoured header: 400 `invalid_tenant_scope` (not a UUID,
-        or supplied more than once), 400 `tenant_scope_conflict` (differs from
+        or supplied more than once), 400 `tenant_scope_reason_required`, 400 `tenant_scope_conflict` (differs from
         the path tenant on `/api/v1/tenants/{tenantId}` routes, where the path
         wins), 403
         `tenant_scope_forbidden` (caller lacks scope authority), 403
@@ -6155,6 +6193,30 @@ components:
       required: [manager_id]
       properties:
         manager_id: { type: string, format: uuid }
+
+    PlatformAccessDto:
+      type: object
+      required: [id, kind, operator_person_id, tenant_id, method, route, status, reason, occurred_at, duration_ms]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [read, write] }
+        operator_person_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        method: { type: string }
+        route: { type: string, description: 'The matched pattern, e.g. `GET /api/v1/users/{userId}`; never the raw path' }
+        path_ids: { type: object, additionalProperties: { type: string } }
+        status: { type: integer }
+        reason: { type: string }
+        occurred_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+
+    ListPlatformAccessResponse:
+      type: object
+      required: [entries, has_more]
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/PlatformAccessDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
 
     TransferReportsRequest:
       type: object

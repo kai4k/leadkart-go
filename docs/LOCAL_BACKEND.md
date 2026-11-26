@@ -82,7 +82,8 @@ range in the `.env` block covers Docker's default pools; a narrower
 `LEADKART_HTTP__TRUSTED_PROXIES=<gateway>/32` works too.
 
 **Wide ranges are development only.** `172.16.0.0/12` trusts every Docker network on the
-machine. Production lists the BFF's own fixed address or a dedicated subnet and refuses a
+machine. Production lists the BFF's exact address as a `/32` (for example
+`LEADKART_HTTP__TRUSTED_PROXIES=10.0.4.12/32`) or a dedicated subnet only the BFF lives in, and refuses a
 prefix wider than `/8`; see `docs/deploy/production-checklist.md`.
 
 The api logs the effective list at boot (`trusted proxies in effect`). If a trusted peer

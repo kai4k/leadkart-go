@@ -38,7 +38,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
@@ -156,7 +158,8 @@ func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
-	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator)))
+	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
+		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"))))))
 	t.Cleanup(srv.Close)
 	return e2eFixture{
 		URL:     srv.URL,
@@ -436,6 +439,13 @@ func (f e2eFixture) tryDo(ctx context.Context, method, path, token string, body 
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
+	}
+	// The web's server sends the reason an operator gave with every scoped call (ADR 0076 P3); a
+	// test that means to omit it, or send a bad one, names the header itself (an empty value too).
+	if _, scoped := headers["X-Tenant-Id"]; scoped {
+		if _, named := headers["X-Tenant-Scope-Reason"]; !named {
+			req.Header.Set("X-Tenant-Scope-Reason", "e2e support ticket")
+		}
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

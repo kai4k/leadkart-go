@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -134,6 +135,76 @@ func (h ListAuditEventsByUserHandler) Handle(ctx context.Context, q ListAuditEve
 
 	views := entriesToViews(entries)
 	return pagination.BuildPage(views, pageSize, func(v AuditEventView) pagination.Cursor {
+		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
+	}), nil
+}
+
+// ----- ListPlatformAccess ---------------------------------------------------
+
+// PlatformAccessView is one row of the platform-access trail (ADR 0076 P4): a request a
+// platform operator ran in a company that is not theirs, with the reason they gave for entering.
+type PlatformAccessView struct {
+	ID               string
+	Action           string // audit.ActionPlatformScopeRead or ...Write
+	OperatorPersonID string
+	TenantID         string
+	Method           string
+	Route            string            // the matched route pattern, never the raw path
+	PathIDs          map[string]string // the ids in the path, by wildcard name
+	Status           int
+	Reason           string
+	OccurredAt       time.Time
+	DurationMs       int64
+}
+
+// ListPlatformAccessQuery filters the trail; every filter is optional.
+type ListPlatformAccessQuery struct {
+	Filter   audit.AccessFilter
+	Cursor   pagination.Cursor
+	PageSize int
+}
+
+// ListPlatformAccessHandler reads the platform-access trail. The HTTP boundary gates it on
+// platform.audit.view (platform-reserved: a Super Admin holds it).
+type ListPlatformAccessHandler struct{ reader audit.Reader }
+
+// NewListPlatformAccessHandler wires the handler.
+func NewListPlatformAccessHandler(reader audit.Reader) ListPlatformAccessHandler {
+	if reader == nil {
+		panic("query: NewListPlatformAccessHandler reader required")
+	}
+	return ListPlatformAccessHandler{reader: reader}
+}
+
+// Handle returns one page of platform-access rows.
+func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAccessQuery) (pagination.Page[PlatformAccessView], error) {
+	pageSize := pagination.ClampPageSize(q.PageSize)
+	beforeAt, beforeID := cursorOrAuditSentinel(q.Cursor)
+	//nolint:gosec // pageSize capped at 200 by ClampPageSize
+	entries, err := h.reader.ListPlatformAccess(ctx, q.Filter, beforeAt, beforeID, int32(pageSize+1))
+	if err != nil {
+		return pagination.Page[PlatformAccessView]{}, fmt.Errorf("list_platform_access: %w", err)
+	}
+	views := make([]PlatformAccessView, 0, len(entries))
+	for _, e := range entries {
+		v := PlatformAccessView{
+			ID: uuidStringOrEmpty(e.ID), Action: e.Action, OperatorPersonID: uuidStringOrEmpty(e.UserID),
+			TenantID: uuidStringOrEmpty(e.TenantID), OccurredAt: e.OccurredAtUTC, DurationMs: e.Duration.Milliseconds(),
+		}
+		// The payload is what the scope middleware wrote; a row that does not parse still lists.
+		var p struct {
+			Method  string            `json:"method"`
+			Route   string            `json:"route"`
+			PathIDs map[string]string `json:"path_ids"`
+			Status  int               `json:"status"`
+			Reason  string            `json:"reason"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil {
+			v.Method, v.Route, v.PathIDs, v.Status, v.Reason = p.Method, p.Route, p.PathIDs, p.Status, p.Reason
+		}
+		views = append(views, v)
+	}
+	return pagination.BuildPage(views, pageSize, func(v PlatformAccessView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
 	}), nil
 }

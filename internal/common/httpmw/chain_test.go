@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -102,6 +103,63 @@ func TestPublicChain_RouteLimitsAlsoCountPerIPv6Block(t *testing.T) {
 	}
 	if rec := do(t.Context(), h, "POST", "/login", peer, "198.51.100.77"); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("an IPv4 client's own bucket did not limit: %d", rec.Code)
+	}
+}
+
+// Final review N-7(b): a whole office behind one NAT address must not share the general bucket
+// once signed in. The global limiter keys a signed-in request by the member (what MemberKey
+// names from the verified token), and keeps the client address for everyone else.
+func TestPublicChain_GlobalLimiterKeysSignedInTrafficByMember(t *testing.T) {
+	t.Parallel()
+	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberOf := func(r *http.Request) string { return r.Header.Get("X-Test-Member") }
+	h := httpmw.PublicChain(httpmw.PublicChainConfig{
+		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		Now:              time.Now,
+		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
+		TrustedProxies:   trusted,
+		MemberKey:        memberOf,
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	as := func(member, client string) int {
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/x", nil)
+		r.RemoteAddr = "127.0.0.1:9"
+		r.Header.Set("X-Forwarded-For", client)
+		if member != "" {
+			r.Header.Set("X-Test-Member", member)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	// ten members behind ONE address each get their own bucket
+	for i := range 10 {
+		for range 3 {
+			if code := as("member-"+strconv.Itoa(i), "198.51.100.1"); code != http.StatusOK {
+				t.Fatalf("member %d behind a shared address: %d, want 200 (own bucket)", i, code)
+			}
+		}
+	}
+	// one member is one bucket wherever they come from
+	for range 3 {
+		as("member-x", "198.51.100.2")
+	}
+	if code := as("member-x", "198.51.100.3"); code != http.StatusTooManyRequests {
+		t.Errorf("the same member from another address: %d, want 429 (one bucket per member)", code)
+	}
+	// anonymous traffic is still keyed by the client address
+	for range 3 {
+		as("", "198.51.100.9")
+	}
+	if code := as("", "198.51.100.9"); code != http.StatusTooManyRequests {
+		t.Errorf("anonymous client past its burst: %d, want 429", code)
+	}
+	// a member bucket and an address bucket are different keys: the member's use does not drain the address's
+	if code := as("", "198.51.100.1"); code != http.StatusOK {
+		t.Errorf("an anonymous request from the office address: %d, want 200 (its own address bucket)", code)
 	}
 }
 

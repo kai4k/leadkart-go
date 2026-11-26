@@ -37,6 +37,7 @@ After a command returned success, a failed follow-up read is logged at ERROR and
 * `DELETE /platform/impersonation/sessions/{sessionId}`, `POST /platform/unverified-contacts/{id}/reject`: the resource is gone or is not exposed after the action.
 * `POST /crm/reminders/{id}/sent|cancel`, `POST /notifications/{id}/read|dismiss`, `POST /notifications/read-all`: no single-resource read exists for them (reminders and notifications are read as lists).
 * Creates that answer their own envelope (`POST /crm/leads/{id}/calls`, `/reminders`, `POST /tasks/work-items`, `POST /orders/quotations`, `/payments`, `/credit-notes`, `POST /inventory/products`, `/batches`, `/movements`, `POST /dispatch/consignment-notes`, `POST /permission-requests`): they return the new id and facts the create alone knows (an `already_existed` flag, warnings), not the resource. `POST /orders/quotations/{id}/approve` answers the new order's id.
+* Bulk calls that answer their own envelope (ADR 0076): `POST /users/{userId}/reports/transfer` returns who moved and who was skipped with a code (`{ moved, skipped }`); the lead and task bulk transfers of Phase B answer `{ batch_id, assigned, skipped, remaining }`. There is no single resource to read back.
 
 ### 5. Idempotency replay
 

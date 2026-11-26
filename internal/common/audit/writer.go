@@ -16,6 +16,7 @@ package audit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -84,12 +85,31 @@ func NewWriter(pool *pgxpool.Pool, log *slog.Logger, now func() time.Time) *Writ
 // doesn't 500 every authenticated request. Caller can ignore the
 // return; it exists for tests + observability.
 func (w *Writer) Write(ctx context.Context, e Entry) error {
+	if err := w.WriteStrict(ctx, e); err != nil {
+		if errors.Is(err, errInvalidEntry) {
+			return err
+		}
+		// Audit-log outage MUST NOT cascade. Log + swallow per audit-checklist.md §12. Returning
+		// the error here would 500 every authenticated request the moment the audit table /
+		// Postgres has a transient blip, which is the exact failure mode the doctrine forbids.
+		w.log.WarnContext(ctx, "audit: write failed (swallowed)",
+			"action", e.Action, "err", err)
+	}
+	return nil
+}
+
+var errInvalidEntry = errors.New("audit: invalid entry")
+
+// WriteStrict is [Writer.Write] that returns the database error instead of logging and swallowing
+// it. For a caller that owns the failure policy (the platform-access trail logs it at ERROR and
+// counts it, ADR 0076 P4); every other caller uses Write.
+func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 	if e.OccurredAtUTC.IsZero() {
 		e.OccurredAtUTC = w.now()
 	}
 	e.OccurredAtUTC = e.OccurredAtUTC.UTC()
 	if e.Action == "" {
-		return errors.New("audit: Entry.Action required")
+		return fmt.Errorf("%w: Entry.Action required", errInvalidEntry)
 	}
 
 	var (
@@ -148,17 +168,5 @@ func (w *Writer) Write(ctx context.Context, e Entry) error {
 		actSessionIDArg,
 		actReasonArg,
 	)
-	if err != nil {
-		// Audit-log outage MUST NOT cascade. Log + swallow per
-		// audit-checklist.md §12. Returning the error here would 500
-		// every authenticated request the moment the audit table /
-		// Postgres has a transient blip — which is the exact failure
-		// mode the doctrine forbids. Caller can inspect the WARN log
-		// + the common.audit_log_entry row count metric to
-		// detect outage; it MUST NOT branch on the return value.
-		w.log.WarnContext(ctx, "audit: write failed (swallowed)",
-			"action", e.Action, "err", err)
-		return nil
-	}
-	return nil
+	return err
 }

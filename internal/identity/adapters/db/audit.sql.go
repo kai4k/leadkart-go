@@ -19,6 +19,7 @@ SELECT id, action, user_id, tenant_id, correlation_id,
 FROM   common.audit_log_entry
 WHERE  tenant_id = $1
 AND    action NOT LIKE '%.policy\_republished.v1'
+AND    action NOT IN ('platform.scope.read', 'platform.scope.write')
 AND    (occurred_at_utc, id) < ($2::timestamptz, $3::uuid)
 ORDER  BY occurred_at_utc DESC, id DESC
 LIMIT  $4
@@ -50,6 +51,8 @@ type ListAuditEventsByTenantPageParams struct {
 // break. First page sentinel: future timestamp + max UUID.
 // A re-announcement of an unchanged stored state (the daily anti-entropy job) is
 // not an event in the tenant timeline.
+// What LeadKart staff read in the company is not the company's timeline: those rows are read
+// through the platform-access route (ADR 0076 P5, ListPlatformAccessPage).
 func (q *Queries) ListAuditEventsByTenantPage(ctx context.Context, arg ListAuditEventsByTenantPageParams) ([]CommonAuditLogEntry, error) {
 	rows, err := q.db.Query(ctx, listAuditEventsByTenantPage,
 		arg.TenantID,
@@ -113,6 +116,76 @@ type ListAuditEventsByUserPageParams struct {
 func (q *Queries) ListAuditEventsByUserPage(ctx context.Context, arg ListAuditEventsByUserPageParams) ([]CommonAuditLogEntry, error) {
 	rows, err := q.db.Query(ctx, listAuditEventsByUserPage,
 		arg.UserID,
+		arg.BeforeOccurred,
+		arg.BeforeID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CommonAuditLogEntry
+	for rows.Next() {
+		var i CommonAuditLogEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.Action,
+			&i.UserID,
+			&i.TenantID,
+			&i.CorrelationID,
+			&i.OccurredAtUtc,
+			&i.DurationMs,
+			&i.Succeeded,
+			&i.FailureReason,
+			&i.Payload,
+			&i.ActOperatorID,
+			&i.ActSessionID,
+			&i.ActReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlatformAccessPage = `-- name: ListPlatformAccessPage :many
+SELECT id, action, user_id, tenant_id, correlation_id,
+       occurred_at_utc, duration_ms, succeeded, failure_reason, payload,
+       act_operator_id, act_session_id, act_reason
+FROM   common.audit_log_entry
+WHERE  action IN ('platform.scope.read', 'platform.scope.write')
+AND    ($1::uuid IS NULL OR user_id = $1::uuid)
+AND    ($2::uuid IS NULL OR tenant_id = $2::uuid)
+AND    ($3::timestamptz IS NULL OR occurred_at_utc >= $3::timestamptz)
+AND    ($4::timestamptz IS NULL OR occurred_at_utc < $4::timestamptz)
+AND    (occurred_at_utc, id) < ($5::timestamptz, $6::uuid)
+ORDER  BY occurred_at_utc DESC, id DESC
+LIMIT  $7
+`
+
+type ListPlatformAccessPageParams struct {
+	OperatorID     pgtype.UUID
+	TenantID       pgtype.UUID
+	FromAt         pgtype.Timestamptz
+	ToAt           pgtype.Timestamptz
+	BeforeOccurred pgtype.Timestamptz
+	BeforeID       pgtype.UUID
+	Limit          int32
+}
+
+// The platform-access trail (ADR 0076 P4/P5): one row per request an operator ran in a
+// foreign company. Keyset-paginated like the other audit reads; every filter is optional.
+// Backed by idx_audit_action_time (action, occurred_at_utc DESC).
+func (q *Queries) ListPlatformAccessPage(ctx context.Context, arg ListPlatformAccessPageParams) ([]CommonAuditLogEntry, error) {
+	rows, err := q.db.Query(ctx, listPlatformAccessPage,
+		arg.OperatorID,
+		arg.TenantID,
+		arg.FromAt,
+		arg.ToAt,
 		arg.BeforeOccurred,
 		arg.BeforeID,
 		arg.Limit,

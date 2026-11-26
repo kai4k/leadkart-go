@@ -170,6 +170,30 @@ type ListAuditEventsResponse struct {
 	NextCursor string          `json:"next_cursor,omitzero"`
 }
 
+// PlatformAccessDto is one row of the platform-access trail (ADR 0076 P4): a request a LeadKart
+// operator ran in a company through the operator scope.
+type PlatformAccessDto struct {
+	ID               string `json:"id"`
+	Kind             string `json:"kind"` // "read" or "write"
+	OperatorPersonID string `json:"operator_person_id"`
+	TenantID         string `json:"tenant_id"`
+	Method           string `json:"method"`
+	// Route is the matched pattern, e.g. "GET /api/v1/users/{userId}", never the raw path.
+	Route      string            `json:"route"`
+	PathIDs    map[string]string `json:"path_ids,omitzero"`
+	Status     int               `json:"status"`
+	Reason     string            `json:"reason"`
+	OccurredAt time.Time         `json:"occurred_at"`
+	DurationMs int64             `json:"duration_ms"`
+}
+
+// ListPlatformAccessResponse — keyset-paginated per ADR 0038, newest first.
+type ListPlatformAccessResponse struct {
+	Entries    []PlatformAccessDto `json:"entries"`
+	HasMore    bool                `json:"has_more"`
+	NextCursor string              `json:"next_cursor,omitzero"`
+}
+
 // ----- Omni-search (GET /v1/search) ------------------------------------------
 
 // SearchResponse — GET /v1/search omni-search per ADR 0040. Both slices

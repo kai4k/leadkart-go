@@ -38,8 +38,11 @@ matters and how to check it.
    environment, not only production: a role that LACKS a privilege stops both at boot
    everywhere; only "the role is an owner / superuser / BYPASSRLS" is an error in
    production and a logged warning elsewhere. See "The application role" below.
-3. **`LEADKART_HTTP__TRUSTED_PROXIES`** = the BFF's fixed address, or a dedicated
-   subnet only the BFF lives in, or `none` when the api is directly exposed. **Never
+3. **`LEADKART_HTTP__TRUSTED_PROXIES`** = the BFF's exact address as a `/32`
+   (`a.b.c.d/32`; `/128` for IPv6), or a dedicated subnet only the BFF lives in, or
+   `none` when the api is directly exposed. Signed-in traffic is limited per member
+   (ADR 0076 N-7), so an office behind one address does not share a bucket, but
+   anonymous and credential routes still key on this address. **Never
    `172.16.0.0/12`**: that range trusts every Docker network on the host and anything
    that reaches the published port, and a client inside a trusted range chooses its
    own rate-limit bucket by sending `X-Forwarded-For`.

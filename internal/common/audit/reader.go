@@ -34,4 +34,30 @@ type Reader interface {
 	// ListByUser returns up to limit entries scoped to userID,
 	// strictly older than (before, beforeID) in keyset tuple order.
 	ListByUser(ctx context.Context, userID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int32) ([]Entry, error)
+
+	// ListPlatformAccess returns up to limit platform-access entries (the actions of
+	// [IsPlatformAccessAction]) matching f, strictly older than (before, beforeID) in
+	// keyset tuple order. ADR 0076 P5: read through a platform route gated by
+	// platform.audit.view; the company's own feed never carries these rows.
+	ListPlatformAccess(ctx context.Context, f AccessFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]Entry, error)
+}
+
+// The two actions of the platform-access trail (ADR 0076 P4): one row per request a platform
+// operator ran in a foreign company through the X-Tenant-Id operator scope.
+const (
+	ActionPlatformScopeRead  = "platform.scope.read"
+	ActionPlatformScopeWrite = "platform.scope.write"
+)
+
+// IsPlatformAccessAction reports whether action is a platform-access row.
+func IsPlatformAccessAction(action string) bool {
+	return action == ActionPlatformScopeRead || action == ActionPlatformScopeWrite
+}
+
+// AccessFilter narrows the platform-access trail. A zero field does not filter.
+type AccessFilter struct {
+	OperatorID uuid.UUID // the operator's person id
+	TenantID   uuid.UUID // the company entered
+	From       time.Time // inclusive
+	To         time.Time // exclusive
 }

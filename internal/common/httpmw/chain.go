@@ -87,6 +87,14 @@ type PublicChainConfig struct {
 	// abuse-prone anonymous routes, applied after the global IP limiter. Empty =
 	// none.
 	RouteRateLimits RouteRateLimits
+
+	// MemberKey names the signed-in member behind a request ("" when anonymous or the
+	// token does not verify). When it returns one, the GLOBAL limiter keys the request by
+	// that member instead of the client address, so an office behind one NAT address does not
+	// share a bucket once signed in (final review N-7(b)). The per-route limiters stay keyed
+	// by client address: they guard credential and anonymous routes. Nil keys everything by
+	// client address.
+	MemberKey func(r *http.Request) string
 }
 
 func (c PublicChainConfig) limiterClock() func() time.Time {
@@ -132,7 +140,16 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	}
 
 	keyer := ClientIPKeyer(cfg.TrustedProxies)
-	ipLimiter := newRateLimiter(cfg.IPRateLimit, keyer, cfg.limiterClock())
+	globalKeyer := keyer
+	if cfg.MemberKey != nil {
+		globalKeyer = func(r *http.Request) LimiterKey {
+			if m := cfg.MemberKey(r); m != "" {
+				return LimiterKey("member:" + m)
+			}
+			return keyer(r)
+		}
+	}
+	ipLimiter := newRateLimiter(cfg.IPRateLimit, globalKeyer, cfg.limiterClock())
 
 	idemKeyer := cfg.IdempotencyKeyer
 	if idemKeyer == nil {

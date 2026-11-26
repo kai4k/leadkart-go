@@ -5,7 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -140,4 +145,54 @@ func projectAuditEventsPage(p pagination.Page[query.AuditEventView]) ListAuditEv
 		HasMore:    p.HasMore,
 		NextCursor: p.NextCursor,
 	}
+}
+
+// handleListPlatformAccess serves GET /api/v1/platform/audit/access (ADR 0076 P5): the trail of
+// requests LeadKart staff ran in companies that are not theirs, with the reason given at entry.
+// Gated on platform.audit.view; never part of a company's own activity feed. Filters (all
+// optional): operator (person id), tenant (company id), from (inclusive), to (exclusive), both RFC 3339.
+func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cursor, pageSize, ok := parsePaginationParams(w, r)
+		if !ok {
+			return
+		}
+		q := r.URL.Query()
+		var f audit.AccessFilter
+		for name, dst := range map[string]*uuid.UUID{"operator": &f.OperatorID, "tenant": &f.TenantID} {
+			if v := q.Get(name); v != "" {
+				id, err := uuid.Parse(v)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be a UUID")
+					return
+				}
+				*dst = id
+			}
+		}
+		for name, dst := range map[string]*time.Time{"from": &f.From, "to": &f.To} {
+			if v := q.Get(name); v != "" {
+				at, err := time.Parse(time.RFC3339, v)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be an RFC 3339 time")
+					return
+				}
+				*dst = at
+			}
+		}
+		page, err := a.Queries.ListPlatformAccess.Handle(r.Context(), query.ListPlatformAccessQuery{Filter: f, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "audit/platform access failed", "err", err)
+			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		out := ListPlatformAccessResponse{Entries: make([]PlatformAccessDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Entries = append(out.Entries, PlatformAccessDto{
+				ID: v.ID, Kind: strings.TrimPrefix(v.Action, "platform.scope."), OperatorPersonID: v.OperatorPersonID, TenantID: v.TenantID,
+				Method: v.Method, Route: v.Route, PathIDs: v.PathIDs, Status: v.Status, Reason: v.Reason,
+				OccurredAt: v.OccurredAt, DurationMs: v.DurationMs,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
 }

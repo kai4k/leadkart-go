@@ -67,6 +67,7 @@ func scopeServe(t *testing.T, tn *countingTenants, c *jwt.Claims, v authn.StampV
 	r.Header.Set("Authorization", "Bearer tok")
 	for _, hv := range headers {
 		r.Header.Add(authn.TenantScopeHeader, hv)
+		r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 	}
 	r.SetPathValue("tenantId", pathTenant(path))
 	rec := httptest.NewRecorder()
@@ -309,6 +310,7 @@ func TestTenantScopePolicy_ActClaimOnScopedRequests(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer tok")
 		for _, hv := range headers {
 			r.Header.Add(authn.TenantScopeHeader, hv)
+			r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 		}
 		h.ServeHTTP(httptest.NewRecorder(), r)
 		return got, ok
@@ -404,6 +406,7 @@ func TestTenantScopePolicy_NestedGatesApplyScopeOnce(t *testing.T) {
 	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/users", nil)
 	r.Header.Set("Authorization", "Bearer tok")
 	r.Header.Set(authn.TenantScopeHeader, tenantB)
+	r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
 	if rec.Code != http.StatusOK || string(s.tenantID) != tenantB {

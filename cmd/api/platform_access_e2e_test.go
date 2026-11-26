@@ -1,0 +1,113 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
+// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
+
+// ADR 0076 section 2.6, end to end: an operator needs a reason to enter a company (P3), every
+// request they run there leaves one durable row naming them, the company, the route and the reason
+// (P4), only a holder of platform.audit.view reads the trail, and the company's own feed never
+// shows it (P5).
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
+)
+
+func TestE2E_PlatformAccess_ReasonRowAndWhoMayRead(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	p := permission.IdentityPermissions.Platform
+	company := f.registerAndLogin(t, "entered")
+	other := f.registerAndLogin(t, "untouched")
+	const (
+		operatorID = "0190a000-0000-7000-8000-0000000000c1"
+		auditorID  = "0190a000-0000-7000-8000-0000000000c2"
+	)
+	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView, p.UsersView}, false)
+	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	userPath := "/api/v1/users/" + company.MembershipID
+
+	enter := func(tok, tenantID, reason string) httpResp {
+		return f.doWithHeaders(t, http.MethodGet, userPath, tok, nil, map[string]string{
+			"X-Tenant-Id": tenantID, "X-Tenant-Scope-Reason": reason,
+		})
+	}
+	trail := func(tok, query string) (int, ports.ListPlatformAccessResponse) {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/audit/access"+query, tok, nil)
+		var out ports.ListPlatformAccessResponse
+		if r.status == http.StatusOK && json.Unmarshal(r.body, &out) != nil {
+			t.Fatalf("decode trail: %s", r.body)
+		}
+		return r.status, out
+	}
+
+	// P-2: no reason, no entry; the answer is the same for a company that does not exist
+	for name, tenantID := range map[string]string{"a real company": company.TenantID, "an unknown company": "0190a000-0000-7000-8000-0000000000ee"} {
+		if r := enter(operator, tenantID, ""); r.status != http.StatusBadRequest || errCodeOf(r) != "tenant_scope_reason_required" {
+			t.Errorf("%s without a reason: %d %s, want 400 tenant_scope_reason_required", name, r.status, r.body)
+		}
+	}
+	// P-4: an operator without platform.tenants.view does not enter at all, reason or not
+	bare := mintOperatorJWTExact(t, f.Issuer, f.persons, "0190a000-0000-7000-8000-0000000000c3", []string{p.UsersView}, false)
+	if r := enter(bare, company.TenantID, "support ticket 4412"); r.status != http.StatusForbidden || errCodeOf(r) != "tenant_scope_forbidden" {
+		t.Errorf("an operator without platform.tenants.view: %d %s, want 403 tenant_scope_forbidden", r.status, r.body)
+	}
+
+	// P-1: one row for the request that entered, naming operator, company, route pattern, path id, answer and reason
+	if r := enter(operator, company.TenantID, "support ticket 4412"); r.status != http.StatusOK {
+		t.Fatalf("operator enters with a reason: %d %s", r.status, r.body)
+	}
+	if st, _ := trail(operator, ""); st != http.StatusForbidden {
+		t.Errorf("an operator without platform.audit.view reads the trail: %d, want 403", st)
+	}
+	st, got := trail(auditor, "")
+	if st != http.StatusOK {
+		t.Fatalf("auditor reads the trail: %d", st)
+	}
+	if len(got.Entries) != 1 {
+		t.Fatalf("trail has %d rows, want exactly 1 (refused entries leave none): %+v", len(got.Entries), got.Entries)
+	}
+	row := got.Entries[0]
+	if row.OperatorPersonID != operatorID || row.TenantID != company.TenantID || row.Kind != "read" || row.Method != http.MethodGet ||
+		row.Route != "GET /api/v1/users/{userId}" || row.Status != http.StatusOK || row.Reason != "support ticket 4412" ||
+		row.PathIDs["userId"] != company.MembershipID {
+		t.Errorf("trail row = %+v", row)
+	}
+
+	// filters: another operator, another company
+	for query, want := range map[string]int{
+		"?operator=" + operatorID: 1, "?operator=" + auditorID: 0,
+		"?tenant=" + company.TenantID: 1, "?tenant=" + other.TenantID: 0,
+		"?from=" + time.Now().UTC().Add(time.Hour).Format(time.RFC3339): 0,
+	} {
+		if st, g := trail(auditor, query); st != http.StatusOK || len(g.Entries) != want {
+			t.Errorf("trail%s: %d, %d rows, want 200 and %d", query, st, len(g.Entries), want)
+		}
+	}
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/audit/access?operator=nope", auditor, nil); r.status != http.StatusBadRequest {
+		t.Errorf("a bad filter: %d %s, want 400", r.status, r.body)
+	}
+
+	// P-3: the company's own feed never carries the rows
+	feed := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/"+company.TenantID+"/audit/events", company.AccessToken, nil)
+	var events ports.ListAuditEventsResponse
+	if feed.status != http.StatusOK || json.Unmarshal(feed.body, &events) != nil {
+		t.Fatalf("company audit feed: %d %s", feed.status, feed.body)
+	}
+	actions := make([]string, 0, len(events.Events))
+	for _, e := range events.Events {
+		actions = append(actions, e.Action)
+	}
+	if slices.ContainsFunc(actions, func(a string) bool { return a == "platform.scope.read" || a == "platform.scope.write" }) {
+		t.Errorf("the company's own audit feed shows platform-access rows: %v", actions)
+	}
+}
