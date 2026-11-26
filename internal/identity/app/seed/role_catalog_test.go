@@ -117,6 +117,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	approver := []string{p.Roles.Approve}
 	crmManager := []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign, p.Crm.Leads.Manage}
 	crmExec := []string{p.Crm.Leads.Read, p.Crm.Leads.Manage}
+	crmTeam := []string{p.Crm.Leads.ReadTeam} // the Team Lead sees its team's leads (ADR 0075)
 	invRead := []string{p.Inventory.Catalog.Read, p.Inventory.Stock.Read}
 	// Which orders and quotations a role sees is its permissions (ADR 0075): none of these =
 	// the records on the caller's own leads; team = plus the reporting hierarchy; all = everything.
@@ -130,7 +131,8 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
 		role.SystemRoles.Tenant.SalesManager:    slices.Concat(invRead, tasksManager, ordersFull, ordersAll, directory, approver, crmManager),
 		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
-		role.SystemRoles.Tenant.PurchaseManager: slices.Concat([]string{p.Inventory.Catalog.Manage, p.Inventory.Stock.Manage},
+		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
+		role.SystemRoles.Tenant.PurchaseManager: slices.Concat([]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Manage},
 			tasksManager, directory, approver),
 		role.SystemRoles.Tenant.PurchaseExecutive: tasksMember,
 		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksManager, dispatchOps, directory, approver,
@@ -139,7 +141,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksManager, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       tasksMember,
-		role.SystemRoles.Tenant.TeamLead: slices.Concat(directory, approver, crmExec, ordersTeam,
+		role.SystemRoles.Tenant.TeamLead: slices.Concat(directory, approver, crmExec, crmTeam, ordersTeam,
 			[]string{p.Orders.Quotations.Read, p.Orders.Orders.Read},
 			[]string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign}),
 	}

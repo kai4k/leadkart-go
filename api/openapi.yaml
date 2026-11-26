@@ -127,7 +127,10 @@ info:
     caller. `orders.*.read_team`: also those of everyone under the caller in the
     reporting hierarchy. `orders.*.read_all` (or `tenant.admin`): the whole
     company. A record outside the scope is `404` on the detail and absent from the
-    list.
+    list. The order's sub-resources (`GET .../invoice`, `GET .../payments`) follow the
+    order's scope, and the write answers on them (record payment, credit note, invoice
+    the order) are `204` for a caller who cannot see the order. CRM leads and reminders
+    follow the same three tiers with `crm.leads.read_team` / `crm.leads.read_all`.
 
     **Authorization error codes:** `403` responses carry `forbidden` (missing
     permission or wrong tenant), `self_modification_forbidden` (caller targeted
@@ -3035,8 +3038,11 @@ paths:
         product_range (repeatable — AND semantics on text[] GIN), dosage_form
         (repeatable).
 
-        Callers WITHOUT `crm.leads.read_all` see only leads assigned to
-        themselves; callers WITH it see the full tenant set per ADR 0060.
+        Lead scope (ADR 0075), by permission: callers with neither `crm.leads.read_team`
+        nor `crm.leads.read_all` see only leads assigned to themselves; `crm.leads.read_team`
+        adds everyone under the caller in the reporting hierarchy; `crm.leads.read_all`
+        (or `tenant.admin`, operator reach) sees the full tenant set. `?assignee=` outside
+        the caller's scope is 403 `forbidden`. A lead outside it is 404 on the detail.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -4102,6 +4108,10 @@ paths:
     get:
       tags: [orders]
       summary: Get the order's invoice
+      description: |
+        Follows the order's lead scope (ADR 0075), as `GET /orders/orders/{orderId}`: an
+        order outside the caller's scope, or that does not exist, is 404 `order_not_found`.
+        An order in scope with no invoice is 404 `invoice_not_found`.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -4205,6 +4215,10 @@ paths:
     get:
       tags: [orders]
       summary: List an order's payments
+      description: |
+        Follows the order's lead scope (ADR 0075), as `GET /orders/orders/{orderId}`: an
+        order outside the caller's scope, or that does not exist, is 404 `order_not_found`
+        (it was `200` with an empty list for an unknown order).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - $ref: '#/components/parameters/XTenantId'

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -21,7 +22,7 @@ type MarkReminderSentCommand struct {
 	// OnlyAssignedTo, when set, limits the command to a reminder assigned to
 	// this membership: any other reminder does not exist for the caller
 	// (ErrReminderNotFound). Empty means unrestricted.
-	OnlyAssignedTo string
+	OnlyAssignedTo []string // nil = unrestricted; a team scope lists several (ADR 0075)
 }
 
 // MarkReminderSentHandler runs the mark-sent flow.
@@ -69,9 +70,9 @@ func (h MarkReminderSentHandler) Handle(ctx context.Context, cmd MarkReminderSen
 }
 
 // reminderInScope mirrors leadInScope for a reminder: the caller's
-// OnlyAssignedTo must be the reminder's assignee. Empty is unrestricted.
-func reminderInScope(r *reminder.Reminder, onlyAssignedTo string) bool {
-	return onlyAssignedTo == "" || r.AssignedToMembershipID() == onlyAssignedTo
+// OnlyAssignedTo must name the reminder's assignee. nil is unrestricted.
+func reminderInScope(r *reminder.Reminder, onlyAssignedTo []string) bool {
+	return onlyAssignedTo == nil || slices.Contains(onlyAssignedTo, r.AssignedToMembershipID())
 }
 
 // mapReminderError collapses the common reminder errors to the app-layer

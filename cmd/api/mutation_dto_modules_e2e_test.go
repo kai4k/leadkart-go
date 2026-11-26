@@ -129,12 +129,20 @@ func TestE2E_ProductWrites_AnswerTheGETBodyAnd204WithoutRead(t *testing.T) {
 	f.wantSameAsGet(t, "deactivate", f.authedJSON(t, http.MethodPost, path+"/deactivate", tok, nil), path, tok)
 	f.wantSameAsGet(t, "reactivate", f.authedJSON(t, http.MethodPost, path+"/reactivate", tok, nil), path, tok)
 
-	// the seeded Purchase Manager manages the catalogue without reading it: 204, and it commits
+	// the seeded Purchase Manager manages the catalogue and reads it (G3), so it gets the GET's body
 	pm := f.createMember(t, owner, "purchase")
 	f.assignRole(t, owner.AccessToken, pm.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.PurchaseManager))
 	ptok := f.loginToken(t, pm.email, pm.password)
-	renamed := "Renamed By Purchase"
-	f.want204(t, "update without inventory.catalog.read", f.authedJSON(t, http.MethodPatch, path, ptok, invports.UpdateProductRequest{Name: &renamed}))
+	renamedByPM := "Renamed By Purchase Manager"
+	f.wantSameAsGet(t, "update by the Purchase Manager", f.authedJSON(t, http.MethodPatch, path, ptok, invports.UpdateProductRequest{Name: &renamedByPM}), path, ptok)
+
+	// a caller who may manage the catalogue without reading it: 204, and it commits
+	writer := f.createMember(t, owner, "catalogwriter")
+	f.assignRole(t, owner.AccessToken, writer.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.OfficeExecutive))
+	f.grantOverrides(t, owner.AccessToken, writer.membershipID, []string{permission.IdentityPermissions.Inventory.Catalog.Manage}, nil)
+	wtok := f.loginToken(t, writer.email, writer.password)
+	renamed := "Renamed By Writer"
+	f.want204(t, "update without inventory.catalog.read", f.authedJSON(t, http.MethodPatch, path, wtok, invports.UpdateProductRequest{Name: &renamed}))
 	if got := jsonObject(t, f.authedJSON(t, http.MethodGet, path, tok, nil))["name"]; got != renamed {
 		t.Errorf("the 204 write did not commit: name = %v", got)
 	}

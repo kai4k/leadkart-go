@@ -44,7 +44,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
-	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -118,6 +117,14 @@ func newE2EFixtureGrace(t *testing.T, now func() time.Time, cascade bool, grace 
 // zero leaves only the absolute lifetime (every older fixture's behaviour).
 func newE2EFixtureIdle(t *testing.T, now func() time.Time, cascade bool, grace, idle time.Duration) e2eFixture {
 	t.Helper()
+	return newE2EFixtureCustom(t, now, cascade, grace, idle, nil)
+}
+
+// newE2EFixtureCustom is newE2EFixtureIdle plus a seam into the wired Identity module: wire (when
+// non-nil) may replace handlers of the application before the server starts, for a test that
+// needs an interleaving the HTTP surface cannot produce by itself.
+func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace, idle time.Duration, wire func(w *identityWiring, pool *pgxpool.Pool)) e2eFixture {
+	t.Helper()
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.AppConfig{
 		JWT: config.JWTConfig{
@@ -135,6 +142,9 @@ func newE2EFixtureIdle(t *testing.T, now func() time.Time, cascade bool, grace, 
 	if err != nil {
 		t.Fatalf("buildIdentityApp: %v", err)
 	}
+	if wire != nil {
+		wire(&wiring, pool)
+	}
 	if cascade {
 		startStampCascade(t, pool, wiring)
 	}
@@ -146,7 +156,7 @@ func newE2EFixtureIdle(t *testing.T, now func() time.Time, cascade bool, grace, 
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
-	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), crmapp.Application{}, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator)))
+	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{
 		URL:     srv.URL,

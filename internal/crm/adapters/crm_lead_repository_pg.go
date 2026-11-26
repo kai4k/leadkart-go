@@ -194,7 +194,7 @@ func (r *CrmLeadRepository) ListPage(
 		MedicineSystem:  pgconv.ZeroToNil(filter.MedicineSystem),
 		NameQuery:       nameQueryPattern(filter.NameQuery),
 		Assignee:        uuidParamOpt(filter.AssigneeMembershipID),
-		SelfAssignee:    uuidParamOpt(filter.SelfFilter),
+		SelfAssignees:   uuidArrayOpt(filter.SelfFilter),
 		CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
 		CursorID:        uuidParamOpt(cursor.ID),
 	}
@@ -442,6 +442,22 @@ func uuidParamOpt(s string) pgtype.UUID {
 		return pgtype.UUID{}
 	}
 	return pgconv.PgUUID(parsed)
+}
+
+// uuidArrayOpt is [uuidParamOpt] for a scope list: nil (unrestricted) is NULL, so the
+// filter is off; any non-nil list, even an empty or unparseable one, is an array and
+// matches only its members (never "no filter" by accident).
+func uuidArrayOpt(ss []string) []pgtype.UUID {
+	if ss == nil {
+		return nil
+	}
+	out := make([]pgtype.UUID, 0, len(ss))
+	for _, s := range ss {
+		if u, err := uuid.Parse(s); err == nil {
+			out = append(out, pgconv.PgUUID(u))
+		}
+	}
+	return out
 }
 
 // uuidStringOrEmpty returns the string form of a pgtype.UUID, or "" if

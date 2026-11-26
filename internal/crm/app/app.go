@@ -13,6 +13,7 @@
 package app
 
 import (
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 )
@@ -21,6 +22,10 @@ import (
 // gRPC, event subscribers) takes an Application and dispatches directly
 // into its handler fields.
 type Application struct {
+	// LeadTeam answers who reports to a member, for the team tier of the lead scope
+	// (crm.leads.read_team, ADR 0075). Bound at the composition root; nil is fine
+	// where no caller can hold the team permission.
+	LeadTeam leadscope.TeamReader
 	Commands Commands
 	Queries  Queries
 }

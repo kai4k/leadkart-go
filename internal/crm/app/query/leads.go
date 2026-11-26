@@ -180,7 +180,7 @@ type ListLeadsQuery struct {
 	Cursor     pagination.Cursor
 	PageSize   int
 	Filter     crmlead.ListFilter
-	SelfFilter string
+	SelfFilter []string // nil = unrestricted; a team scope lists several (ADR 0075)
 }
 
 // ListLeadsHandler runs the cursor-paginated list query.
@@ -204,7 +204,7 @@ func (h ListLeadsHandler) Handle(ctx context.Context, q ListLeadsQuery) (paginat
 		return pagination.Page[LeadView]{}, errors.New("crm list_leads: tenant id required")
 	}
 	filter := q.Filter
-	if q.SelfFilter != "" {
+	if q.SelfFilter != nil {
 		filter.SelfFilter = q.SelfFilter
 	}
 	page, err := h.leads.ListPage(ctx, q.TenantID, filter, q.Cursor, pagination.ClampPageSize(q.PageSize))

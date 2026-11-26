@@ -67,7 +67,7 @@ func TestLogCall_ScopeIsCheckedInsideTheTransaction(t *testing.T) {
 
 	_, err := h.Handle(t.Context(), command.LogCallCommand{
 		TenantID: testTenantID, LeadID: id, Outcome: calllog.OutcomeInterested,
-		LoggedByMembershipID: memberA, OnlyAssignedTo: memberA,
+		LoggedByMembershipID: memberA, OnlyAssignedTo: []string{memberA},
 	})
 	if !errors.Is(err, command.ErrLeadNotFound) {
 		t.Fatalf("a lead reassigned before the write must not exist for its old assignee, got %v", err)
@@ -91,12 +91,40 @@ func TestCreateReminder_ScopeIsCheckedInsideTheTransaction(t *testing.T) {
 	_, err := h.Handle(t.Context(), command.CreateReminderCommand{
 		TenantID: testTenantID, LeadID: id, Type: reminder.TypeManual,
 		AssignedToMembershipID: memberA, CreatedByMembershipID: memberA,
-		DueAt: fixedTime().Add(3600e9), OnlyAssignedTo: memberA,
+		DueAt: fixedTime().Add(3600e9), OnlyAssignedTo: []string{memberA},
 	})
 	if !errors.Is(err, command.ErrLeadNotFound) {
 		t.Fatalf("a lead reassigned before the write must not exist for its old assignee, got %v", err)
 	}
 	if leads.getByIDCalls != 0 || leads.updateByIDCalls != 1 {
 		t.Fatalf("scope must be decided by the locking UpdateByID inside the transaction: GetByID=%d UpdateByID=%d", leads.getByIDCalls, leads.updateByIDCalls)
+	}
+}
+
+// A team scope names several assignees (ADR 0075): a lead assigned to any of them is in
+// scope, one assigned to anyone else is not, and a nil scope is unrestricted.
+func TestLogCall_ScopeNamesSeveralAssignees(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		scope   []string
+		allowed bool
+	}{
+		"a team that includes the assignee": {[]string{memberA, memberB}, true},
+		"a team that excludes the assignee": {[]string{memberA}, false},
+		"unrestricted":                      {nil, true},
+	} {
+		fake := newFakeLeads()
+		id := assignedLead(t, fake, memberB)
+		h := command.NewLogCallHandler(fake, newFakeCallLogs(), crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
+		_, err := h.Handle(t.Context(), command.LogCallCommand{
+			TenantID: testTenantID, LeadID: id, Outcome: calllog.OutcomeInterested,
+			LoggedByMembershipID: memberA, OnlyAssignedTo: tc.scope,
+		})
+		if tc.allowed && err != nil {
+			t.Errorf("%s: %v, want the call logged", name, err)
+		}
+		if !tc.allowed && !errors.Is(err, command.ErrLeadNotFound) {
+			t.Errorf("%s: %v, want ErrLeadNotFound", name, err)
+		}
 	}
 }

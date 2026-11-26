@@ -34,8 +34,9 @@ type AssignLeadCommand struct {
 	Reason                 string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
-	// Empty means unrestricted (read_all callers, operators, system callers).
-	OnlyAssignedTo string
+	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
+	// (read_all callers, operators, system callers).
+	OnlyAssignedTo []string
 }
 
 // AssignLeadResult returns the persisted assignment-history row ID for

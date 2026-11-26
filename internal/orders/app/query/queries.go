@@ -213,21 +213,52 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 type GetInvoiceByOrderQuery struct {
 	TenantID tenant.ID
 	OrderID  order.ID
+	// Scope is the caller's lead scope for the order (ADR 0075): an order outside it is
+	// [ErrOrderNotFound], as one that does not exist. The zero Scope sees nothing.
+	Scope leadscope.Scope
+}
+
+// orderVisible is the one check every order sub-resource read starts with: the order
+// exists and its lead is in scope, else [ErrOrderNotFound].
+func orderVisible(ctx context.Context, orders order.Repository, leads leadscope.LeadSource, tid tenant.ID, id order.ID, scope leadscope.Scope) error {
+	o, err := orders.GetByID(ctx, tid, id)
+	if err != nil {
+		if errors.Is(err, order.ErrNotFound) {
+			return ErrOrderNotFound
+		}
+		return fmt.Errorf("orders order_visible: %w", err)
+	}
+	visible, err := scope.CanSeeLead(ctx, leads, tenancy.ID(tid), o.CustomerLeadID().String())
+	if err != nil {
+		return fmt.Errorf("orders order_visible: %w", err)
+	}
+	if !visible {
+		return ErrOrderNotFound
+	}
+	return nil
 }
 
 // GetInvoiceByOrderHandler runs the by-order invoice read.
-type GetInvoiceByOrderHandler struct{ invoices invoice.Repository }
-
-// NewGetInvoiceByOrderHandler wires the handler.
-func NewGetInvoiceByOrderHandler(invoices invoice.Repository) GetInvoiceByOrderHandler {
-	if invoices == nil {
-		panic("query: NewGetInvoiceByOrderHandler invoices required")
-	}
-	return GetInvoiceByOrderHandler{invoices: invoices}
+type GetInvoiceByOrderHandler struct {
+	orders   order.Repository
+	invoices invoice.Repository
+	leads    leadscope.LeadSource
 }
 
-// Handle returns the invoice read model or [ErrInvoiceNotFound].
+// NewGetInvoiceByOrderHandler wires the handler.
+func NewGetInvoiceByOrderHandler(orders order.Repository, invoices invoice.Repository, leads leadscope.LeadSource) GetInvoiceByOrderHandler {
+	if orders == nil || invoices == nil || leads == nil {
+		panic("query: NewGetInvoiceByOrderHandler orders, invoices and leads required")
+	}
+	return GetInvoiceByOrderHandler{orders: orders, invoices: invoices, leads: leads}
+}
+
+// Handle returns the invoice read model, [ErrOrderNotFound] (no such order, or outside
+// the scope) or [ErrInvoiceNotFound].
 func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrderQuery) (*InvoiceView, error) {
+	if err := orderVisible(ctx, h.orders, h.leads, q.TenantID, q.OrderID, q.Scope); err != nil {
+		return nil, err
+	}
 	inv, err := h.invoices.GetByOrderID(ctx, q.TenantID, q.OrderID)
 	if err != nil {
 		if errors.Is(err, invoice.ErrNotFound) {
@@ -254,21 +285,31 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 type ListPaymentsByOrderQuery struct {
 	TenantID tenant.ID
 	OrderID  order.ID
+	// Scope is the caller's lead scope for the order, as for [GetInvoiceByOrderQuery].
+	Scope leadscope.Scope
 }
 
 // ListPaymentsByOrderHandler runs the payments read.
-type ListPaymentsByOrderHandler struct{ payments payment.Repository }
-
-// NewListPaymentsByOrderHandler wires the handler.
-func NewListPaymentsByOrderHandler(payments payment.Repository) ListPaymentsByOrderHandler {
-	if payments == nil {
-		panic("query: NewListPaymentsByOrderHandler payments required")
-	}
-	return ListPaymentsByOrderHandler{payments: payments}
+type ListPaymentsByOrderHandler struct {
+	orders   order.Repository
+	payments payment.Repository
+	leads    leadscope.LeadSource
 }
 
-// Handle returns the order's payment read models.
+// NewListPaymentsByOrderHandler wires the handler.
+func NewListPaymentsByOrderHandler(orders order.Repository, payments payment.Repository, leads leadscope.LeadSource) ListPaymentsByOrderHandler {
+	if orders == nil || payments == nil || leads == nil {
+		panic("query: NewListPaymentsByOrderHandler orders, payments and leads required")
+	}
+	return ListPaymentsByOrderHandler{orders: orders, payments: payments, leads: leads}
+}
+
+// Handle returns the order's payment read models, or [ErrOrderNotFound] (no such order,
+// or outside the scope).
 func (h ListPaymentsByOrderHandler) Handle(ctx context.Context, q ListPaymentsByOrderQuery) ([]PaymentView, error) {
+	if err := orderVisible(ctx, h.orders, h.leads, q.TenantID, q.OrderID, q.Scope); err != nil {
+		return nil, err
+	}
 	ps, err := h.payments.ListByOrder(ctx, q.TenantID, q.OrderID)
 	if err != nil {
 		return nil, fmt.Errorf("orders list_payments: %w", err)

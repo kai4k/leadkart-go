@@ -12,8 +12,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
@@ -181,4 +183,37 @@ func TestGetQuotationHandler_OutOfScopeIsNotFound(t *testing.T) {
 	require.NoError(t, err)
 	_, err = h.Handle(t.Context(), query.GetQuotationQuery{TenantID: scopeTenant, QuotationID: q.ID(), Scope: scopeOf(t, leadscope.Input{MembershipID: scopePeer})})
 	require.ErrorIs(t, err, query.ErrQuotationNotFound)
+}
+
+// An order's sub-resources (invoice, payments) follow the order's lead scope: out of scope
+// is ErrOrderNotFound, the same answer as an order that does not exist (ADR 0075).
+func TestOrderSubResourceReads_FollowTheOrderLeadScope(t *testing.T) {
+	t.Parallel()
+	lead := "0190a000-0000-7000-8000-0000000000a1"
+	repo, id := newScopedOrder(t, lead)
+	leads := &leadsFake{assignee: map[string]string{lead: scopeReport}}
+	inScope := scopeOf(t, leadscope.Input{MembershipID: scopeReport})
+	outOfScope := scopeOf(t, leadscope.Input{MembershipID: scopePeer})
+	ctx := t.Context()
+
+	invoices := query.NewGetInvoiceByOrderHandler(repo, invoicetest.NewFakeRepository(), leads)
+	payments := query.NewListPaymentsByOrderHandler(repo, paymenttest.NewFakeRepository(), leads)
+
+	// in scope: the order is visible, so the answer is the sub-resource's own (no invoice yet)
+	_, err := invoices.Handle(ctx, query.GetInvoiceByOrderQuery{TenantID: scopeTenant, OrderID: id, Scope: inScope})
+	require.ErrorIs(t, err, query.ErrInvoiceNotFound)
+	ps, err := payments.Handle(ctx, query.ListPaymentsByOrderQuery{TenantID: scopeTenant, OrderID: id, Scope: inScope})
+	require.NoError(t, err)
+	require.Empty(t, ps)
+
+	for name, scope := range map[string]leadscope.Scope{"peer": outOfScope, "zero": {}} {
+		_, err = invoices.Handle(ctx, query.GetInvoiceByOrderQuery{TenantID: scopeTenant, OrderID: id, Scope: scope})
+		require.ErrorIs(t, err, query.ErrOrderNotFound, name)
+		_, err = payments.Handle(ctx, query.ListPaymentsByOrderQuery{TenantID: scopeTenant, OrderID: id, Scope: scope})
+		require.ErrorIs(t, err, query.ErrOrderNotFound, name)
+	}
+
+	// an order that does not exist answers the same as one out of scope
+	_, err = payments.Handle(ctx, query.ListPaymentsByOrderQuery{TenantID: scopeTenant, OrderID: "0190a000-0000-7000-8000-0000000000ee", Scope: inScope})
+	require.ErrorIs(t, err, query.ErrOrderNotFound)
 }

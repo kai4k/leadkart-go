@@ -309,7 +309,7 @@ WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
   AND  ($3::text IS NULL OR temperature = $3::text)
   AND  ($4::uuid IS NULL OR assignee_membership_id = $4::uuid)
-  AND  ($5::uuid IS NULL OR assignee_membership_id = $5::uuid)
+  AND  ($5::uuid[] IS NULL OR assignee_membership_id = ANY($5::uuid[]))
   AND  ($6::text IS NULL OR city = $6::text)
   AND  ($7::text IS NULL OR pincode = $7::text)
   AND  ($8::text IS NULL OR business_type = $8::text)
@@ -328,7 +328,7 @@ type ListCrmLeadsPageParams struct {
 	Stage           *string
 	Temperature     *string
 	Assignee        pgtype.UUID
-	SelfAssignee    pgtype.UUID
+	SelfAssignees   []pgtype.UUID
 	City            *string
 	Pincode         *string
 	BusinessType    *string
@@ -356,7 +356,7 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 		arg.Stage,
 		arg.Temperature,
 		arg.Assignee,
-		arg.SelfAssignee,
+		arg.SelfAssignees,
 		arg.City,
 		arg.Pincode,
 		arg.BusinessType,

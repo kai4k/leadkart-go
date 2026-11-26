@@ -60,7 +60,7 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 			Type:                   reminder.TypeManual,
 			DueAt:                  req.DueAt,
 			Notes:                  req.Notes,
-			OnlyAssignedTo:         assigneeScope(r.Context()),
+			OnlyAssignedTo:         assigneeScope(r.Context(), a),
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
@@ -136,13 +136,13 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 			filter.LeadID = crmlead.ID(canon)
 		}
 
-		selfFilter := assigneeScope(r.Context())
+		selfFilter := assigneeScope(r.Context(), a)
 		// Mirror of the leads-list privilege-probe guard (reviewer H8):
 		// caller without read_all + an explicit assignee= that doesn't
 		// match their own membership is a probe.
-		if selfFilter != "" && filter.AssigneeMembershipID != "" && filter.AssigneeMembershipID != selfFilter {
+		if filter.AssigneeMembershipID != "" && !inScope(selfFilter, filter.AssigneeMembershipID) {
 			writeError(w, http.StatusForbidden, errCodeForbidden,
-				"caller lacks crm.leads.read_all; ?assignee must equal the caller's own membership")
+				"caller lacks crm.leads.read_all; ?assignee must be the caller's own membership or, with crm.leads.read_team, one of their team")
 			return
 		}
 
@@ -186,7 +186,7 @@ func handleMarkReminderSent(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.MarkReminderSent.Handle(r.Context(), command.MarkReminderSentCommand{
 			TenantID: tid, ReminderID: id, MarkedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		mapReminderMutationErr(w, log, r, err, "mark reminder sent")
 	})
@@ -221,7 +221,7 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.CancelReminder.Handle(r.Context(), command.CancelReminderCommand{
 			TenantID: tid, ReminderID: id, CancelledByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		mapReminderMutationErr(w, log, r, err, "cancel reminder")
 	})

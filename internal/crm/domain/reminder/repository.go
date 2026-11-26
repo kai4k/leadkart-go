@@ -93,6 +93,10 @@ type PendingFilter struct {
 	// membership when the caller lacks crm.leads.read_all.
 	AssigneeMembershipID string
 
+	// AssigneeIn restricts to these memberships when non-nil (the caller's lead
+	// scope, ADR 0075: themselves, their team, or none). nil = no restriction.
+	AssigneeIn []string
+
 	// Type restricts to a single reminder type when non-empty.
 	Type Type
 
