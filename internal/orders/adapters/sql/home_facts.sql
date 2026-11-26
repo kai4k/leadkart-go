@@ -132,6 +132,16 @@ GROUP  BY 1
 ORDER  BY sold_paise DESC, product_id
 LIMIT  sqlc.arg('row_limit');
 
+-- name: HomeOrderCustomers :many
+-- The customer and size of the given orders (the few a Dispatch list names): a primary-key
+-- lookup per id, never one call per row.
+SELECT id, customer_lead_id, state, grand_total_paise,
+       jsonb_array_length(confirmed_items)::bigint AS item_count,
+       created_at
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY(sqlc.arg('order_ids')::uuid[]);
+
 -- name: HomeSalesBySeller :many
 -- What each team member's orders of the month sold for, best first.
 SELECT created_by_membership_id, (sum(grand_total_paise))::bigint AS sold_paise

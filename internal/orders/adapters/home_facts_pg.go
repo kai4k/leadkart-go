@@ -253,6 +253,28 @@ func (h *HomeFacts) TopProducts(ctx context.Context, tenantID tenancy.ID, r home
 	})
 }
 
+// Customers satisfies [homefacts.OrdersFacts].
+func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]homefacts.OrderRow, error) {
+	return read(ctx, h, tenantID, homefacts.LeadRestriction{}, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
+		ids, err := listLeadIDs(orderIDs) // a list of uuids
+		if err != nil {
+			return nil, err
+		}
+		rows, err := q.HomeOrderCustomers(ctx, db.HomeOrderCustomersParams{TenantID: s.tenant, OrderIds: ids})
+		if err != nil {
+			return nil, fmt.Errorf("orders home: customers: %w", err)
+		}
+		out := make(map[string]homefacts.OrderRow, len(rows))
+		for _, row := range rows {
+			out[id(row.ID)] = homefacts.OrderRow{
+				ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), State: row.State,
+				TotalPaise: row.GrandTotalPaise, Items: row.ItemCount, At: row.CreatedAt.Time,
+			}
+		}
+		return out, nil
+	})
+}
+
 // SalesBySeller satisfies [homefacts.OrdersFacts].
 func (h *HomeFacts) SalesBySeller(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, limit int) ([]homefacts.SellerSale, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.SellerSale, error) {

@@ -138,6 +138,80 @@ type OrdersFacts interface {
 	TopProducts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]ProductSale, error)
 	// SalesBySeller is what each team member's orders placed in [from, to) sold for.
 	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
+	// Customers answers, for each order id, the order's customer lead and size (the
+	// company's own orders, for the Dispatch rows): a primary-key lookup per id, one call.
+	Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]OrderRow, error)
+}
+
+// Consignment is one consignment note as a Home row shows it. The customer is not here:
+// the note knows its order, Orders knows the customer ([OrdersFacts.Customers]).
+type Consignment struct {
+	ID           string
+	OrderID      string
+	Carrier      string
+	Docket       string
+	Boxes        int64
+	ExpectedAt   time.Time // zero when no delivery date was given
+	DispatchedAt time.Time // zero while it has not left
+	CreatedAt    time.Time
+}
+
+// DispatchState is the open work of Dispatch: what waits to be sent and what is on the road.
+type DispatchState struct {
+	// ToSend are the notes not yet handed to the carrier; ToSendOver is how many of them
+	// have waited longer than the cut-off.
+	ToSend, ToSendOver int64
+	// OnRoad are the notes dispatched and not yet delivered; Late is how many of those are
+	// past their expected delivery date.
+	OnRoad, Late int64
+	// Road is the on-the-road notes, the latest-expected first (the late ones lead); Waiting
+	// the oldest notes waiting to be sent.
+	Road, Waiting []Consignment
+}
+
+// DispatchReader is what Dispatch states about its own consignment notes for the Home.
+type DispatchReader interface {
+	// State reads the open consignment notes as of now; sendCutoff is the instant before
+	// which a waiting note has waited too long. At most roadRows and waitingRows rows.
+	State(ctx context.Context, tenantID tenancy.ID, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
+}
+
+// Stock alert kinds.
+const (
+	AlertBatchExpiring = "batch_expiring"
+	AlertBatchExpired  = "batch_expired"
+	AlertLowStock      = "low_stock"
+	AlertBatchHeld     = "batch_held"
+)
+
+// StockAlert is one batch (or, for low stock, one product) that needs attention.
+type StockAlert struct {
+	Kind         string
+	ProductID    string
+	ProductName  string
+	BatchID      string
+	BatchNumber  string
+	Expiry       time.Time // the printed expiry (a date), zero for low stock
+	Quantity     int64     // units in the batch that are expiring / held, or on hand for low stock
+	ReorderLevel int64     // low stock only
+}
+
+// StockAlerts are the stock alerts: how many of each kind there are in all, and the first
+// few of each kind (soonest expiry first; the lowest stock first).
+type StockAlerts struct {
+	Totals map[string]int64
+	Items  []StockAlert
+}
+
+// InventoryFacts is what Inventory states about its own stock for the Home.
+type InventoryFacts interface {
+	// StockAlerts reads the alerts as of the business day today, at most perKind items of
+	// each kind. A batch is expired once its printed expiry is before today, and expiring
+	// within its product's alert threshold; low stock is a product under its reorder level.
+	StockAlerts(ctx context.Context, tenantID tenancy.ID, today time.Time, perKind int) (StockAlerts, error)
+	// ProductNames answers the name of each product id that exists in the tenant. One call
+	// per Home, with every id its rows need.
+	ProductNames(ctx context.Context, tenantID tenancy.ID, productIDs []string) (map[string]string, error)
 }
 
 // LeadName is how a lead is named on a Home row.

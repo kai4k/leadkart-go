@@ -1,0 +1,35 @@
+-- Dispatch module — the reads behind the Home summary (web contract A-1). Read-only,
+-- tenant-scoped by RLS and by the tenant_id predicate. Every statement reads only the OPEN
+-- notes (pending, dispatched, in transit) through idx_cn_tenant_status: delivered and failed
+-- notes, the bulk of the history, are never touched.
+
+-- name: HomeDispatchCounts :one
+-- What waits to be sent and what is on the road, with how many of each are late: a waiting
+-- note is late once it has waited past send_cutoff, a note on the road once its expected
+-- delivery date is before now.
+SELECT (count(*) FILTER (WHERE status = 'pending'))::bigint AS to_send,
+       (count(*) FILTER (WHERE status = 'pending' AND created_at < sqlc.arg('send_cutoff')::timestamptz))::bigint AS to_send_over,
+       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit')))::bigint AS on_road,
+       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit') AND expected_delivery_at < sqlc.arg('now')::timestamptz))::bigint AS late
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    status IN ('pending', 'dispatched', 'in_transit');
+
+-- name: HomeRoadRows :many
+-- The notes on the road, the earliest expected delivery first (the late ones lead; notes
+-- with no date last).
+SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    status IN ('dispatched', 'in_transit')
+ORDER  BY expected_delivery_at ASC NULLS LAST, id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeWaitingRows :many
+-- The notes waiting to be sent, the oldest first.
+SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    status = 'pending'
+ORDER  BY created_at, id
+LIMIT  sqlc.arg('row_limit');

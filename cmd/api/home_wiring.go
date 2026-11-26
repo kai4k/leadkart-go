@@ -12,8 +12,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
@@ -31,6 +33,8 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 			Leads:     crmadapters.NewHomeFacts(pool, tx),
 			Companies: bridges.CompanyName{Tenants: identityadapters.NewTenantRepository(pool, tx)},
 			Assigned:  newCrmLeadAssignments(pool, tx),
+			Dispatch:  dispatchadapters.NewHomeFacts(pool, tx),
+			Inventory: inventoryadapters.NewHomeFacts(pool, tx),
 			Now:       now,
 		}),
 		team: newProductionHierarchyReader(tx),

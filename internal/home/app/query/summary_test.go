@@ -19,24 +19,26 @@ import (
 // ----- fakes (one per facts interface, recording what the handler asked) -----
 
 type fakeOrders struct {
-	mu        sync.Mutex // the handler reads the widgets concurrently
-	offset    int
-	terms     int
-	counts    []homefacts.StateCount
-	queues    map[string]homefacts.WaitingOrders
-	recent    []homefacts.OrderRow
-	recv      homefacts.Receivables
-	collected []homefacts.DayAmount
-	payments  []homefacts.PaymentRow
-	err       error
-	gotR      []homefacts.LeadRestriction
-	gotFrom   time.Time
-	gotTo     time.Time
-	gotCutoff time.Time
-	gotStates []string
-	gotAsOf   time.Time
-	gotRows   int
-	calls     atomic.Int32
+	mu          sync.Mutex // the handler reads the widgets concurrently
+	offset      int
+	terms       int
+	counts      []homefacts.StateCount
+	queues      map[string]homefacts.WaitingOrders
+	recent      []homefacts.OrderRow
+	recv        homefacts.Receivables
+	collected   []homefacts.DayAmount
+	payments    []homefacts.PaymentRow
+	customers   map[string]homefacts.OrderRow
+	topProducts []homefacts.ProductSale
+	err         error
+	gotR        []homefacts.LeadRestriction
+	gotFrom     time.Time
+	gotTo       time.Time
+	gotCutoff   time.Time
+	gotStates   []string
+	gotAsOf     time.Time
+	gotRows     int
+	calls       atomic.Int32
 }
 
 func (f *fakeOrders) touch(r homefacts.LeadRestriction) func() {
@@ -79,7 +81,11 @@ func (f *fakeOrders) RecentPayments(_ context.Context, _ tenancy.ID, r homefacts
 }
 func (f *fakeOrders) TopProducts(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.ProductSale, error) {
 	defer f.touch(r)()
-	return nil, f.err
+	return f.topProducts, f.err
+}
+func (f *fakeOrders) Customers(context.Context, tenancy.ID, []string) (map[string]homefacts.OrderRow, error) {
+	f.calls.Add(1)
+	return f.customers, f.err
 }
 func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.SellerSale, error) {
 	defer f.touch(r)()
@@ -130,7 +136,13 @@ func has(perms ...string) func(string) bool {
 }
 
 func handler(o *fakeOrders, l *fakeLeads, a *fakeAssigned) query.SummaryHandler {
-	return query.NewSummaryHandler(query.Deps{Orders: o, Leads: l, Companies: fakeCompanies{}, Assigned: a, Now: func() time.Time { return now }})
+	return handlerWith(o, l, a, &fakeDispatch{}, &fakeInventory{})
+}
+
+func handlerWith(o *fakeOrders, l *fakeLeads, a *fakeAssigned, d *fakeDispatch, i *fakeInventory) query.SummaryHandler {
+	return query.NewSummaryHandler(query.Deps{
+		Orders: o, Leads: l, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: i, Now: func() time.Time { return now },
+	})
 }
 
 const tenantID tenancy.ID = "11111111-1111-1111-1111-111111111111"

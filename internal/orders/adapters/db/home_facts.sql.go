@@ -70,6 +70,58 @@ func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDay
 	return items, nil
 }
 
+const homeOrderCustomers = `-- name: HomeOrderCustomers :many
+SELECT id, customer_lead_id, state, grand_total_paise,
+       jsonb_array_length(confirmed_items)::bigint AS item_count,
+       created_at
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    id = ANY($2::uuid[])
+`
+
+type HomeOrderCustomersParams struct {
+	TenantID pgtype.UUID
+	OrderIds []pgtype.UUID
+}
+
+type HomeOrderCustomersRow struct {
+	ID              pgtype.UUID
+	CustomerLeadID  pgtype.UUID
+	State           string
+	GrandTotalPaise int64
+	ItemCount       int64
+	CreatedAt       pgtype.Timestamptz
+}
+
+// The customer and size of the given orders (the few a Dispatch list names): a primary-key
+// lookup per id, never one call per row.
+func (q *Queries) HomeOrderCustomers(ctx context.Context, arg HomeOrderCustomersParams) ([]HomeOrderCustomersRow, error) {
+	rows, err := q.db.Query(ctx, homeOrderCustomers, arg.TenantID, arg.OrderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeOrderCustomersRow
+	for rows.Next() {
+		var i HomeOrderCustomersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.GrandTotalPaise,
+			&i.ItemCount,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const homeOrderStateCounts = `-- name: HomeOrderStateCounts :many
 
 SELECT state, count(*)::bigint AS orders

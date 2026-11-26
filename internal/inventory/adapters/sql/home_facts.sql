@@ -1,0 +1,73 @@
+-- Inventory module — the reads behind the Home summary (web contract A-1). Read-only,
+-- tenant-scoped by RLS and by the tenant_id predicate. Every statement is bounded by the
+-- LIVE stock (partial indexes, migration 20261126100017) or by the catalogue, never by
+-- every batch ever received.
+
+-- name: HomeStockExpiry :many
+-- Batches that still hold units not set apart and are expired (printed expiry before
+-- today) or inside their product's alert threshold: how many of each kind in all, and the
+-- first per_kind of each, soonest expiry first. `horizon` (a year out) lets the stocked-
+-- batch index bound the walk; the per-product threshold then decides.
+SELECT kind, batch_id, product_id, product_name, batch_number, expiry_date, quantity, total
+FROM (
+    SELECT k.kind,
+           b.id AS batch_id, b.product_id, p.name AS product_name, b.batch_number, b.expiry_date,
+           (b.quantity_on_hand - b.quantity_quarantined)::bigint AS quantity,
+           (count(*) OVER (PARTITION BY k.kind))::bigint AS total,
+           row_number() OVER (PARTITION BY k.kind ORDER BY b.expiry_date, b.id) AS rn
+    FROM   inventory.batches b
+    JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = b.tenant_id
+    CROSS  JOIN LATERAL (
+               SELECT (CASE WHEN b.expiry_date < sqlc.arg('today')::date THEN 'batch_expired' ELSE 'batch_expiring' END)::text AS kind
+           ) k
+    WHERE  b.tenant_id = sqlc.arg('tenant_id')
+    AND    b.quantity_on_hand - b.quantity_quarantined > 0
+    AND    b.expiry_date <= sqlc.arg('horizon')::date
+    AND    b.expiry_date <= sqlc.arg('today')::date + p.expiry_alert_threshold_days
+) alerts
+WHERE rn <= sqlc.arg('per_kind')::int
+ORDER BY kind, rn;
+
+-- name: HomeStockHeld :many
+-- Batches with units set apart in quarantine ("not for sale"): the count in all and the
+-- first per_kind, soonest expiry first (idx_batches_tenant_held).
+SELECT b.id AS batch_id, b.product_id, p.name AS product_name, b.batch_number, b.expiry_date,
+       b.quantity_quarantined AS quantity,
+       (count(*) OVER ())::bigint AS total
+FROM   inventory.batches b
+JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = b.tenant_id
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.quantity_quarantined > 0
+ORDER  BY b.expiry_date, b.id
+LIMIT  sqlc.arg('per_kind');
+
+-- name: HomeStockLow :many
+-- Active products under their reorder level, counting only sellable units (on hand less
+-- quarantined, expiry not before min_sellable): how many in all and the lowest per_kind
+-- first. Bounded by the products that carry a reorder level.
+SELECT product_id, product_name, stock_on_hand, reorder_level, total
+FROM (
+    SELECT p.id AS product_id, p.name AS product_name, p.reorder_level::bigint AS reorder_level,
+           COALESCE(SUM(b.quantity_on_hand - b.quantity_quarantined), 0)::bigint AS stock_on_hand,
+           (count(*) OVER ())::bigint AS total
+    FROM   inventory.products p
+    LEFT   JOIN inventory.batches b
+           ON  b.product_id = p.id
+           AND b.tenant_id  = p.tenant_id
+           AND b.quantity_on_hand - b.quantity_quarantined > 0
+           AND b.expiry_date >= sqlc.arg('min_sellable')::date
+    WHERE  p.tenant_id = sqlc.arg('tenant_id')
+    AND    p.is_active
+    AND    p.reorder_level > 0
+    GROUP  BY p.id, p.name, p.reorder_level
+    HAVING COALESCE(SUM(b.quantity_on_hand - b.quantity_quarantined), 0) < p.reorder_level
+) low
+ORDER BY stock_on_hand, product_id
+LIMIT sqlc.arg('per_kind');
+
+-- name: HomeProductNames :many
+-- The names of the given products: a primary-key lookup per id, one call per Home.
+SELECT id, name
+FROM   inventory.products
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY(sqlc.arg('ids')::uuid[]);

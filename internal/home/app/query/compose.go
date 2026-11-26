@@ -20,6 +20,9 @@ const (
 	myOrdersRows     = 4
 	reminderRows     = 4
 	activityRows     = 6
+	topProductRows   = 5
+	roadRows         = 8
+	stockPerKind     = 3
 	kindPayment      = "payment_received"
 )
 
@@ -32,6 +35,7 @@ var orderStateRank = map[string]int{
 // wanted is which widgets the kind shows AND the caller may see.
 type wanted struct {
 	ordersMonth, myOrders, invoices, paymentsAge, collections, reminders, activity, packing bool
+	onTheRoad, stockAlerts, topProducts                                                     bool
 }
 
 func (h SummaryHandler) widgetsFor(q Query) wanted {
@@ -45,28 +49,38 @@ func (h SummaryHandler) widgetsFor(q Query) wanted {
 		reminders:   accounts && q.Has(permPaymentsRead),
 		activity:    owner && q.Has(permUsersView),
 		packing:     office && q.Has(permOrdersRead) && q.Has(permStockRead),
+		onTheRoad:   office && q.Has(permDispatchRead),
+		stockAlerts: office && q.Has(permStockRead),
+		topProducts: owner && q.Has(permCatalogRead) && q.Has(permOrdersReadAll),
 	}
 }
 
 // needs is which facts the wanted widgets share between them: each is read once.
 type needs struct {
-	stateCounts    bool
-	queueStates    []string
-	queueRows      int
-	recent         int
-	receivables    bool
-	receivableRows int
-	collected      bool
-	payments       int
+	stateCounts     bool
+	queueStates     []string
+	queueRows       int
+	recent          int
+	receivables     bool
+	receivableRows  int
+	collected       bool
+	payments        int
+	topProducts     int
+	dispatchRoad    int
+	dispatchWaiting int
+	stockPerKind    int
 }
 
 func (w wanted) needs() needs {
 	n := needs{
-		stateCounts: w.ordersMonth,
-		recent:      pick(w.myOrders, myOrdersRows),
-		receivables: w.paymentsAge || w.reminders,
-		collected:   w.collections,
-		payments:    pick(w.activity, activityRows),
+		stateCounts:  w.ordersMonth,
+		recent:       pick(w.myOrders, myOrdersRows),
+		receivables:  w.paymentsAge || w.reminders,
+		collected:    w.collections,
+		payments:     pick(w.activity, activityRows),
+		topProducts:  pick(w.topProducts, topProductRows),
+		dispatchRoad: pick(w.onTheRoad, roadRows),
+		stockPerKind: pick(w.stockAlerts, stockPerKind),
 	}
 	n.receivableRows = pick(w.reminders, reminderRows)
 	n.queueRows = 1 // the counts only
@@ -90,15 +104,15 @@ func pick(on bool, n int) int {
 }
 
 // compose builds each wanted widget from what was gathered.
-func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, names map[string]homefacts.LeadName) {
+func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, nm resolved) {
 	if want.ordersMonth {
 		w.OrdersMonth = ordersMonth(clk, g)
 	}
 	if want.myOrders {
-		w.MyOrders = myOrders(g.recent, names)
+		w.MyOrders = myOrders(g.recent, nm)
 	}
 	if want.invoices {
-		w.InvoicesToRaise = invoicesToRaise(clk, g.queues[orderStatePacked], names)
+		w.InvoicesToRaise = invoicesToRaise(clk, g.queues[orderStatePacked], nm)
 	}
 	if want.paymentsAge {
 		w.PaymentsAge = paymentsAge(g.recv)
@@ -107,13 +121,22 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 		w.Collections = collections(clk, g.collected)
 	}
 	if want.reminders {
-		w.PaymentReminders = paymentReminders(clk, g.recv, names)
+		w.PaymentReminders = paymentReminders(clk, g.recv, nm)
 	}
 	if want.activity {
-		w.RecentActivity = recentActivity(clk, g.payments, names)
+		w.RecentActivity = recentActivity(clk, g.payments, nm)
 	}
 	if want.packing {
 		w.PackingProgress = packingProgress(g.queues)
+	}
+	if want.onTheRoad {
+		w.OnTheRoad = onTheRoad(clk, g.dispatch.Road, nm)
+	}
+	if want.stockAlerts {
+		w.StockAlerts = stockAlerts(clk, g.stock)
+	}
+	if want.topProducts {
+		w.TopProducts = topProducts(clk, g.topSales, nm)
 	}
 }
 
@@ -137,19 +160,19 @@ func ordersMonth(clk clock, g gathered) *OrdersMonth {
 	}
 }
 
-func myOrders(rows []homefacts.OrderRow, names map[string]homefacts.LeadName) *MyOrders {
+func myOrders(rows []homefacts.OrderRow, nm resolved) *MyOrders {
 	out := &MyOrders{Items: make([]OrderLine, 0, len(rows))}
 	for _, r := range rows {
-		out.Items = append(out.Items, OrderLine{ID: r.ID, Name: names[r.CustomerLeadID].Name, TotalPaise: r.TotalPaise, State: r.State})
+		out.Items = append(out.Items, OrderLine{ID: r.ID, Name: nm.lead(r.CustomerLeadID).Name, TotalPaise: r.TotalPaise, State: r.State})
 	}
 	return out
 }
 
-func invoicesToRaise(clk clock, w homefacts.WaitingOrders, names map[string]homefacts.LeadName) *InvoicesToRaise {
+func invoicesToRaise(clk clock, w homefacts.WaitingOrders, nm resolved) *InvoicesToRaise {
 	cutoff := clk.started.AddDate(0, 0, -1)
 	out := &InvoicesToRaise{Count: w.Total, Items: make([]InvoiceToRaise, 0, len(w.Oldest))}
 	for _, r := range w.Oldest {
-		n := names[r.CustomerLeadID]
+		n := nm.lead(r.CustomerLeadID)
 		it := InvoiceToRaise{ID: r.ID, Name: n.Name, Place: n.City, Items: r.Items, AmountPaise: r.TotalPaise}
 		if r.At.Before(cutoff) {
 			it.Flag = new(flagOver24h)
@@ -192,24 +215,24 @@ func collections(clk clock, got []homefacts.DayAmount) *Collections {
 
 // paymentReminders lists the overdue invoices, oldest first: due is issued plus the default
 // terms (business time), days is how many whole days past it.
-func paymentReminders(clk clock, rc homefacts.Receivables, names map[string]homefacts.LeadName) *PaymentReminders {
+func paymentReminders(clk clock, rc homefacts.Receivables, nm resolved) *PaymentReminders {
 	out := &PaymentReminders{Count: rc.OverdueInvoices, Items: make([]PaymentReminder, 0, len(rc.Oldest))}
 	for _, r := range rc.Oldest {
 		due := r.IssuedAt.In(clk.loc).AddDate(0, 0, clk.policy.CreditTermsDays)
 		out.Items = append(out.Items, PaymentReminder{
-			ID: r.InvoiceID, Ref: r.InvoiceNumber, Name: names[r.CustomerLeadID].Name,
+			ID: r.InvoiceID, Ref: r.InvoiceNumber, Name: nm.lead(r.CustomerLeadID).Name,
 			Due: due.Format(time.DateOnly), Days: int64(clk.started.Sub(due).Hours() / 24), AmountPaise: r.OutstandingPaise,
 		})
 	}
 	return out
 }
 
-func recentActivity(clk clock, payments []homefacts.PaymentRow, names map[string]homefacts.LeadName) *RecentActivity {
+func recentActivity(clk clock, payments []homefacts.PaymentRow, nm resolved) *RecentActivity {
 	out := &RecentActivity{Items: make([]Activity, 0, len(payments))}
 	for _, p := range payments {
 		out.Items = append(out.Items, Activity{
 			ID: p.ID, Kind: kindPayment, At: p.At.In(clk.loc).Format(time.RFC3339),
-			Subject: Subject{Name: names[p.CustomerLeadID].Name}, AmountPaise: new(p.AmountPaise),
+			Subject: Subject{Name: nm.lead(p.CustomerLeadID).Name}, AmountPaise: new(p.AmountPaise),
 		})
 	}
 	return out
@@ -220,4 +243,61 @@ func recentActivity(clk clock, payments []homefacts.PaymentRow, names map[string
 func packingProgress(queues map[string]homefacts.WaitingOrders) *PackingProgress {
 	packed, toPack := queues[orderStatePacked].Total, queues[orderStateConfirmed].Total
 	return &PackingProgress{Packed: packed, Total: packed + toPack, Items: []PackingOrder{}}
+}
+
+// lateDays is how many whole days a consignment is past its expected delivery (0 when it
+// is not, or has no date).
+func lateDays(now, expected time.Time) int64 {
+	if expected.IsZero() || !expected.Before(now) {
+		return 0
+	}
+	return int64(now.Sub(expected).Hours() / 24)
+}
+
+// onTheRoad names each consignment on the road by the customer of its order.
+func onTheRoad(clk clock, road []homefacts.Consignment, nm resolved) *OnTheRoad {
+	out := &OnTheRoad{Items: make([]RoadItem, 0, len(road))}
+	for _, c := range road {
+		lead := nm.lead(nm.orderLead[c.OrderID])
+		it := RoadItem{ID: c.ID, Name: lead.Name, City: lead.City, LateDays: lateDays(clk.started, c.ExpectedAt)}
+		if !c.ExpectedAt.IsZero() {
+			it.ETA = c.ExpectedAt.In(clk.loc).Format(time.DateOnly)
+		}
+		out.Items = append(out.Items, it)
+	}
+	return out
+}
+
+// stockAlerts turns the alerts into rows: a batch row's id is the batch, a low-stock row's the
+// product; Days is the days left to the printed expiry (or past it, for an expired batch).
+func stockAlerts(clk clock, a homefacts.StockAlerts) *StockAlerts {
+	today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
+	out := &StockAlerts{Items: make([]Row, 0, len(a.Items))}
+	for _, it := range a.Items {
+		row := Row{ID: it.BatchID, Kind: it.Kind, Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber}}
+		switch it.Kind {
+		case homefacts.AlertBatchExpiring:
+			row.Flag, row.Subject.Days = new("expiring"), new(int64(it.Expiry.Sub(today).Hours()/24))
+		case homefacts.AlertBatchExpired:
+			row.Flag, row.Subject.Days = new("expired"), new(int64(today.Sub(it.Expiry).Hours()/24))
+		case homefacts.AlertLowStock:
+			row.ID, row.Flag = it.ProductID, new("low")
+		case homefacts.AlertBatchHeld:
+			row.Flag = new("held")
+		}
+		out.Items = append(out.Items, row)
+	}
+	return out
+}
+
+// topProducts is the month's best sellers as bars, best first; a product the catalogue no
+// longer names cannot be labelled and is left out.
+func topProducts(clk clock, sales []homefacts.ProductSale, nm resolved) *TopProducts {
+	out := &TopProducts{Period: clk.monthStart.Format(periodLayout), Items: make([]Bar, 0, len(sales))}
+	for _, s := range sales {
+		if label, ok := nm.products[s.ProductID]; ok {
+			out.Items = append(out.Items, Bar{ID: s.ProductID, Label: label, ValuePaise: s.SoldPaise})
+		}
+	}
+	return out
 }
