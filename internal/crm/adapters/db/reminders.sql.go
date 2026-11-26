@@ -284,18 +284,19 @@ WHERE  rem.tenant_id = $1
         OR rem.assigned_to_membership_id = ANY($3::uuid[])
         -- the custody projection (ADR 0076 H5, L4): served by idx_crm_reminders_pending_responsible_due
         OR rem.responsible_membership_id = $4::uuid)
+  AND  (NOT $5::bool OR rem.responsible_membership_id IS NULL)
   -- the caller's lead scope (ADR 0076 V6): a reminder is visible exactly when its lead is
-  AND  ($5::uuid[] IS NULL OR rem.lead_id IN (
+  AND  ($6::uuid[] IS NULL OR rem.lead_id IN (
             SELECT l.id FROM crm.crm_leads l
             WHERE  l.tenant_id = $1
-              AND  (l.assignee_membership_id = ANY($5::uuid[])
-                    OR ($6::bool AND l.assignee_membership_id IS NULL))))
-  AND  ($7::text IS NULL OR type = $7::text)
-  AND  ($8::uuid IS NULL OR lead_id = $8::uuid)
-  AND  ($9::timestamptz IS NULL OR
-        (due_at, id) > ($9::timestamptz, $10::uuid))
+              AND  (l.assignee_membership_id = ANY($6::uuid[])
+                    OR ($7::bool AND l.assignee_membership_id IS NULL))))
+  AND  ($8::text IS NULL OR type = $8::text)
+  AND  ($9::uuid IS NULL OR lead_id = $9::uuid)
+  AND  ($10::timestamptz IS NULL OR
+        (due_at, id) > ($10::timestamptz, $11::uuid))
 ORDER  BY due_at ASC, id ASC
-LIMIT  $11::int
+LIMIT  $12::int
 `
 
 type ListPendingRemindersPageParams struct {
@@ -303,6 +304,7 @@ type ListPendingRemindersPageParams struct {
 	Assignee       pgtype.UUID
 	RemindedIn     []pgtype.UUID
 	ResponsibleFor pgtype.UUID
+	WithoutStandIn bool
 	LeadAssignees  []pgtype.UUID
 	LeadUnassigned bool
 	Type           *string
@@ -325,6 +327,7 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 		arg.Assignee,
 		arg.RemindedIn,
 		arg.ResponsibleFor,
+		arg.WithoutStandIn,
 		arg.LeadAssignees,
 		arg.LeadUnassigned,
 		arg.Type,
