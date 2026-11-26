@@ -22,6 +22,70 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
+// Review G4 scope I-1: the path door (/tenants/{tenantId}/...) needs the reason and leaves the row
+// exactly like the header door: the company's whole activity feed is the most sensitive read a
+// support person makes.
+func TestE2E_PlatformAccess_PathTenantRoutesNeedAReasonAndLeaveARow(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	p := permission.IdentityPermissions.Platform
+	company := f.registerAndLogin(t, "pathentered")
+	const (
+		operatorID = "0190a000-0000-7000-8000-0000000000d1"
+		auditorID  = "0190a000-0000-7000-8000-0000000000d2"
+	)
+	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView, p.TenantsManage}, false)
+	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	feedPath := "/api/v1/tenants/" + company.TenantID + "/audit/events"
+	profilePath := "/api/v1/tenants/" + company.TenantID + "/profile"
+	noReason := map[string]string{"X-Tenant-Scope-Reason": ""}
+	trail := func() []ports.PlatformAccessDto {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/audit/access?operator="+operatorID, auditor, nil)
+		var out ports.ListPlatformAccessResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil {
+			t.Fatalf("read trail: %d %s", r.status, r.body)
+		}
+		return out.Entries
+	}
+
+	if r := f.doWithHeaders(t, http.MethodGet, feedPath, operator, nil, noReason); r.status != http.StatusBadRequest || errCodeOf(r) != "tenant_scope_reason_required" {
+		t.Fatalf("operator reads the feed with no reason: %d %s, want 400 tenant_scope_reason_required", r.status, r.body)
+	}
+	if got := trail(); len(got) != 0 {
+		t.Fatalf("a refused entry left %d rows", len(got))
+	}
+	if r := f.doWithHeaders(t, http.MethodGet, feedPath, operator, nil, map[string]string{"X-Tenant-Scope-Reason": "support ticket 7001"}); r.status != http.StatusOK {
+		t.Fatalf("operator reads the feed with a reason: %d %s", r.status, r.body)
+	}
+	if r := f.doWithHeaders(t, http.MethodPatch, profilePath, operator,
+		ports.UpdateTenantProfileRequest{LegalName: "Entered Renamed Pvt Ltd", DisplayName: "Entered R"},
+		map[string]string{"X-Tenant-Scope-Reason": "support ticket 7002"}); r.status != http.StatusOK {
+		t.Fatalf("operator edits the profile with a reason: %d %s", r.status, r.body)
+	}
+	got := trail()
+	if len(got) != 2 {
+		t.Fatalf("trail has %d rows, want 2 (one read, one write): %+v", len(got), got)
+	}
+	byKind := map[string]ports.PlatformAccessDto{}
+	for _, e := range got {
+		byKind[e.Kind] = e
+	}
+	if rd := byKind["read"]; rd.TenantID != company.TenantID || rd.Route != "GET /api/v1/tenants/{tenantId}/audit/events" || rd.Reason != "support ticket 7001" || rd.Status != http.StatusOK {
+		t.Errorf("read row = %+v", rd)
+	}
+	if wr := byKind["write"]; wr.TenantID != company.TenantID || wr.Method != http.MethodPatch || wr.Reason != "support ticket 7002" || wr.OperatorPersonID != operatorID {
+		t.Errorf("write row = %+v", wr)
+	}
+
+	// the company's own admin on its own path leaves no row and is asked for no reason
+	if r := f.doWithHeaders(t, http.MethodGet, feedPath, company.AccessToken, nil, noReason); r.status != http.StatusOK {
+		t.Fatalf("company admin reads its own feed: %d %s", r.status, r.body)
+	}
+	if after := trail(); len(after) != 2 {
+		t.Errorf("the company's own request changed the operator trail: %d rows, want 2", len(after))
+	}
+}
+
 func TestE2E_PlatformAccess_ReasonRowAndWhoMayRead(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions.Platform

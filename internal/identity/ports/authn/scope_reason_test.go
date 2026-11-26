@@ -78,6 +78,76 @@ func TestTenantScope_ForeignEntryNeedsAReason(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 
+// Review G4 scope I-1: the reason and the access row cover the PATH door too. An operator who
+// reads or writes a company through /tenants/{tenantId}/... with no X-Tenant-Id still needs a
+// reason (400 before the permission gate and the handler) and leaves exactly one row; the company's
+// own member and the operator's own company leave none.
+func TestTenantScope_PathTenantRoutesNeedTheReasonAndLeaveARow(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	run := func(claims *jwt.Claims, pathTenant string, headers map[string]string, method string) (*httptest.ResponseRecorder, *accessLog) {
+		var got accessLog
+		gate := authn.RequireTenantPermission(&fakeVerifier{claims: withFreshness(claims)}, alwaysFresh{}, "tenantId", "platform.tenants.view")(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log, authn.WithScopeAccessRecorder(got.record))(gate)
+		r := newRequest(t, "Bearer tok")
+		r.Method = method
+		r.Pattern = method + " /api/v1/tenants/{tenantId}/audit/events"
+		r.SetPathValue("tenantId", pathTenant)
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec, &got
+	}
+	reason := map[string]string{authn.TenantScopeReasonHeader: "support ticket 4412"}
+
+	rec, got := run(reasonOperator(), tenantB, nil, http.MethodGet)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "tenant_scope_reason_required") || len(got.rows) != 0 {
+		t.Fatalf("path read without a reason: %d %s rows=%d, want 400 tenant_scope_reason_required and no row", rec.Code, rec.Body.String(), len(got.rows))
+	}
+	rec, got = run(reasonOperator(), tenantB, reason, http.MethodGet)
+	if rec.Code != 200 || len(got.rows) != 1 {
+		t.Fatalf("path read with a reason: %d rows=%d, want 200 and one row", rec.Code, len(got.rows))
+	}
+	row := got.rows[0]
+	if row.OperatorPersonID != reasonOperator().Subject || row.TenantID != tenantB || row.Method != http.MethodGet ||
+		row.Route != "GET /api/v1/tenants/{tenantId}/audit/events" || row.Status != 200 || row.Reason != "support ticket 4412" || row.PathIDs["tenantId"] != tenantB {
+		t.Errorf("row = %+v", row)
+	}
+	if _, got = run(reasonOperator(), tenantB, map[string]string{authn.TenantScopeHeader: tenantB, authn.TenantScopeReasonHeader: "x"}, http.MethodPatch); len(got.rows) != 1 {
+		t.Errorf("a path write with the matching header: %d rows, want exactly 1", len(got.rows))
+	}
+	if rec, got = run(reasonOperator(), tenantA, nil, http.MethodGet); rec.Code != 200 || len(got.rows) != 0 {
+		t.Errorf("the operator's own company: %d rows=%d, want 200 and none", rec.Code, len(got.rows))
+	}
+	member := &jwt.Claims{TenantID: tenantA, TenantSlug: "acme", Permissions: []string{"platform.tenants.view"}}
+	if rec, got = run(member, tenantA, nil, http.MethodGet); len(got.rows) != 0 || rec.Code == 400 {
+		t.Errorf("a member on its own path: %d rows=%d, want no row and no reason demand", rec.Code, len(got.rows))
+	}
+}
+
+// Review G4 scope M-13: the reason is stored verbatim in the trail, so control and format
+// characters (NUL, newline, bidi overrides) are refused like a missing reason.
+func TestTenantScope_ReasonRefusesControlAndFormatCharacters(t *testing.T) {
+	t.Parallel()
+	for name, reason := range map[string]string{
+		"NUL": "ticket\x00 4412", "newline": "ticket\n4412", "bidi override": "ticket ‮4412", "zero-width": "ticket​4412",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := scopeReqNoReason(t, tenantB)
+			r.Header.Set(authn.TenantScopeReasonHeader, reason)
+			rec := httptest.NewRecorder()
+			scopeChain(reasonOperator(), &sentinel{}).ServeHTTP(rec, r)
+			if rec.Code != 400 || !strings.Contains(rec.Body.String(), "tenant_scope_reason_required") {
+				t.Fatalf("status %d body %s, want 400 tenant_scope_reason_required", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 type accessLog struct {
 	mu   sync.Mutex
 	rows []authn.ScopeAccess

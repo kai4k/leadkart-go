@@ -442,7 +442,9 @@ func (f e2eFixture) tryDo(ctx context.Context, method, path, token string, body 
 	}
 	// The web's server sends the reason an operator gave with every scoped call (ADR 0076 P3); a
 	// test that means to omit it, or send a bad one, names the header itself (an empty value too).
-	if _, scoped := headers["X-Tenant-Id"]; scoped {
+	// The same goes for an operator's call through a /tenants/{tenantId}/... URL (review G4 I-1).
+	_, scoped := headers["X-Tenant-Id"]
+	if scoped || strings.HasPrefix(path, "/api/v1/tenants/") {
 		if _, named := headers["X-Tenant-Scope-Reason"]; !named {
 			req.Header.Set("X-Tenant-Scope-Reason", "e2e support ticket")
 		}

@@ -295,9 +295,9 @@ func TestTenantScope_PathTenantRoutes(t *testing.T) {
 				log := slog.New(slog.NewTextHandler(io.Discard, nil))
 				h := authn.TenantScope(fakeTenants{tenantA: true, tenantB: true}.Lookup, log)(build(v, s))
 				r := tenantReq(t, tc.path)
+				r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412") // ADR 0076 P3: also for the path door
 				if tc.header != "" {
 					r.Header.Set(authn.TenantScopeHeader, tc.header)
-					r.Header.Set(authn.TenantScopeReasonHeader, "support ticket 4412")
 				}
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, r)
