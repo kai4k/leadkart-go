@@ -76,6 +76,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/crm/leads", read(handleListLeads(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}", read(handleGetLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/assign", assign(handleAssignLead(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/bulk-assign", assign(handleBulkAssignLeads(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/handover-summary", read(handleHandoverSummary(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/stage", manage(handleChangeStage(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/temperature", manage(handleChangeTemperature(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/calls", manage(handleLogCall(log, a)))
@@ -167,6 +169,26 @@ func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID
 	}
 }
 
+// inactiveInScope lists the members who have left and whose leads the caller may see: every
+// leaver of the company for an all-scope caller, the leavers inside the team otherwise. The list is
+// non-nil even when empty, so "nobody" is never mistaken for "no filter".
+func inactiveInScope(ctx context.Context, a app.Application, tid tenant.ID, scope leadscope.Scope) ([]string, error) {
+	if a.Directory == nil {
+		return nil, errors.New("crm: no member directory wired")
+	}
+	inactive, err := a.Directory.InactiveMemberIDs(ctx, tenancy.ID(tid))
+	if err != nil {
+		return nil, fmt.Errorf("crm: list inactive members: %w", err)
+	}
+	out := make([]string, 0, len(inactive))
+	for _, id := range inactive {
+		if scope.Allows(id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 // scopeOr500 resolves the caller's lead scope for a handler; when it cannot, it logs
 // at ERROR, answers 500 and returns ok false.
 func scopeOr500(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (scope []string, ok bool) {
@@ -220,9 +242,26 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 
 		// "Only my leads" gate: callers without crm.leads.read_all see
 		// a SelfFilter-narrowed view. Platform / SuperUser short-circuit.
-		selfFilter, ok := scopeOr500(w, r, log, a)
-		if !ok {
+		ls, err := resolveScope(r.Context(), a)
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
+		}
+		selfFilter := scopeAssignees(ls)
+		if status := strings.TrimSpace(params.Get("assignee_status")); status != "" {
+			// the handover queue (ADR 0076 section 5.1): the leads of members who have left
+			if status != "inactive" {
+				writeError(w, http.StatusBadRequest, errCodeInvalidAssigneeStatus, "assignee_status must be inactive")
+				return
+			}
+			in, err := inactiveInScope(r.Context(), a, tid, ls)
+			if err != nil {
+				log.ErrorContext(r.Context(), "crm: handover queue", "err", err)
+				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+				return
+			}
+			filter.AssigneeIn = in
 		}
 
 		// Per reviewer H8: when SelfFilter is active, a caller-supplied

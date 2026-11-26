@@ -140,15 +140,15 @@ func (r *ReminderRepository) ListPagePending(
 		return pagination.Page[*reminder.Reminder]{}, fmt.Errorf("crm reminder repo: parse tenant id %q: %w", tenantID, err)
 	}
 	params := db.ListPendingRemindersPageParams{
-		TenantID:    pgconv.PgUUID(tid),
-		Assignee:    uuidParamOpt(filter.AssigneeMembershipID),
+		TenantID:       pgconv.PgUUID(tid),
+		Assignee:       uuidParamOpt(filter.AssigneeMembershipID),
 		LeadAssignees:  uuidArrayOpt(filter.LeadAssigneeIn),
 		LeadUnassigned: slices.Contains(filter.LeadAssigneeIn, crmlead.UnassignedPool),
-		Type:        pgconv.ZeroToNil(filter.Type.String()),
-		LeadID:      uuidParamOpt(filter.LeadID.String()),
-		CursorDueAt: pgconv.PgTimestamp(cursor.SortValue),
-		CursorID:    uuidParamOpt(cursor.ID),
-		PageSize:    int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
+		Type:           pgconv.ZeroToNil(filter.Type.String()),
+		LeadID:         uuidParamOpt(filter.LeadID.String()),
+		CursorDueAt:    pgconv.PgTimestamp(cursor.SortValue),
+		CursorID:       uuidParamOpt(cursor.ID),
+		PageSize:       int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
 	}
 	var rows []db.CrmReminder
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {

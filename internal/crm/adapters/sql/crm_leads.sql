@@ -119,6 +119,23 @@ SET    stage                      = $2,
        dosage_forms               = $26
 WHERE  id = $1;
 
+-- name: CountCrmLeadsByStageForAssignee :many
+-- The handover summary (ADR 0076 section 5.2): what one member holds, by stage.
+SELECT stage, count(*)::bigint AS leads
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = $2
+GROUP  BY stage;
+
+-- name: CountPendingRemindersOnLeadsOf :one
+-- Pending reminders on the leads one member holds, whoever each reminds.
+SELECT count(*)::bigint
+FROM   crm.reminders r
+JOIN   crm.crm_leads l ON l.id = r.lead_id
+WHERE  r.tenant_id = $1
+  AND  r.state = 'pending'
+  AND  l.assignee_membership_id = $2;
+
 -- name: ListCrmLeadsPage :many
 -- Cursor (keyset) pagination on (created_at, id) DESC per ADR 0038.
 -- Composite filter columns supplied as nullable params — pass NULL /

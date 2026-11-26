@@ -85,8 +85,10 @@ func newAccessWorld(t *testing.T) *accessWorld {
 	w.remID = rem.ID().String()
 	calls := calllogtest.NewFakeRepository()
 	history := assignmenthistorytest.NewFakeRepository()
+	assign := command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) })
 	w.app = app.Application{
 		Commands: app.Commands{
+			BulkAssignLeads:       command.NewBulkAssignLeadsHandler(assign, w.leads, inlineUoW{}, uuid.NewString),
 			AssignLead:            command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
 			ChangeLeadStage:       command.NewChangeLeadStageHandler(w.leads, now),
 			ChangeLeadTemperature: command.NewChangeLeadTemperatureHandler(w.leads, now),

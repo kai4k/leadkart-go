@@ -3132,6 +3132,14 @@ paths:
           in: query
           required: false
           schema: { type: string, format: uuid }
+        - name: assignee_status
+          in: query
+          required: false
+          schema: { type: string, enum: [inactive] }
+          description: |
+            `inactive` is the handover queue (ADR 0076): the leads held by members who have
+            left, within the caller's scope (every leaver of the company for an all-scope
+            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
         - name: city
           in: query
           required: false
@@ -3235,12 +3243,71 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: Lead is in a terminal stage (converted / lost)
+        '422': { description: "`assignee_not_eligible` — the new assignee is unknown, inactive or outside the caller's scope (ADR 0076 W5; a lead the caller cannot see is 404 first); `reason_too_long` — over 1000 bytes; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/crm/leads/handover-summary:
+    get:
+      tags: [crm]
+      summary: What one member holds (leads by stage, pending reminders)
+      description: |
+        ADR 0076 section 5.2. For the leaver screen: the leads the member holds by stage and
+        the pending reminders on those leads, so a manager sees what needs a new owner. A
+        member outside the caller's lead scope is 403 `forbidden`.
+      parameters:
+        - name: assignee
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The member's holdings within the caller's scope
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`reason_too_long` — over 1000 bytes; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+              schema: { $ref: '#/components/schemas/HandoverSummaryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+
+  /api/v1/crm/leads/bulk-assign:
+    post:
+      tags: [crm]
+      summary: Transfer many leads to one member (a leaver's leads)
+      description: |
+        ADR 0076 L6. Name either `lead_ids` (up to 500) or `from_assignee_membership_id`
+        (everything that member holds, optionally only some `stages`); never both. Leads in
+        every stage move, converted and lost included. One transaction of at most 500 leads;
+        each lead gets its own assignment-history row and the rows of one call share
+        `batch_id`; the previous assignee's pending reminders on a moved lead move with it.
+        A lead the caller cannot see (or that does not exist) is skipped as `lead_not_found`.
+        A lead already with the target counts as assigned and writes no history row.
+        `remaining` counts further matching leads of the source member (capped at 500):
+        call again while it is above zero.
+
+        Answers: 400 malformed body or ids, both or neither selection, over 500 ids; 403 a
+        source member outside the caller's scope; 422 `reason_required`, or
+        `assignee_not_eligible` (the target must be active and inside the caller's scope).
+        The answer is its own envelope (ADR 0074 section 4), not a lead.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkAssignLeadsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What moved and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkAssignLeadsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '422': { description: "`reason_required`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/{leadId}/stage:
     post:
@@ -6738,6 +6805,43 @@ components:
       properties:
         assignment_id:          { type: string, format: uuid }
         assignee_membership_id: { type: string, format: uuid }
+
+    BulkAssignLeadsRequest:
+      type: object
+      required: [to_assignee_membership_id, reason]
+      properties:
+        to_assignee_membership_id:   { type: string, format: uuid }
+        reason:                      { type: string }
+        lead_ids:                    { type: array, maxItems: 500, items: { type: string, format: uuid } }
+        from_assignee_membership_id: { type: string, format: uuid }
+        stages:                      { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
+
+    HandoverSummaryResponse:
+      type: object
+      required: [assignee_membership_id, leads_by_stage, pending_reminders]
+      properties:
+        assignee_membership_id: { type: string, format: uuid }
+        leads_by_stage:
+          type: object
+          additionalProperties: { type: integer }
+          description: Leads held, by stage; a stage with none is absent
+        pending_reminders: { type: integer }
+
+    BulkAssignLeadsResponse:
+      type: object
+      required: [batch_id, assigned, skipped, remaining]
+      properties:
+        batch_id:  { type: string, format: uuid }
+        assigned:  { type: integer }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [lead_id, code]
+            properties:
+              lead_id: { type: string, format: uuid }
+              code:    { type: string, enum: [lead_not_found] }
+        remaining: { type: integer }
 
     ChangeStageRequest:
       type: object

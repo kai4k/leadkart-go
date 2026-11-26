@@ -34,8 +34,10 @@
 package crmleadtest
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -178,21 +180,54 @@ func (r *FakeRepository) GetBySourcePurchaseID(_ context.Context, tenantID tenan
 	return l, nil
 }
 
-// ListPage returns the first pageSize leads (scoped to tenantID) in
-// map-iteration order (unspecified). Slice 1 unit tests don't exercise
-// the sort tuple + keyset cursor logic — those are covered by adapter
-// integration tests against the actual `created_at DESC, id DESC` index.
-func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, _ crmlead.ListFilter, _ pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
-
+// ListPage mirrors the adapter's list: the stage, temperature, assignee, SelfFilter (with the
+// unassigned-pool marker) and AssigneeIn filters, sorted (created_at DESC, id DESC) with the
+// keyset cursor and the peek-one-extra HasMore. The other filters (city, pincode, name, ...) are
+// SQL-only and covered by the adapter integration tests.
+func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, f crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
 	out := make([]*crmlead.CrmLead, 0, len(r.ByID))
 	for _, l := range r.ByID {
-		if l.TenantID() != tenantID {
+		if l.TenantID() != tenantID || !matchesFilter(l, f) {
 			continue
 		}
 		out = append(out, l)
 	}
-	if pageSize > 0 && len(out) > pageSize {
-		out = out[:pageSize]
+	slices.SortFunc(out, func(a, b *crmlead.CrmLead) int {
+		if c := b.CreatedAt().Compare(a.CreatedAt()); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.ID().String(), a.ID().String())
+	})
+	if cursor.ID != "" {
+		out = slices.DeleteFunc(out, func(l *crmlead.CrmLead) bool {
+			c := l.CreatedAt().Compare(cursor.SortValue)
+			return c > 0 || (c == 0 && l.ID().String() >= cursor.ID)
+		})
 	}
-	return pagination.Page[*crmlead.CrmLead]{Items: out, HasMore: false}, nil
+	hasMore := false
+	if pageSize > 0 && len(out) > pageSize {
+		out, hasMore = out[:pageSize], true
+	}
+	next := ""
+	if hasMore {
+		last := out[len(out)-1]
+		next = pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
+	}
+	return pagination.Page[*crmlead.CrmLead]{Items: out, HasMore: hasMore, NextCursor: next}, nil
+}
+
+func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {
+	switch {
+	case f.Stage != "" && l.Stage() != f.Stage:
+		return false
+	case f.Temperature != "" && l.Temperature() != f.Temperature:
+		return false
+	case f.AssigneeMembershipID != "" && l.AssigneeMembershipID() != f.AssigneeMembershipID:
+		return false
+	case f.SelfFilter != nil && !slices.Contains(f.SelfFilter, l.AssigneeMembershipID()):
+		return false
+	case f.AssigneeIn != nil && !slices.Contains(f.AssigneeIn, l.AssigneeMembershipID()):
+		return false
+	}
+	return true
 }

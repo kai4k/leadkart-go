@@ -11,6 +11,67 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countCrmLeadsByStageForAssignee = `-- name: CountCrmLeadsByStageForAssignee :many
+SELECT stage, count(*)::bigint AS leads
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = $2
+GROUP  BY stage
+`
+
+type CountCrmLeadsByStageForAssigneeParams struct {
+	TenantID             pgtype.UUID
+	AssigneeMembershipID pgtype.UUID
+}
+
+type CountCrmLeadsByStageForAssigneeRow struct {
+	Stage string
+	Leads int64
+}
+
+// The handover summary (ADR 0076 section 5.2): what one member holds, by stage.
+func (q *Queries) CountCrmLeadsByStageForAssignee(ctx context.Context, arg CountCrmLeadsByStageForAssigneeParams) ([]CountCrmLeadsByStageForAssigneeRow, error) {
+	rows, err := q.db.Query(ctx, countCrmLeadsByStageForAssignee, arg.TenantID, arg.AssigneeMembershipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountCrmLeadsByStageForAssigneeRow
+	for rows.Next() {
+		var i CountCrmLeadsByStageForAssigneeRow
+		if err := rows.Scan(&i.Stage, &i.Leads); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countPendingRemindersOnLeadsOf = `-- name: CountPendingRemindersOnLeadsOf :one
+SELECT count(*)::bigint
+FROM   crm.reminders r
+JOIN   crm.crm_leads l ON l.id = r.lead_id
+WHERE  r.tenant_id = $1
+  AND  r.state = 'pending'
+  AND  l.assignee_membership_id = $2
+`
+
+type CountPendingRemindersOnLeadsOfParams struct {
+	TenantID             pgtype.UUID
+	AssigneeMembershipID pgtype.UUID
+}
+
+// Pending reminders on the leads one member holds, whoever each reminds.
+func (q *Queries) CountPendingRemindersOnLeadsOf(ctx context.Context, arg CountPendingRemindersOnLeadsOfParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingRemindersOnLeadsOf, arg.TenantID, arg.AssigneeMembershipID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getCrmLeadByID = `-- name: GetCrmLeadByID :one
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
