@@ -1073,14 +1073,19 @@ WHERE  m.tenant_id = $1::uuid
   AND  p.is_active
   AND  NOT p.is_globally_suspended
   AND  (p.first_name || ' ' || p.last_name) ILIKE $2::text
+  -- ADR 0076 W5: bounded to the members the caller may assign to (their team, or themself).
+  -- restricted false is the whole company; restricted true with no ids is nobody.
+  AND  (NOT $3::bool OR m.id = ANY($4::uuid[]))
 ORDER  BY lower(p.first_name), lower(p.last_name), m.id
-LIMIT  $3
+LIMIT  $5
 `
 
 type SearchActiveMembersByNameParams struct {
-	TenantID pgtype.UUID
-	Pattern  string
-	Limit    int32
+	TenantID   pgtype.UUID
+	Pattern    string
+	Restricted bool
+	Within     []pgtype.UUID
+	Limit      int32
 }
 
 type SearchActiveMembersByNameRow struct {
@@ -1099,7 +1104,13 @@ type SearchActiveMembersByNameRow struct {
 // active-member set is small, so the match runs over the (tenant_id) range of
 // idx_memberships_tenant_active_joined, with no trigram index of its own.
 func (q *Queries) SearchActiveMembersByName(ctx context.Context, arg SearchActiveMembersByNameParams) ([]SearchActiveMembersByNameRow, error) {
-	rows, err := q.db.Query(ctx, searchActiveMembersByName, arg.TenantID, arg.Pattern, arg.Limit)
+	rows, err := q.db.Query(ctx, searchActiveMembersByName,
+		arg.TenantID,
+		arg.Pattern,
+		arg.Restricted,
+		arg.Within,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}

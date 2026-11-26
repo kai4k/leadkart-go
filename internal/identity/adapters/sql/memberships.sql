@@ -278,6 +278,9 @@ WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
   AND  p.is_active
   AND  NOT p.is_globally_suspended
   AND  (p.first_name || ' ' || p.last_name) ILIKE sqlc.arg(pattern)::text
+  -- ADR 0076 W5: bounded to the members the caller may assign to (their team, or themself).
+  -- restricted false is the whole company; restricted true with no ids is nobody.
+  AND  (NOT sqlc.arg(restricted)::bool OR m.id = ANY(sqlc.arg(within)::uuid[]))
 ORDER  BY lower(p.first_name), lower(p.last_name), m.id
 LIMIT  sqlc.arg('limit');
 

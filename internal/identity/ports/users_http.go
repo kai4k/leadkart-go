@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -802,8 +803,11 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		// The picker offers who the caller may assign a lead to: the CRM lead scope (ADR 0076 W5).
+		p := permission.IdentityPermissions.Crm.Leads
+		reach, _ := authn.LeadScopeInput(r.Context(), leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
 		hits, err := a.Queries.SearchMembers.Handle(r.Context(), query.SearchMembersQuery{
-			TenantID: tenant.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit})
+			TenantID: tenant.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit, Reach: reach})
 		switch {
 		case errors.Is(err, query.ErrMemberSearchQueryTooShort):
 			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")

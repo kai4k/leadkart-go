@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -33,11 +35,31 @@ type MemberHit struct {
 	Designation  string
 }
 
+// Within bounds a member search to the members the caller may assign to (ADR 0076 W5). The zero
+// value searches NOBODY, so a search that was never given its reach cannot list the company.
+type Within struct {
+	unrestricted bool
+	ids          []string
+}
+
+// Anyone is the whole company: no bound.
+func Anyone() Within { return Within{unrestricted: true} }
+
+// Only bounds the search to these membership ids (the index still offers only the active ones).
+func Only(ids []string) Within { return Within{ids: ids} }
+
+// Unrestricted reports whether the search is bounded at all.
+func (w Within) Unrestricted() bool { return w.unrestricted }
+
+// IDs are the members the search is bounded to; meaningless when unrestricted.
+func (w Within) IDs() []string { return w.ids }
+
 // MemberSearcher is the consumer-side port of the member search: ACTIVE
 // members of one tenant whose display name contains q (a case-insensitive
-// substring; the adapter owns pattern escaping), best first, at most limit.
+// substring; the adapter owns pattern escaping), best first, at most limit,
+// among the members `within` allows.
 type MemberSearcher interface {
-	SearchActiveMembers(ctx context.Context, tenantID tenant.ID, q string, limit int) ([]MemberHit, error)
+	SearchActiveMembers(ctx context.Context, tenantID tenant.ID, q string, limit int, within Within) ([]MemberHit, error)
 }
 
 // SearchMembersQuery carries the validated-at-the-handler request inputs.
@@ -45,17 +67,24 @@ type SearchMembersQuery struct {
 	TenantID tenant.ID
 	Q        string
 	Limit    int
+	// Reach is what the caller's permissions give (the CRM lead scope, the one rule of who may be
+	// assigned a lead): the whole company, their team, or themself. The zero value reaches nobody.
+	Reach leadscope.Input
 }
 
 // SearchMembersHandler runs the picker search.
-type SearchMembersHandler struct{ index MemberSearcher }
+type SearchMembersHandler struct {
+	index MemberSearcher
+	team  leadscope.TeamReader
+}
 
-// NewSearchMembersHandler wires the handler.
-func NewSearchMembersHandler(index MemberSearcher) SearchMembersHandler {
+// NewSearchMembersHandler wires the handler. team is the reporting-tree reader behind the team
+// tier of the reach (bound in the composition root); nil is fine only where no caller has a team tier.
+func NewSearchMembersHandler(index MemberSearcher, team leadscope.TeamReader) SearchMembersHandler {
 	if index == nil {
 		panic("query: NewSearchMembersHandler member search index required")
 	}
-	return SearchMembersHandler{index: index}
+	return SearchMembersHandler{index: index, team: team}
 }
 
 // Handle trims q, enforces 2-100 characters, clamps limit to 1-20 (default 10)
@@ -77,7 +106,15 @@ func (h SearchMembersHandler) Handle(ctx context.Context, q SearchMembersQuery) 
 		limit = memberSearchDefaultLimit
 	}
 	limit = min(limit, memberSearchMaxLimit)
-	hits, err := h.index.SearchActiveMembers(ctx, q.TenantID, text, limit)
+	scope, err := leadscope.Resolve(ctx, h.team, tenancy.ID(q.TenantID.String()), q.Reach)
+	if err != nil {
+		return nil, fmt.Errorf("search_members: %w", err)
+	}
+	within := Only(scope.Members())
+	if scope.Unrestricted() {
+		within = Anyone()
+	}
+	hits, err := h.index.SearchActiveMembers(ctx, q.TenantID, text, limit, within)
 	if err != nil {
 		return nil, fmt.Errorf("search_members: %w", err)
 	}
