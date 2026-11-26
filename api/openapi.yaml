@@ -3580,6 +3580,72 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/tasks/work-items/handover-summary:
+    get:
+      tags: [tasks]
+      summary: The open tasks one member holds, by state
+      description: |
+        ADR 0076 section 5.2, the tasks half of the leaver screen (the CRM half is
+        `GET /crm/leads/handover-summary`): how many open tasks (pending, in progress,
+        overdue) the member holds, so a manager sees what needs a new owner. Gate
+        `tasks.work_items.read`. A member outside the caller's scope is 403 `forbidden`.
+      parameters:
+        - name: assignee
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The member's open tasks within the caller's scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TasksHandoverSummaryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/work-items/bulk-reassign:
+    post:
+      tags: [tasks]
+      summary: Move many open tasks to one member (a leaver's tasks)
+      description: |
+        ADR 0076 L6, the twin of `POST /crm/leads/bulk-assign`. Name either `work_item_ids`
+        (up to 500) or `from_assignee_membership_id` (every open task that member holds);
+        never both. Gate `tasks.work_items.reassign`. Finished tasks are history and never
+        move. Each task is its own transaction and its reassignment event carries the call's
+        `batch_id`; a task the caller cannot see (or that does not exist) is skipped as
+        `work_item_not_found`, a finished one as `work_item_terminal`. `remaining` counts
+        further open tasks of the source member (capped at 500): call again while it is above
+        zero.
+
+        Answers (ADR 0076 W2): 400 malformed body or ids, both or neither selection, over 500
+        ids; 403 a source member outside the caller's scope; 422 `reason_required`, or
+        `assignee_not_eligible` (the target must be active and inside the caller's scope).
+        The answer is its own envelope (ADR 0074 section 4), not a work item: 200 only, never 204.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkReassignWorkItemsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What moved and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkReassignWorkItemsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '422': { description: "`reason_required`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/tasks/work-items/{workItemId}:
     get:
       tags: [tasks]
@@ -6873,6 +6939,45 @@ components:
               code:    { type: string, enum: [lead_not_found] }
         remaining: { type: integer }
 
+    BulkReassignWorkItemsRequest:
+      type: object
+      required: [to_assignee_membership_id, reason]
+      properties:
+        to_assignee_membership_id:   { type: string, format: uuid }
+        reason:                      { type: string }
+        work_item_ids:               { type: array, maxItems: 500, items: { type: string, format: uuid } }
+        from_assignee_membership_id: { type: string, format: uuid }
+
+    BulkReassignWorkItemsResponse:
+      type: object
+      required: [batch_id, moved, skipped, remaining]
+      properties:
+        batch_id:  { type: string, format: uuid }
+        moved:     { type: integer }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [work_item_id, code]
+            properties:
+              work_item_id: { type: string, format: uuid }
+              code:         { type: string, enum: [work_item_not_found, work_item_terminal] }
+        remaining: { type: integer }
+
+    TasksHandoverSummaryResponse:
+      type: object
+      required: [assignee_membership_id, open, open_by_state]
+      properties:
+        assignee_membership_id: { type: string, format: uuid }
+        open:                   { type: integer, description: Pending plus in progress plus overdue }
+        open_by_state:
+          type: object
+          required: [pending, in_progress, overdue]
+          properties:
+            pending:     { type: integer }
+            in_progress: { type: integer }
+            overdue:     { type: integer }
+
     ChangeStageRequest:
       type: object
       required: [new_stage]
@@ -7306,6 +7411,7 @@ components:
         cancelled_at:              { type: string, format: date-time }
         cancellation_reason:       { type: string }
         batch_id:                  { type: string, format: uuid }
+        lead_id:                   { type: string, format: uuid, description: "The CRM lead the task is about; the task follows the lead when it is reassigned (ADR 0076 W7). Absent for a task of no lead." }
         source_module:             { type: string }
         source_entity_type:        { type: string }
         source_entity_id:          { type: string }

@@ -381,6 +381,21 @@ func TestReassign_Transitions(t *testing.T) {
 	require.Equal(t, newAssignee, r.NewAssigneeMembershipID)
 }
 
+// ADR 0076 L6: the moves of one bulk call share a batch id, so "who moved these tasks, and why"
+// reads as one event.
+func TestReassignInBatch_StampsTheEvent(t *testing.T) {
+	t.Parallel()
+	w := mustNewManual(t, fixedNow)
+	_ = w.PullEvents()
+	batch := newID(t)
+	require.NoError(t, w.ReassignInBatch(newID(t), newID(t), "leaver", batch, fixedNow))
+	r, ok := w.PullEvents()[0].(workitem.ReassignedEvent)
+	require.True(t, ok)
+	require.Equal(t, batch, r.BatchID)
+
+	require.ErrorIs(t, w.ReassignInBatch(newID(t), newID(t), "x", "not-a-uuid", fixedNow), workitem.ErrInvalid)
+}
+
 func TestReassign_IdempotentSelf(t *testing.T) {
 	t.Parallel()
 	now := fixedNow

@@ -80,6 +80,7 @@ type scopeWorld struct {
 	tid                                string
 	self, report, outsider, leaver     string
 	mine, teams, outside, assignedByMe workitem.ID
+	leavers                            []workitem.ID
 	repo                               *workitemtest.FakeRepository
 	app                                app.Application
 }
@@ -108,15 +109,18 @@ func newScopeWorld(t *testing.T) *scopeWorld {
 		return id
 	}
 	w.mine, w.teams, w.outside, w.assignedByMe = add(w.self, w.self), add(w.report, w.outsider), add(w.outsider, w.outsider), add(w.outsider, w.self)
+	w.leavers = []workitem.ID{add(w.leaver, w.self), add(w.leaver, w.self)}
+	reassign := command.NewReassignWorkItemHandler(w.repo, subordinates{tm}, activeMembers{tm}, now)
 	w.app = app.Application{
 		Team: tm,
 		Commands: app.Commands{
+			BulkReassign:     command.NewBulkReassignWorkItemsHandler(reassign, w.repo, uuid.NewString),
 			StartWorkItem:    command.NewStartWorkItemHandler(w.repo, now),
 			CompleteWorkItem: command.NewCompleteWorkItemHandler(w.repo, now),
 			CancelWorkItem:   command.NewCancelWorkItemHandler(w.repo, now),
 			ReassignWorkItem: command.NewReassignWorkItemHandler(w.repo, subordinates{tm}, activeMembers{tm}, now),
 		},
-		Queries: app.Queries{GetWorkItem: query.NewGetWorkItemHandler(w.repo), ListWorkItems: query.NewListWorkItemsHandler(w.repo)},
+		Queries: app.Queries{GetWorkItem: query.NewGetWorkItemHandler(w.repo), ListWorkItems: query.NewListWorkItemsHandler(w.repo), HandoverSummary: query.NewHandoverSummaryHandler(w.repo)},
 	}
 	return w
 }

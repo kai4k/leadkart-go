@@ -55,6 +55,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/tasks/work-items", manage(handleCreateWorkItem(log, a)))
 	mux.Handle("GET /api/v1/tasks/work-items", read(handleListWorkItems(log, a)))
 	mux.Handle("GET /api/v1/tasks/work-items/dashboard", read(handleDashboard(log, a)))
+	mux.Handle("GET /api/v1/tasks/work-items/handover-summary", read(handleHandoverSummary(log, a)))
+	mux.Handle("POST /api/v1/tasks/work-items/bulk-reassign", reassign(handleBulkReassignWorkItems(log, a)))
 	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}", read(handleGetWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/start", manage(handleStartWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/complete", manage(handleCompleteWorkItem(log, a)))

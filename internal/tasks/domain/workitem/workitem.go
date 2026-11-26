@@ -533,7 +533,16 @@ func (w *WorkItem) MarkOverdue(now time.Time) error {
 // the identity hierarchy reader). Idempotent on self-transition.
 // Refuses reassignment of terminal tasks.
 func (w *WorkItem) Reassign(newAssigneeID, reassignedByID, reason string, now time.Time) error {
+	return w.ReassignInBatch(newAssigneeID, reassignedByID, reason, "", now)
+}
+
+// ReassignInBatch is [WorkItem.Reassign] for one task of a bulk transfer (ADR 0076 L6): the event
+// carries the id the call minted, shared by every task it moved. batchID is a UUID or "".
+func (w *WorkItem) ReassignInBatch(newAssigneeID, reassignedByID, reason, batchID string, now time.Time) error {
 	if err := validateUUIDString("new assignee id", newAssigneeID); err != nil {
+		return err
+	}
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
 		return err
 	}
 	if err := validateUUIDString("reassigned-by id", reassignedByID); err != nil {
@@ -557,6 +566,7 @@ func (w *WorkItem) Reassign(newAssigneeID, reassignedByID, reason string, now ti
 		NewAssigneeMembershipID:  newAssigneeID,
 		ReassignedByMembershipID: reassignedByID,
 		Reason:                   reason,
+		BatchID:                  batchID,
 		At:                       now.UTC(),
 	})
 	return nil

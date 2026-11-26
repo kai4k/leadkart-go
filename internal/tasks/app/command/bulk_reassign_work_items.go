@@ -1,0 +1,140 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
+)
+
+// Skip codes of a bulk reassignment: a task the call did not move, and why. A task the caller may
+// not see is indistinguishable from one that does not exist (ADR 0076 V10).
+const (
+	SkipCodeWorkItemNotFound = "work_item_not_found"
+	SkipCodeWorkItemTerminal = "work_item_terminal"
+)
+
+// BulkReassignWorkItemsCommand moves tasks to one member: the listed tasks, or every open task the
+// source member holds (ADR 0076 L6; the CRM bulk transfer's twin, sharing common/bulktransfer).
+type BulkReassignWorkItemsCommand struct {
+	TenantID   tenant.ID
+	ToAssignee string
+	ActedBy    string
+	Reason     string
+
+	WorkItemIDs  []workitem.ID // mode 1: these tasks
+	FromAssignee string        // mode 2: every open task this member holds
+
+	// Limit caps the tasks moved by this call: 0 or above bulktransfer.Max means bulktransfer.Max.
+	Limit int
+	// OnlyVisibleTo is the caller's scope as for a single reassignment (nil = the company); a task
+	// outside it is skipped as [SkipCodeWorkItemNotFound].
+	OnlyVisibleTo *Visibility
+	// AnyActiveMember is the single reassignment's W5 switch: the target may be any active member
+	// (the caller's scope is the company), not only someone in the caller's subtree.
+	AnyActiveMember bool
+}
+
+// BulkSkip is a task the call did not move and why.
+type BulkSkip struct {
+	WorkItemID workitem.ID
+	Code       string
+}
+
+// BulkReassignWorkItemsResult is the answer of one call. Remaining is how many more open tasks of
+// the source member match (mode 2): call again while it is above zero.
+type BulkReassignWorkItemsResult struct {
+	BatchID   string
+	Moved     int
+	Skipped   []BulkSkip
+	Remaining int
+}
+
+// BulkReassignWorkItemsHandler runs the bulk transfer. Each task is its own transaction (the
+// repository owns it), so a call interrupted half way has moved some tasks and no more: the event
+// of each carries the batch id, and the call is safe to repeat.
+type BulkReassignWorkItemsHandler struct {
+	reassign   ReassignWorkItemHandler
+	repo       workitem.Repository
+	newBatchID func() string
+}
+
+// NewBulkReassignWorkItemsHandler wires the handler on the single reassignment's target rules.
+// newBatchID mints the id the moved tasks' events share.
+func NewBulkReassignWorkItemsHandler(reassign ReassignWorkItemHandler, repo workitem.Repository, newBatchID func() string) BulkReassignWorkItemsHandler {
+	if repo == nil {
+		panic("command: NewBulkReassignWorkItemsHandler repo required")
+	}
+	if newBatchID == nil {
+		panic("command: NewBulkReassignWorkItemsHandler newBatchID required")
+	}
+	return BulkReassignWorkItemsHandler{reassign: reassign, repo: repo, newBatchID: newBatchID}
+}
+
+// Handle moves the tasks. An unknown, inactive or out-of-scope target is [ErrInvalidAssignee] /
+// [ErrForbiddenReassign] for the whole call, answered before anything moves.
+func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassignWorkItemsCommand) (BulkReassignWorkItemsResult, error) {
+	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || cmd.ActedBy == "" {
+		return BulkReassignWorkItemsResult{}, errors.New("tasks bulk reassign: tenant, target and actor required")
+	}
+	if err := bulktransfer.CheckSelection(len(cmd.WorkItemIDs), cmd.FromAssignee); err != nil {
+		return BulkReassignWorkItemsResult{}, err
+	}
+	if err := checkAssignee(ctx, h.reassign.memberships, h.reassign.hierarchy, cmd.TenantID, cmd.ToAssignee, cmd.ActedBy, cmd.AnyActiveMember); err != nil {
+		return BulkReassignWorkItemsResult{}, err
+	}
+	ids, remaining, err := h.selectWorkItems(ctx, cmd)
+	if err != nil {
+		return BulkReassignWorkItemsResult{}, err
+	}
+	out := BulkReassignWorkItemsResult{BatchID: h.newBatchID(), Remaining: remaining}
+	now := h.reassign.now()
+	for _, id := range ids {
+		moved := false
+		err := h.repo.UpdateByID(ctx, cmd.TenantID, id, func(w *workitem.WorkItem) (bool, error) {
+			if err := cmd.OnlyVisibleTo.guard(w); err != nil {
+				return false, err
+			}
+			old := w.AssignedToMembershipID()
+			if err := w.ReassignInBatch(cmd.ToAssignee, cmd.ActedBy, cmd.Reason, out.BatchID, now); err != nil {
+				return false, err
+			}
+			moved = w.AssignedToMembershipID() != old
+			return moved, nil
+		})
+		switch {
+		case err == nil && moved:
+			out.Moved++
+		case err == nil:
+			// already held by the target: nothing to do, nothing to report
+		case errors.Is(err, workitem.ErrNotFound):
+			out.Skipped = append(out.Skipped, BulkSkip{WorkItemID: id, Code: SkipCodeWorkItemNotFound})
+		case errors.Is(err, workitem.ErrConflict):
+			out.Skipped = append(out.Skipped, BulkSkip{WorkItemID: id, Code: SkipCodeWorkItemTerminal})
+		default:
+			return BulkReassignWorkItemsResult{}, fmt.Errorf("tasks bulk reassign: move %s: %w", id, err)
+		}
+	}
+	return out, nil
+}
+
+// selectWorkItems picks the tasks of this call (see [bulktransfer.Pick]).
+func (h BulkReassignWorkItemsHandler) selectWorkItems(ctx context.Context, cmd BulkReassignWorkItemsCommand) ([]workitem.ID, int, error) {
+	filter := workitem.ListFilter{AssignedToMembershipID: cmd.FromAssignee, OpenOnly: true}
+	if v := cmd.OnlyVisibleTo; v != nil {
+		filter.SelfFilter = v.Members
+		if filter.SelfFilter == nil {
+			filter.SelfFilter = []string{} // restricted to nobody, never "the whole company"
+		}
+		filter.AlsoAssignedBy = v.AssignedBy
+	}
+	return bulktransfer.Pick(cmd.WorkItemIDs, cmd.Limit,
+		func(cursor pagination.Cursor) (pagination.Page[*workitem.WorkItem], error) {
+			return h.repo.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)
+		},
+		func(w *workitem.WorkItem) (workitem.ID, bool) { return w.ID(), true })
+}

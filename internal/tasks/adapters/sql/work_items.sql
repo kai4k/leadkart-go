@@ -117,6 +117,16 @@ ORDER  BY due_at ASC
 LIMIT  sqlc.arg('row_limit')::int;
 
 
+-- name: CountOpenByAssignee :many
+-- The open tasks one member holds, by state: the tasks half of the handover summary (ADR 0076).
+SELECT state, COUNT(*)::int AS n
+FROM   tasks.work_items
+WHERE  tenant_id = $1
+  AND  NOT is_deleted
+  AND  assigned_to_membership_id = $2
+  AND  state IN ('pending', 'in_progress', 'overdue')
+GROUP  BY state;
+
 -- name: DashboardCounts :one
 -- Single-query CTE produces the BRD §6.8 dashboard counts:
 --   today           — open tasks due on the same UTC day as as_of

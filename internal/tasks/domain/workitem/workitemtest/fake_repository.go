@@ -204,6 +204,25 @@ func (r *FakeRepository) ListOverdueCandidates(_ context.Context, tenantID tenan
 	return out, nil
 }
 
+// CountOpenByState mirrors the adapter: the open tasks one member holds, by state.
+func (r *FakeRepository) CountOpenByState(_ context.Context, tenantID tenant.ID, assignee string) (workitem.OpenCounts, error) {
+	var out workitem.OpenCounts
+	for _, w := range r.ByID {
+		if _, deleted := r.Deleted[w.ID()]; deleted || w.TenantID() != tenantID || w.AssignedToMembershipID() != assignee {
+			continue
+		}
+		switch w.State() {
+		case workitem.StatePending:
+			out.Pending++
+		case workitem.StateInProgress:
+			out.InProgress++
+		case workitem.StateOverdue:
+			out.Overdue++
+		}
+	}
+	return out, nil
+}
+
 // CountDashboard mirrors the SQL CTE in the adapter. Filters by
 // visibleMembershipIDs (set semantics) — empty/nil means count
 // everything in the tenant.

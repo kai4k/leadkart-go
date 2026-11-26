@@ -75,6 +75,7 @@ func TestWorkItemCommands_ScopeIsCheckedInsideTheCommand(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			require.ErrorIs(t, tc.run(), command.ErrWorkItemNotFound)
 			require.Equal(t, f.owner, f.repo.ByID[f.wid].AssignedToMembershipID())
 			require.Equal(t, workitem.StatePending, f.repo.ByID[f.wid].State())

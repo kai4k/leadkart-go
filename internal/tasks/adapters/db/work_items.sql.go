@@ -11,6 +11,47 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countOpenByAssignee = `-- name: CountOpenByAssignee :many
+SELECT state, COUNT(*)::int AS n
+FROM   tasks.work_items
+WHERE  tenant_id = $1
+  AND  NOT is_deleted
+  AND  assigned_to_membership_id = $2
+  AND  state IN ('pending', 'in_progress', 'overdue')
+GROUP  BY state
+`
+
+type CountOpenByAssigneeParams struct {
+	TenantID               pgtype.UUID
+	AssignedToMembershipID pgtype.UUID
+}
+
+type CountOpenByAssigneeRow struct {
+	State string
+	N     int32
+}
+
+// The open tasks one member holds, by state: the tasks half of the handover summary (ADR 0076).
+func (q *Queries) CountOpenByAssignee(ctx context.Context, arg CountOpenByAssigneeParams) ([]CountOpenByAssigneeRow, error) {
+	rows, err := q.db.Query(ctx, countOpenByAssignee, arg.TenantID, arg.AssignedToMembershipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountOpenByAssigneeRow
+	for rows.Next() {
+		var i CountOpenByAssigneeRow
+		if err := rows.Scan(&i.State, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dashboardCounts = `-- name: DashboardCounts :one
 WITH scoped AS (
     SELECT state, due_at, completed_at, assigned_to_membership_id

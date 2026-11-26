@@ -89,6 +89,17 @@ type Repository interface {
 	// are scoped to a single membership (self view). `asOf` is the
 	// reference instant for Today (same calendar day) + CompletedToday.
 	CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, asOf time.Time) (DashboardCounts, error)
+
+	// CountOpenByState returns how many open tasks (pending, in progress, overdue) one member
+	// holds: what a leaver leaves behind (ADR 0076 handover summary).
+	CountOpenByState(ctx context.Context, tenantID tenant.ID, assignee string) (OpenCounts, error)
+}
+
+// OpenCounts is the open tasks one member holds, by state.
+type OpenCounts struct {
+	Pending    int
+	InProgress int
+	Overdue    int
 }
 
 // ListFilter narrows the work-item-list result set. All fields are
