@@ -62,7 +62,8 @@ func TestWriteNoteResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 	broken := app.Application{Queries: app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(failingNotes{repo})}}
 
 	get := httptest.NewRecorder()
-	gr := answerRequest(t, tid, read)
+	all := permission.IdentityPermissions.Orders.Orders.ReadAll // the all scope on orders (ADR 0076 N-9), as the dispatch roles hold it
+	gr := answerRequest(t, tid, read, all)
 	gr.SetPathValue("consignmentNoteId", noteID)
 	handleGet(log, working).ServeHTTP(get, gr)
 	if get.Code != http.StatusOK {
@@ -76,9 +77,9 @@ func TestWriteNoteResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 		wantStatus int
 		wantBody   string
 	}{
-		{"a reader gets the GET's body", working, []string{read, manage}, http.StatusOK, get.Body.String()},
-		{"a writer without read gets 204", working, []string{manage}, http.StatusNoContent, ""},
-		{"a read failing after the commit is 204", broken, []string{read, manage}, http.StatusNoContent, ""},
+		{"a reader gets the GET's body", working, []string{read, manage, all}, http.StatusOK, get.Body.String()},
+		{"a writer without read gets 204", working, []string{manage, all}, http.StatusNoContent, ""},
+		{"a read failing after the commit is 204", broken, []string{read, manage, all}, http.StatusNoContent, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 )
 
 // The team tier of every lead scope reads the reporting tree through the shared
@@ -85,6 +86,52 @@ func (a *crmLeadAssignments) LeadIDsAssignedTo(ctx context.Context, tenantID ten
 		return nil, err
 	}
 	return out, nil
+}
+
+// orderLeadLookup answers dispatchapp.OrderLeadResolver from orders.orders (ADR 0076 N-9: a
+// consignment note follows its order's lead scope). Dispatch may not read the Orders
+// schema, so the composition root does.
+type orderLeadLookup struct {
+	tx *pg.Transactor
+}
+
+var _ dispatchapp.OrderLeadResolver = orderLeadLookup{}
+
+const orderLeadSQL = `
+SELECT customer_lead_id
+FROM   orders.orders
+WHERE  tenant_id = $1
+  AND  id = $2
+`
+
+// LeadOfOrder satisfies dispatchapp.OrderLeadResolver.
+func (l orderLeadLookup) LeadOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (string, bool, error) {
+	tid, err := uuid.Parse(string(tenantID))
+	if err != nil {
+		return "", false, fmt.Errorf("order leads: parse tenant id %q: %w", tenantID, err)
+	}
+	oid, err := uuid.Parse(orderID)
+	if err != nil {
+		return "", false, fmt.Errorf("order leads: parse order id %q: %w", orderID, err)
+	}
+	var lead string
+	found := false
+	err = l.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		var id pgtype.UUID
+		qerr := tx.QueryRow(ctx, orderLeadSQL, pgtype.UUID{Bytes: tid, Valid: true}, pgtype.UUID{Bytes: oid, Valid: true}).Scan(&id)
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if qerr != nil {
+			return fmt.Errorf("order leads: query: %w", qerr)
+		}
+		lead, found = uuid.UUID(id.Bytes).String(), id.Valid
+		return nil
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return lead, found, nil
 }
 
 // AssigneeOf satisfies leadscope.LeadSource.

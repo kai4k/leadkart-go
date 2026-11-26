@@ -6,6 +6,7 @@ const (
 	errCodeInvalidConsignmentID    = "invalid_consignment_note_id"
 	errCodeInvalidOrderID          = "invalid_order_id"
 	errCodeOrderIDRequired         = "order_id_required"
+	errCodeOrderNotFound           = "order_not_found"
 	errCodeDocketRequired          = "docket_number_required"
 	errCodeReasonRequired          = "reason_required"
 	errCodeConsignmentNoteNotFound = "consignment_note_not_found"

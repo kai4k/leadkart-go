@@ -74,14 +74,15 @@ func TestE2E_OrderWrites_WithoutReadPermission_Answer204(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "orderview")
 	p := permission.IdentityPermissions.Orders
+	// a Sales Manager holds read and manage; revoke read: manage alone must commit and answer no body.
+	// The quotation is on the writer's own lead: a write outside the scope is a 404 (ADR 0076 W1).
+	m, tok := f.writerWith(t, owner, "oview", []string{p.Quotations.Manage}, []string{p.Quotations.Read})
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", owner.AccessToken,
-		ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(), Items: ordersSampleItems()})
+		ordersports.CreateQuotationRequest{CustomerLeadID: f.seedLeadAssignedTo(t, owner.TenantID, m.membershipID), Items: ordersSampleItems()})
 	var c ordersports.CreateQuotationResponse
 	if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 		t.Fatalf("create quotation: %d %s", r.status, r.body)
 	}
-	// a Sales Manager holds read and manage; revoke read: manage alone must commit and answer no body
-	_, tok := f.writerWith(t, owner, "oview", []string{p.Quotations.Manage}, []string{p.Quotations.Read})
 	rej := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations/"+c.QuotationID+"/reject", tok,
 		ordersports.RejectQuotationRequest{Reason: "price"})
 	f.want204(t, "reject without quotations.read", rej)

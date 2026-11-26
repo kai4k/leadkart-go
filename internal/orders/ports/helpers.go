@@ -118,6 +118,47 @@ func quotationScope(ctx context.Context, a app.Application) (leadscope.Scope, er
 	return authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
 }
 
+// requireOrderInScope is the first step of every write on an order (ADR 0076 W1, W8): the
+// order must be in the caller's lead scope, else 404 order_not_found (the answer of an
+// order that does not exist) and the command never runs. It reports whether to go on.
+// It runs after the route's own 403 and the request's 400s, and before any 409/422.
+func requireOrderInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, op string) bool {
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, op+": scope", err)
+		return false
+	}
+	_, err = a.Queries.GetOrder.Handle(r.Context(), query.GetOrderQuery{TenantID: tid, OrderID: id, Scope: scope})
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, query.ErrOrderNotFound):
+		writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+	default:
+		internal(w, log, r, op+": scope check", err)
+	}
+	return false
+}
+
+// requireQuotationInScope is [requireOrderInScope] for a quotation (404 quotation_not_found).
+func requireQuotationInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, op string) bool {
+	scope, err := quotationScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, op+": scope", err)
+		return false
+	}
+	_, err = a.Queries.GetQuotation.Handle(r.Context(), query.GetQuotationQuery{TenantID: tid, QuotationID: id, Scope: scope})
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, query.ErrQuotationNotFound):
+		writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
+	default:
+		internal(w, log, r, op+": scope check", err)
+	}
+	return false
+}
+
 // readQuotationDto is the single-quotation read shared by GET
 // /orders/quotations/{id} and every quotation write's answer (ADR 0074), under
 // the same lead scope: a quotation on a lead outside it is query.ErrQuotationNotFound.

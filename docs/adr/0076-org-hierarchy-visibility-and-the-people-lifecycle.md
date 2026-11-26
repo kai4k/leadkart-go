@@ -316,7 +316,7 @@ Tasks are owned by assignee and not by lead because a task is a general work req
 
 **F2. Recursive query, not a closure table.** The walk reads at most the company's members through `idx_memberships_reports_to`. Budget: 5 ms at the 95th percentile for the whole tree of a 5,000-member company, pinned by an integration benchmark. A closure table is revisited only if a company passes 20,000 members or the budget is missed.
 
-**F3. The lead-id list stays for now** (N-8). Orders and quotations are still filtered by the lead ids visible to the scope (ADR 0075). Two numbers are recorded per scoped list: members in scope and lead ids bound. When a scoped list binds more than 50,000 lead ids, or its 95th percentile passes 150 ms, the fix is to store the owner on orders and quotations (`owner_membership_id`, fed by `crm.lead_assigned.v1`) and filter on that column; single reads and writes keep the direct lead check so they never lag.
+**F3. The lead-id list stays for now** (N-8). Orders and quotations are still filtered by the lead ids visible to the scope (ADR 0075). Two numbers are recorded per scoped list: members in scope and lead ids bound. When a scoped list binds more than 50,000 lead ids, or its 95th percentile passes 150 ms, the fix is to store the owner on orders and quotations (`owner_membership_id`, fed by `crm.lead_assigned.v1`) and filter on that column; single reads and writes keep the direct lead check so they never lag. **Status (G4c): not built, and not yet measured.** Nothing records the two numbers today; adding that log line (members in scope, lead ids bound, per scoped list) is the first step when a company's data starts to grow, and the build waits for one of the two thresholds above to be crossed in that log.
 
 **F4. If a cache is ever added,** it is keyed by company and member, lives at most 30 seconds (the security-stamp profile of ADR 0042), is evicted on manager-changed, deactivated and reactivated events, and never stores "all".
 
@@ -674,10 +674,23 @@ Decisions taken while building, where the draft left room:
 * **F2 measured**: the whole tree of a 5,000-member company (fan-out 8) reads in about 16 ms best-of-20 in the integration test container, row-level security evaluated per row (the 5 ms budget stays the target on production hardware; the closure-table trigger of F2 is unchanged). The planner needs statistics on `identity.tenant_memberships`: on a freshly seeded table without `ANALYZE` the same read took about 420 ms because it priced the tenant index as a few rows. Autovacuum does that in a real database.
 * **The transfer's `reason`** is required and validated, and is kept with the reporting-line history when L12 is built.
 
+### Phase B, G4c: built (branch `feat/g4c-orders-dispatch`)
+
+| Rule | Where it lives |
+|---|---|
+| W1, N-1 (every Orders write checks the scope first; 404 out of scope; the command never runs; the credit note uses the caller's scope) | `internal/orders/ports/helpers.go` `requireOrderInScope` / `requireQuotationInScope`, called by the ten order and quotation writes in `http.go` after the 400 checks and before the command; tests `TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun` (W-1: all eleven writes, body identical to an unknown id, state and payments unchanged), `TestE2E_OrderSubResources_FollowTheOrderLeadScope` (W-4, flipped from 204 to 404) |
+| W2 (answer order 401, 403, 400, 404, then 409/422) | the guards sit after route permission, id and body decoding and before the command, so state and validation answers are given only for a record inside the scope |
+| W3 (create under a parent needs the parent in scope) | quotation create: `Leads leadscope.LeadSource` on the Orders `Application`, 404 `lead_not_found`, identical to an unknown lead (`TestE2E_QuotationCreate_NeedsTheLeadInScope`, W-5); consignment-note create: 404 `order_not_found` |
+| V2, functional all | dispatch and accounts roles hold `orders.orders.read_all`, so list, detail, payments, invoice and consignment notes are company-wide for them and nothing else is (`TestE2E_FunctionalAll_DispatchAndAccountsSeeEveryOrder`, V-6, V-7: 403 on quotation routes) |
+| N-9, W11 (consignment notes follow their order's lead scope) | `internal/dispatch/ports/scope.go` (`orderInScope`, `requireNoteInScope`); the order-to-lead bridge `orderLeadLookup` in `cmd/api/leadscope_bridge.go` bound to `dispatchapp.Application.OrderLeads`; both GETs, create and the four transitions; tests `TestE2E_ConsignmentNotes_FollowTheOrderLeadScope` (V-11, W-11), `TestNotes_OutsideTheOrdersScopeAreNotFoundAndNoCommandRuns` |
+| N-8 | no build; the trigger is in F3 below |
+
+Two decisions taken while building. A restricted caller's create of a consignment note for an order that does not exist answers 404 `order_not_found`; an all-scope caller still creates (the create never looked the order up, and the all scope is not narrowed by the bridge). The check runs before the command and outside its transaction (W8): a reassignment between check and write is accepted.
+
 ### Phase A: deferred to Phase B or later (named, not forgotten)
 
 * L12 `identity.reporting_line_history` and `GET /users/{userId}/reporting-history`; `POST /users` `manager_id`; the `GET /users` filters (`reports_to`, `manager=none|inactive`); `GET /users/names`; the audit-feed filters `actor`, `from`, `to`; the reporting-line side of the leaver screen.
-* W1 to W9, W11 (every Orders, Tasks and Dispatch write follows the read scope; assignment targets; terminal-stage reassignment; reminders and tasks that move with a lead), the unassigned pool in the CRM data path, the bulk lead and task transfers, the handover queue and summaries (G4b, G4c). The resolver they need is above.
+* W1 to W9, W11 (every Orders, Tasks and Dispatch write follows the read scope; assignment targets; terminal-stage reassignment; reminders and tasks that move with a lead), the unassigned pool in the CRM data path, the bulk lead and task transfers, the handover queue and summaries (G4b, G4c). The resolver they need is above. **G4c has since built W1 to W3 and W11 for Orders and Dispatch (section above); the CRM and Tasks parts stay with G4b.**
 * The owner-column plan of F3 (N-8) stays a measured trigger, not a build.
 
 ### Phase B, G4b: built (branch `feat/g4b-crm-tasks`: CRM leads, reminders, Tasks)

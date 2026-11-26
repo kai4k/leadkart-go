@@ -1,0 +1,187 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
+// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
+
+// ADR 0076 W1, W2 and V2: every Orders write follows the read scope. A write on a record
+// outside the caller's scope is the 404 of a record that does not exist and the command
+// never runs; the dispatch and accounts functions hold the all scope on orders.
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+)
+
+// stateOf reads a quotation or order as the owner and returns its state.
+func (f e2eFixture) stateOf(t *testing.T, ownerTok, path string) string {
+	t.Helper()
+	r := f.authedJSON(t, http.MethodGet, path, ownerTok, nil)
+	var v struct {
+		State string `json:"state"`
+	}
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &v) != nil {
+		t.Fatalf("GET %s: %d %s", path, r.status, r.body)
+	}
+	return v.State
+}
+
+func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "wscope")
+	p := permission.IdentityPermissions.Orders
+	rep := f.createMember(t, owner, "rep")
+	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	// a rep holding every write permission: only the scope can stop them
+	f.grantOverrides(t, owner.AccessToken, rep.membershipID, []string{p.Orders.Manage, p.Invoices.Read}, nil)
+	repTok := f.loginToken(t, rep.email, rep.password)
+
+	otherLead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	_, orderID := f.quoteAndOrder(t, owner.AccessToken, otherLead)
+	cr := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", owner.AccessToken,
+		ordersports.CreateQuotationRequest{CustomerLeadID: otherLead, Items: ordersSampleItems()})
+	var draft ordersports.CreateQuotationResponse
+	if cr.status != http.StatusCreated || json.Unmarshal(cr.body, &draft) != nil {
+		t.Fatalf("create draft quotation: %d %s", cr.status, cr.body)
+	}
+	quoteID := draft.QuotationID
+
+	unknownOrder, unknownQuote := uuid.NewString(), uuid.NewString()
+	order := func(op string) func(string) string {
+		return func(id string) string { return "/api/v1/orders/orders/" + id + "/" + op }
+	}
+	quote := func(op string) func(string) string {
+		return func(id string) string { return "/api/v1/orders/quotations/" + id + "/" + op }
+	}
+	cases := []struct {
+		name         string
+		path         func(id string) string
+		body         any
+		unknown, own string
+		wantCode     string
+	}{
+		{"revise", quote("revise"), ordersports.ReviseQuotationRequest{Items: ordersSampleItems()}, unknownQuote, quoteID, "quotation_not_found"},
+		{"approve", quote("approve"), nil, unknownQuote, quoteID, "quotation_not_found"},
+		{"reject", quote("reject"), ordersports.RejectQuotationRequest{Reason: "no"}, unknownQuote, quoteID, "quotation_not_found"},
+		{"token-payment", order("token-payment"), ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found"},
+		{"confirm", order("confirm"), nil, unknownOrder, orderID, "order_not_found"},
+		{"pack", order("pack"), ordersports.PackOrderRequest{CarrierName: "c", BoxCount: 1, WeightGrams: 1}, unknownOrder, orderID, "order_not_found"},
+		{"invoice", order("invoice"), nil, unknownOrder, orderID, "order_not_found"},
+		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no"}, unknownOrder, orderID, "order_not_found"},
+		{"complete", order("complete"), nil, unknownOrder, orderID, "order_not_found"},
+		{"payments", order("payments"), ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found"},
+		{"credit-notes", order("credit-notes"), ordersports.MintCreditNoteRequest{Reason: "r", AmountPaise: 1}, unknownOrder, orderID, "order_not_found"},
+	}
+	for _, tc := range cases {
+		// arch-test:serial — the rows share one fixture and the final no-write check reads their combined effect.
+		t.Run(tc.name, func(t *testing.T) {
+			out := f.authedJSON(t, http.MethodPost, tc.path(tc.own), repTok, tc.body)
+			unknown := f.authedJSON(t, http.MethodPost, tc.path(tc.unknown), repTok, tc.body)
+			if out.status != http.StatusNotFound || errorCode(t, out.body) != tc.wantCode {
+				t.Fatalf("out of scope: %d %s, want 404 %s", out.status, out.body, tc.wantCode)
+			}
+			if out.status != unknown.status || string(out.body) != string(unknown.body) {
+				t.Errorf("out of scope %d %s differs from unknown %d %s", out.status, out.body, unknown.status, unknown.body)
+			}
+		})
+	}
+
+	// nothing ran
+	if got := f.stateOf(t, owner.AccessToken, "/api/v1/orders/quotations/"+quoteID); got != "draft" {
+		t.Errorf("quotation state = %q, want draft (no write ran)", got)
+	}
+	if got := f.stateOf(t, owner.AccessToken, "/api/v1/orders/orders/"+orderID); got != "quotation_approved" {
+		t.Errorf("order state = %q, want quotation_approved (no write ran)", got)
+	}
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID+"/payments", owner.AccessToken, nil)
+	var l ordersports.ListPaymentsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &l) != nil || len(l.Payments) != 0 {
+		t.Errorf("payments after refused writes: %d %s, want 200 and none", r.status, r.body)
+	}
+}
+
+// TestE2E_QuotationCreate_NeedsTheLeadInScope: a quotation is created only on a lead the
+// caller's quotation scope sees; an out-of-scope lead answers as an unknown one (ADR 0076 W3).
+func TestE2E_QuotationCreate_NeedsTheLeadInScope(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "qcreate")
+	rep := f.createMember(t, owner, "rep")
+	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	repTok := f.loginToken(t, rep.email, rep.password)
+	mine := f.seedLeadAssignedTo(t, owner.TenantID, rep.membershipID)
+	other := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	create := func(tok, lead string) httpResp {
+		return f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok,
+			ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems()})
+	}
+	if r := create(repTok, mine); r.status != http.StatusCreated {
+		t.Errorf("create on my lead: %d %s, want 201", r.status, r.body)
+	}
+	out, unknown := create(repTok, other), create(repTok, uuid.NewString())
+	if out.status != http.StatusNotFound || errorCode(t, out.body) != "lead_not_found" {
+		t.Errorf("create on a lead outside the scope: %d %s, want 404 lead_not_found", out.status, out.body)
+	}
+	if out.status != unknown.status || string(out.body) != string(unknown.body) {
+		t.Errorf("out of scope %d %s differs from unknown lead %d %s", out.status, out.body, unknown.status, unknown.body)
+	}
+	if r := create(owner.AccessToken, other); r.status != http.StatusCreated {
+		t.Errorf("the owner (all scope) creates on any lead: %d %s, want 201", r.status, r.body)
+	}
+}
+
+// TestE2E_FunctionalAll_DispatchAndAccountsSeeEveryOrder: the dispatch and accounts
+// executives hold orders.orders.read_all and nothing in CRM or quotations (ADR 0076 V2).
+func TestE2E_FunctionalAll_DispatchAndAccountsSeeEveryOrder(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "funcall")
+	leads := []string{
+		f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString()),
+		f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString()),
+	}
+	var orderIDs []string
+	for _, l := range leads {
+		_, o := f.quoteAndOrder(t, owner.AccessToken, l)
+		orderIDs = append(orderIDs, o)
+	}
+	for _, roleName := range []string{role.SystemRoles.Tenant.DispatchExecutive, role.SystemRoles.Tenant.AccountsExecutive} {
+		m := f.createMember(t, owner, "fn")
+		f.assignRole(t, owner.AccessToken, m.membershipID, f.roleIDByName(t, owner.AccessToken, roleName))
+		tok := f.loginToken(t, m.email, m.password)
+		_, page, body := listOrders(t, f, tok, "", nil)
+		if len(page.Items) != len(orderIDs) {
+			t.Errorf("%s: order list has %d items, want %d (%s)", roleName, len(page.Items), len(orderIDs), body)
+		}
+		for _, id := range orderIDs {
+			if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+id, tok, nil); r.status != http.StatusOK {
+				t.Errorf("%s: GET order: %d %s, want 200", roleName, r.status, r.body)
+			}
+		}
+		// no quotation access at all
+		if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/quotations", tok, nil); r.status != http.StatusForbidden {
+			t.Errorf("%s: quotation list: %d %s, want 403", roleName, r.status, r.body)
+		}
+	}
+	// accounts reads payments of every order, and records one on an order of any lead
+	acc := f.createMember(t, owner, "acc")
+	f.assignRole(t, owner.AccessToken, acc.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.AccountsExecutive))
+	accTok := f.loginToken(t, acc.email, acc.password)
+	pay := ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}
+	for _, id := range orderIDs {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+id+"/payments", accTok, pay); r.status != http.StatusCreated {
+			t.Errorf("accounts record payment: %d %s, want 201", r.status, r.body)
+		}
+		if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+id+"/payments", accTok, nil); r.status != http.StatusOK {
+			t.Errorf("accounts list payments: %d %s, want 200", r.status, r.body)
+		}
+	}
+}

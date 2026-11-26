@@ -6,6 +6,7 @@ const (
 	errCodeInvalidQuotationID = "invalid_quotation_id"
 	errCodeInvalidOrderID     = "invalid_order_id"
 	errCodeQuotationNotFound  = "quotation_not_found"
+	errCodeLeadNotFound       = "lead_not_found"
 	errCodeOrderNotFound      = "order_not_found"
 	errCodeInvoiceNotFound    = "invoice_not_found"
 	errCodeInvalidTransition  = "invalid_state_transition"
