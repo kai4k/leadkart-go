@@ -46,6 +46,10 @@ type Application struct {
 type MemberDirectory interface {
 	InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error)
 	EffectiveManager(ctx context.Context, tenantID tenancy.ID, memberID string) (string, error)
+	// IsActiveMember is a point lookup: whether memberID is an ACTIVE member of the company (false
+	// for a member who left and for an id that is not a member here). The assignee check of an
+	// all-scope caller uses it instead of walking the target's subtree.
+	IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
 }
 
 // Commands aggregates all CRM command handlers. One field per use case.
@@ -74,4 +78,6 @@ type Queries struct {
 	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
 	ListAssignmentHistory query.ListAssignmentHistoryHandler
 	ListCallLogs          query.ListCallLogsHandler
+	// ListReminderAssignments is the trail of reminders following their lead (ADR 0076 W7).
+	ListReminderAssignments query.ListReminderAssignmentsHandler
 }

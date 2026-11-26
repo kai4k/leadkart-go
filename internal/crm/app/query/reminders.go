@@ -73,6 +73,9 @@ type ListPendingRemindersQuery struct {
 	// RemindedIn narrows to the reminders that remind one of these members (ADR 0076 L4:
 	// the caller plus the leavers they stand in for). nil = no narrowing.
 	RemindedIn []string
+	// ResponsibleFor widens RemindedIn with the reminders whose custody projection names this
+	// member (the leavers they stand in for), read through the responsible index.
+	ResponsibleFor string
 }
 
 // ListPendingRemindersHandler runs the dashboard list.
@@ -96,6 +99,7 @@ func (h ListPendingRemindersHandler) Handle(ctx context.Context, q ListPendingRe
 	}
 	filter := q.Filter
 	filter.RemindedIn = q.RemindedIn
+	filter.ResponsibleFor = q.ResponsibleFor
 	if q.SelfFilter != nil {
 		filter.LeadAssigneeIn = q.SelfFilter
 	}

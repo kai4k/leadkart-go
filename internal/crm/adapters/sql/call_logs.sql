@@ -20,6 +20,19 @@ SELECT id, tenant_id, lead_id, outcome, notes,
 FROM   crm.call_logs
 WHERE  id = $1;
 
+-- name: ListCallLogsPageByLead :many
+-- One keyset page of a lead's call log, newest first on (logged_at, id) per ADR 0038 (LIMIT is
+-- page_size + 1: peek one extra).
+SELECT id, tenant_id, lead_id, outcome, notes,
+       logged_by_membership_id, logged_at, created_at,
+       callback_window_start_at, callback_window_end_at
+FROM   crm.call_logs
+WHERE  lead_id = $1
+  AND  (sqlc.narg('cursor_logged_at')::timestamptz IS NULL OR
+        (logged_at, id) < (sqlc.narg('cursor_logged_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY logged_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
 -- name: ListCallLogsByLead :many
 SELECT id, tenant_id, lead_id, outcome, notes,
        logged_by_membership_id, logged_at, created_at,

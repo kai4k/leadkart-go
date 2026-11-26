@@ -9,6 +9,7 @@ const (
 	errCodeInvalidPriority     = "invalid_priority"
 	errCodeInvalidState        = "invalid_state"
 	errCodeInvalidCursor       = "invalid_cursor"
+	errCodeInvalidPageSize     = "invalid_page_size"
 	errCodeInvalidDueAt        = "invalid_due_at"
 	errCodeWorkItemNotFound    = "work_item_not_found"
 	errCodeWorkItemTerminal    = "work_item_terminal"

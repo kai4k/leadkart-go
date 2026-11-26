@@ -119,7 +119,7 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	go func() {
 		secondDone <- f.reminders.UpdateByID(ctx, f.tid, rem.ID(), func(r *reminder.Reminder) (bool, error) {
 			close(secondRead)
-			return true, r.Reassign(heir)
+			return true, r.Reassign(heir, assignee, "test", "", f.now)
 		})
 	}()
 	select {

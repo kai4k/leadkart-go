@@ -145,6 +145,28 @@ type ListLeadAssignmentsResponse struct {
 	NextCursor string              `json:"next_cursor,omitzero"`
 }
 
+// LeadReminderAssignmentDto is one row of GET /api/v1/crm/leads/{leadId}/reminder-assignments (ADR
+// 0076 W7): a pending reminder followed its lead from one assignee to the next. Every id is a
+// membership id (the reminder id is the reminder's own).
+type LeadReminderAssignmentDto struct {
+	ID               string    `json:"id"`
+	ReminderID       string    `json:"reminder_id"`
+	LeadID           string    `json:"lead_id"`
+	PreviousAssignee string    `json:"previous_assignee_membership_id"`
+	Assignee         string    `json:"assignee_membership_id"`
+	AssignedBy       string    `json:"assigned_by_membership_id"`
+	Reason           string    `json:"reason,omitzero"`
+	BatchID          string    `json:"batch_id,omitzero"`
+	AssignedAt       time.Time `json:"assigned_at"`
+}
+
+// ListLeadReminderAssignmentsResponse is the page GET /api/v1/crm/leads/{leadId}/reminder-assignments returns.
+type ListLeadReminderAssignmentsResponse struct {
+	Items      []LeadReminderAssignmentDto `json:"items"`
+	HasMore    bool                        `json:"has_more"`
+	NextCursor string                      `json:"next_cursor,omitzero"`
+}
+
 // LeadCallDto is one row of GET /api/v1/crm/leads/{leadId}/calls (ADR 0076 section 5.3).
 type LeadCallDto struct {
 	ID                    string    `json:"id"`
@@ -234,6 +256,7 @@ const (
 	errCodeInvalidTemperature    = "invalid_temperature"
 	errCodeInvalidOutcome        = "invalid_outcome"
 	errCodeInvalidCursor         = "invalid_cursor"
+	errCodeInvalidPageSize       = "invalid_page_size"
 	errCodeLeadNotFound          = "lead_not_found"
 	errCodeAssigneeNotEligible   = "assignee_not_eligible"
 	errCodeInvalidResponsible    = "invalid_responsible"

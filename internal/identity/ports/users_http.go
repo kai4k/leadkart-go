@@ -518,7 +518,7 @@ func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
 			managerID = id
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusBadRequest, ErrCodeReasonRequired, "reason is required")
+			writeError(w, http.StatusUnprocessableEntity, ErrCodeReasonRequired, "reason is required")
 			return
 		}
 		res, err := a.Commands.TransferReports.Handle(r.Context(), command.TransferReportsCommand{

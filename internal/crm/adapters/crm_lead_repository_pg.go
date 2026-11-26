@@ -188,6 +188,7 @@ func (r *CrmLeadRepository) ListPage(
 		ProductRanges:   nullableTextArray(filter.ProductRanges),
 		DosageForms:     nullableTextArray(filter.DosageForms),
 		Stage:           pgconv.ZeroToNil(filter.Stage.String()),
+		Stages:          stagesParam(filter.Stages),
 		Temperature:     pgconv.ZeroToNil(filter.Temperature.String()),
 		City:            pgconv.ZeroToNil(filter.City),
 		Pincode:         pgconv.ZeroToNil(filter.Pincode),
@@ -479,6 +480,18 @@ func nullableTextArray(s []string) []string {
 		return nil
 	}
 	return s
+}
+
+// stagesParam is the list's stage-in filter: nil (no narrowing) when empty.
+func stagesParam(s []crmlead.Stage) []string {
+	if len(s) == 0 {
+		return nil
+	}
+	out := make([]string, len(s))
+	for i, st := range s {
+		out[i] = st.String()
+	}
+	return out
 }
 
 // nameQueryPattern wraps the caller-supplied name in `%pat%` so the

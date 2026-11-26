@@ -5,9 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/tasks/app"
@@ -16,39 +19,20 @@ import (
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
-// badRequest is a 400 answer: the wire code and what to tell the caller.
-type badRequest struct{ code, message string }
-
-// bulkCommand turns the request body into the command, or the 400 that names what is malformed.
-// The selection rule is the CRM bulk transfer's: exactly one of work_item_ids and
-// from_assignee_membership_id.
-func bulkCommand(req BulkReassignWorkItemsRequest, tid tenant.ID, actedBy string) (command.BulkReassignWorkItemsCommand, *badRequest) {
-	to, ok := authn.CanonicalID(req.ToAssigneeMembershipID)
-	if !ok {
-		return command.BulkReassignWorkItemsCommand{}, &badRequest{errCodeInvalidMembershipID, "to_assignee_membership_id must be a UUID"}
+// bulkCommand turns the request body into the command, or the 400 that names what is malformed:
+// the shared bulktransfer parse, the same one the CRM bulk assignment uses.
+func bulkCommand(req BulkReassignWorkItemsRequest, tid tenant.ID, actedBy string) (command.BulkReassignWorkItemsCommand, bulktransfer.Request, *bulktransfer.Problem) {
+	parsed, bad := bulktransfer.Parse(
+		bulktransfer.Raw{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.WorkItemIDs, From: req.FromAssigneeMembershipID},
+		authn.CanonicalID, bulktransfer.Codes{InvalidID: errCodeInvalidWorkItemID, TooMany: errCodeTooManyWorkItems})
+	if bad != nil {
+		return command.BulkReassignWorkItemsCommand{}, bulktransfer.Request{}, bad
 	}
-	cmd := command.BulkReassignWorkItemsCommand{TenantID: tid, ToAssignee: to, ActedBy: actedBy, Reason: strings.TrimSpace(req.Reason)}
-	for _, raw := range req.WorkItemIDs {
-		id, ok := authn.CanonicalID(raw)
-		if !ok {
-			return command.BulkReassignWorkItemsCommand{}, &badRequest{errCodeInvalidWorkItemID, "work_item_ids must be UUIDs"}
-		}
+	cmd := command.BulkReassignWorkItemsCommand{TenantID: tid, ToAssignee: parsed.To, ActedBy: actedBy, Reason: parsed.Reason, FromAssignee: parsed.From}
+	for _, id := range parsed.IDs {
 		cmd.WorkItemIDs = append(cmd.WorkItemIDs, workitem.ID(id))
 	}
-	if len(cmd.WorkItemIDs) > bulktransfer.Max {
-		return command.BulkReassignWorkItemsCommand{}, &badRequest{errCodeTooManyWorkItems, "at most 500 work_item_ids per call"}
-	}
-	if req.FromAssigneeMembershipID != "" {
-		from, ok := authn.CanonicalID(req.FromAssigneeMembershipID)
-		if !ok {
-			return command.BulkReassignWorkItemsCommand{}, &badRequest{errCodeInvalidMembershipID, "from_assignee_membership_id must be a UUID"}
-		}
-		cmd.FromAssignee = from
-	}
-	if bulktransfer.CheckSelection(len(cmd.WorkItemIDs), cmd.FromAssignee) != nil {
-		return command.BulkReassignWorkItemsCommand{}, &badRequest{errCodeInvalidSelection, "name either work_item_ids or from_assignee_membership_id, not both"}
-	}
-	return cmd, nil
+	return cmd, parsed, nil
 }
 
 // handleBulkReassignWorkItems is POST /api/v1/tasks/work-items/bulk-reassign (ADR 0076 L6): move a
@@ -72,9 +56,9 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		cmd, bad := bulkCommand(req, tenant.ID(effTenant), c.MembershipID)
+		cmd, parsed, bad := bulkCommand(req, tenant.ID(effTenant), c.MembershipID)
 		if bad != nil {
-			writeError(w, http.StatusBadRequest, bad.code, bad.message)
+			writeError(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -85,8 +69,8 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 			writeError(w, http.StatusForbidden, errCodeForbidden, "from_assignee_membership_id is outside your scope")
 			return
 		}
-		if cmd.Reason == "" {
-			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for a bulk transfer")
+		if bad := parsed.Validate(); bad != nil {
+			writeError(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		cmd.OnlyVisibleTo = visibilityOf(scope, c.MembershipID)
@@ -101,16 +85,77 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 		case errors.Is(err, bulktransfer.ErrSelection):
 			writeError(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())
 			return
+		case errors.Is(err, textlimit.ErrInvalid):
+			writeTooLong(w, err)
+			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "tasks: bulk reassign work items", "err", err)
 			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		resp := BulkReassignWorkItemsResponse{BatchID: out.BatchID, Moved: out.Moved, Skipped: make([]BulkReassignSkipped, 0, len(out.Skipped)), Remaining: out.Remaining}
+		resp := BulkReassignWorkItemsResponse{BatchID: out.BatchID, Assigned: out.Assigned, Skipped: make([]BulkReassignSkipped, 0, len(out.Skipped)), Remaining: out.Remaining}
 		for _, s := range out.Skipped {
-			resp.Skipped = append(resp.Skipped, BulkReassignSkipped{WorkItemID: s.WorkItemID.String(), Code: s.Code})
+			resp.Skipped = append(resp.Skipped, BulkReassignSkipped{WorkItemID: s.ID.String(), Code: s.Code})
 		}
 		writeJSON(w, http.StatusOK, resp)
+	})
+}
+
+// handleListWorkItemAssignments is GET /api/v1/tasks/work-items/{workItemId}/assignments (ADR 0076
+// A1/A2): the task's reassignment history, newest first, every row naming who moved it from whom to
+// whom, when, why and in which bulk batch; members who have left stay on the rows. It follows the
+// task's scope: a task the caller cannot see is 404, exactly like the detail.
+func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		tid := tenant.ID(effTenant)
+		id, ok := parseWorkItemID(w, r)
+		if !ok {
+			return
+		}
+		params := r.URL.Query()
+		cursor, err := pagination.Decode(params.Get("cursor"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			return
+		}
+		pageSize := 0
+		if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
+			n, perr := strconv.Atoi(raw)
+			if perr != nil || n < 1 {
+				writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, "page_size must be a positive integer")
+				return
+			}
+			pageSize = n
+		}
+		// the task's scope decides: one the caller cannot see is 404, before anything is read
+		if _, err := readWorkItemDto(r.Context(), a, tid, id); err != nil {
+			if errors.Is(err, query.ErrWorkItemNotFound) {
+				writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
+			} else {
+				log.ErrorContext(r.Context(), "tasks: work item scope check", "err", err)
+				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			}
+			return
+		}
+		page, err := a.Queries.ListAssignments.Handle(r.Context(), query.ListAssignmentsQuery{TenantID: tid, WorkItemID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "tasks: list work item assignments", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := ListWorkItemAssignmentsResponse{Items: make([]WorkItemAssignmentDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, WorkItemAssignmentDto{
+				ID: v.ID, WorkItemID: v.WorkItemID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
+				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
 	})
 }
 

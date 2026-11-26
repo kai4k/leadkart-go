@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -58,6 +59,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/tasks/work-items/handover-summary", read(handleHandoverSummary(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/bulk-reassign", reassign(handleBulkReassignWorkItems(log, a)))
 	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}", read(handleGetWorkItem(log, a)))
+	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}/assignments", read(handleListWorkItemAssignments(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/start", manage(handleStartWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/complete", manage(handleCompleteWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/cancel", manage(handleCancelWorkItem(log, a)))
@@ -535,6 +537,13 @@ func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Reques
 	})
 }
 
+// writeTooLong answers a free-text field the domain refused (over its limit, or holding U+0000):
+// 422 with the field-named code the web switches on.
+func writeTooLong(w http.ResponseWriter, err error) {
+	te, _ := textlimit.Of(err)
+	writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+}
+
 // mapMutationErr maps a failed work-item write (err is never nil); success is [writeWorkItemResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
@@ -542,6 +551,8 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 		writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
 	case errors.Is(err, command.ErrWorkItemTerminal):
 		writeError(w, http.StatusConflict, errCodeWorkItemTerminal, "")
+	case errors.Is(err, textlimit.ErrInvalid):
+		writeTooLong(w, err)
 	case errors.Is(err, workitem.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
 	case errors.Is(err, workitem.ErrConflict):

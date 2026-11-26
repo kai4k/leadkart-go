@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
@@ -15,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type bulkWorld struct {
@@ -88,7 +90,7 @@ func TestBulkAssign_ByLeadIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if out.Assigned != 3 || len(out.Skipped) != 1 || out.Skipped[0].LeadID != someoneElses || out.Skipped[0].Code != "lead_not_found" || out.BatchID == "" {
+	if out.Assigned != 3 || len(out.Skipped) != 1 || out.Skipped[0].ID != someoneElses || out.Skipped[0].Code != "lead_not_found" || out.BatchID == "" {
 		t.Fatalf("result %+v, want 3 assigned, %s skipped as lead_not_found, a batch id", out, someoneElses)
 	}
 	for _, id := range []crmlead.ID{open, customer, lost} {
@@ -169,5 +171,90 @@ func TestBulkAssign_TargetRules(t *testing.T) {
 	_, err = w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", EligibleAssignee: always})
 	if err == nil {
 		t.Error("a call with neither lead ids nor a source member was accepted")
+	}
+}
+
+// spyLeads records the order leads are locked (UpdateByID) and the filters of every list.
+type spyLeads struct {
+	crmlead.Repository
+	locked  []crmlead.ID
+	filters []crmlead.ListFilter
+}
+
+func (s *spyLeads) UpdateByID(ctx context.Context, tid tenant.ID, id crmlead.ID, fn func(*crmlead.CrmLead) (bool, error)) error {
+	s.locked = append(s.locked, id)
+	return s.Repository.UpdateByID(ctx, tid, id, fn)
+}
+
+func (s *spyLeads) ListPage(ctx context.Context, tid tenant.ID, f crmlead.ListFilter, c pagination.Cursor, n int) (pagination.Page[*crmlead.CrmLead], error) {
+	s.filters = append(s.filters, f)
+	return s.Repository.ListPage(ctx, tid, f, c, n)
+}
+
+func (w *bulkWorld) spied() *spyLeads {
+	spy := &spyLeads{Repository: w.leads}
+	w.assign = command.NewAssignLeadHandler(spy, w.history, w.reminders, fakeUoW{}, fixedTime, newTestHistoryID)
+	w.bulk = command.NewBulkAssignLeadsHandler(w.assign, spy, fakeUoW{}, uuid.NewString)
+	return spy
+}
+
+// M-1: a named id listed twice, not next to itself, moves and counts once.
+func TestBulkAssign_NonAdjacentDuplicateIDsCountOnce(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t)
+	a, b := w.leadOf(t, memLeaver, ""), w.leadOf(t, memLeaver, "")
+	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{a, b, a}, EligibleAssignee: always})
+	if err != nil || out.Assigned != 2 {
+		t.Fatalf("[a b a]: %+v, %v, want 2 assigned", out, err)
+	}
+}
+
+// M-2: leads are locked in id order whatever order the caller named them, so two overlapping
+// calls cannot deadlock on each other.
+func TestBulkAssign_LocksLeadsInIDOrder(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t)
+	var ids []crmlead.ID
+	for range 4 {
+		ids = append(ids, w.leadOf(t, memLeaver, ""))
+	}
+	spy := w.spied()
+	named := []crmlead.ID{ids[2], ids[0], ids[3], ids[1]}
+	if _, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: named, EligibleAssignee: always}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.IsSorted(spy.locked) {
+		t.Fatalf("locked in order %v, want ascending", spy.locked)
+	}
+}
+
+// M-3: a lead that moved to someone else between the selection and its turn is not pulled back
+// from the new holder: the single assignment refuses a stale expectation (the bulk call skips it
+// as lead_moved).
+func TestAssign_RefusesALeadThatMovedSinceSelection(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t)
+	id := w.leadOf(t, memLeaver, "")
+	_, err := w.assign.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor, ExpectedAssignee: memActor})
+	if !errors.Is(err, command.ErrLeadMoved) || w.holder(t, id) != memLeaver {
+		t.Fatalf("assign with a stale expectation: %v, holder %s, want ErrLeadMoved and no move", err, w.holder(t, id))
+	}
+}
+
+// M-5: the stage filter reaches the list query, so a member's whole book is never paged through.
+func TestBulkAssign_StagesAreFilteredByTheListQuery(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t)
+	w.leadOf(t, memLeaver, "converted")
+	w.leadOf(t, memLeaver, "lost")
+	w.leadOf(t, memLeaver, "")
+	spy := w.spied()
+	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", FromAssignee: memLeaver,
+		Stages: []crmlead.Stage{crmlead.StageConverted, crmlead.StageLost}, EligibleAssignee: always})
+	if err != nil || out.Assigned != 2 {
+		t.Fatalf("two stages: %+v, %v", out, err)
+	}
+	if len(spy.filters) == 0 || len(spy.filters[0].Stages) != 2 {
+		t.Fatalf("list filters %+v, want Stages pushed into the query", spy.filters)
 	}
 }

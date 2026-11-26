@@ -99,8 +99,9 @@ func newAccessWorld(t *testing.T) *accessWorld {
 			MarkReminderSent:      command.NewMarkReminderSentHandler(w.reminders, w.leads, now),
 			CancelReminder:        command.NewCancelReminderHandler(w.reminders, w.leads, now),
 		},
-		Queries:  app.Queries{GetLead: cmdquery.NewGetLeadHandler(w.leads)},
-		LeadTeam: teamOf{}, // every member exists and is active
+		Queries:   app.Queries{GetLead: cmdquery.NewGetLeadHandler(w.leads)},
+		LeadTeam:  teamOf{},        // every member exists and is active
+		Directory: fakeDirectory{}, // an all-scope caller's target is one point lookup
 	}
 	return w
 }
@@ -304,7 +305,7 @@ func TestReminders_FollowTheLeadsScopeNotTheRemindersAssignee(t *testing.T) {
 		w := newAccessWorld(t)
 		// the lead stays with w.owner; the reminder points at w.other (the lead moved, the reminder not yet)
 		err := w.reminders.UpdateByID(t.Context(), tenant.ID(w.tenantID), reminder.ID(w.remID), func(r *reminder.Reminder) (bool, error) {
-			return true, r.Reassign(w.other)
+			return true, r.Reassign(w.other, w.owner, "handover", "", time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -409,6 +410,7 @@ func TestAssignLead_TargetMustBeActiveAndInScope(t *testing.T) {
 				active: map[string]bool{w.owner: true, w.other: true, ids["inactive"]: false, ids["outsider"]: true},
 				under:  map[string][]string{w.owner: {w.other, ids["inactive"]}},
 			}
+			w.app.Directory = fakeDirectory{members: []string{w.owner, w.other, ids["inactive"], ids["outsider"]}, inactive: []string{ids["inactive"]}}
 			target := ids[tc.target]
 			body := `{"assignee_membership_id":"` + target + `","reason":"handover"}`
 			r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner, tc.perms...)), http.MethodPost, "/", strings.NewReader(body))

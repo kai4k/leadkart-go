@@ -171,6 +171,28 @@ func (r *Reader) InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]
 	return out, err
 }
 
+// IsActiveMember is a point lookup on the member's own row: true only for an ACTIVE member of the
+// company (false for one who left and for an id that is no member here). It satisfies the CRM
+// Directory; the assignee check of an all-scope caller needs the one row, not the subtree.
+func (r *Reader) IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error) {
+	tid, mid, err := parseTenantAndMember(tenantID, memberID)
+	if err != nil {
+		return false, err
+	}
+	var active bool
+	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		qerr := tx.QueryRow(ctx, `SELECT status = 'active' FROM identity.tenant_memberships WHERE tenant_id = $1 AND id = $2`, tid, mid).Scan(&active)
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if qerr != nil {
+			return fmt.Errorf("hierarchy is-active member: query: %w", qerr)
+		}
+		return nil
+	})
+	return active, err
+}
+
 // reportTruncated is H9: the walk returned what it found; make the bad data loud.
 func (r *Reader) reportTruncated(ctx context.Context, tenantID tenancy.ID, memberID string, cycles, capped int) {
 	r.log.ErrorContext(ctx, "hierarchy walk truncated: the reporting tree has a cycle or is deeper than the cap",

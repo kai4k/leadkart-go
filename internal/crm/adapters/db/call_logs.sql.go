@@ -121,3 +121,60 @@ func (q *Queries) ListCallLogsByLead(ctx context.Context, leadID pgtype.UUID) ([
 	}
 	return items, nil
 }
+
+const listCallLogsPageByLead = `-- name: ListCallLogsPageByLead :many
+SELECT id, tenant_id, lead_id, outcome, notes,
+       logged_by_membership_id, logged_at, created_at,
+       callback_window_start_at, callback_window_end_at
+FROM   crm.call_logs
+WHERE  lead_id = $1
+  AND  ($2::timestamptz IS NULL OR
+        (logged_at, id) < ($2::timestamptz, $3::uuid))
+ORDER  BY logged_at DESC, id DESC
+LIMIT  $4::int
+`
+
+type ListCallLogsPageByLeadParams struct {
+	LeadID         pgtype.UUID
+	CursorLoggedAt pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	PageSize       int32
+}
+
+// One keyset page of a lead's call log, newest first on (logged_at, id) per ADR 0038 (LIMIT is
+// page_size + 1: peek one extra).
+func (q *Queries) ListCallLogsPageByLead(ctx context.Context, arg ListCallLogsPageByLeadParams) ([]CrmCallLog, error) {
+	rows, err := q.db.Query(ctx, listCallLogsPageByLead,
+		arg.LeadID,
+		arg.CursorLoggedAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmCallLog
+	for rows.Next() {
+		var i CrmCallLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.Outcome,
+			&i.Notes,
+			&i.LoggedByMembershipID,
+			&i.LoggedAt,
+			&i.CreatedAt,
+			&i.CallbackWindowStartAt,
+			&i.CallbackWindowEndAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

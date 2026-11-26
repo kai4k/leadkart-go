@@ -323,6 +323,37 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:           e.At.UTC(),
 		}, nil
 
+	case reminder.ReassignedEvent:
+		reminderID, err := parseUUID("reminder_id", e.ReminderID.String())
+		if err != nil {
+			return nil, err
+		}
+		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		leadID, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		previous, err := parseUUID("previous_assignee", e.PreviousAssignee)
+		if err != nil {
+			return nil, err
+		}
+		next, err := parseUUID("new_assignee_membership_id", e.NewAssignee)
+		if err != nil {
+			return nil, err
+		}
+		by, err := parseUUID("reassigned_by_membership_id", e.ReassignedByMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return CrmReminderReassignedV1{
+			ReminderID: reminderID, TenantIDClaim: tenantID, LeadID: leadID,
+			PreviousAssignee: previous, NewAssigneeMembershipID: next, ReassignedByMembershipID: by,
+			Reason: e.Reason, BatchID: e.BatchID, OccurredAtUTC: e.At.UTC(),
+		}, nil
+
 	default:
 		// Programmer error per reviewer H5 — a domain event has no
 		// integration counterpart wired. Fail-loud: tests recover the

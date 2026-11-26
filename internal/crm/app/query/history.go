@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -59,19 +57,19 @@ func (h ListAssignmentHistoryHandler) Handle(ctx context.Context, q ListAssignme
 	if q.TenantID.IsZero() || q.LeadID.IsZero() {
 		return pagination.Page[AssignmentView]{}, errors.New("crm list_assignment_history: tenant and lead id required")
 	}
-	rows, err := h.history.ListByLead(ctx, q.TenantID, q.LeadID)
+	page, err := h.history.ListPageByLead(ctx, q.TenantID, q.LeadID, q.Cursor, pagination.ClampPageSize(q.PageSize))
 	if err != nil {
 		return pagination.Page[AssignmentView]{}, fmt.Errorf("crm list_assignment_history: %w", err)
 	}
-	views := make([]AssignmentView, 0, len(rows))
-	for _, e := range rows {
+	views := make([]AssignmentView, 0, len(page.Items))
+	for _, e := range page.Items {
 		views = append(views, AssignmentView{
 			ID: e.ID().String(), LeadID: e.LeadID().String(),
 			PreviousAssignee: e.PreviousAssignee(), Assignee: e.AssigneeMembershipID(), AssignedBy: e.AssignedByMembershipID(),
 			Reason: e.Reason(), BatchID: e.BatchID(), AssignedAt: e.AssignedAt(),
 		})
 	}
-	return pageNewestFirst(views, q.Cursor, q.PageSize, func(v AssignmentView) (time.Time, string) { return v.AssignedAt, v.ID }), nil
+	return pagination.Page[AssignmentView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }
 
 // CallLogView is one call logged on a lead.
@@ -112,44 +110,17 @@ func (h ListCallLogsHandler) Handle(ctx context.Context, q ListCallLogsQuery) (p
 	if q.TenantID.IsZero() || q.LeadID.IsZero() {
 		return pagination.Page[CallLogView]{}, errors.New("crm list_call_logs: tenant and lead id required")
 	}
-	rows, err := h.calls.ListByLead(ctx, q.TenantID, q.LeadID)
+	page, err := h.calls.ListPageByLead(ctx, q.TenantID, q.LeadID, q.Cursor, pagination.ClampPageSize(q.PageSize))
 	if err != nil {
 		return pagination.Page[CallLogView]{}, fmt.Errorf("crm list_call_logs: %w", err)
 	}
-	views := make([]CallLogView, 0, len(rows))
-	for _, c := range rows {
+	views := make([]CallLogView, 0, len(page.Items))
+	for _, c := range page.Items {
 		w := c.CallbackWindow()
 		views = append(views, CallLogView{
 			ID: c.ID().String(), LeadID: c.LeadID().String(), Outcome: c.Outcome().String(), Notes: c.Notes(),
 			LoggedBy: c.LoggedByMembershipID(), LoggedAt: c.LoggedAt(), CallbackWindowStart: w.Start, CallbackWindowEnd: w.End,
 		})
 	}
-	return pageNewestFirst(views, q.Cursor, q.PageSize, func(v CallLogView) (time.Time, string) { return v.LoggedAt, v.ID }), nil
-}
-
-// pageNewestFirst orders items newest first by (time, id), drops everything up to the cursor and
-// returns one page (ADR 0038). A lead's history is a short list, so the page is cut in memory.
-func pageNewestFirst[T any](items []T, cursor pagination.Cursor, pageSize int, key func(T) (time.Time, string)) pagination.Page[T] { // arch-test:bare-any-generic — pure container helper.
-	slices.SortFunc(items, func(a, b T) int {
-		ta, ia := key(a)
-		tb, ib := key(b)
-		if c := tb.Compare(ta); c != 0 {
-			return c
-		}
-		return strings.Compare(ib, ia)
-	})
-	if cursor != (pagination.Cursor{}) {
-		items = slices.DeleteFunc(items, func(it T) bool {
-			t, id := key(it)
-			return t.After(cursor.SortValue) || (t.Equal(cursor.SortValue) && id >= cursor.ID)
-		})
-	}
-	size := pagination.ClampPageSize(pageSize)
-	if len(items) > size+1 {
-		items = items[:size+1]
-	}
-	return pagination.BuildPage(items, size, func(it T) pagination.Cursor {
-		t, id := key(it)
-		return pagination.Cursor{SortValue: t, ID: id}
-	})
+	return pagination.Page[CallLogView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }

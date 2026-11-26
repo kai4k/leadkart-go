@@ -137,6 +137,8 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"permission_requests",    // 20260523000003 (Wave 9.1e / ADR 0055)
 		"role_hierarchy_edges",   // 20260523000007 (Wave 9.4 / ADR 0058)
 		"login_phantom_failures", // 20261120000004 (failed-login counter of unusable addresses / ADR 0068 D12)
+		"person_preferences",     // 20261126000002 (the look a person keeps across devices)
+		"reporting_line_history", // 20261126100001 (every manager change of a member / ADR 0076 L12)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -555,6 +557,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"common.dead_letter_replay":        {"SELECT", "INSERT"},
 		"common.dead_letter":               {"SELECT", "INSERT"},
 		"identity.reporting_line_history":  {"SELECT", "INSERT"},
+		// every reassignment of a task and of a reminder is kept, never edited (ADR 0076 A1, W7)
+		"tasks.work_item_assignment_history": {"SELECT", "INSERT"},
+		"crm.reminder_assignment_history":    {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
@@ -934,7 +939,8 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	// The base grants hand the role DELETE on the append-only tables again, so the later migrations
 	// that take privileges away are part of the repair too (the checklist lists the same files).
 	for _, name := range []string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
-		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql"} {
+		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
+		"20261126100013_history_tables_append_only.sql"} {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)

@@ -5,8 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -14,45 +15,28 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
-// badRequest is a 400 answer: the wire code and what to tell the caller.
-type badRequest struct{ code, message string }
-
 // bulkCommand turns the request body into the command, or the 400 that names what is malformed.
-// The selection rule: exactly one of lead_ids and from_assignee_membership_id.
-func bulkCommand(req BulkAssignLeadsRequest, tid tenant.ID, actedBy string) (command.BulkAssignLeadsCommand, *badRequest) {
-	to, ok := authn.CanonicalID(req.ToAssigneeMembershipID)
-	if !ok {
-		return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidMembershipID, "to_assignee_membership_id must be a UUID"}
+// The shape rules (target, ids, source member, exactly-one-of selection) are the shared
+// bulktransfer parse; the stages are CRM's own.
+func bulkCommand(req BulkAssignLeadsRequest, tid tenant.ID, actedBy string) (command.BulkAssignLeadsCommand, bulktransfer.Request, *bulktransfer.Problem) {
+	parsed, bad := bulktransfer.Parse(
+		bulktransfer.Raw{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.LeadIDs, From: req.FromAssigneeMembershipID},
+		authn.CanonicalID, bulktransfer.Codes{InvalidID: errCodeInvalidLeadID, TooMany: errCodeTooManyLeads})
+	if bad != nil {
+		return command.BulkAssignLeadsCommand{}, bulktransfer.Request{}, bad
 	}
-	cmd := command.BulkAssignLeadsCommand{TenantID: tid, ToAssignee: to, ActedBy: actedBy, Reason: strings.TrimSpace(req.Reason)}
-	for _, raw := range req.LeadIDs {
-		id, ok := authn.CanonicalID(raw)
-		if !ok {
-			return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidLeadID, "lead_ids must be UUIDs"}
-		}
+	cmd := command.BulkAssignLeadsCommand{TenantID: tid, ToAssignee: parsed.To, ActedBy: actedBy, Reason: parsed.Reason, FromAssignee: parsed.From}
+	for _, id := range parsed.IDs {
 		cmd.LeadIDs = append(cmd.LeadIDs, crmlead.ID(id))
-	}
-	if len(cmd.LeadIDs) > command.MaxBulkLeads {
-		return command.BulkAssignLeadsCommand{}, &badRequest{errCodeTooManyLeads, "at most 500 lead_ids per call"}
-	}
-	if req.FromAssigneeMembershipID != "" {
-		from, ok := authn.CanonicalID(req.FromAssigneeMembershipID)
-		if !ok {
-			return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidMembershipID, "from_assignee_membership_id must be a UUID"}
-		}
-		cmd.FromAssignee = from
-	}
-	if (len(cmd.LeadIDs) == 0) == (cmd.FromAssignee == "") {
-		return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidSelection, "name either lead_ids or from_assignee_membership_id, not both"}
 	}
 	for _, raw := range req.Stages {
 		st, err := crmlead.ParseStage(raw)
 		if err != nil {
-			return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidStage, err.Error()}
+			return command.BulkAssignLeadsCommand{}, bulktransfer.Request{}, &bulktransfer.Problem{Status: http.StatusBadRequest, Code: errCodeInvalidStage, Message: err.Error()}
 		}
 		cmd.Stages = append(cmd.Stages, st)
 	}
-	return cmd, nil
+	return cmd, parsed, nil
 }
 
 // handleHandoverSummary is GET /api/v1/crm/leads/handover-summary?assignee={memberId}: what one
@@ -112,9 +96,9 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		cmd, bad := bulkCommand(req, tid, c.MembershipID)
+		cmd, parsed, bad := bulkCommand(req, tid, c.MembershipID)
 		if bad != nil {
-			writeError(w, http.StatusBadRequest, bad.code, bad.message)
+			writeError(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		ls, err := resolveScope(r.Context(), a)
@@ -127,8 +111,8 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusForbidden, errCodeForbidden, "from_assignee_membership_id is outside your scope")
 			return
 		}
-		if cmd.Reason == "" {
-			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for a bulk transfer")
+		if bad := parsed.Validate(); bad != nil {
+			writeError(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		cmd.OnlyAssignedTo = scopeAssignees(ls)
@@ -142,6 +126,9 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrBulkSelection):
 			writeError(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())
 			return
+		case errors.Is(err, textlimit.ErrInvalid):
+			writeTooLong(w, err)
+			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "crm: bulk assign leads", "err", err)
 			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
@@ -149,7 +136,7 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 		}
 		resp := BulkAssignLeadsResponse{BatchID: out.BatchID, Assigned: out.Assigned, Skipped: make([]BulkAssignSkipped, 0, len(out.Skipped)), Remaining: out.Remaining}
 		for _, s := range out.Skipped {
-			resp.Skipped = append(resp.Skipped, BulkAssignSkipped{LeadID: s.LeadID.String(), Code: s.Code})
+			resp.Skipped = append(resp.Skipped, BulkAssignSkipped{LeadID: s.ID.String(), Code: s.Code})
 		}
 		writeJSON(w, http.StatusOK, resp)
 	})

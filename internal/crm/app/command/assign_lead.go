@@ -19,8 +19,12 @@ import (
 var ErrLeadNotFound = errors.New("crm: lead not found")
 
 // ErrLeadTerminal surfaces when a mutating command targets a lead in a
-// terminal stage (converted / lost).
+// terminal stage (converted / lost). Assigning is never one of them (W6).
 var ErrLeadTerminal = errors.New("crm: lead is in a terminal stage")
+
+// ErrLeadMoved surfaces when the lead no longer sits with [AssignLeadCommand.ExpectedAssignee]:
+// a concurrent assignment won.
+var ErrLeadMoved = errors.New("crm: lead moved to another assignee")
 
 // AssignLeadCommand carries a manual-assignment request. AssignedBy is
 // the actor (manager / admin) issuing the change; AssigneeMembershipID
@@ -46,6 +50,9 @@ type AssignLeadCommand struct {
 	EligibleAssignee AssigneeEligibility
 	// BatchID, when set, stamps the history row with the bulk call that wrote it (L6).
 	BatchID string
+	// ExpectedAssignee, when set, is who the caller selected the lead from (the bulk call's
+	// "everything member A holds"): a lead that moved since is [ErrLeadMoved], not overridden.
+	ExpectedAssignee string
 }
 
 // AssigneeEligibility answers whether member may receive a lead from the caller.
@@ -140,8 +147,6 @@ func mapAssignError(err error) error {
 		return nil
 	case errors.Is(err, crmlead.ErrNotFound):
 		return ErrLeadNotFound
-	case errors.Is(err, crmlead.ErrTerminal):
-		return ErrLeadTerminal
 	default:
 		return err
 	}
@@ -160,6 +165,9 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 			return false, crmlead.ErrNotFound
 		}
 		captured.previous = l.AssigneeMembershipID()
+		if cmd.ExpectedAssignee != "" && captured.previous != cmd.ExpectedAssignee {
+			return false, ErrLeadMoved
+		}
 		if cmd.EligibleAssignee != nil && l.AssigneeMembershipID() != cmd.AssigneeMembershipID {
 			ok, err := cmd.EligibleAssignee(ctx, cmd.AssigneeMembershipID)
 			if err != nil {
@@ -204,7 +212,7 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 	if err := h.history.Add(ctx, entry); err != nil {
 		return AssignLeadResult{}, fmt.Errorf("crm assign: history persist: %w", err)
 	}
-	if err := h.moveReminders(ctx, cmd.TenantID, cmd.LeadID, captured.previous, cmd.AssigneeMembershipID); err != nil {
+	if err := h.moveReminders(ctx, cmd, captured.previous, now); err != nil {
 		return AssignLeadResult{}, err
 	}
 	return AssignLeadResult{AssignmentID: entry.ID()}, nil
@@ -213,7 +221,8 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 // moveReminders is ADR 0076 W7: the previous assignee's pending reminders on this lead follow
 // it to the new assignee, in the assignment's transaction. A lead with no previous assignee
 // has none to move.
-func (h AssignLeadHandler) moveReminders(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, from, to string) error {
+func (h AssignLeadHandler) moveReminders(ctx context.Context, cmd AssignLeadCommand, from string, now time.Time) error {
+	tenantID, leadID, to := cmd.TenantID, cmd.LeadID, cmd.AssigneeMembershipID
 	if from == "" {
 		return nil
 	}
@@ -228,7 +237,7 @@ func (h AssignLeadHandler) moveReminders(ctx context.Context, tenantID tenant.ID
 		}
 		for _, rem := range page.Items {
 			if err := h.reminders.UpdateByID(ctx, tenantID, rem.ID(), func(r *reminder.Reminder) (bool, error) {
-				return true, r.Reassign(to)
+				return true, r.Reassign(to, cmd.AssignedByMembershipID, cmd.Reason, cmd.BatchID, now)
 			}); err != nil {
 				return fmt.Errorf("crm assign: move reminder %s: %w", rem.ID(), err)
 			}

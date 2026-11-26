@@ -69,7 +69,7 @@ func TestE2E_LeaverHistoryStaysVisibleAndTasksHandOver(t *testing.T) {
 	if callsResp.status != http.StatusOK || json.Unmarshal(callsResp.body, &calls) != nil || len(calls.Items) != 1 || calls.Items[0].LoggedBy != rep.membershipID || calls.Items[0].Outcome != "connected" {
 		t.Errorf("calls: %d %s, want the leaver's call, still readable after they left", callsResp.status, callsResp.body)
 	}
-	// the lead's scope decides: a stranger, and the rep who used to hold the lead, get 404 like a missing lead
+	// the lead's scope decides: a stranger gets 404 like a missing lead (the rep who left is deactivated, so their token is refused before any scope check)
 	for _, probe := range []struct{ who, tok string }{{"stranger", strangerTok}} {
 		for _, tail := range []string{"/assignments", "/calls"} {
 			if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads/"+leadID+tail, probe.tok, nil); r.status != http.StatusNotFound {
@@ -129,7 +129,7 @@ func TestE2E_LeaverHistoryStaysVisibleAndTasksHandOver(t *testing.T) {
 	}
 	r := bulk(leadTok, tasksports.BulkReassignWorkItemsRequest{ToAssigneeMembershipID: mate.membershipID, Reason: "left the company", FromAssigneeMembershipID: buddy.membershipID})
 	var out tasksports.BulkReassignWorkItemsResponse
-	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.Moved != 2 || out.Remaining != 0 || out.BatchID == "" {
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.Assigned != 2 || out.Remaining != 0 || out.BatchID == "" {
 		t.Fatalf("bulk reassign: %d %s, want 2 moved", r.status, r.body)
 	}
 	listed := f.authedJSON(t, http.MethodGet, "/api/v1/tasks/work-items?assignee="+mate.membershipID, owner.AccessToken, nil)
@@ -149,7 +149,7 @@ func TestE2E_LeaverHistoryStaysVisibleAndTasksHandOver(t *testing.T) {
 	}
 	// a second call finds nothing left: the transfer is repeatable
 	r = bulk(leadTok, tasksports.BulkReassignWorkItemsRequest{ToAssigneeMembershipID: mate.membershipID, Reason: "again", FromAssigneeMembershipID: buddy.membershipID})
-	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.Moved != 0 {
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.Assigned != 0 {
 		t.Errorf("repeat call: %d %s, want 0 moved", r.status, r.body)
 	}
 }

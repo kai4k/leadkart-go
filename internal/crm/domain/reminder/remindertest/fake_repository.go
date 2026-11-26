@@ -159,6 +159,18 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id remin
 	return rem, nil
 }
 
+// matchesCustody is the list's reminded-in / stand-in part: the reminders that remind one of
+// RemindedIn, or whose custody projection names ResponsibleFor, or (WithoutStandIn) that carry none.
+func matchesCustody(rem *reminder.Reminder, filter reminder.PendingFilter) bool {
+	if filter.WithoutStandIn && rem.ResponsibleMembershipID() != "" {
+		return false
+	}
+	if filter.RemindedIn == nil || slices.Contains(filter.RemindedIn, rem.AssignedToMembershipID()) {
+		return true
+	}
+	return filter.ResponsibleFor != "" && rem.ResponsibleMembershipID() == filter.ResponsibleFor
+}
+
 // ListPagePending returns the pending reminders matching filter, sorted
 // by (due_at ASC, id ASC) — same sort tuple as the adapter's keyset
 // index. PageSize is honored but cursor pagination is simplified (no
@@ -176,7 +188,7 @@ func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, 
 		if filter.AssigneeMembershipID != "" && rem.AssignedToMembershipID() != filter.AssigneeMembershipID {
 			continue
 		}
-		if filter.RemindedIn != nil && !slices.Contains(filter.RemindedIn, rem.AssignedToMembershipID()) {
+		if !matchesCustody(rem, filter) {
 			continue
 		}
 		if filter.LeadAssigneeIn != nil && !slices.Contains(filter.LeadAssigneeIn, r.leadAssignee(rem)) {

@@ -35,9 +35,12 @@ func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a 
 		return "", "", pagination.Cursor{}, 0, false
 	}
 	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-		if n, perr := strconv.Atoi(raw); perr == nil {
-			pageSize = n
+		n, perr := strconv.Atoi(raw)
+		if perr != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, "page_size must be a positive integer")
+			return "", "", pagination.Cursor{}, 0, false
 		}
+		pageSize = n
 	}
 	// the lead's scope decides: a lead the caller cannot see is 404, before anything is read
 	if _, err := readLeadDto(r.Context(), a, tid, id); err != nil {
@@ -71,6 +74,33 @@ func handleListLeadAssignments(log *slog.Logger, a app.Application) http.Handler
 		for _, v := range page.Items {
 			out.Items = append(out.Items, LeadAssignmentDto{
 				ID: v.ID, LeadID: v.LeadID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
+				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
+
+// handleListLeadReminderAssignments is GET /api/v1/crm/leads/{leadId}/reminder-assignments (ADR 0076
+// W7, A2): every move of a pending reminder to the lead's new assignee, newest first, naming who
+// moved it from whom to whom, why and in which bulk batch. It follows the lead's scope, because a
+// reminder is visible exactly when its lead is.
+func handleListLeadReminderAssignments(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListReminderAssignments.Handle(r.Context(), query.ListReminderAssignmentsQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: list lead reminder assignments", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := ListLeadReminderAssignmentsResponse{Items: make([]LeadReminderAssignmentDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, LeadReminderAssignmentDto{
+				ID: v.ID, ReminderID: v.ReminderID, LeadID: v.LeadID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
 				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
 			})
 		}

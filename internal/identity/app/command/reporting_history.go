@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -60,6 +59,3 @@ func (l reportingLog) record(ctx context.Context, changes ...membership.Reportin
 	}
 	return nil
 }
-
-// newBatchID is the id the rows of one bulk call share.
-func newBatchID() string { return ids.NewV7().String() }

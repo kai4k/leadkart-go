@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -527,6 +528,10 @@ func (w *WorkItem) MarkOverdue(now time.Time) error {
 	return nil
 }
 
+// ReassignReasonMaxBytes bounds a reassignment reason, the same limit as the CRM assignment
+// history's reason: it travels in the outbox payload (jsonb) and the history row.
+const ReassignReasonMaxBytes = 1000
+
 // Reassign moves the work item to a new owner. The HIERARCHY GATE per
 // BRD §6.7 visibility rule lives in the App-layer command handler
 // (the aggregate is a stateless invariant store; it does not import
@@ -550,6 +555,9 @@ func (w *WorkItem) ReassignInBatch(newAssigneeID, reassignedByID, reason, batchI
 	}
 	if now.IsZero() {
 		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	if err := textlimit.Bytes("reason", reason, ReassignReasonMaxBytes); err != nil {
+		return err
 	}
 	if w.state.IsTerminal() {
 		return fmt.Errorf("%w: cannot reassign a %s task", ErrConflict, w.state)

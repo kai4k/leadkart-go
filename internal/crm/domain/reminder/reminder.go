@@ -409,14 +409,29 @@ func (r *Reminder) MarkSent(markedBy string, now time.Time) error {
 // Reassign points a PENDING reminder at a new member: the reminder follows its lead to the
 // lead's new assignee (ADR 0076 W7). Attribution (created-by) never changes. A sent or
 // cancelled reminder is history and returns [ErrConflict].
-func (r *Reminder) Reassign(to string) error {
+func (r *Reminder) Reassign(to, by, reason, batchID string, now time.Time) error {
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(to)); err != nil {
+		return err
+	}
+	if err := validateUUIDString("reassigned-by membership id", strings.TrimSpace(by)); err != nil {
+		return err
+	}
+	if err := validateOptionalUUID("batch id", strings.TrimSpace(batchID)); err != nil {
 		return err
 	}
 	if err := r.requirePending("reassign"); err != nil {
 		return err
 	}
+	if r.assignedToMembershipID == to {
+		return nil // already there: nothing moved, nothing to record
+	}
+	previous := r.assignedToMembershipID
 	r.assignedToMembershipID, r.responsibleMembershipID = to, "" // the new assignee is accountable: the stand-in is over
+	r.recordEvent(ReassignedEvent{
+		ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID,
+		PreviousAssignee: previous, NewAssignee: to, ReassignedByMembershipID: by,
+		Reason: reason, BatchID: batchID, At: now.UTC(),
+	})
 	return nil
 }
 

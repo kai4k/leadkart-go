@@ -79,6 +79,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/crm/leads/bulk-assign", assign(handleBulkAssignLeads(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/handover-summary", read(handleHandoverSummary(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/assignments", read(handleListLeadAssignments(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/{leadId}/reminder-assignments", read(handleListLeadReminderAssignments(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/calls", read(handleListLeadCalls(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/stage", manage(handleChangeStage(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/temperature", manage(handleChangeTemperature(log, a)))
@@ -160,14 +161,14 @@ func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID
 		if !scope.Unrestricted() {
 			return scope.MayAssignTo(member), nil
 		}
-		if a.LeadTeam == nil {
+		if a.Directory == nil {
 			return false, errors.New("crm: no member directory wired")
 		}
-		nodes, err := a.LeadTeam.Subtree(ctx, tenancy.ID(tid), member)
+		active, err := a.Directory.IsActiveMember(ctx, tenancy.ID(tid), member)
 		if err != nil {
 			return false, fmt.Errorf("crm: look up assignee: %w", err)
 		}
-		return len(nodes) > 0 && nodes[0].Active && strings.EqualFold(nodes[0].ID, member), nil
+		return active, nil
 	}
 }
 
@@ -407,9 +408,6 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case errors.Is(err, command.ErrAssigneeNotEligible):
 			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
-			return
-		case errors.Is(err, command.ErrLeadTerminal):
-			writeError(w, http.StatusConflict, errCodeLeadTerminal, "")
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)

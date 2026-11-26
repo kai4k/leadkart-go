@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
@@ -133,6 +134,38 @@ func (r *AssignmentHistoryRepository) ListByLead(ctx context.Context, tenantID t
 		return nil, err
 	}
 	return out, nil
+}
+
+// ListPageByLead satisfies [assignmenthistory.Repository]: one keyset page, newest first.
+func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
+	lid, err := uuid.Parse(leadID.String())
+	if err != nil {
+		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: parse lead id %q: %w", leadID, err)
+	}
+	clamped := pagination.ClampPageSize(pageSize)
+	var items []*assignmenthistory.Entry
+	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListAssignmentHistoryPageByLead(ctx, db.ListAssignmentHistoryPageByLeadParams{
+			LeadID:           pgconv.PgUUID(lid),
+			CursorAssignedAt: pgconv.PgTimestamp(cursor.SortValue),
+			CursorID:         uuidParamOpt(cursor.ID),
+			PageSize:         int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
+		})
+		if qerr != nil {
+			return fmt.Errorf("crm assignment_history repo: list page by lead: %w", qerr)
+		}
+		items = make([]*assignmenthistory.Entry, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, rowToHistoryEntry(row))
+		}
+		return nil
+	})
+	if err != nil {
+		return pagination.Page[*assignmenthistory.Entry]{}, err
+	}
+	return pagination.BuildPage(items, clamped, func(e *assignmenthistory.Entry) pagination.Cursor {
+		return pagination.Cursor{SortValue: e.AssignedAt(), ID: e.ID().String()}
+	}), nil
 }
 
 func rowToHistoryEntry(row db.CrmAssignmentHistory) *assignmenthistory.Entry {

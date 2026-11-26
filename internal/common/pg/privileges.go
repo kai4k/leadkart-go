@@ -51,6 +51,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		"companysettings.policy_history": {"SELECT", "INSERT"},
 		// Every manager change of a member is kept, never edited (ADR 0076 L12).
 		"identity.reporting_line_history": {"SELECT", "INSERT"},
+		// Every reassignment of a task and of a reminder is kept, never edited (ADR 0076 A1, W7).
+		"tasks.work_item_assignment_history": {"SELECT", "INSERT"},
+		"crm.reminder_assignment_history":    {"SELECT", "INSERT"},
 	}
 }
 
@@ -245,7 +248,8 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 		return fmt.Errorf("pg: database role %q lacks %s: the grants migration (20260606000001_application_role_grants) did not reach this role "+
 			"(it is a no-op when the role does not exist yet, goose records it as applied and will not run it again, and `migrate up` re-applies only River's grants). "+
 			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql) "+
-			"and of the later migrations that take privileges away again (20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql) by hand "+
+			"and of the later migrations that take privileges away again (20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
+			"20261126100013_history_tables_append_only.sql) by hand "+
 			"(docs/deploy/production-checklist.md, \"The application role\"), then `migrate up`. "+
 			"To avoid it: create the role BEFORE the first migration and run every migration as the same owner role", role, missing)
 	}
@@ -301,7 +305,8 @@ func verifyNoExtraPrivileges(ctx context.Context, db interface {
 	}
 	return fmt.Errorf("pg: the application's database role holds %s on table %s, which is append-only for the application (ADR 0071: data is never deleted). "+
 		"Fix as the OWNER role: REVOKE %s ON %s FROM leadkart_app, and run the Up block of every migration that takes privileges away "+
-		"(20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql) after any repair that re-runs the grants migrations "+
+		"(20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
+		"20261126100013_history_tables_append_only.sql) after any repair that re-runs the grants migrations "+
 		"(docs/deploy/production-checklist.md, \"The application role\")", priv, table, priv, table)
 }
 

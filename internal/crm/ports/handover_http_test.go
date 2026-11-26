@@ -26,6 +26,7 @@ import (
 type fakeDirectory struct {
 	inactive []string
 	manager  map[string]string
+	members  []string // when non-nil, the only members of the company
 }
 
 func (d fakeDirectory) InactiveMemberIDs(context.Context, tenancy.ID) ([]string, error) {
@@ -34,6 +35,14 @@ func (d fakeDirectory) InactiveMemberIDs(context.Context, tenancy.ID) ([]string,
 
 func (d fakeDirectory) EffectiveManager(_ context.Context, _ tenancy.ID, member string) (string, error) {
 	return d.manager[member], nil
+}
+
+// IsActiveMember: active unless listed as inactive; with members set, only those are members.
+func (d fakeDirectory) IsActiveMember(_ context.Context, _ tenancy.ID, member string) (bool, error) {
+	if d.members != nil && !slices.Contains(d.members, member) {
+		return false, nil
+	}
+	return !slices.Contains(d.inactive, member), nil
 }
 
 type fakeHoldings struct{ got string }
@@ -100,26 +109,40 @@ func TestHandleListLeads_HandoverQueueIsTheInactiveMembersInScope(t *testing.T) 
 func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions.Crm.Leads
-	self, myLeaver, otherLeaver, tid := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	self, myLeaver, otherLeaver, freshLeaver, tid := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	reminders := remindertest.NewFakeRepository()
 	reminders.LeadAssignee = func(crmlead.ID) string { return myLeaver } // every lead sits with a leaver inside the caller's team
 	leadID := crmlead.ID(uuid.NewString())
-	for _, reminded := range []string{self, myLeaver, otherLeaver} {
+	for _, reminded := range []string{self, myLeaver, otherLeaver, freshLeaver} {
 		rem, err := reminder.NewManualReminder(reminder.ID(uuid.NewString()), tenant.ID(tid), leadID, reminded, self, now.Add(time.Hour), "", now)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if reminded == myLeaver {
+			// the custody projection (ADR 0076 H5, L4): the sweep wrote the leaver's nearest active manager
+			if err := rem.StandInFor(self); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if reminded == otherLeaver {
+			if err := rem.StandInFor(uuid.NewString()); err != nil {
+				t.Fatal(err)
+			}
+		}
 		reminders.ByID[rem.ID()] = rem
 	}
+	// The projection serves myLeaver (one indexed read). freshLeaver left since the last sweep: the
+	// walk runs for that leaver only, so the manager sees the reminders at once, not within the hour.
+	// otherLeaver is swept to somebody else and is never walked.
 	a := app.Application{
 		Queries:   app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
-		LeadTeam:  directoryTeam{active: map[string]bool{self: true, myLeaver: false}, under: map[string][]string{self: {myLeaver}}},
-		Directory: fakeDirectory{inactive: []string{myLeaver, otherLeaver}, manager: map[string]string{myLeaver: self, otherLeaver: uuid.NewString()}},
+		LeadTeam:  directoryTeam{active: map[string]bool{self: true, myLeaver: false, freshLeaver: false}, under: map[string][]string{self: {myLeaver, freshLeaver}}},
+		Directory: fakeDirectory{inactive: []string{myLeaver, otherLeaver, freshLeaver}, manager: map[string]string{freshLeaver: self, myLeaver: uuid.NewString()}},
 	}
 	for query, want := range map[string]int{
-		"":                      3, // no narrowing beyond the lead scope: the lead is in scope, every reminder shows
-		"?responsible=me":       2, // the caller's own and the leaver they stand in for
+		"":                      4, // no narrowing beyond the lead scope: the lead is in scope, every reminder shows
+		"?responsible=me":       3, // the caller's own, the swept leaver, and the leaver not swept yet
 		"?responsible=everyone": -1,
 	} {
 		claims := h8Claims(self, false)

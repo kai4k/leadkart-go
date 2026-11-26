@@ -1560,11 +1560,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TransferReportsResponse' }
-        '400': { description: "`invalid_body`, `invalid_manager_id`, `invalid_user_id` or `reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_body`, `invalid_manager_id` or `invalid_user_id`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the new manager's or the leaver's assigned roles cannot be loaded as this tenant's roles; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`manager_not_eligible` — the new manager is unknown, inactive, or the leaver; or nobody active is above the leaver and the company has no active Company Owner; `reason_too_long` (over 500 characters) / `reason_invalid_characters`. Each moved report appends a reporting-line history row with the `reason` and one shared `batch_id`.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_required` (422 like every bulk transfer, ADR 0076 W2); `manager_not_eligible` — the new manager is unknown, inactive, or the leaver; or nobody active is above the leaver and the company has no active Company Owner; `reason_too_long` (over 500 characters) / `reason_invalid_characters`. Each moved report appends a reporting-line history row with the `reason` and one shared `batch_id`.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   # ===== ROLES ==========================================================
   /api/v1/roles:
@@ -3379,6 +3379,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/bulk-assign:
     post:
@@ -3391,14 +3392,19 @@ paths:
         each lead gets its own assignment-history row and the rows of one call share
         `batch_id`; the previous assignee's pending reminders on a moved lead move with it.
         A lead the caller cannot see (or that does not exist) is skipped as `lead_not_found`.
-        A lead already with the target counts as assigned and writes no history row.
+        A lead already with the target counts as assigned and writes no history row. In
+        "everything member A holds" mode a lead that moved to someone else since the selection is
+        skipped as `lead_moved`. Leads are locked in id order, so overlapping calls queue.
         `remaining` counts further matching leads of the source member (capped at 500):
         call again while it is above zero.
 
         Answers: 400 malformed body or ids, both or neither selection, over 500 ids; 403 a
-        source member outside the caller's scope; 422 `reason_required`, or
-        `assignee_not_eligible` (the target must be active and inside the caller's scope).
-        The answer is its own envelope (ADR 0074 section 4), not a lead.
+        source member outside the caller's scope (`forbidden`); 422 `reason_required`,
+        `reason_too_long` (over 1000 bytes), `reason_invalid_characters` (U+0000),
+        `same_assignee` (the source member is the target), or `assignee_not_eligible` (the target
+        must be active and inside the caller's scope).
+        The answer is its own envelope (ADR 0074 section 4), not a lead; the count field is
+        `assigned`, the same name the Tasks bulk call uses.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -3416,8 +3422,9 @@ paths:
               schema: { $ref: '#/components/schemas/BulkAssignLeadsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '422': { description: "`reason_required`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (the source member is outside the caller's scope), or `tenant_scope_read_only` (see `TenantScopeReadOnly`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`; `same_assignee`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}/stage:
     post:
@@ -3510,7 +3517,9 @@ paths:
         Members who have left stay on the rows; resolve their names with the member names read,
         which includes inactive members. Gate `crm.leads.read`; the lead must be inside the
         caller's lead scope, else 404 `lead_not_found` exactly like a missing lead (a member who
-        used to hold the lead and no longer does has no view of it).
+        used to hold the lead and no longer does has no view of it). The page is cut by an SQL
+        keyset, never loaded whole; a `page_size` that is not a positive integer is 400
+        `invalid_page_size`.
       parameters:
         - { $ref: '#/components/parameters/LeadId' }
         - name: cursor
@@ -3535,6 +3544,41 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/crm/leads/{leadId}/reminder-assignments:
+    get:
+      tags: [crm]
+      summary: The reminders that followed the lead (who moved them, from whom, to whom, why)
+      description: |
+        ADR 0076 W7 and A2. When a lead is reassigned its pending reminders follow it; every follow
+        is one row here, newest first, cursor-paginated (ADR 0038): the reminder, the previous and
+        the new assignee, the actor, the reason and, for a bulk transfer, the shared `batch_id`.
+        Members who have left stay on the rows. Gate `crm.leads.read`; the lead must be inside the
+        caller's lead scope, else 404 `lead_not_found`. A `page_size` that is not a positive
+        integer is 400 `invalid_page_size`.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of reminder moves
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListLeadReminderAssignmentsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/calls:
     get:
       tags: [crm]
@@ -3542,7 +3586,9 @@ paths:
       description: |
         ADR 0076 section 5.3. Newest first, cursor-paginated (ADR 0038); each row names the
         member who logged the call by membership id, a member who has left included. Gate
-        `crm.leads.read`; a lead outside the caller's lead scope is 404 `lead_not_found`.
+        `crm.leads.read`; a lead outside the caller's lead scope is 404 `lead_not_found`. The
+        page is cut by an SQL keyset; a `page_size` that is not a positive integer is 400
+        `invalid_page_size`.
       parameters:
         - { $ref: '#/components/parameters/LeadId' }
         - name: cursor
@@ -3789,16 +3835,20 @@ paths:
         ADR 0076 L6, the twin of `POST /crm/leads/bulk-assign`. Name either `work_item_ids`
         (up to 500) or `from_assignee_membership_id` (every open task that member holds);
         never both. Gate `tasks.work_items.reassign`. Finished tasks are history and never
-        move. Each task is its own transaction and its reassignment event carries the call's
-        `batch_id`; a task the caller cannot see (or that does not exist) is skipped as
-        `work_item_not_found`, a finished one as `work_item_terminal`. `remaining` counts
-        further open tasks of the source member (capped at 500): call again while it is above
-        zero.
+        move. Each task is its own transaction (a call that stops part-way has moved some tasks
+        and is safe to repeat; the CRM call is one all-or-nothing transaction) and its
+        reassignment event and history row carry the call's `batch_id`; a task the caller cannot
+        see (or that does not exist) is skipped as `work_item_not_found`, a finished one as
+        `work_item_terminal`. A task already with the target counts as assigned (the CRM rule),
+        so a repeat reports the same number. `remaining` counts further open tasks of the source
+        member (capped at 500): call again while it is above zero.
 
         Answers (ADR 0076 W2): 400 malformed body or ids, both or neither selection, over 500
-        ids; 403 a source member outside the caller's scope; 422 `reason_required`, or
-        `assignee_not_eligible` (the target must be active and inside the caller's scope).
-        The answer is its own envelope (ADR 0074 section 4), not a work item: 200 only, never 204.
+        ids; 403 a source member outside the caller's scope (`forbidden`); 422 `reason_required`,
+        `reason_too_long` (over 1000 bytes), `reason_invalid_characters` (U+0000),
+        `same_assignee`, or `assignee_not_eligible` (the target must be active and inside the
+        caller's scope). The answer is its own envelope (ADR 0074 section 4), not a work item:
+        200 only, never 204; the count field is `assigned`, the same name the CRM call uses.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -3816,8 +3866,49 @@ paths:
               schema: { $ref: '#/components/schemas/BulkReassignWorkItemsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '422': { description: "`reason_required`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (the source member is outside the caller's scope), or `tenant_scope_read_only` (see `TenantScopeReadOnly`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`; `same_assignee`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/work-items/{workItemId}/assignments:
+    get:
+      tags: [tasks]
+      summary: The task's reassignment history (who moved it, from whom, to whom, why)
+      description: |
+        ADR 0076 A1/A2 (the audit read behind "anything that person has done till date should be
+        audited and visible even after they have left"). Every reassignment of the task, single,
+        bulk and "the task followed its lead", is one row, newest first, cursor-paginated
+        (ADR 0038). Rows carry membership ids only: the previous and the new assignee, the actor,
+        the reason and, for a bulk transfer, the shared `batch_id`. Members who have left stay on
+        the rows; resolve their names with the member names read, which includes inactive members.
+        Gate `tasks.work_items.read`; the task must be inside the caller's scope, else 404
+        `work_item_not_found` exactly like a missing task. A `page_size` that is not a positive
+        integer is 400 `invalid_page_size`.
+      parameters:
+        - name: workItemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListWorkItemAssignmentsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/tasks/work-items/{workItemId}:
@@ -7176,8 +7267,8 @@ components:
       required: [to_assignee_membership_id, reason]
       properties:
         to_assignee_membership_id:   { type: string, format: uuid }
-        reason:                      { type: string }
-        lead_ids:                    { type: array, maxItems: 500, items: { type: string, format: uuid } }
+        reason:                      { type: string, maxLength: 1000, description: Required; at most 1000 bytes; no U+0000 }
+        lead_ids:                   { type: array, maxItems: 500, items: { type: string, format: uuid } }
         from_assignee_membership_id: { type: string, format: uuid }
         stages:                      { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
 
@@ -7192,6 +7283,28 @@ components:
           description: Leads held, by stage; a stage with none is absent
         pending_reminders: { type: integer }
 
+    LeadReminderAssignmentDto:
+      type: object
+      required: [id, reminder_id, lead_id, previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id, assigned_at]
+      properties:
+        id:                              { type: string, format: uuid }
+        reminder_id:                     { type: string, format: uuid }
+        lead_id:                         { type: string, format: uuid }
+        previous_assignee_membership_id: { type: string, format: uuid }
+        assignee_membership_id:          { type: string, format: uuid }
+        assigned_by_membership_id:       { type: string, format: uuid }
+        reason:                          { type: string }
+        batch_id:                        { type: string, format: uuid, description: Set when a bulk transfer moved the lead }
+        assigned_at:                     { type: string, format: date-time }
+
+    ListLeadReminderAssignmentsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/LeadReminderAssignmentDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
     BulkAssignLeadsResponse:
       type: object
       required: [batch_id, assigned, skipped, remaining]
@@ -7205,7 +7318,7 @@ components:
             required: [lead_id, code]
             properties:
               lead_id: { type: string, format: uuid }
-              code:    { type: string, enum: [lead_not_found] }
+              code:    { type: string, enum: [lead_not_found, lead_moved] }
         remaining: { type: integer }
 
     LeadAssignmentDto:
@@ -7255,16 +7368,37 @@ components:
       required: [to_assignee_membership_id, reason]
       properties:
         to_assignee_membership_id:   { type: string, format: uuid }
-        reason:                      { type: string }
+        reason:                      { type: string, maxLength: 1000, description: Required; at most 1000 bytes; no U+0000 }
         work_item_ids:               { type: array, maxItems: 500, items: { type: string, format: uuid } }
         from_assignee_membership_id: { type: string, format: uuid }
 
+    WorkItemAssignmentDto:
+      type: object
+      required: [id, work_item_id, assignee_membership_id, assigned_by_membership_id, assigned_at]
+      properties:
+        id:                              { type: string, format: uuid }
+        work_item_id:                    { type: string, format: uuid }
+        previous_assignee_membership_id: { type: string, format: uuid }
+        assignee_membership_id:          { type: string, format: uuid }
+        assigned_by_membership_id:       { type: string, format: uuid }
+        reason:                          { type: string }
+        batch_id:                        { type: string, format: uuid, description: Set when a bulk transfer or a lead reassignment moved the task }
+        assigned_at:                     { type: string, format: date-time }
+
+    ListWorkItemAssignmentsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/WorkItemAssignmentDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
     BulkReassignWorkItemsResponse:
       type: object
-      required: [batch_id, moved, skipped, remaining]
+      required: [batch_id, assigned, skipped, remaining]
       properties:
         batch_id:  { type: string, format: uuid }
-        moved:     { type: integer }
+        assigned:  { type: integer, description: Tasks now with the target, including ones it already held }
         skipped:
           type: array
           items:

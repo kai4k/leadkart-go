@@ -39,24 +39,19 @@ type BulkReassignWorkItemsCommand struct {
 	MayAssignTo func(member string) bool
 }
 
-// BulkSkip is a task the call did not move and why.
-type BulkSkip struct {
-	WorkItemID workitem.ID
-	Code       string
-}
+// BulkSkip is a task the call did not move and why: the one skip shape of every bulk transfer.
+type BulkSkip = bulktransfer.Skip[workitem.ID]
 
-// BulkReassignWorkItemsResult is the answer of one call. Remaining is how many more open tasks of
-// the source member match (mode 2): call again while it is above zero.
-type BulkReassignWorkItemsResult struct {
-	BatchID   string
-	Moved     int
-	Skipped   []BulkSkip
-	Remaining int
-}
+// BulkReassignWorkItemsResult is the answer of one call, the one result shape of every bulk
+// transfer. Assigned counts the tasks now with the target, including ones it already held.
+type BulkReassignWorkItemsResult = bulktransfer.Result[workitem.ID]
 
 // BulkReassignWorkItemsHandler runs the bulk transfer. Each task is its own transaction (the
 // repository owns it), so a call interrupted half way has moved some tasks and no more: the event
-// of each carries the batch id, and the call is safe to repeat.
+// of each carries the batch id, and the call is safe to repeat. Unlike CRM, which moves every lead
+// in one all-or-nothing transaction (a lead's move, its history row and its reminders are one
+// unit), a task is one aggregate with no cross-row invariant, so one slow or stuck task never
+// holds 500 row locks and a retry reports the same count (see [bulktransfer.Result]).
 type BulkReassignWorkItemsHandler struct {
 	reassign   ReassignWorkItemHandler
 	repo       workitem.Repository
@@ -94,7 +89,6 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 	out := BulkReassignWorkItemsResult{BatchID: h.newBatchID(), Remaining: remaining}
 	now := h.reassign.now()
 	for _, id := range ids {
-		moved := false
 		err := h.repo.UpdateByID(ctx, cmd.TenantID, id, func(w *workitem.WorkItem) (bool, error) {
 			if err := cmd.OnlyVisibleTo.guard(w); err != nil {
 				return false, err
@@ -103,18 +97,15 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 			if err := w.ReassignInBatch(cmd.ToAssignee, cmd.ActedBy, cmd.Reason, out.BatchID, now); err != nil {
 				return false, err
 			}
-			moved = w.AssignedToMembershipID() != old
-			return moved, nil
+			return w.AssignedToMembershipID() != old, nil // already with the target: nothing to write
 		})
 		switch {
-		case err == nil && moved:
-			out.Moved++
 		case err == nil:
-			// already held by the target: nothing to do, nothing to report
+			out.Assigned++ // moved now, or already held by the target: the same answer on a repeat
 		case errors.Is(err, workitem.ErrNotFound):
-			out.Skipped = append(out.Skipped, BulkSkip{WorkItemID: id, Code: SkipCodeWorkItemNotFound})
+			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemNotFound})
 		case errors.Is(err, workitem.ErrConflict):
-			out.Skipped = append(out.Skipped, BulkSkip{WorkItemID: id, Code: SkipCodeWorkItemTerminal})
+			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemTerminal})
 		default:
 			return BulkReassignWorkItemsResult{}, fmt.Errorf("tasks bulk reassign: move %s: %w", id, err)
 		}
