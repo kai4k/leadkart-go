@@ -399,6 +399,32 @@ New reads and parameters (all additive; none changes an existing answer unless t
 
 Behaviour that did not change the contract but that the web may notice: the custody write skips a reminder that is mid-assignment (the next sweep or event refreshes it); a reminder sent or cancelled while a lead is being reassigned is simply left where it is (the assignment and a 500-lead bulk call no longer fail on it); the scoped Orders and quotation lists no longer log an INFO line per page (two OTel histograms record them).
 
+## 4q. G5b: the CRM and commerce reads and writes the web asked for (contract-requests.md, lanes B, C, C3, C4, C5)
+
+All additive except where a row says otherwise. Every list below is keyset-paged and served by an index (EXPLAIN gates under a custom and a forced generic plan); none adds a per-row query.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `GET /crm/leads?unassigned=true` | **LB-1.** Only the unassigned (pool) leads. Needs the pool in the caller's scope: a caller whose scope lacks it gets an empty page, not a 403. Served by the partial index `idx_crm_leads_tenant_pool`. | 400 `invalid_filter` for a non-boolean | The Pool tab. |
+| `GET /crm/leads?source=purchased\|manual`, lead `source` | **LB-2.** Each lead says how it came in. `source=` narrows the list. | 400 `invalid_source` | Source chip and filter. |
+| `POST /crm/leads` | **LB-3.** Create a lead by hand (`source: manual`). Body: `contact_name`, `phone_e164`, `pincode`, optional `business_type`, `medicine_system`, `email`, `city`, `assignee_membership_id`. One company holds a phone once: 409 `duplicate_phone` (carries `existing_lead_id` only when the caller may read that lead). Gate `crm.leads.manage`. Answer 201 `{id}` (ADR 0074). | 400 per-field codes (`contact_name_required`, `phone_invalid`, `pincode_invalid`, ...); 409 `duplicate_phone` | The "Add lead" form. |
+| `PATCH /crm/leads/{leadId}` | **LB-4.** Edit the profile fields; at least one; unknown fields 400. Answers the lead (200). Scope first (404 `lead_not_found`), then the duplicate-phone check. Stamps `profile_updated_at` and `profile_updated_by_membership_id`. | 400, 404, 409 `duplicate_phone` | Edit lead. |
+| `GET /orders/orders`, `GET /orders/orders/{orderId}`, `GET /orders/quotations`, `GET /orders/quotations/{quotationId}` | **LB-7, LB-8.** Rows carry `number_display` (`QT-0935`, `ORD-0412`: per company, gap-free, never reused), `customer_name`, `customer_phone_e164`. One batched lead read per page. | | Show the number and the customer instead of a UUID. |
+| `GET /orders/orders?customer=`, `GET /orders/quotations?customer=` | **LB-10.** Search by customer name: **starts with**, 3 to 100 characters, served by a btree range over a lower-cased C-collated key (a contains search cannot be indexed behind row-level security, see the report). | 400 `customer_query_too_short`, `customer_query_too_long`, `customer_query_too_broad` (more than 2,000 leads match) | Search box. |
+| `GET /orders/orders/{orderId}/credit-notes` | **LB-9.** The credit notes of an order, newest first, keyset. Gate `invoices.read`. | 404 `order_not_found` | Order page. |
+| `GET /dispatch/consignment-notes` (no `order_id`) | **C-3.** The consignment notes list: keyset, `status=` filter, follows the order scope. **Breaking in the one place:** the old `400 order_id_required` is gone; no `order_id` now means the list. With `order_id` it answers as before. | 400 `invalid_cursor`, `invalid_page_size`, `invalid_status_filter` | Dispatch list. |
+| `GET /inventory/products/{productId}/movements` | **C-4, C-5.** The product-wide stock ledger (all batches), newest first, keyset. | 404 `product_not_found` | Product ledger. |
+| `POST /inventory/batches/{batchId}/movements` (the adjustment), `MovementDto.direction` | **C-6.** An adjustment says `direction: up\|down` (the quantity stays positive). Other movement types refuse a direction. | 400 `direction_required`, `invalid_direction`, `direction_not_allowed` | Adjustment form. |
+| `GET /inventory/products?quarantined=true` | **C-7.** Only products with stock held back. | 400 validation error on `quarantined` | Held-back filter. |
+| `PATCH /tenants/{tenantId}/profile`, `/statutory`, `/admin-contact`, `/settings`, `/display-preferences`, `TenantDto.version` | **C5-1.** Each section write bumps `version`; send `expected_version` to refuse a stale write (optional: absent means last write wins). | 409 `tenant_version_conflict` with `current_version` | Send what you read. |
+| `GET /company/commerce-settings` | **C5-2.** A LeadKart operator reading inside a company (`X-Tenant-Id` read scope) is admitted by `platform.tenants.view` or `platform.tenants.manage`; no platform permission writes the policy. | | Operator console. |
+| `GET /users?q=` | **C3-2.** Search the company's members by name, email, designation, department (contains, 2 to 100 characters), within the page. | 400 `search_query_too_short`, `search_query_too_long` | Roster search. |
+| `GET /platform/tenants` | **C3-3. Breaking:** now a keyset page (`cursor`, `page_size`, default 50) with `status=`, `q=` and `status_counts` (first page only). The platform company is on top of page one, outside the page-size count. | 400 `invalid_status_filter`, `invalid_cursor`, `search_query_too_short` | Page the operator list. |
+| `GET /roles`, `GET /roles/{id}`, `RoleDto.member_count` | **C4-1.** Active members who hold the role; one grouped read for a whole list. Omitted when the caller lacks `identity.users.view`; `0` is a real answer. | | Roles list column. |
+| `GET /tenants/{id}/audit/events`, `GET /auth/me/activity`, `GET /platform/audit/access` | **C4-2.** Company feed rows carry `actor_membership_id` and `actor_name` (a member who left keeps their name); a support row names nobody. Own activity: `actor_name` is the caller, `actor_membership_id` only on rows of the company they are signed in to. The platform trail rows carry `operator_name`. One batched lookup per page. | | Name the actor on the timeline. |
+
+Pre-launch: migrations `20261126100030` to `100038` add NOT NULL columns without a backfill (`orders`/`quotations.number_seq`, `tenants.version`), so a development database that already holds orders or quotations must be recreated.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
