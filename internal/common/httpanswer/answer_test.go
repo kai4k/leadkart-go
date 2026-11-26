@@ -64,10 +64,10 @@ func TestMutation(t *testing.T) {
 			tt.m.What = "read thing after write"
 			tt.m.WriteJSON = writeJSON
 			mapped := false
-			tt.m.MapErr = func(w http.ResponseWriter, err error) { mapped = true; w.WriteHeader(http.StatusConflict) }
+			tt.m.MapErr = func(w http.ResponseWriter, _ error) { mapped = true; w.WriteHeader(http.StatusConflict) }
 
 			rec := httptest.NewRecorder()
-			httpanswer.Answer(rec, httptest.NewRequest(http.MethodPost, "/", nil), tt.m)
+			httpanswer.Answer(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody), tt.m)
 
 			if mapped != tt.wantMapped {
 				t.Fatalf("mapped = %v, want %v", mapped, tt.wantMapped)
