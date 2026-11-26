@@ -68,6 +68,9 @@ type ListPendingRemindersQuery struct {
 	PageSize   int
 	Filter     reminder.PendingFilter
 	SelfFilter []string // nil = unrestricted; a team scope lists several (ADR 0075)
+	// RemindedIn narrows to the reminders that remind one of these members (ADR 0076 L4:
+	// the caller plus the leavers they stand in for). nil = no narrowing.
+	RemindedIn []string
 }
 
 // ListPendingRemindersHandler runs the dashboard list.
@@ -90,6 +93,7 @@ func (h ListPendingRemindersHandler) Handle(ctx context.Context, q ListPendingRe
 		return pagination.Page[ReminderView]{}, errors.New("crm list_pending_reminders: tenant id required")
 	}
 	filter := q.Filter
+	filter.RemindedIn = q.RemindedIn
 	if q.SelfFilter != nil {
 		filter.LeadAssigneeIn = q.SelfFilter
 	}

@@ -8,11 +8,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/app"
+	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -86,6 +91,62 @@ func TestHandleListLeads_HandoverQueueIsTheInactiveMembersInScope(t *testing.T) 
 				t.Fatalf("AssigneeIn = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest active
+// manager. ?responsible=me lists the reminders that remind the caller plus those that remind a
+// leaver the caller stands in for, inside the caller's scope.
+func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	self, myLeaver, otherLeaver, tid := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	now :=time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	reminders := remindertest.NewFakeRepository()
+	reminders.LeadAssignee = func(crmlead.ID) string { return myLeaver } // every lead sits with a leaver inside the caller's team
+	leadID := crmlead.ID(uuid.NewString())
+	for _, reminded := range []string{self, myLeaver, otherLeaver} {
+		rem, err := reminder.NewManualReminder(reminder.ID(uuid.NewString()), tenant.ID(tid), leadID, reminded, self, now.Add(time.Hour), "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reminders.ByID[rem.ID()] = rem
+	}
+	a := app.Application{
+		Queries:   app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
+		LeadTeam:  directoryTeam{active: map[string]bool{self: true, myLeaver: false}, under: map[string][]string{self: {myLeaver}}},
+		Directory: fakeDirectory{inactive: []string{myLeaver, otherLeaver}, manager: map[string]string{myLeaver: self, otherLeaver: uuid.NewString()}},
+	}
+	for query, want := range map[string]int{
+		"":                      3, // no narrowing beyond the lead scope: the lead is in scope, every reminder shows
+		"?responsible=me":       2, // the caller's own and the leaver they stand in for
+		"?responsible=everyone": -1,
+	} {
+		claims := h8Claims(self, false)
+		claims.TenantID, claims.Permissions = tid, []string{p.Read, p.ReadTeam}
+		rec := httptest.NewRecorder()
+		handleListReminders(silentLog(), a).ServeHTTP(rec, httptest.NewRequestWithContext(h8Ctx(t.Context(), claims), http.MethodGet, "/api/v1/crm/reminders"+query, nil))
+		if want < 0 {
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%q: %d, want 400", query, rec.Code)
+			}
+			continue
+		}
+		var page struct {
+			Items []struct {
+				AssignedTo string `json:"assigned_to_membership_id"`
+			} `json:"items"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page.Items) != want {
+			t.Errorf("%q: %d %s, want %d reminders", query, rec.Code, rec.Body.String(), want)
+		}
+		if want == 2 {
+			for _, it := range page.Items {
+				if it.AssignedTo == otherLeaver {
+					t.Errorf("%q lists a reminder of a leaver someone else stands in for", query)
+				}
+			}
+		}
 	}
 }
 

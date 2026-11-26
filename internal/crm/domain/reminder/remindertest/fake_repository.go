@@ -176,6 +176,9 @@ func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, 
 		if filter.AssigneeMembershipID != "" && rem.AssignedToMembershipID() != filter.AssigneeMembershipID {
 			continue
 		}
+		if filter.RemindedIn != nil && !slices.Contains(filter.RemindedIn, rem.AssignedToMembershipID()) {
+			continue
+		}
 		if filter.LeadAssigneeIn != nil && !slices.Contains(filter.LeadAssigneeIn, r.leadAssignee(rem)) {
 			continue
 		}

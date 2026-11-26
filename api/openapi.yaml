@@ -4545,10 +4545,11 @@ paths:
         caller's tenant, sorted by `due_at` ASC (overdue first,
         upcoming after). Filters: `type`, `assignee`, `lead_id`.
 
-        Callers WITHOUT `crm.leads.read_all` see only their own
-        assignee bucket per ADR 0060; probing another assignee is 403
-        `forbidden`. The route honours `X-Tenant-Id` (reads only), so it can
-        also answer the scope errors below.
+        A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds
+        the reminders on leads in the caller's lead scope, whoever each reminds. The
+        reminder's own assignee (`assignee`) only narrows the list further; naming a
+        member outside the scope is not an error, it just finds nothing. The route
+        honours `X-Tenant-Id` (reads only), so it can also answer the scope errors below.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -4560,6 +4561,15 @@ paths:
           in: query
           required: false
           schema: { type: string, format: uuid }
+        - name: responsible
+          in: query
+          required: false
+          schema: { type: string, enum: [me] }
+          description: |
+            `me` lists the reminders that remind the caller plus those of every leaver in the
+            caller's scope whose effective manager (the nearest active member above them)
+            is the caller, until the leaver's leads are reassigned (ADR 0076 L4, W7). Any
+            other value is 400.
         - name: lead_id
           in: query
           required: false

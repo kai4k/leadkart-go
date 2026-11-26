@@ -93,6 +93,11 @@ type PendingFilter struct {
 	// membership when the caller lacks crm.leads.read_all.
 	AssigneeMembershipID string
 
+	// RemindedIn restricts to reminders that remind one of these memberships when
+	// non-nil: "my reminders" plus those of the leavers the caller stands in for
+	// (ADR 0076 L4). Narrows further than AssigneeMembershipID's single member.
+	RemindedIn []string
+
 	// LeadAssigneeIn restricts to reminders on leads assigned to one of these
 	// memberships when non-nil: the caller's lead scope (ADR 0075, 0076 V6, a
 	// reminder is visible exactly when its lead is). crmlead.UnassignedPool in

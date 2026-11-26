@@ -195,6 +195,7 @@ const (
 	errCodeInvalidCursor         = "invalid_cursor"
 	errCodeLeadNotFound          = "lead_not_found"
 	errCodeAssigneeNotEligible   = "assignee_not_eligible"
+	errCodeInvalidResponsible    = "invalid_responsible"
 	errCodeTooManyLeads          = "too_many_leads"
 	errCodeInvalidAssigneeStatus = "invalid_assignee_status"
 	errCodeInvalidSelection      = "invalid_selection"
