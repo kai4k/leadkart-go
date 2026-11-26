@@ -39,8 +39,11 @@ matters and how to check it.
    everywhere; only "the role is an owner / superuser / BYPASSRLS" is an error in
    production and a logged warning elsewhere. See "The application role" below.
 3. **`LEADKART_HTTP__TRUSTED_PROXIES`** = the BFF's exact address as a `/32`
-   (`a.b.c.d/32`; `/128` for IPv6), or a dedicated subnet only the BFF lives in, or
-   `none` when the api is directly exposed. Signed-in traffic is limited per member
+   (`a.b.c.d/32`; `/128` for IPv6), or `none` when the api is directly exposed.
+   Production refuses any range wider than one host unless the list also carries the
+   explicit token `allow-wide-range` (for a dedicated subnet only the BFF lives in:
+   `10.0.4.0/28,allow-wide-range`); the token widens nothing else, so the private-range
+   and `/8` bounds still apply. Signed-in traffic is limited per member
    (ADR 0076 N-7), so an office behind one address does not share a bucket, but
    anonymous and credential routes still key on this address. **Never
    `172.16.0.0/12`**: that range trusts every Docker network on the host and anything
