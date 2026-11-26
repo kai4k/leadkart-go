@@ -288,6 +288,44 @@ func TestAssignLead_MovesMoreRemindersThanOnePage(t *testing.T) {
 	}
 }
 
+// finishesBeforeLock finishes (cancels) every reminder the instant its row is locked for the move,
+// the way a rep sending or cancelling it between the move's list and its lock does.
+type finishesBeforeLock struct{ *remindertest.FakeRepository }
+
+func (f finishesBeforeLock) UpdateByID(ctx context.Context, tid tenant.ID, id reminder.ID, fn func(*reminder.Reminder) (bool, error)) error {
+	return f.FakeRepository.UpdateByID(ctx, tid, id, func(r *reminder.Reminder) (bool, error) {
+		if err := r.Cancel(memActor, "done", fixedTime()); err != nil {
+			return false, err
+		}
+		return fn(r)
+	})
+}
+
+// Review G4 final I-3: a reminder finished (or moved) between the list and the lock is skipped,
+// like the Tasks twin does. It never fails the assignment, and so never rolls back a bulk call.
+func TestAssignLead_ReminderFinishedBetweenListAndLockIsSkipped(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	fake := newFakeReminders()
+	id := seedLead(t, leads)
+	h := command.NewAssignLeadHandler(leads, newFakeHistory(), finishesBeforeLock{fake}, fakeUoW{}, fixedTime, newTestHistoryID)
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memLeaver, AssignedByMembershipID: memActor}); err != nil {
+		t.Fatal(err)
+	}
+	create := command.NewCreateReminderHandler(leads, fake, crmleadtest.InlineTenantUoW{}, fixedTime, newTestReminderID)
+	out, err := create.Handle(t.Context(), command.CreateReminderCommand{TenantID: testTenantID, LeadID: id, AssignedToMembershipID: memLeaver, CreatedByMembershipID: memActor, Type: reminder.TypeManual, DueAt: dueAt()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor, Reason: "handover"}); err != nil {
+		t.Fatalf("the assignment must succeed although the reminder finished meanwhile: %v", err)
+	}
+	got, _ := fake.GetByID(t.Context(), testTenantID, out.ReminderID)
+	if got.AssignedToMembershipID() != memLeaver {
+		t.Fatalf("a finished reminder stays with %q, got %q", memLeaver, got.AssignedToMembershipID())
+	}
+}
+
 // ----- Input validation -----------------------------------------------------
 
 func TestAssignLead_InputValidation(t *testing.T) {

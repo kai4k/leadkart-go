@@ -237,6 +237,9 @@ func (h AssignLeadHandler) moveReminders(ctx context.Context, cmd AssignLeadComm
 		}
 		for _, rem := range page.Items {
 			if err := h.reminders.UpdateByID(ctx, tenantID, rem.ID(), func(r *reminder.Reminder) (bool, error) {
+				if r.State().IsTerminal() || r.AssignedToMembershipID() != from {
+					return false, nil // finished or moved since the list: nothing to move, never a failure
+				}
 				return true, r.Reassign(to, cmd.AssignedByMembershipID, cmd.Reason, cmd.BatchID, now)
 			}); err != nil {
 				return fmt.Errorf("crm assign: move reminder %s: %w", rem.ID(), err)
