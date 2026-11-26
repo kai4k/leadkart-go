@@ -98,7 +98,10 @@ FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
   AND  (sqlc.narg('assignee')::uuid IS NULL OR rem.assigned_to_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('reminded_in')::uuid[] IS NULL OR rem.assigned_to_membership_id = ANY(sqlc.narg('reminded_in')::uuid[]))
+  AND  (sqlc.narg('reminded_in')::uuid[] IS NULL
+        OR rem.assigned_to_membership_id = ANY(sqlc.narg('reminded_in')::uuid[])
+        -- the custody projection (ADR 0076 H5, L4): served by idx_crm_reminders_pending_responsible_due
+        OR rem.responsible_membership_id = sqlc.narg('responsible_for')::uuid)
   -- the caller's lead scope (ADR 0076 V6): a reminder is visible exactly when its lead is
   AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR rem.lead_id IN (
             SELECT l.id FROM crm.crm_leads l

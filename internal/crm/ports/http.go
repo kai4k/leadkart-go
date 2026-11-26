@@ -160,14 +160,14 @@ func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID
 		if !scope.Unrestricted() {
 			return scope.MayAssignTo(member), nil
 		}
-		if a.LeadTeam == nil {
+		if a.Directory == nil {
 			return false, errors.New("crm: no member directory wired")
 		}
-		nodes, err := a.LeadTeam.Subtree(ctx, tenancy.ID(tid), member)
+		active, err := a.Directory.IsActiveMember(ctx, tenancy.ID(tid), member)
 		if err != nil {
 			return false, fmt.Errorf("crm: look up assignee: %w", err)
 		}
-		return len(nodes) > 0 && nodes[0].Active && strings.EqualFold(nodes[0].ID, member), nil
+		return active, nil
 	}
 }
 

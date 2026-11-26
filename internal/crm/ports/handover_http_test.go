@@ -26,6 +26,7 @@ import (
 type fakeDirectory struct {
 	inactive []string
 	manager  map[string]string
+	members  []string // when non-nil, the only members of the company
 }
 
 func (d fakeDirectory) InactiveMemberIDs(context.Context, tenancy.ID) ([]string, error) {
@@ -34,6 +35,14 @@ func (d fakeDirectory) InactiveMemberIDs(context.Context, tenancy.ID) ([]string,
 
 func (d fakeDirectory) EffectiveManager(_ context.Context, _ tenancy.ID, member string) (string, error) {
 	return d.manager[member], nil
+}
+
+// IsActiveMember: active unless listed as inactive; with members set, only those are members.
+func (d fakeDirectory) IsActiveMember(_ context.Context, _ tenancy.ID, member string) (bool, error) {
+	if d.members != nil && !slices.Contains(d.members, member) {
+		return false, nil
+	}
+	return !slices.Contains(d.inactive, member), nil
 }
 
 type fakeHoldings struct{ got string }
@@ -110,12 +119,23 @@ func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t
 		if err != nil {
 			t.Fatal(err)
 		}
+		if reminded == myLeaver {
+			// the custody projection (ADR 0076 H5, L4): the sweep wrote the leaver's nearest active manager
+			if err := rem.StandInFor(self); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if reminded == otherLeaver {
+			if err := rem.StandInFor(uuid.NewString()); err != nil {
+				t.Fatal(err)
+			}
+		}
 		reminders.ByID[rem.ID()] = rem
 	}
+	// no Directory: ?responsible=me is one indexed read of the projection, not a walk per leaver
 	a := app.Application{
-		Queries:   app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
-		LeadTeam:  directoryTeam{active: map[string]bool{self: true, myLeaver: false}, under: map[string][]string{self: {myLeaver}}},
-		Directory: fakeDirectory{inactive: []string{myLeaver, otherLeaver}, manager: map[string]string{myLeaver: self, otherLeaver: uuid.NewString()}},
+		Queries:  app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
+		LeadTeam: directoryTeam{active: map[string]bool{self: true, myLeaver: false}, under: map[string][]string{self: {myLeaver}}},
 	}
 	for query, want := range map[string]int{
 		"":                      3, // no narrowing beyond the lead scope: the lead is in scope, every reminder shows

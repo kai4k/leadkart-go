@@ -12,6 +12,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
+// responsible_membership_id is a DERIVED PROJECTION, not a business fact (ADR 0076 H5 as amended):
+// the effective manager is still computed from the reporting tree, and this column caches that
+// answer on the pending reminder so "my reminders" (?responsible=me) is one indexed read
+// (idx_crm_reminders_pending_responsible_due) instead of a tree walk per leaver. It is refreshed by
+// the writers below, carries no domain event (nothing downstream reacts to it) and is never
+// attribution: the assignee, creator and history rows are untouched.
+//
 // Reminder custody (ADR 0076 L4). Until a leaver's records are reassigned, their accountable owner
 // is the leaver's effective manager, the nearest active member above them. For a pending reminder
 // that owner is written on the reminder row itself (responsible_membership_id); the assignee column

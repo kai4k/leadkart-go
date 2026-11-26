@@ -143,6 +143,7 @@ func (r *ReminderRepository) ListPagePending(
 		TenantID:       pgconv.PgUUID(tid),
 		Assignee:       uuidParamOpt(filter.AssigneeMembershipID),
 		RemindedIn:     uuidArrayOpt(filter.RemindedIn),
+		ResponsibleFor: uuidParamOpt(filter.ResponsibleFor),
 		LeadAssignees:  uuidArrayOpt(filter.LeadAssigneeIn),
 		LeadUnassigned: slices.Contains(filter.LeadAssigneeIn, crmlead.UnassignedPool),
 		Type:           pgconv.ZeroToNil(filter.Type.String()),

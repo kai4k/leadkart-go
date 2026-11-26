@@ -1,18 +1,14 @@
 package ports
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -149,23 +145,18 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		var remindedIn []string
+		var responsibleFor string
 		switch strings.TrimSpace(params.Get("responsible")) {
 		case "":
 		case "me":
 			// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest
-			// active manager: mine, plus those of every leaver in my scope I stand in for
-			ls, err := resolveScope(r.Context(), a)
-			if err != nil {
-				log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
-				return
+			// active manager: mine, plus those whose custody projection names me (the sweep wrote
+			// it; one indexed read, no walk per leaver). The caller's lead scope still applies.
+			me, ok := authn.CanonicalID(c.MembershipID)
+			if !ok {
+				me = noAssignee
 			}
-			remindedIn, err = responsibleFor(r.Context(), a, tid, c.MembershipID, ls)
-			if err != nil {
-				log.ErrorContext(r.Context(), "crm: reminders of the leavers I stand in for", "err", err)
-				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
-				return
-			}
+			remindedIn, responsibleFor = []string{me}, me
 		default:
 			writeError(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
 			return
@@ -176,7 +167,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		// is nothing to probe: no 403.
 
 		page, err := a.Queries.ListPendingReminders.Handle(r.Context(), query.ListPendingRemindersQuery{
-			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter, RemindedIn: remindedIn,
+			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter, RemindedIn: remindedIn, ResponsibleFor: responsibleFor,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list reminders", "err", err)
@@ -262,35 +253,6 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 		})
 		mapReminderMutationErr(w, log, r, err, "cancel reminder")
 	})
-}
-
-// responsibleFor lists the members whose reminders reach the caller: the caller, and every leaver
-// inside the caller's scope whose effective manager (the nearest ACTIVE member above them) is the
-// caller (ADR 0076 H5, L4). Once a lead is reassigned its reminders move with it (W7), so the
-// stand-in ends by itself.
-func responsibleFor(ctx context.Context, a app.Application, tid tenant.ID, self string, scope leadscope.Scope) ([]string, error) {
-	if a.Directory == nil {
-		return nil, errors.New("crm: no member directory wired")
-	}
-	me, ok := authn.CanonicalID(self)
-	if !ok {
-		return []string{noAssignee}, nil
-	}
-	out := []string{me}
-	leavers, err := inactiveInScope(ctx, a, tid, scope)
-	if err != nil {
-		return nil, err
-	}
-	for _, leaver := range leavers {
-		mgr, err := a.Directory.EffectiveManager(ctx, tenancy.ID(tid), leaver)
-		if err != nil {
-			return nil, fmt.Errorf("crm: effective manager of %s: %w", leaver, err)
-		}
-		if strings.EqualFold(mgr, me) {
-			out = append(out, leaver)
-		}
-	}
-	return out, nil
 }
 
 // ----- Helpers --------------------------------------------------------------

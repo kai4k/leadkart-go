@@ -98,6 +98,11 @@ type PendingFilter struct {
 	// (ADR 0076 L4). Narrows further than AssigneeMembershipID's single member.
 	RemindedIn []string
 
+	// ResponsibleFor, with RemindedIn, adds the reminders whose custody projection
+	// (responsible_membership_id, ADR 0076 H5/L4) names this member: the reminders of the leavers
+	// they stand in for. It widens RemindedIn (OR), never narrows; it is one indexed read.
+	ResponsibleFor string
+
 	// LeadAssigneeIn restricts to reminders on leads assigned to one of these
 	// memberships when non-nil: the caller's lead scope (ADR 0075, 0076 V6, a
 	// reminder is visible exactly when its lead is). crmlead.UnassignedPool in
