@@ -13,9 +13,13 @@
 package app
 
 import (
+	"context"
+
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
 // Application is the CRM facade. Every external port (HTTP, future
@@ -26,8 +30,22 @@ type Application struct {
 	// (crm.leads.read_team, ADR 0075). Bound at the composition root; nil is fine
 	// where no caller can hold the team permission.
 	LeadTeam leadscope.TeamReader
+	// Directory answers who has left the company and who stands in for a member (ADR 0076 H5): the
+	// handover queue and the reminders of a leaver. Bound at the composition root.
+	Directory MemberDirectory
+	// Holdings counts what one member holds, for the handover summary.
+	Holdings crmlead.HoldingsReader
 	Commands Commands
 	Queries  Queries
+}
+
+// MemberDirectory is the part of the reporting tree CRM needs beyond the scope: the members who
+// have left (their leads are the handover queue) and the effective manager of a member, the
+// nearest active member above them, who stands in for a leaver until their records are
+// reassigned.
+type MemberDirectory interface {
+	InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error)
+	EffectiveManager(ctx context.Context, tenantID tenancy.ID, memberID string) (string, error)
 }
 
 // Commands aggregates all CRM command handlers. One field per use case.
@@ -36,6 +54,7 @@ type Application struct {
 type Commands struct {
 	IngestPurchasedLead   command.IngestPurchasedLeadHandler
 	AssignLead            command.AssignLeadHandler
+	BulkAssignLeads       command.BulkAssignLeadsHandler
 	ChangeLeadStage       command.ChangeLeadStageHandler
 	ChangeLeadTemperature command.ChangeLeadTemperatureHandler
 	LogCall               command.LogCallHandler

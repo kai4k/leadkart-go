@@ -97,6 +97,41 @@ type LoseLeadRequest struct {
 	Reason string `json:"reason"`
 }
 
+// BulkAssignLeadsRequest is the body for POST /api/v1/crm/leads/bulk-assign (ADR 0076 L6). Name
+// either lead_ids (up to 500) or from_assignee_membership_id (everything that member holds,
+// optionally only some stages); never both.
+type BulkAssignLeadsRequest struct {
+	ToAssigneeMembershipID   string   `json:"to_assignee_membership_id"`
+	Reason                   string   `json:"reason"`
+	LeadIDs                  []string `json:"lead_ids,omitzero"`
+	FromAssigneeMembershipID string   `json:"from_assignee_membership_id,omitzero"`
+	Stages                   []string `json:"stages,omitzero"`
+}
+
+// BulkAssignSkipped is a lead one bulk call did not move.
+type BulkAssignSkipped struct {
+	LeadID string `json:"lead_id"`
+	Code   string `json:"code"`
+}
+
+// BulkAssignLeadsResponse is the answer of one bulk call: the batch id its history rows share,
+// how many leads moved, the ones skipped, and how many more of the source member's leads match
+// (call again while it is above zero).
+type BulkAssignLeadsResponse struct {
+	BatchID   string              `json:"batch_id"`
+	Assigned  int                 `json:"assigned"`
+	Skipped   []BulkAssignSkipped `json:"skipped"`
+	Remaining int                 `json:"remaining"`
+}
+
+// HandoverSummaryResponse is GET /api/v1/crm/leads/handover-summary: what one member holds, within
+// the caller's scope, so a manager sees what a leaver leaves behind.
+type HandoverSummaryResponse struct {
+	AssigneeMembershipID string         `json:"assignee_membership_id"`
+	LeadsByStage         map[string]int `json:"leads_by_stage"`
+	PendingReminders     int            `json:"pending_reminders"`
+}
+
 // ----- Reminder DTOs --------------------------------------------------------
 
 // ReminderDto is the wire shape returned by GET /api/v1/crm/reminders
@@ -151,23 +186,28 @@ type CancelReminderRequest struct {
 // ----- Error code constants -------------------------------------------------
 
 const (
-	errCodeInvalidBody         = "invalid_body"
-	errCodeInvalidLeadID       = "invalid_lead_id"
-	errCodeInvalidMembershipID = "invalid_membership_id"
-	errCodeInvalidStage        = "invalid_stage"
-	errCodeInvalidTemperature  = "invalid_temperature"
-	errCodeInvalidOutcome      = "invalid_outcome"
-	errCodeInvalidCursor       = "invalid_cursor"
-	errCodeLeadNotFound        = "lead_not_found"
-	errCodeLeadTerminal        = "lead_terminal"
-	errCodeReasonRequired      = "reason_required"
-	errCodeForbidden           = "forbidden"
-	errCodeUnauthenticated     = "unauthenticated"
-	errCodeInternalError       = "internal_error"
-	errCodeInvalidReminderID   = "invalid_reminder_id"
-	errCodeInvalidDueAt        = "invalid_due_at"
-	errCodeReminderNotFound    = "reminder_not_found"
-	errCodeReminderTerminal    = "reminder_terminal"
+	errCodeInvalidBody           = "invalid_body"
+	errCodeInvalidLeadID         = "invalid_lead_id"
+	errCodeInvalidMembershipID   = "invalid_membership_id"
+	errCodeInvalidStage          = "invalid_stage"
+	errCodeInvalidTemperature    = "invalid_temperature"
+	errCodeInvalidOutcome        = "invalid_outcome"
+	errCodeInvalidCursor         = "invalid_cursor"
+	errCodeLeadNotFound          = "lead_not_found"
+	errCodeAssigneeNotEligible   = "assignee_not_eligible"
+	errCodeInvalidResponsible    = "invalid_responsible"
+	errCodeTooManyLeads          = "too_many_leads"
+	errCodeInvalidAssigneeStatus = "invalid_assignee_status"
+	errCodeInvalidSelection      = "invalid_selection"
+	errCodeLeadTerminal          = "lead_terminal"
+	errCodeReasonRequired        = "reason_required"
+	errCodeForbidden             = "forbidden"
+	errCodeUnauthenticated       = "unauthenticated"
+	errCodeInternalError         = "internal_error"
+	errCodeInvalidReminderID     = "invalid_reminder_id"
+	errCodeInvalidDueAt          = "invalid_due_at"
+	errCodeReminderNotFound      = "reminder_not_found"
+	errCodeReminderTerminal      = "reminder_terminal"
 )
 
 // errorResponse is the wire shape for non-success responses. RFC 9457

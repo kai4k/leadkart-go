@@ -18,6 +18,9 @@ type ReassignWorkItemCommand struct {
 	NewAssigneeMembershipID  string
 	ReassignedByMembershipID string
 	Reason                   string
+	// AnyActiveMember is set for an actor whose scope is the whole company (ADR 0076 W5): the
+	// target may be any ACTIVE member, not only someone in the actor's subtree.
+	AnyActiveMember bool
 }
 
 // ReassignWorkItemHandler runs the hierarchy-gated reassignment flow.
@@ -85,12 +88,14 @@ func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkIte
 	// assignee. Self-assignment is allowed (subordinate set always
 	// includes the actor membership itself per HierarchyReader
 	// contract).
-	visible, err := h.hierarchy.ListSubordinateMembershipIDs(ctx, cmd.TenantID, cmd.ReassignedByMembershipID)
-	if err != nil {
-		return fmt.Errorf("tasks reassign: hierarchy lookup: %w", err)
-	}
-	if !slices.Contains(visible, cmd.NewAssigneeMembershipID) {
-		return ErrForbiddenReassign
+	if !cmd.AnyActiveMember {
+		visible, err := h.hierarchy.ListSubordinateMembershipIDs(ctx, cmd.TenantID, cmd.ReassignedByMembershipID)
+		if err != nil {
+			return fmt.Errorf("tasks reassign: hierarchy lookup: %w", err)
+		}
+		if !slices.Contains(visible, cmd.NewAssigneeMembershipID) {
+			return ErrForbiddenReassign
+		}
 	}
 
 	now := h.now()

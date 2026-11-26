@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -18,27 +19,32 @@ type CancelReminderCommand struct {
 	ReminderID              reminder.ID
 	CancelledByMembershipID string
 	Reason                  string
-	// OnlyAssignedTo, when set, limits the command to a reminder assigned to
-	// this membership: any other reminder does not exist for the caller
-	// (ErrReminderNotFound). Empty means unrestricted.
-	OnlyAssignedTo []string // nil = unrestricted; a team scope lists several (ADR 0075)
+	// OnlyAssignedTo, when set, limits the command to reminders on leads assigned
+	// to one of these memberships (ADR 0076 V6: a reminder follows its lead): any
+	// other reminder does not exist for the caller (ErrReminderNotFound). nil
+	// means unrestricted.
+	OnlyAssignedTo []string
 }
 
 // CancelReminderHandler runs the cancel flow.
 type CancelReminderHandler struct {
 	reminders reminder.Repository
+	leads     crmlead.Repository
 	now       func() time.Time
 }
 
 // NewCancelReminderHandler wires the handler.
-func NewCancelReminderHandler(reminders reminder.Repository, now func() time.Time) CancelReminderHandler {
+func NewCancelReminderHandler(reminders reminder.Repository, leads crmlead.Repository, now func() time.Time) CancelReminderHandler {
 	if reminders == nil {
 		panic("command: NewCancelReminderHandler reminders repository required")
+	}
+	if leads == nil {
+		panic("command: NewCancelReminderHandler leads repository required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return CancelReminderHandler{reminders: reminders, now: now}
+	return CancelReminderHandler{reminders: reminders, leads: leads, now: now}
 }
 
 // Handle cancels the reminder. Returns [ErrReminderNotFound] /
@@ -58,10 +64,10 @@ func (h CancelReminderHandler) Handle(ctx context.Context, cmd CancelReminderCom
 		return errors.New("crm cancel_reminder: reason required")
 	}
 	now := h.now()
+	if err := reminderInLeadScope(ctx, h.reminders, h.leads, cmd.TenantID, cmd.ReminderID, cmd.OnlyAssignedTo); err != nil {
+		return mapReminderError(err)
+	}
 	err := h.reminders.UpdateByID(ctx, cmd.TenantID, cmd.ReminderID, func(r *reminder.Reminder) (bool, error) {
-		if !reminderInScope(r, cmd.OnlyAssignedTo) {
-			return false, reminder.ErrNotFound
-		}
 		if err := r.Cancel(cmd.CancelledByMembershipID, cmd.Reason, now); err != nil {
 			return false, err
 		}

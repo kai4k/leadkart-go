@@ -1,14 +1,18 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -91,7 +95,7 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 // + Auth0 read:any canon (mirrors the leads list rule).
 func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, ok := authn.ClaimsFromContext(r.Context())
+		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
@@ -144,17 +148,35 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		// Mirror of the leads-list privilege-probe guard (reviewer H8):
-		// caller without read_all + an explicit assignee= that doesn't
-		// match their own membership is a probe.
-		if filter.AssigneeMembershipID != "" && !inScope(selfFilter, filter.AssigneeMembershipID) {
-			writeError(w, http.StatusForbidden, errCodeForbidden,
-				"caller lacks crm.leads.read_all; ?assignee must be the caller's own membership or, with crm.leads.read_team, one of their team")
+		var remindedIn []string
+		switch strings.TrimSpace(params.Get("responsible")) {
+		case "":
+		case "me":
+			// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest
+			// active manager: mine, plus those of every leaver in my scope I stand in for
+			ls, err := resolveScope(r.Context(), a)
+			if err != nil {
+				log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
+				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+				return
+			}
+			remindedIn, err = responsibleFor(r.Context(), a, tid, c.MembershipID, ls)
+			if err != nil {
+				log.ErrorContext(r.Context(), "crm: reminders of the leavers I stand in for", "err", err)
+				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+				return
+			}
+		default:
+			writeError(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
 			return
 		}
 
+		// ?assignee= names the member a reminder REMINDS; the list is already narrowed to the
+		// reminders on the caller's leads (ADR 0076 V6), so it can only narrow further and there
+		// is nothing to probe: no 403.
+
 		page, err := a.Queries.ListPendingReminders.Handle(r.Context(), query.ListPendingRemindersQuery{
-			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter,
+			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter, RemindedIn: remindedIn,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list reminders", "err", err)
@@ -240,6 +262,35 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 		})
 		mapReminderMutationErr(w, log, r, err, "cancel reminder")
 	})
+}
+
+// responsibleFor lists the members whose reminders reach the caller: the caller, and every leaver
+// inside the caller's scope whose effective manager (the nearest ACTIVE member above them) is the
+// caller (ADR 0076 H5, L4). Once a lead is reassigned its reminders move with it (W7), so the
+// stand-in ends by itself.
+func responsibleFor(ctx context.Context, a app.Application, tid tenant.ID, self string, scope leadscope.Scope) ([]string, error) {
+	if a.Directory == nil {
+		return nil, errors.New("crm: no member directory wired")
+	}
+	me, ok := authn.CanonicalID(self)
+	if !ok {
+		return []string{noAssignee}, nil
+	}
+	out := []string{me}
+	leavers, err := inactiveInScope(ctx, a, tid, scope)
+	if err != nil {
+		return nil, err
+	}
+	for _, leaver := range leavers {
+		mgr, err := a.Directory.EffectiveManager(ctx, tenancy.ID(tid), leaver)
+		if err != nil {
+			return nil, fmt.Errorf("crm: effective manager of %s: %w", leaver, err)
+		}
+		if strings.EqualFold(mgr, me) {
+			out = append(out, leaver)
+		}
+	}
+	return out, nil
 }
 
 // ----- Helpers --------------------------------------------------------------

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -37,7 +39,21 @@ type AssignLeadCommand struct {
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
 	// (read_all callers, operators, system callers).
 	OnlyAssignedTo []string
+	// EligibleAssignee decides whether the target may receive the lead (ADR 0076 W5:
+	// active and inside the actor's scope). It runs after the lead's own scope check, so
+	// an out-of-scope lead answers ErrLeadNotFound before a bad target answers
+	// ErrAssigneeNotEligible (W2). nil skips the check (system callers).
+	EligibleAssignee AssigneeEligibility
+	// BatchID, when set, stamps the history row with the bulk call that wrote it (L6).
+	BatchID string
 }
+
+// AssigneeEligibility answers whether member may receive a lead from the caller.
+type AssigneeEligibility func(ctx context.Context, member string) (bool, error)
+
+// ErrAssigneeNotEligible surfaces when the target is unknown, inactive or outside the
+// actor's scope: one answer for all three (ADR 0076 W5), so nothing leaks.
+var ErrAssigneeNotEligible = errors.New("crm: assignee not eligible")
 
 // AssignLeadResult returns the persisted assignment-history row ID for
 // the caller (audit cross-ref).
@@ -52,6 +68,7 @@ type AssignLeadResult struct {
 type AssignLeadHandler struct {
 	leads     crmlead.Repository
 	history   assignmenthistory.Repository
+	reminders reminder.Repository
 	uow       pg.UnitOfWork
 	now       func() time.Time
 	newHistID func() assignmenthistory.ID
@@ -64,12 +81,15 @@ type AssignLeadHandler struct {
 // `TestArch_HandlersInjectIDFactory` discipline. Production passes
 // `func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }`;
 // tests inject a deterministic counter so the minted ID is pinnable.
-func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Repository, uow pg.UnitOfWork, now func() time.Time, newHistID func() assignmenthistory.ID) AssignLeadHandler {
+func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Repository, reminders reminder.Repository, uow pg.UnitOfWork, now func() time.Time, newHistID func() assignmenthistory.ID) AssignLeadHandler {
 	if leads == nil {
 		panic("command: NewAssignLeadHandler leads repository required")
 	}
 	if history == nil {
 		panic("command: NewAssignLeadHandler history repository required")
+	}
+	if reminders == nil {
+		panic("command: NewAssignLeadHandler reminders repository required")
 	}
 	if uow == nil {
 		panic("command: NewAssignLeadHandler uow required")
@@ -80,80 +100,137 @@ func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Re
 	if now == nil {
 		now = time.Now
 	}
-	return AssignLeadHandler{leads: leads, history: history, uow: uow, now: now, newHistID: newHistID}
+	return AssignLeadHandler{leads: leads, history: history, reminders: reminders, uow: uow, now: now, newHistID: newHistID}
 }
 
-// Handle performs the assignment + audit write in one transaction.
-func (h AssignLeadHandler) Handle(ctx context.Context, cmd AssignLeadCommand) (AssignLeadResult, error) {
+func validateAssign(cmd AssignLeadCommand) error {
 	if cmd.TenantID.IsZero() {
-		return AssignLeadResult{}, errors.New("crm assign: tenant id required")
+		return errors.New("crm assign: tenant id required")
 	}
 	if cmd.LeadID.IsZero() {
-		return AssignLeadResult{}, errors.New("crm assign: lead id required")
+		return errors.New("crm assign: lead id required")
 	}
 	if cmd.AssigneeMembershipID == "" {
-		return AssignLeadResult{}, errors.New("crm assign: assignee membership id required")
+		return errors.New("crm assign: assignee membership id required")
 	}
 	if cmd.AssignedByMembershipID == "" {
-		return AssignLeadResult{}, errors.New("crm assign: assigned-by membership id required")
+		return errors.New("crm assign: assigned-by membership id required")
 	}
+	return nil
+}
 
-	now := h.now()
-	var resultID assignmenthistory.ID
-	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		var captured struct {
-			previous string
-			noop     bool
-		}
-		err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
-			if !leadInScope(l, cmd.OnlyAssignedTo) {
-				return false, crmlead.ErrNotFound
-			}
-			captured.previous = l.AssigneeMembershipID()
-			if err := l.Assign(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.Reason, now); err != nil {
-				return false, err
-			}
-			// idempotent self-assignment: aggregate emitted no event.
-			if l.AssigneeMembershipID() == captured.previous {
-				captured.noop = true
-				return false, nil
-			}
-			return true, nil
-		})
-		if err != nil {
-			return err
-		}
-		if captured.noop {
-			return nil
-		}
-		entry, err := assignmenthistory.New(
-			h.newHistID(),
-			cmd.TenantID,
-			cmd.LeadID,
-			captured.previous,
-			cmd.AssigneeMembershipID,
-			cmd.AssignedByMembershipID,
-			cmd.Reason,
-			now,
-			now,
-		)
-		if err != nil {
-			return fmt.Errorf("crm assign: history factory: %w", err)
-		}
-		if err := h.history.Add(ctx, entry); err != nil {
-			return fmt.Errorf("crm assign: history persist: %w", err)
-		}
-		resultID = entry.ID()
-		return nil
-	})
-	if err != nil {
-		if errors.Is(err, crmlead.ErrNotFound) {
-			return AssignLeadResult{}, ErrLeadNotFound
-		}
-		if errors.Is(err, crmlead.ErrTerminal) {
-			return AssignLeadResult{}, ErrLeadTerminal
-		}
+// Handle performs the assignment + audit write + reminder hand-over in one transaction.
+func (h AssignLeadHandler) Handle(ctx context.Context, cmd AssignLeadCommand) (AssignLeadResult, error) {
+	if err := validateAssign(cmd); err != nil {
 		return AssignLeadResult{}, err
 	}
-	return AssignLeadResult{AssignmentID: resultID}, nil
+	now := h.now()
+	var out AssignLeadResult
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		var err error
+		out, err = h.assignWithinTx(ctx, cmd, now)
+		return err
+	})
+	return out, mapAssignError(err)
+}
+
+func mapAssignError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, crmlead.ErrNotFound):
+		return ErrLeadNotFound
+	case errors.Is(err, crmlead.ErrTerminal):
+		return ErrLeadTerminal
+	default:
+		return err
+	}
+}
+
+// assignWithinTx is the one assignment: scope check, target check, the lead, its history row
+// and its pending reminders. It must run inside a tenant transaction; the bulk call runs it
+// once per lead inside its own single transaction.
+func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCommand, now time.Time) (AssignLeadResult, error) {
+	var captured struct {
+		previous string
+		noop     bool
+	}
+	err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
+		if !leadInScope(l, cmd.OnlyAssignedTo) {
+			return false, crmlead.ErrNotFound
+		}
+		captured.previous = l.AssigneeMembershipID()
+		if cmd.EligibleAssignee != nil && l.AssigneeMembershipID() != cmd.AssigneeMembershipID {
+			ok, err := cmd.EligibleAssignee(ctx, cmd.AssigneeMembershipID)
+			if err != nil {
+				return false, fmt.Errorf("crm assign: assignee eligibility: %w", err)
+			}
+			if !ok {
+				return false, ErrAssigneeNotEligible
+			}
+		}
+		if err := l.Assign(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.Reason, now); err != nil {
+			return false, err
+		}
+		// idempotent self-assignment: aggregate emitted no event.
+		if l.AssigneeMembershipID() == captured.previous {
+			captured.noop = true
+			return false, nil
+		}
+		return true, nil
+	})
+	if err != nil || captured.noop {
+		return AssignLeadResult{}, err
+	}
+	entry, err := assignmenthistory.New(
+		h.newHistID(),
+		cmd.TenantID,
+		cmd.LeadID,
+		captured.previous,
+		cmd.AssigneeMembershipID,
+		cmd.AssignedByMembershipID,
+		cmd.Reason,
+		now,
+		now,
+	)
+	if err != nil {
+		return AssignLeadResult{}, fmt.Errorf("crm assign: history factory: %w", err)
+	}
+	if cmd.BatchID != "" {
+		if entry, err = entry.InBatch(cmd.BatchID); err != nil {
+			return AssignLeadResult{}, fmt.Errorf("crm assign: history batch: %w", err)
+		}
+	}
+	if err := h.history.Add(ctx, entry); err != nil {
+		return AssignLeadResult{}, fmt.Errorf("crm assign: history persist: %w", err)
+	}
+	if err := h.moveReminders(ctx, cmd.TenantID, cmd.LeadID, captured.previous, cmd.AssigneeMembershipID); err != nil {
+		return AssignLeadResult{}, err
+	}
+	return AssignLeadResult{AssignmentID: entry.ID()}, nil
+}
+
+// moveReminders is ADR 0076 W7: the previous assignee's pending reminders on this lead follow
+// it to the new assignee, in the assignment's transaction. A lead with no previous assignee
+// has none to move.
+func (h AssignLeadHandler) moveReminders(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, from, to string) error {
+	if from == "" {
+		return nil
+	}
+	for {
+		page, err := h.reminders.ListPagePending(ctx, tenantID, reminder.PendingFilter{LeadID: leadID, AssigneeMembershipID: from}, pagination.Cursor{}, pagination.MaxPageSize)
+		if err != nil {
+			return fmt.Errorf("crm assign: list the previous assignee's reminders: %w", err)
+		}
+		for _, rem := range page.Items {
+			if err := h.reminders.UpdateByID(ctx, tenantID, rem.ID(), func(r *reminder.Reminder) (bool, error) {
+				return true, r.Reassign(to)
+			}); err != nil {
+				return fmt.Errorf("crm assign: move reminder %s: %w", rem.ID(), err)
+			}
+		}
+		if !page.HasMore {
+			return nil
+		}
+	}
 }

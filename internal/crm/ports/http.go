@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -75,6 +76,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/crm/leads", read(handleListLeads(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}", read(handleGetLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/assign", assign(handleAssignLead(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/bulk-assign", assign(handleBulkAssignLeads(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/handover-summary", read(handleHandoverSummary(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/stage", manage(handleChangeStage(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/temperature", manage(handleChangeTemperature(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/calls", manage(handleLogCall(log, a)))
@@ -110,18 +113,80 @@ const noAssignee = "00000000-0000-0000-0000-000000000000"
 // (final review N-5, ADR 0076 section 2.8). Pretending the caller sees nobody
 // would show a Team Lead an empty list and a 404 on every lead with no trace.
 func assigneeScope(ctx context.Context, a app.Application) ([]string, error) {
-	p := permission.IdentityPermissions.Crm.Leads
-	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
+	scope, err := resolveScope(ctx, a)
 	if err != nil {
-		return nil, fmt.Errorf("crm: resolve lead scope: %w", err)
+		return nil, err
 	}
+	return scopeAssignees(scope), nil
+}
+
+// resolveScope is the one place CRM turns the caller's permissions into a
+// leadscope.Scope (all, team, unassigned pool).
+func resolveScope(ctx context.Context, a app.Application) (leadscope.Scope, error) {
+	p := permission.IdentityPermissions.Crm.Leads
+	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam, ReadUnassigned: p.ReadUnassigned})
+	if err != nil {
+		return leadscope.Scope{}, fmt.Errorf("crm: resolve lead scope: %w", err)
+	}
+	return scope, nil
+}
+
+// scopeAssignees renders a scope as the assignee list the commands and the
+// repositories take: nil is the whole company; otherwise the members whose
+// leads are visible, plus the unassigned-pool marker (crmlead.UnassignedPool)
+// when the caller sees the pool (ADR 0076 V5).
+func scopeAssignees(scope leadscope.Scope) []string {
 	if scope.Unrestricted() {
-		return nil, nil
+		return nil
 	}
-	if members := scope.Members(); len(members) > 0 {
-		return members, nil
+	members := scope.Members()
+	if scope.SeesUnassigned() {
+		members = append(members, crmlead.UnassignedPool)
 	}
-	return []string{noAssignee}, nil
+	if len(members) == 0 {
+		return []string{noAssignee}
+	}
+	return members
+}
+
+// assigneeEligibility is ADR 0076 W5 as the command's predicate: a restricted caller may hand a
+// lead to an active member of their own team (the scope knows who that is); an all-scope caller
+// to any ACTIVE member of the company, which the hierarchy reader confirms (it answers nothing
+// for an id that is not a member here, and the member's status when it is).
+func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID) command.AssigneeEligibility {
+	return func(ctx context.Context, member string) (bool, error) {
+		if !scope.Unrestricted() {
+			return scope.MayAssignTo(member), nil
+		}
+		if a.LeadTeam == nil {
+			return false, errors.New("crm: no member directory wired")
+		}
+		nodes, err := a.LeadTeam.Subtree(ctx, tenancy.ID(tid), member)
+		if err != nil {
+			return false, fmt.Errorf("crm: look up assignee: %w", err)
+		}
+		return len(nodes) > 0 && nodes[0].Active && strings.EqualFold(nodes[0].ID, member), nil
+	}
+}
+
+// inactiveInScope lists the members who have left and whose leads the caller may see: every
+// leaver of the company for an all-scope caller, the leavers inside the team otherwise. The list is
+// non-nil even when empty, so "nobody" is never mistaken for "no filter".
+func inactiveInScope(ctx context.Context, a app.Application, tid tenant.ID, scope leadscope.Scope) ([]string, error) {
+	if a.Directory == nil {
+		return nil, errors.New("crm: no member directory wired")
+	}
+	inactive, err := a.Directory.InactiveMemberIDs(ctx, tenancy.ID(tid))
+	if err != nil {
+		return nil, fmt.Errorf("crm: list inactive members: %w", err)
+	}
+	out := make([]string, 0, len(inactive))
+	for _, id := range inactive {
+		if scope.Allows(id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // scopeOr500 resolves the caller's lead scope for a handler; when it cannot, it logs
@@ -177,9 +242,26 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 
 		// "Only my leads" gate: callers without crm.leads.read_all see
 		// a SelfFilter-narrowed view. Platform / SuperUser short-circuit.
-		selfFilter, ok := scopeOr500(w, r, log, a)
-		if !ok {
+		ls, err := resolveScope(r.Context(), a)
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
+		}
+		selfFilter := scopeAssignees(ls)
+		if status := strings.TrimSpace(params.Get("assignee_status")); status != "" {
+			// the handover queue (ADR 0076 section 5.1): the leads of members who have left
+			if status != "inactive" {
+				writeError(w, http.StatusBadRequest, errCodeInvalidAssigneeStatus, "assignee_status must be inactive")
+				return
+			}
+			in, err := inactiveInScope(r.Context(), a, tid, ls)
+			if err != nil {
+				log.ErrorContext(r.Context(), "crm: handover queue", "err", err)
+				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+				return
+			}
+			filter.AssigneeIn = in
 		}
 
 		// Per reviewer H8: when SelfFilter is active, a caller-supplied
@@ -305,18 +387,24 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
 			return
 		}
-		scope, ok := scopeOr500(w, r, log, a)
-		if !ok {
+		ls, err := resolveScope(r.Context(), a)
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out, err := a.Commands.AssignLead.Handle(r.Context(), command.AssignLeadCommand{
 			TenantID: tid, LeadID: id, AssigneeMembershipID: assignee,
 			AssignedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: scope,
+			OnlyAssignedTo:   scopeAssignees(ls),
+			EligibleAssignee: assigneeEligibility(a, ls, tid),
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
 			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			return
+		case errors.Is(err, command.ErrAssigneeNotEligible):
+			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
 			return
 		case errors.Is(err, command.ErrLeadTerminal):
 			writeError(w, http.StatusConflict, errCodeLeadTerminal, "")

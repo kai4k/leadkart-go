@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
 )
@@ -9,6 +10,10 @@ import (
 // subscribers, jobs) takes an Application and dispatches directly
 // into its handler fields. Mirror of crm/app.Application.
 type Application struct {
+	// Team answers who is under a member in the reporting tree, for the team tier of the
+	// work-item scope (tasks.work_items.read_team, ADR 0076). Bound at the composition root;
+	// nil is fine where no caller can hold the team permission.
+	Team     leadscope.TeamReader
 	Commands Commands
 	Queries  Queries
 }

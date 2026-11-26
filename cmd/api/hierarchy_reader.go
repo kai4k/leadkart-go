@@ -138,6 +138,32 @@ func (r *hierarchyReader) Subtree(ctx context.Context, tenantID tenancy.ID, memb
 	return out, nil
 }
 
+// InactiveMemberIDs lists the company's members who are not active: those who have left (ADR 0076
+// L1), whose leads are the handover queue. It satisfies the CRM Directory.
+func (r *hierarchyReader) InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error) {
+	tid, err := uuid.Parse(string(tenantID))
+	if err != nil {
+		return nil, fmt.Errorf("hierarchy: parse tenant id %q: %w", tenantID, err)
+	}
+	out := []string{}
+	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := tx.Query(ctx, `SELECT id FROM identity.tenant_memberships WHERE tenant_id = $1 AND status <> 'active' ORDER BY id`, pgtype.UUID{Bytes: tid, Valid: true})
+		if qerr != nil {
+			return fmt.Errorf("hierarchy inactive members: query: %w", qerr)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id pgtype.UUID
+			if serr := rows.Scan(&id); serr != nil {
+				return fmt.Errorf("hierarchy inactive members: scan: %w", serr)
+			}
+			out = append(out, uuid.UUID(id.Bytes).String())
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // reportTruncated is H9: the walk returned what it found; make the bad data loud.
 func (r *hierarchyReader) reportTruncated(ctx context.Context, tenantID tenancy.ID, memberID string, cycles, capped int) {
 	r.log.ErrorContext(ctx, "hierarchy walk truncated: the reporting tree has a cycle or is deeper than the cap",

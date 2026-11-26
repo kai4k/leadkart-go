@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,8 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
@@ -82,19 +85,22 @@ func newAccessWorld(t *testing.T) *accessWorld {
 	w.remID = rem.ID().String()
 	calls := calllogtest.NewFakeRepository()
 	history := assignmenthistorytest.NewFakeRepository()
+	assign := command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) })
 	w.app = app.Application{
 		Commands: app.Commands{
-			AssignLead:            command.NewAssignLeadHandler(w.leads, history, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
+			BulkAssignLeads:       command.NewBulkAssignLeadsHandler(assign, w.leads, inlineUoW{}, uuid.NewString),
+			AssignLead:            command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
 			ChangeLeadStage:       command.NewChangeLeadStageHandler(w.leads, now),
 			ChangeLeadTemperature: command.NewChangeLeadTemperatureHandler(w.leads, now),
 			LogCall:               command.NewLogCallHandler(w.leads, calls, crmleadtest.InlineTenantUoW{}, now, func() calllog.ID { return calllog.ID(uuid.NewString()) }),
 			ConvertLead:           command.NewConvertLeadHandler(w.leads, now),
 			LoseLead:              command.NewLoseLeadHandler(w.leads, now),
 			CreateReminder:        command.NewCreateReminderHandler(w.leads, w.reminders, crmleadtest.InlineTenantUoW{}, now, func() reminder.ID { return reminder.ID(uuid.NewString()) }),
-			MarkReminderSent:      command.NewMarkReminderSentHandler(w.reminders, now),
-			CancelReminder:        command.NewCancelReminderHandler(w.reminders, now),
+			MarkReminderSent:      command.NewMarkReminderSentHandler(w.reminders, w.leads, now),
+			CancelReminder:        command.NewCancelReminderHandler(w.reminders, w.leads, now),
 		},
-		Queries: app.Queries{GetLead: cmdquery.NewGetLeadHandler(w.leads)},
+		Queries:  app.Queries{GetLead: cmdquery.NewGetLeadHandler(w.leads)},
+		LeadTeam: teamOf{}, // every member exists and is active
 	}
 	return w
 }
@@ -149,7 +155,9 @@ func accessRoutes() []accessRoute {
 			func(t *testing.T, w *accessWorld) bool { return w.lead(t).Stage() == crmlead.StageConverted }},
 		{"lose", func(w *accessWorld) http.Handler { return handleLoseLead(log, w.app) }, `{"reason":"not interested"}`, "leadId", http.StatusOK,
 			func(t *testing.T, w *accessWorld) bool { return w.lead(t).Stage() == crmlead.StageLost }},
-		{"assign", func(w *accessWorld) http.Handler { return handleAssignLead(log, w.app) }, `{"assignee_membership_id":"__OTHER__","reason":"rebalance"}`, "leadId", http.StatusOK,
+		{"assign", func(w *accessWorld) http.Handler { return handleAssignLead(log, w.app) }, `{"assignee_membership_id":"__OWNER__","reason":"rebalance"}`, "leadId", http.StatusOK,
+			// an own-scope caller may only hand a lead to someone inside their scope (ADR 0076 W5, tested below), so
+			// this route re-assigns to the owner: the scope and the no-change probe are what it pins
 			func(t *testing.T, w *accessWorld) bool { return w.lead(t).AssigneeMembershipID() != w.owner }},
 		{"create reminder", func(w *accessWorld) http.Handler { return handleCreateReminder(log, w.app) }, `{"assigned_to_membership_id":"__OTHER__","due_at":"2030-01-01T00:00:00Z"}`, "leadId", http.StatusCreated,
 			func(*testing.T, *accessWorld) bool { return false }},
@@ -163,7 +171,7 @@ func accessRoutes() []accessRoute {
 func (rt accessRoute) call(t *testing.T, w *accessWorld, c *jwt.Claims) *httptest.ResponseRecorder {
 	t.Helper()
 	ctx := h8Ctx(t.Context(), c)
-	body := strings.ReplaceAll(rt.body, "__OTHER__", w.other)
+	body := strings.ReplaceAll(strings.ReplaceAll(rt.body, "__OTHER__", w.other), "__OWNER__", w.owner)
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
 	id := w.leadID
 	if rt.pathKey == "reminderId" {
@@ -251,7 +259,7 @@ func TestAssignLead_ResponseEchoesCanonicalAssignee(t *testing.T) {
 	w := newAccessWorld(t)
 	upper := strings.ToUpper(w.other)
 	body := `{"assignee_membership_id":"` + upper + `","reason":"rebalance"}`
-	r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner)), http.MethodPost, "/", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner, permission.IdentityPermissions.Crm.Leads.ReadAll)), http.MethodPost, "/", strings.NewReader(body))
 	r.SetPathValue("leadId", w.leadID)
 	rec := httptest.NewRecorder()
 	handleAssignLead(silentLog(), w.app).ServeHTTP(rec, r)
@@ -260,6 +268,136 @@ func TestAssignLead_ResponseEchoesCanonicalAssignee(t *testing.T) {
 	}
 	if got := w.lead(t).AssigneeMembershipID(); got != w.other {
 		t.Errorf("assignee reaching the command = %q, want canonical %q", got, w.other)
+	}
+}
+
+// ADR 0076 V6: a reminder has no owner of its own, it is visible exactly when its lead is. A
+// reminder still pointed at the previous assignee's chain is not readable by that chain once the
+// lead has moved, and the lead's owner sees it whoever it reminds.
+func TestReminders_FollowTheLeadsScopeNotTheRemindersAssignee(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) *accessWorld {
+		w := newAccessWorld(t)
+		// the lead stays with w.owner; the reminder points at w.other (the lead moved, the reminder not yet)
+		err := w.reminders.UpdateByID(t.Context(), tenant.ID(w.tenantID), reminder.ID(w.remID), func(r *reminder.Reminder) (bool, error) {
+			return true, r.Reassign(w.other)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.reminders.LeadAssignee = func(id crmlead.ID) string {
+			l, _ := w.leads.GetByID(t.Context(), tenant.ID(w.tenantID), id)
+			if l == nil {
+				return ""
+			}
+			return l.AssigneeMembershipID()
+		}
+		w.app.Queries.ListPendingReminders = cmdquery.NewListPendingRemindersHandler(w.reminders)
+		return w
+	}
+	t.Run("the reminded member outside the lead's scope", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		if rec := accessRoutes()[8].call(t, w, w.claims(w.other)); rec.Code != http.StatusNotFound { // mark reminder sent
+			t.Errorf("mark sent by the reminded member: %d %s, want 404", rec.Code, rec.Body.String())
+		}
+		if w.reminder(t).State() != reminder.StatePending {
+			t.Error("the reminder changed")
+		}
+		if got := listReminders(t, w, w.claims(w.other)); got != 0 {
+			t.Errorf("the reminded member lists %d reminders, want 0", got)
+		}
+	})
+	t.Run("the lead's owner", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		if got := listReminders(t, w, w.claims(w.owner)); got != 1 {
+			t.Errorf("the lead's owner lists %d reminders, want 1", got)
+		}
+		if rec := accessRoutes()[8].call(t, w, w.claims(w.owner)); rec.Code != http.StatusNoContent {
+			t.Errorf("mark sent by the lead's owner: %d %s, want 204", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func listReminders(t *testing.T, w *accessWorld, c *jwt.Claims) int {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	handleListReminders(silentLog(), w.app).ServeHTTP(rec, httptest.NewRequestWithContext(h8Ctx(t.Context(), c), http.MethodGet, "/api/v1/crm/reminders", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list reminders: %d %s", rec.Code, rec.Body.String())
+	}
+	var page struct {
+		Items []struct{} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	return len(page.Items)
+}
+
+// directoryTeam is a hierarchy reader with known members: Subtree answers the member itself
+// with its status (nothing for an unknown id) followed by the reports listed under it.
+type directoryTeam struct {
+	active map[string]bool
+	under  map[string][]string
+}
+
+func (d directoryTeam) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
+	act, known := d.active[id]
+	if !known {
+		return nil, nil
+	}
+	out := []hierarchy.Node{{ID: id, Active: act}}
+	for _, r := range d.under[id] {
+		out = append(out, hierarchy.Node{ID: r, Active: d.active[r], Depth: 1})
+	}
+	return out, nil
+}
+
+// ADR 0076 W5 + W2: a lead may only be handed to an active member inside the actor's scope (the
+// actor and their team; anyone active for an all-scope actor). Everything else is one answer, 422
+// assignee_not_eligible, and the lead stays put. A lead the caller cannot see is still 404 first.
+func TestAssignLead_TargetMustBeActiveAndInScope(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	tests := []struct {
+		name    string
+		perms   []string
+		target  string // "other" (the owner's active report), "inactive", "outsider" (active, outside the team) or "stranger" (not a member)
+		want    int
+		wantErr string
+	}{
+		{"own scope: another member is outside the scope", nil, "other", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"team: an active report", []string{p.ReadTeam}, "other", http.StatusOK, ""},
+		{"team: an inactive report", []string{p.ReadTeam}, "inactive", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"team: an active member outside the team", []string{p.ReadTeam}, "outsider", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"all: any active member", []string{p.ReadAll}, "outsider", http.StatusOK, ""},
+		{"all: an inactive member", []string{p.ReadAll}, "inactive", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"all: someone who is not a member of the company", []string{p.ReadAll}, "stranger", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newAccessWorld(t)
+			ids := map[string]string{"other": w.other, "inactive": uuid.NewString(), "outsider": uuid.NewString(), "stranger": uuid.NewString()}
+			w.app.LeadTeam = directoryTeam{
+				active: map[string]bool{w.owner: true, w.other: true, ids["inactive"]: false, ids["outsider"]: true},
+				under:  map[string][]string{w.owner: {w.other, ids["inactive"]}},
+			}
+			target := ids[tc.target]
+			body := `{"assignee_membership_id":"` + target + `","reason":"handover"}`
+			r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner, tc.perms...)), http.MethodPost, "/", strings.NewReader(body))
+			r.SetPathValue("leadId", w.leadID)
+			rec := httptest.NewRecorder()
+			handleAssignLead(silentLog(), w.app).ServeHTTP(rec, r)
+			if rec.Code != tc.want || (tc.wantErr != "" && !strings.Contains(rec.Body.String(), `"`+tc.wantErr+`"`)) {
+				t.Fatalf("assign: %d %s, want %d %s", rec.Code, rec.Body.String(), tc.want, tc.wantErr)
+			}
+			if got, moved := w.lead(t).AssigneeMembershipID(), tc.want == http.StatusOK; (got == target) != moved {
+				t.Errorf("lead assignee = %q after a %d answer", got, rec.Code)
+			}
+		})
 	}
 }
 

@@ -124,11 +124,14 @@ func (h GetWorkItemHandler) Handle(ctx context.Context, q GetWorkItemQuery) (*Wo
 
 // ListWorkItemsQuery carries the cursor-paginated + filter inputs.
 type ListWorkItemsQuery struct {
-	TenantID   tenant.ID
-	Cursor     pagination.Cursor
-	PageSize   int
-	Filter     workitem.ListFilter
-	SelfFilter string
+	TenantID tenant.ID
+	Cursor   pagination.Cursor
+	PageSize int
+	Filter   workitem.ListFilter
+	// SelfFilter is the caller's scope: work items assigned to one of these members (nil =
+	// the company); AlsoAssignedBy keeps the ones that member assigned visible too.
+	SelfFilter     []string
+	AlsoAssignedBy string
 }
 
 // ListWorkItemsHandler runs the paginated list read.
@@ -150,9 +153,7 @@ func (h ListWorkItemsHandler) Handle(ctx context.Context, q ListWorkItemsQuery) 
 		return pagination.Page[WorkItemView]{}, errors.New("tasks list: tenant id required")
 	}
 	filter := q.Filter
-	if q.SelfFilter != "" {
-		filter.SelfFilter = q.SelfFilter
-	}
+	filter.SelfFilter, filter.AlsoAssignedBy = q.SelfFilter, q.AlsoAssignedBy
 	page, err := h.repo.ListPage(ctx, q.TenantID, filter, q.Cursor, pagination.ClampPageSize(q.PageSize))
 	if err != nil {
 		return pagination.Page[WorkItemView]{}, fmt.Errorf("tasks list: %w", err)
@@ -178,6 +179,9 @@ type DashboardQuery struct {
 	TenantID     tenant.ID
 	MembershipID string
 	IncludeTeam  bool
+	// WholeCompany, with IncludeTeam, counts every member's work items: the caller's scope
+	// is the company (ADR 0076), not just their reporting subtree.
+	WholeCompany bool
 	AsOf         time.Time
 }
 
@@ -216,7 +220,9 @@ func (h DashboardHandler) Handle(ctx context.Context, q DashboardQuery) (Dashboa
 		asOf = h.now().UTC()
 	}
 	visible := []string{q.MembershipID}
-	if q.IncludeTeam {
+	if q.IncludeTeam && q.WholeCompany {
+		visible = nil // nil counts every member of the tenant
+	} else if q.IncludeTeam {
 		subs, err := h.hierarchy.ListSubordinateMembershipIDs(ctx, q.TenantID, q.MembershipID)
 		if err != nil {
 			return DashboardView{}, fmt.Errorf("tasks dashboard: hierarchy: %w", err)

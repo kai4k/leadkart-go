@@ -29,6 +29,22 @@ func pgUUIDOpt(s string) pgtype.UUID {
 	return pgconv.PgUUIDOrNull(parsed)
 }
 
+// uuidArrayOpt is [pgUUIDOpt] for a scope list: nil (the whole company) is NULL, so the filter
+// is off; any non-nil list, even an empty or unparseable one, is an array and matches only its
+// members, so "restricted to nobody" can never be mistaken for "unrestricted".
+func uuidArrayOpt(ss []string) []pgtype.UUID {
+	if ss == nil {
+		return nil
+	}
+	out := make([]pgtype.UUID, 0, len(ss))
+	for _, s := range ss {
+		if u, err := uuid.Parse(s); err == nil {
+			out = append(out, pgconv.PgUUID(u))
+		}
+	}
+	return out
+}
+
 // uuidStringOrEmpty returns the string form of a pgtype.UUID, or "" if
 // the column is NULL (Valid=false). pgconv.UUIDFromPg yields uuid.Nil on
 // NULL — its String() would be the all-zero UUID, not "" — so the NULL

@@ -1022,21 +1022,27 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 
+	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, now, newHistoryID)
+	tree := newProductionHierarchyReader(pool, tx)
 	return crmWiringResult{
 		App: crmapp.Application{
-			// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076)
-			LeadTeam: newProductionHierarchyReader(pool, tx),
+			// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
+			// reader names who has left and who stands in for them
+			LeadTeam:  tree,
+			Directory: tree,
+			Holdings:  crmadapters.NewHoldingsReader(pool, tx),
 			Commands: crmapp.Commands{
 				IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
-				AssignLead:            crmcommand.NewAssignLeadHandler(leads, history, tx, now, newHistoryID),
+				AssignLead:            assignLead,
+				BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
 				ChangeLeadStage:       crmcommand.NewChangeLeadStageHandler(leads, now),
 				ChangeLeadTemperature: crmcommand.NewChangeLeadTemperatureHandler(leads, now),
 				LogCall:               crmcommand.NewLogCallHandler(leads, calls, tx, now, newCallLogID),
 				ConvertLead:           crmcommand.NewConvertLeadHandler(leads, now),
 				LoseLead:              crmcommand.NewLoseLeadHandler(leads, now),
 				CreateReminder:        crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
-				MarkReminderSent:      crmcommand.NewMarkReminderSentHandler(reminders, now),
-				CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, now),
+				MarkReminderSent:      crmcommand.NewMarkReminderSentHandler(reminders, leads, now),
+				CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, leads, now),
 			},
 			Queries: crmapp.Queries{
 				GetLead:              crmquery.NewGetLeadHandler(leads),
@@ -1062,6 +1068,8 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
 
 	return tasksapp.Application{
+		// the team tier of the work-item scope walks the reporting tree (ADR 0076 section 2.3)
+		Team: hierarchy.tree,
 		Commands: tasksapp.Commands{
 			CreateWorkItem:        taskscommand.NewCreateWorkItemHandler(repo, members, now, newWorkItemID),
 			StartWorkItem:         taskscommand.NewStartWorkItemHandler(repo, now),

@@ -1,0 +1,173 @@
+package command_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
+)
+
+type bulkWorld struct {
+	leads     *crmleadtest.FakeRepository
+	reminders *remindertest.FakeRepository
+	history   *assignmenthistorytest.FakeRepository
+	assign    command.AssignLeadHandler
+	bulk      command.BulkAssignLeadsHandler
+}
+
+func newBulkWorld(t *testing.T) *bulkWorld {
+	t.Helper()
+	w := &bulkWorld{leads: newFakeLeads(), reminders: newFakeReminders(), history: newFakeHistory()}
+	w.assign = command.NewAssignLeadHandler(w.leads, w.history, w.reminders, fakeUoW{}, fixedTime, newTestHistoryID)
+	w.bulk = command.NewBulkAssignLeadsHandler(w.assign, w.leads, fakeUoW{}, uuid.NewString)
+	return w
+}
+
+// leadOf seeds a lead held by member, optionally ended (converted or lost).
+func (w *bulkWorld) leadOf(t *testing.T, member, end string) crmlead.ID {
+	t.Helper()
+	id := seedLead(t, w.leads)
+	if member != "" {
+		if _, err := w.assign.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: member, AssignedByMembershipID: memActor}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch end {
+	case "converted":
+		if err := command.NewConvertLeadHandler(w.leads, fixedTime).Handle(t.Context(), command.ConvertLeadCommand{TenantID: testTenantID, LeadID: id, ConvertedByMembershipID: memActor}); err != nil {
+			t.Fatal(err)
+		}
+	case "lost":
+		if err := command.NewLoseLeadHandler(w.leads, fixedTime).Handle(t.Context(), command.LoseLeadCommand{TenantID: testTenantID, LeadID: id, LostByMembershipID: memActor, Reason: "no budget"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
+}
+
+func (w *bulkWorld) holder(t *testing.T, id crmlead.ID) string {
+	t.Helper()
+	l, err := w.leads.GetByID(t.Context(), testTenantID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l.AssigneeMembershipID()
+}
+
+func always(context.Context, string) (bool, error) { return true, nil }
+
+// ADR 0076 L6: one call moves a list of leads in any stage, writes one history row per lead that
+// share a batch id, moves the pending reminders, and reports a lead outside the caller's scope as
+// skipped (lead_not_found) without touching it.
+func TestBulkAssign_ByLeadIDs(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t)
+	open, customer, lost := w.leadOf(t, memLeaver, ""), w.leadOf(t, memLeaver, "converted"), w.leadOf(t, memLeaver, "lost")
+	someoneElses := w.leadOf(t, memActor, "")
+	rem, err := command.NewCreateReminderHandler(w.leads, w.reminders, crmleadtest.InlineTenantUoW{}, fixedTime, newTestReminderID).Handle(t.Context(),
+		command.CreateReminderCommand{TenantID: testTenantID, LeadID: open, AssignedToMembershipID: memLeaver, CreatedByMembershipID: memActor, Type: reminder.TypeManual, DueAt: dueAt()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{
+		TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "leaver",
+		LeadIDs:        []crmlead.ID{open, customer, lost, someoneElses},
+		OnlyAssignedTo: []string{memLeaver}, EligibleAssignee: always,
+	})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if out.Assigned != 3 || len(out.Skipped) != 1 || out.Skipped[0].LeadID != someoneElses || out.Skipped[0].Code != "lead_not_found" || out.BatchID == "" {
+		t.Fatalf("result %+v, want 3 assigned, %s skipped as lead_not_found, a batch id", out, someoneElses)
+	}
+	for _, id := range []crmlead.ID{open, customer, lost} {
+		if w.holder(t, id) != memHeir {
+			t.Errorf("lead %s still held by %s", id, w.holder(t, id))
+		}
+		rows, _ := w.history.ListByLead(t.Context(), testTenantID, id)
+		if inBatch := slices.DeleteFunc(slices.Clone(rows), func(r *assignmenthistory.Entry) bool { return r.BatchID() != out.BatchID }); len(rows) != 2 || len(inBatch) != 1 {
+			t.Errorf("lead %s: %d history rows, %d in batch %s, want 2 and 1", id, len(rows), len(inBatch), out.BatchID)
+		}
+	}
+	if w.holder(t, someoneElses) != memActor {
+		t.Error("a lead outside the scope moved")
+	}
+	if got, _ := w.reminders.GetByID(t.Context(), testTenantID, rem.ReminderID); got.AssignedToMembershipID() != memHeir {
+		t.Errorf("the pending reminder stayed with %s", got.AssignedToMembershipID())
+	}
+}
+
+// "Everything of member A", narrowed by stage, capped; Remaining says whether another call is due.
+func TestBulkAssign_EverythingOfAMember(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t)
+	var held []crmlead.ID
+	for range 3 {
+		held = append(held, w.leadOf(t, memLeaver, ""))
+	}
+	customer := w.leadOf(t, memLeaver, "converted")
+	other := w.leadOf(t, memActor, "")
+	cmd := command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "leaver", FromAssignee: memLeaver, EligibleAssignee: always}
+
+	narrowed := cmd
+	narrowed.Stages = []crmlead.Stage{crmlead.StageConverted}
+	if out, err := w.bulk.Handle(t.Context(), narrowed); err != nil || out.Assigned != 1 || out.Remaining != 0 || w.holder(t, customer) != memHeir {
+		t.Fatalf("stage-narrowed: %+v, %v", out, err)
+	}
+
+	capped := cmd
+	capped.Limit = 2
+	out, err := w.bulk.Handle(t.Context(), capped)
+	if err != nil || out.Assigned != 2 || out.Remaining != 1 {
+		t.Fatalf("capped at 2: %+v, %v, want 2 assigned and 1 remaining", out, err)
+	}
+	out, err = w.bulk.Handle(t.Context(), capped)
+	if err != nil || out.Assigned != 1 || out.Remaining != 0 {
+		t.Fatalf("second call: %+v, %v, want 1 assigned and nothing remaining", out, err)
+	}
+	for _, id := range held {
+		if w.holder(t, id) != memHeir {
+			t.Errorf("lead %s not moved", id)
+		}
+	}
+	if w.holder(t, other) != memActor {
+		t.Error("another member's lead moved")
+	}
+}
+
+// A lead already with the target counts as assigned and writes no history; an ineligible target
+// refuses the whole call (ADR 0076 W5) before anything moves.
+func TestBulkAssign_TargetRules(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t)
+	already, mine := w.leadOf(t, memHeir, ""), w.leadOf(t, memLeaver, "")
+	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{already, mine}, EligibleAssignee: always})
+	if err != nil || out.Assigned != 2 {
+		t.Fatalf("with one already there: %+v, %v", out, err)
+	}
+	if rows, _ := w.history.ListByLead(t.Context(), testTenantID, already); len(rows) != 1 {
+		t.Errorf("the lead already with the target got %d history rows, want its 1 original", len(rows))
+	}
+
+	next := w.leadOf(t, memLeaver, "")
+	_, err = w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{next},
+		EligibleAssignee: func(context.Context, string) (bool, error) { return false, nil }})
+	if !errors.Is(err, command.ErrAssigneeNotEligible) || w.holder(t, next) != memLeaver {
+		t.Fatalf("ineligible target: %v, holder %s", err, w.holder(t, next))
+	}
+	_, err = w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", EligibleAssignee: always})
+	if err == nil {
+		t.Error("a call with neither lead ids nor a source member was accepted")
+	}
+}

@@ -1,0 +1,201 @@
+package ports
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/app"
+	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// fakeDirectory answers the company's inactive members and each member's effective manager.
+type fakeDirectory struct {
+	inactive []string
+	manager  map[string]string
+}
+
+func (d fakeDirectory) InactiveMemberIDs(context.Context, tenancy.ID) ([]string, error) {
+	return slices.Clone(d.inactive), nil
+}
+
+func (d fakeDirectory) EffectiveManager(_ context.Context, _ tenancy.ID, member string) (string, error) {
+	return d.manager[member], nil
+}
+
+type fakeHoldings struct{ got string }
+
+func (f *fakeHoldings) HoldingsOf(_ context.Context, _ tenant.ID, member string) (crmlead.Holdings, error) {
+	f.got = member
+	return crmlead.Holdings{LeadsByStage: map[string]int{"new": 2, "converted": 1}, PendingReminders: 3}, nil
+}
+
+// ADR 0076 section 5.1: GET /crm/leads?assignee_status=inactive is the handover queue, the leads
+// held by members who have left, within the caller's scope: the company's inactive members for an
+// all-scope caller, the inactive members of the team for a team lead, none for anyone else.
+func TestHandleListLeads_HandoverQueueIsTheInactiveMembersInScope(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	self, report, leaverInTeam, leaverElsewhere := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	tests := []struct {
+		name  string
+		perms []string
+		query string
+		want  int
+		in    []string // AssigneeIn forwarded
+	}{
+		{"team lead: only the leavers of the team", []string{p.Read, p.ReadTeam}, "?assignee_status=inactive", 200, []string{leaverInTeam}},
+		{"all scope: every leaver of the company", []string{p.Read, p.ReadAll}, "?assignee_status=inactive", 200, []string{leaverElsewhere, leaverInTeam}},
+		{"own scope: nobody", []string{p.Read}, "?assignee_status=inactive", 200, []string{}},
+		{"a value that is not a status", []string{p.Read}, "?assignee_status=gone", 400, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := &recordingLeadsRepo{}
+			a := newH8App(repo)
+			a.LeadTeam = directoryTeam{
+				active: map[string]bool{self: true, report: true, leaverInTeam: false},
+				under:  map[string][]string{self: {report, leaverInTeam}},
+			}
+			a.Directory = fakeDirectory{inactive: []string{leaverInTeam, leaverElsewhere}}
+			rec := httptest.NewRecorder()
+			claims := h8Claims(self, false)
+			claims.Permissions = tc.perms
+			handleListLeads(silentLog(), a).ServeHTTP(rec,
+				httptest.NewRequestWithContext(h8Ctx(t.Context(), claims), http.MethodGet, "/api/v1/crm/leads"+tc.query, nil))
+			if rec.Code != tc.want {
+				t.Fatalf("%d %s, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+			if tc.want != 200 {
+				return
+			}
+			got := slices.Clone(repo.last.AssigneeIn)
+			slices.Sort(got)
+			want := slices.Clone(tc.in)
+			slices.Sort(want)
+			if got == nil || !slices.Equal(got, want) {
+				t.Fatalf("AssigneeIn = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest active
+// manager. ?responsible=me lists the reminders that remind the caller plus those that remind a
+// leaver the caller stands in for, inside the caller's scope.
+func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	self, myLeaver, otherLeaver, tid := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	reminders := remindertest.NewFakeRepository()
+	reminders.LeadAssignee = func(crmlead.ID) string { return myLeaver } // every lead sits with a leaver inside the caller's team
+	leadID := crmlead.ID(uuid.NewString())
+	for _, reminded := range []string{self, myLeaver, otherLeaver} {
+		rem, err := reminder.NewManualReminder(reminder.ID(uuid.NewString()), tenant.ID(tid), leadID, reminded, self, now.Add(time.Hour), "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reminders.ByID[rem.ID()] = rem
+	}
+	a := app.Application{
+		Queries:   app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
+		LeadTeam:  directoryTeam{active: map[string]bool{self: true, myLeaver: false}, under: map[string][]string{self: {myLeaver}}},
+		Directory: fakeDirectory{inactive: []string{myLeaver, otherLeaver}, manager: map[string]string{myLeaver: self, otherLeaver: uuid.NewString()}},
+	}
+	for query, want := range map[string]int{
+		"":                      3, // no narrowing beyond the lead scope: the lead is in scope, every reminder shows
+		"?responsible=me":       2, // the caller's own and the leaver they stand in for
+		"?responsible=everyone": -1,
+	} {
+		claims := h8Claims(self, false)
+		claims.TenantID, claims.Permissions = tid, []string{p.Read, p.ReadTeam}
+		rec := httptest.NewRecorder()
+		handleListReminders(silentLog(), a).ServeHTTP(rec, httptest.NewRequestWithContext(h8Ctx(t.Context(), claims), http.MethodGet, "/api/v1/crm/reminders"+query, nil))
+		if want < 0 {
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%q: %d, want 400", query, rec.Code)
+			}
+			continue
+		}
+		var page struct {
+			Items []struct {
+				AssignedTo string `json:"assigned_to_membership_id"`
+			} `json:"items"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page.Items) != want {
+			t.Errorf("%q: %d %s, want %d reminders", query, rec.Code, rec.Body.String(), want)
+		}
+		if want == 2 {
+			for _, it := range page.Items {
+				if it.AssignedTo == otherLeaver {
+					t.Errorf("%q lists a reminder of a leaver someone else stands in for", query)
+				}
+			}
+		}
+	}
+}
+
+func TestHandleHandoverSummary(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	self, report, outsider := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	for name, tc := range map[string]struct {
+		perms  []string
+		target string
+		want   int
+	}{
+		"team lead, a report":                  {[]string{p.Read, p.ReadTeam}, report, 200},
+		"team lead, a member outside the team": {[]string{p.Read, p.ReadTeam}, outsider, 403},
+		"all scope, anyone":                    {[]string{p.Read, p.ReadAll}, outsider, 200},
+		"own scope, someone else":              {[]string{p.Read}, report, 403},
+		"no assignee":                          {[]string{p.Read, p.ReadAll}, "", 400},
+		"an assignee that is not a uuid":       {[]string{p.Read, p.ReadAll}, "x", 400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newH8App(&recordingLeadsRepo{})
+			a.LeadTeam = teamOf{reports: []string{report}}
+			h := &fakeHoldings{}
+			a.Holdings = h
+			claims := h8Claims(self, false)
+			claims.Permissions = tc.perms
+			target := "/api/v1/crm/leads/handover-summary"
+			if tc.target != "" {
+				target += "?assignee=" + tc.target
+			}
+			rec := httptest.NewRecorder()
+			handleHandoverSummary(silentLog(), a).ServeHTTP(rec, httptest.NewRequestWithContext(h8Ctx(t.Context(), claims), http.MethodGet, target, nil))
+			if rec.Code != tc.want {
+				t.Fatalf("%d %s, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+			if tc.want != 200 {
+				if h.got != "" {
+					t.Error("the counts were read for a member outside the scope")
+				}
+				return
+			}
+			var out HandoverSummaryResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.AssigneeMembershipID != tc.target || out.LeadsByStage["new"] != 2 || out.PendingReminders != 3 {
+				t.Fatalf("body %s (%v)", rec.Body.String(), err)
+			}
+			if !strings.EqualFold(h.got, tc.target) {
+				t.Errorf("read the holdings of %q, want %q", h.got, tc.target)
+			}
+		})
+	}
+}

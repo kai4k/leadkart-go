@@ -76,6 +76,7 @@ func (r *AssignmentHistoryRepository) addOnTx(ctx context.Context, tx pgx.Tx, e 
 		Reason:                       e.Reason(),
 		AssignedAt:                   pgconv.PgRequiredTimestamp(e.AssignedAt()),
 		CreatedAt:                    pgconv.PgRequiredTimestamp(e.CreatedAt()),
+		BatchID:                      uuidParamOpt(e.BatchID()),
 	}); err != nil {
 		return fmt.Errorf("crm assignment_history repo: insert: %w", err)
 	}
@@ -145,5 +146,6 @@ func rowToHistoryEntry(row db.CrmAssignmentHistory) *assignmenthistory.Entry {
 		Reason:                 row.Reason,
 		AssignedAt:             pgconv.TimeFromPg(row.AssignedAt),
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
+		BatchID:                uuidStringOrEmpty(row.BatchID),
 	})
 }

@@ -467,16 +467,29 @@ func TestAssign_IdempotentSame(t *testing.T) {
 	}
 }
 
-func TestAssign_RejectsTerminal(t *testing.T) {
+// ADR 0076 W6: a converted lead is a customer and a lost lead is still someone's record; both can
+// change hands (a leaver's customers must get a new owner). The stage does not move.
+func TestAssign_TerminalLeadsMayChangeHands(t *testing.T) {
 	t.Parallel()
-	l := newLead(t)
-	if err := l.Convert(tidMem, fixedNow); err != nil {
-		t.Fatalf("Convert: %v", err)
-	}
-	_ = l.PullEvents()
-	err := l.Assign(tidMemNew, tidMemManager, "tried", fixedNow)
-	if !errors.Is(err, crmlead.ErrTerminal) {
-		t.Fatalf("want ErrTerminal, got %v", err)
+	for name, end := range map[string]func(*crmlead.CrmLead) error{
+		"converted": func(l *crmlead.CrmLead) error { return l.Convert(tidMem, fixedNow) },
+		"lost":      func(l *crmlead.CrmLead) error { return l.Lose(tidMem, "no budget", fixedNow) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLead(t)
+			if err := end(l); err != nil {
+				t.Fatalf("end: %v", err)
+			}
+			stage := l.Stage()
+			_ = l.PullEvents()
+			if err := l.Assign(tidMemNew, tidMemManager, "handover", fixedNow); err != nil {
+				t.Fatalf("Assign on a %s lead: %v", name, err)
+			}
+			if l.AssigneeMembershipID() != tidMemNew || l.Stage() != stage {
+				t.Fatalf("assignee %q stage %s, want %q and %s", l.AssigneeMembershipID(), l.Stage(), tidMemNew, stage)
+			}
+		})
 	}
 }
 

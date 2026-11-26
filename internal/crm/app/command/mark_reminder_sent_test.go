@@ -25,7 +25,7 @@ func TestMarkReminderSent_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	h := command.NewMarkReminderSentHandler(reminders, fixedTime)
+	h := command.NewMarkReminderSentHandler(reminders, newFakeLeads(), fixedTime)
 	if err := h.Handle(t.Context(), command.MarkReminderSentCommand{
 		TenantID: testTenantID, ReminderID: out.ReminderID, MarkedByMembershipID: testReminderCreator,
 	}); err != nil {
@@ -40,7 +40,7 @@ func TestMarkReminderSent_HappyPath(t *testing.T) {
 func TestMarkReminderSent_NotFound(t *testing.T) {
 	t.Parallel()
 	reminders := newFakeReminders()
-	h := command.NewMarkReminderSentHandler(reminders, fixedTime)
+	h := command.NewMarkReminderSentHandler(reminders, newFakeLeads(), fixedTime)
 	err := h.Handle(t.Context(), command.MarkReminderSentCommand{
 		TenantID: testTenantID, ReminderID: reminder.ID("01923400-0000-7000-8000-eeeeeeee0001"), MarkedByMembershipID: testReminderCreator,
 	})
@@ -64,7 +64,7 @@ func TestMarkReminderSent_TerminalIsConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	h := command.NewMarkReminderSentHandler(reminders, fixedTime)
+	h := command.NewMarkReminderSentHandler(reminders, newFakeLeads(), fixedTime)
 	if err := h.Handle(t.Context(), command.MarkReminderSentCommand{
 		TenantID: testTenantID, ReminderID: out.ReminderID, MarkedByMembershipID: testReminderCreator,
 	}); err != nil {
@@ -80,7 +80,7 @@ func TestMarkReminderSent_TerminalIsConflict(t *testing.T) {
 
 func TestMarkReminderSent_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
-	h := command.NewMarkReminderSentHandler(newFakeReminders(), fixedTime)
+	h := command.NewMarkReminderSentHandler(newFakeReminders(), newFakeLeads(), fixedTime)
 	err := h.Handle(t.Context(), command.MarkReminderSentCommand{
 		TenantID: tenant.ID(""), ReminderID: reminder.ID("01923400-0000-7000-8000-ffffffff0001"), MarkedByMembershipID: testReminderCreator,
 	})

@@ -55,24 +55,30 @@ func TestListPendingReminders_HappyPath(t *testing.T) {
 	}
 }
 
-func TestListPendingReminders_SelfFilter(t *testing.T) {
+// ADR 0076 V6: the scope is the LEAD's assignee; the member a reminder reminds does not matter.
+func TestListPendingReminders_SelfFilterIsTheLeadsAssignee(t *testing.T) {
 	t.Parallel()
 	reminders := remindertest.NewFakeRepository()
+	reminders.LeadAssignee = func(crmlead.ID) string { return assigneeA } // the lead belongs to A
 	seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
-	seedReminder(t, reminders, assigneeB, pinnedNow().Add(2*time.Hour))
+	seedReminder(t, reminders, assigneeB, pinnedNow().Add(2*time.Hour)) // reminds B, on A's lead
 	h := query.NewListPendingRemindersHandler(reminders)
-	page, err := h.Handle(t.Context(), query.ListPendingRemindersQuery{
-		TenantID:   testTenantID,
-		SelfFilter: []string{assigneeA},
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if len(page.Items) != 1 {
-		t.Fatalf("items: %d (want 1)", len(page.Items))
-	}
-	if page.Items[0].AssignedToMembershipID != assigneeA {
-		t.Fatalf("assignee: %q (want %q)", page.Items[0].AssignedToMembershipID, assigneeA)
+	for name, tc := range map[string]struct {
+		scope []string
+		want  int
+	}{
+		"the lead's owner":            {[]string{assigneeA}, 2},
+		"the member a reminder names": {[]string{assigneeB}, 0},
+		"the unassigned pool only":    {[]string{crmlead.UnassignedPool}, 0},
+		"unrestricted":                {nil, 2},
+	} {
+		page, err := h.Handle(t.Context(), query.ListPendingRemindersQuery{TenantID: testTenantID, SelfFilter: tc.scope})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(page.Items) != tc.want {
+			t.Errorf("%s: %d reminders, want %d", name, len(page.Items), tc.want)
+		}
 	}
 }
 

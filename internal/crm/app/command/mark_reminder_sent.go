@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -19,28 +19,33 @@ type MarkReminderSentCommand struct {
 	TenantID             tenant.ID
 	ReminderID           reminder.ID
 	MarkedByMembershipID string
-	// OnlyAssignedTo, when set, limits the command to a reminder assigned to
-	// this membership: any other reminder does not exist for the caller
-	// (ErrReminderNotFound). Empty means unrestricted.
-	OnlyAssignedTo []string // nil = unrestricted; a team scope lists several (ADR 0075)
+	// OnlyAssignedTo, when set, limits the command to reminders on leads assigned
+	// to one of these memberships (ADR 0076 V6: a reminder follows its lead): any
+	// other reminder does not exist for the caller (ErrReminderNotFound). nil
+	// means unrestricted.
+	OnlyAssignedTo []string
 }
 
 // MarkReminderSentHandler runs the mark-sent flow.
 type MarkReminderSentHandler struct {
 	reminders reminder.Repository
+	leads     crmlead.Repository
 	now       func() time.Time
 }
 
 // NewMarkReminderSentHandler wires the handler. `now` is the injected
 // wall-clock (Pure Domain canon — ADR 0047); nil → time.Now.
-func NewMarkReminderSentHandler(reminders reminder.Repository, now func() time.Time) MarkReminderSentHandler {
+func NewMarkReminderSentHandler(reminders reminder.Repository, leads crmlead.Repository, now func() time.Time) MarkReminderSentHandler {
 	if reminders == nil {
 		panic("command: NewMarkReminderSentHandler reminders repository required")
+	}
+	if leads == nil {
+		panic("command: NewMarkReminderSentHandler leads repository required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return MarkReminderSentHandler{reminders: reminders, now: now}
+	return MarkReminderSentHandler{reminders: reminders, leads: leads, now: now}
 }
 
 // Handle marks the reminder sent. Returns [ErrReminderNotFound] when
@@ -57,10 +62,10 @@ func (h MarkReminderSentHandler) Handle(ctx context.Context, cmd MarkReminderSen
 		return errors.New("crm mark_reminder_sent: marked-by membership id required")
 	}
 	now := h.now()
+	if err := reminderInLeadScope(ctx, h.reminders, h.leads, cmd.TenantID, cmd.ReminderID, cmd.OnlyAssignedTo); err != nil {
+		return mapReminderError(err)
+	}
 	err := h.reminders.UpdateByID(ctx, cmd.TenantID, cmd.ReminderID, func(r *reminder.Reminder) (bool, error) {
-		if !reminderInScope(r, cmd.OnlyAssignedTo) {
-			return false, reminder.ErrNotFound
-		}
 		if err := r.MarkSent(cmd.MarkedByMembershipID, now); err != nil {
 			return false, err
 		}
@@ -69,10 +74,29 @@ func (h MarkReminderSentHandler) Handle(ctx context.Context, cmd MarkReminderSen
 	return mapReminderError(err)
 }
 
-// reminderInScope mirrors leadInScope for a reminder: the caller's
-// OnlyAssignedTo must name the reminder's assignee. nil is unrestricted.
-func reminderInScope(r *reminder.Reminder, onlyAssignedTo []string) bool {
-	return onlyAssignedTo == nil || slices.Contains(onlyAssignedTo, r.AssignedToMembershipID())
+// reminderInLeadScope is the one access rule for a reminder (ADR 0076 V6): it is visible exactly
+// when its LEAD is, so the caller's OnlyAssignedTo must name the lead's current assignee, whoever
+// the reminder reminds. A reminder outside the scope is [reminder.ErrNotFound]. nil is
+// unrestricted and reads nothing beyond the reminder.
+func reminderInLeadScope(ctx context.Context, reminders reminder.Repository, leads crmlead.Repository, tenantID tenant.ID, id reminder.ID, onlyAssignedTo []string) error {
+	rem, err := reminders.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if onlyAssignedTo == nil {
+		return nil
+	}
+	lead, err := leads.GetByID(ctx, tenantID, rem.LeadID())
+	if err != nil {
+		if errors.Is(err, crmlead.ErrNotFound) {
+			return reminder.ErrNotFound
+		}
+		return fmt.Errorf("crm reminder: read the reminder's lead: %w", err)
+	}
+	if !leadInScope(lead, onlyAssignedTo) {
+		return reminder.ErrNotFound
+	}
+	return nil
 }
 
 // mapReminderError collapses the common reminder errors to the app-layer

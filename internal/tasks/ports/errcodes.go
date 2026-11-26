@@ -14,7 +14,7 @@ const (
 	errCodeWorkItemTerminal    = "work_item_terminal"
 	errCodeReasonRequired      = "reason_required"
 	errCodeAssigneeInactive    = "assignee_inactive"
-	errCodeReassignForbidden   = "reassign_forbidden"
+	errCodeAssigneeNotEligible = "assignee_not_eligible"
 	errCodeForbidden           = "forbidden"
 	errCodeUnauthenticated     = "unauthenticated"
 	errCodeInternalError       = "internal_error"

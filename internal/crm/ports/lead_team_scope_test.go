@@ -130,3 +130,43 @@ func TestHandleListLeads_TeamScopeNarrowsToTheHierarchy(t *testing.T) {
 		})
 	}
 }
+
+// ADR 0076 V5: crm.leads.read_unassigned adds the unassigned pool (the "" assignee) to the scope
+// the list forwards; without it the pool stays invisible.
+func TestHandleListLeads_UnassignedPoolFollowsReadUnassigned(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	self, report := uuid.NewString(), uuid.NewString()
+	tests := []struct {
+		name  string
+		perms []string
+		want  []string
+	}{
+		{"own + pool", []string{p.Read, p.ReadUnassigned}, []string{"", self}},
+		{"team + pool", []string{p.Read, p.ReadTeam, p.ReadUnassigned}, []string{"", self, report}},
+		{"team without pool", []string{p.Read, p.ReadTeam}, []string{self, report}},
+		{"all: not narrowed", []string{p.Read, p.ReadAll}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := &recordingLeadsRepo{}
+			a := newH8App(repo)
+			a.LeadTeam = teamOf{reports: []string{report}}
+			claims := &jwt.Claims{MembershipID: self, TenantID: uuid.NewString(), TenantSlug: "acme", Permissions: tc.perms}
+			rec := httptest.NewRecorder()
+			handleListLeads(silentLog(), a).ServeHTTP(rec,
+				httptest.NewRequestWithContext(h8Ctx(t.Context(), claims), http.MethodGet, "/api/v1/crm/leads", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d %s", rec.Code, rec.Body.String())
+			}
+			got := slices.Clone(repo.last.SelfFilter)
+			slices.Sort(got)
+			want := slices.Clone(tc.want)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("SelfFilter = %q, want %q", got, want)
+			}
+		})
+	}
+}

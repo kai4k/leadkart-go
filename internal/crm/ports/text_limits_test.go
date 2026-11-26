@@ -67,8 +67,8 @@ func newTextLimitFixture(t *testing.T) textLimitFixture {
 	history := assignmenthistorytest.NewFakeRepository()
 	calls := calllogtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
-	f.app = app.Application{Commands: app.Commands{
-		AssignLead: command.NewAssignLeadHandler(leads, history, directUoW{}, tlClock,
+	f.app = app.Application{LeadTeam: teamOf{}, Commands: app.Commands{
+		AssignLead: command.NewAssignLeadHandler(leads, history, reminders, directUoW{}, tlClock,
 			func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
 		LogCall: command.NewLogCallHandler(leads, calls, directUoW{}, tlClock,
 			func() calllog.ID { return calllog.ID(uuid.NewString()) }),

@@ -167,21 +167,25 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
-		// "Only my tasks" gate.
-		selfFilter := ""
-		if !authn.CanActAcrossTenants(c) &&
-			!authn.Satisfies(r.Context(), permission.IdentityPermissions.Tasks.WorkItems.ReadAll) {
-			selfFilter = c.MembershipID
-		}
-		// Privilege-probe rejection (mirrors CRM H8 pattern).
-		if selfFilter != "" && filter.AssignedToMembershipID != "" && filter.AssignedToMembershipID != selfFilter {
-			writeError(w, http.StatusForbidden, errCodeForbidden,
-				"caller lacks tasks.work_items.read_all; ?assignee must equal the caller's own membership")
+		// The caller's scope (ADR 0076 section 2.3): own, team or all.
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
 			return
+		}
+		selfFilter := scopeMembers(scope)
+		// Privilege-probe rejection (mirrors CRM H8 pattern).
+		if selfFilter != nil && filter.AssignedToMembershipID != "" && !scope.Allows(filter.AssignedToMembershipID) {
+			writeError(w, http.StatusForbidden, errCodeForbidden,
+				"?assignee must be the caller's own membership or, with tasks.work_items.read_team, one of their team")
+			return
+		}
+		alsoBy := ""
+		if selfFilter != nil {
+			alsoBy, _ = authn.CanonicalID(c.MembershipID)
 		}
 
 		page, err := a.Queries.ListWorkItems.Handle(r.Context(), query.ListWorkItemsQuery{
-			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter,
+			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter, AlsoAssignedBy: alsoBy,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: list work items", "err", err)
@@ -227,14 +231,28 @@ func handleGetWorkItem(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // readWorkItemDto is the single-work-item read shared by GET /tasks/work-items/{id}
-// and every work-item write's answer (ADR 0074).
+// and every work-item write's answer (ADR 0074), under the caller's scope: a work item outside it
+// is query.ErrWorkItemNotFound, exactly as one that does not exist (ADR 0076 V10).
 func readWorkItemDto(ctx context.Context, a app.Application, tid tenant.ID, id workitem.ID) (WorkItemDto, error) {
+	scope, err := resolveScope(ctx, a)
+	if err != nil {
+		return WorkItemDto{}, err
+	}
 	got, err := a.Queries.GetWorkItem.Handle(ctx, query.GetWorkItemQuery{TenantID: tid, WorkItemID: id})
 	if err != nil {
 		return WorkItemDto{}, err
 	}
+	caller := ""
+	if c, ok := authn.ClaimsFromContext(ctx); ok {
+		caller = c.MembershipID
+	}
+	if !visible(scope, caller, *got) {
+		return WorkItemDto{}, query.ErrWorkItemNotFound
+	}
 	return workItemToDto(*got), nil
 }
+
+func isNotFound(err error) bool { return errors.Is(err, query.ErrWorkItemNotFound) }
 
 func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -251,6 +269,9 @@ func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		if !requireInScope(w, r, log, a, tid, id) {
 			return
 		}
 		err := a.Commands.StartWorkItem.Handle(r.Context(), command.StartWorkItemCommand{
@@ -275,6 +296,9 @@ func handleCompleteWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		if !requireInScope(w, r, log, a, tid, id) {
 			return
 		}
 		err := a.Commands.CompleteWorkItem.Handle(r.Context(), command.CompleteWorkItemCommand{
@@ -304,6 +328,10 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		var req CancelWorkItemRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		// 400 body, then 404 scope, then 422 input (ADR 0076 W2)
+		if !requireInScope(w, r, log, a, tid, id) {
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
@@ -344,19 +372,25 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "new_assignee_membership_id must be a UUID")
 			return
 		}
+		if !requireInScope(w, r, log, a, tid, id) {
+			return
+		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err := a.Commands.ReassignWorkItem.Handle(r.Context(), command.ReassignWorkItemCommand{
 			TenantID: tid, WorkItemID: id,
 			NewAssigneeMembershipID:  newAssignee,
 			ReassignedByMembershipID: c.MembershipID,
 			Reason:                   req.Reason,
+			AnyActiveMember:          scope.Unrestricted(),
 		})
 		switch {
-		case errors.Is(err, command.ErrForbiddenReassign):
-			writeError(w, http.StatusForbidden, errCodeReassignForbidden,
-				"target assignee outside actor's subordinate scope")
-		case errors.Is(err, command.ErrInvalidAssignee):
-			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeInactive,
-				"new assignee membership is not active in this tenant")
+		// ADR 0076 W5: unknown, inactive and outside-the-scope targets are one answer
+		case errors.Is(err, command.ErrForbiddenReassign), errors.Is(err, command.ErrInvalidAssignee):
+			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible,
+				"the new assignee must be an active member inside your scope")
 		default:
 			writeWorkItemResult(w, log, r, a, tid, id, "reassign work item", err)
 		}
@@ -377,15 +411,20 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 		}
 		tid := tenant.ID(effTenant)
 		includeTeam := strings.EqualFold(r.URL.Query().Get("include_team"), "true")
+		p := permission.IdentityPermissions.Tasks.WorkItems
 		if includeTeam && !authn.CanActAcrossTenants(c) &&
-			!authn.Satisfies(r.Context(), permission.IdentityPermissions.Tasks.WorkItems.ReadAll) {
+			!authn.Satisfies(r.Context(), p.ReadAll) && !authn.Satisfies(r.Context(), p.ReadTeam) {
 			writeError(w, http.StatusForbidden, errCodeForbidden,
-				"caller lacks tasks.work_items.read_all for team view")
+				"caller lacks tasks.work_items.read_team for team view")
+			return
+		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
 			return
 		}
 		counts, err := a.Queries.Dashboard.Handle(r.Context(), query.DashboardQuery{
 			TenantID: tid, MembershipID: c.MembershipID,
-			IncludeTeam: includeTeam, AsOf: time.Now().UTC(),
+			IncludeTeam: includeTeam, WholeCompany: includeTeam && scope.Unrestricted(), AsOf: time.Now().UTC(),
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: dashboard", "err", err)
