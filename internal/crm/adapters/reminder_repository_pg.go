@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -141,7 +142,8 @@ func (r *ReminderRepository) ListPagePending(
 	params := db.ListPendingRemindersPageParams{
 		TenantID:    pgconv.PgUUID(tid),
 		Assignee:    uuidParamOpt(filter.AssigneeMembershipID),
-		Assignees:   uuidArrayOpt(filter.AssigneeIn),
+		LeadAssignees:  uuidArrayOpt(filter.LeadAssigneeIn),
+		LeadUnassigned: slices.Contains(filter.LeadAssigneeIn, crmlead.UnassignedPool),
 		Type:        pgconv.ZeroToNil(filter.Type.String()),
 		LeadID:      uuidParamOpt(filter.LeadID.String()),
 		CursorDueAt: pgconv.PgTimestamp(cursor.SortValue),
@@ -293,6 +295,11 @@ func persistReminderState(ctx context.Context, q *db.Queries, r *reminder.Remind
 	if err != nil {
 		return fmt.Errorf("crm reminder repo: parse id %q: %w", r.ID(), err)
 	}
+	to, err := uuid.Parse(r.AssignedToMembershipID())
+	if err != nil {
+		return fmt.Errorf("crm reminder repo: parse assignee %q: %w", r.AssignedToMembershipID(), err)
+	}
+	assignedTo := pgconv.PgUUID(to)
 	return q.UpdateReminderState(ctx, db.UpdateReminderStateParams{
 		ID:                       pgconv.PgUUID(rid),
 		State:                    r.State().String(),
@@ -301,6 +308,7 @@ func persistReminderState(ctx context.Context, q *db.Queries, r *reminder.Remind
 		CancelledAt:              pgconv.PgTimestamp(r.CancelledAt()),
 		CancelledByMembershipID:  uuidParamOpt(r.CancelledByMembershipID()),
 		CancelReason:             r.CancelReason(),
+		AssignedToMembershipID:   assignedTo,
 	})
 }
 

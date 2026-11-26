@@ -132,6 +132,8 @@ type CrmAssignmentHistory struct {
 	Reason                       string
 	AssignedAt                   pgtype.Timestamptz
 	CreatedAt                    pgtype.Timestamptz
+	// Set by POST /crm/leads/bulk-assign: every history row written by one call carries the same id. NULL for a single assignment.
+	BatchID pgtype.UUID
 }
 
 // CallLog aggregate per ADR 0060. Append-only. Tenant-scoped FORCE RLS.

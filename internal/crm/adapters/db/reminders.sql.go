@@ -238,28 +238,34 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
        created_at
-FROM   crm.reminders
-WHERE  tenant_id = $1
-  AND  state = 'pending'
-  AND  ($2::uuid IS NULL OR assigned_to_membership_id = $2::uuid)
-  AND  ($3::uuid[] IS NULL OR assigned_to_membership_id = ANY($3::uuid[]))
-  AND  ($4::text IS NULL OR type = $4::text)
-  AND  ($5::uuid IS NULL OR lead_id = $5::uuid)
-  AND  ($6::timestamptz IS NULL OR
-        (due_at, id) > ($6::timestamptz, $7::uuid))
+FROM   crm.reminders rem
+WHERE  rem.tenant_id = $1
+  AND  rem.state = 'pending'
+  AND  ($2::uuid IS NULL OR rem.assigned_to_membership_id = $2::uuid)
+  -- the caller's lead scope (ADR 0076 V6): a reminder is visible exactly when its lead is
+  AND  ($3::uuid[] IS NULL OR rem.lead_id IN (
+            SELECT l.id FROM crm.crm_leads l
+            WHERE  l.tenant_id = $1
+              AND  (l.assignee_membership_id = ANY($3::uuid[])
+                    OR ($4::bool AND l.assignee_membership_id IS NULL))))
+  AND  ($5::text IS NULL OR type = $5::text)
+  AND  ($6::uuid IS NULL OR lead_id = $6::uuid)
+  AND  ($7::timestamptz IS NULL OR
+        (due_at, id) > ($7::timestamptz, $8::uuid))
 ORDER  BY due_at ASC, id ASC
-LIMIT  $8::int
+LIMIT  $9::int
 `
 
 type ListPendingRemindersPageParams struct {
-	TenantID    pgtype.UUID
-	Assignee    pgtype.UUID
-	Assignees   []pgtype.UUID
-	Type        *string
-	LeadID      pgtype.UUID
-	CursorDueAt pgtype.Timestamptz
-	CursorID    pgtype.UUID
-	PageSize    int32
+	TenantID       pgtype.UUID
+	Assignee       pgtype.UUID
+	LeadAssignees  []pgtype.UUID
+	LeadUnassigned bool
+	Type           *string
+	LeadID         pgtype.UUID
+	CursorDueAt    pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	PageSize       int32
 }
 
 // Cursor (keyset) pagination on (due_at ASC, id ASC) per ADR 0038. Hot
@@ -273,7 +279,8 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 	rows, err := q.db.Query(ctx, listPendingRemindersPage,
 		arg.TenantID,
 		arg.Assignee,
-		arg.Assignees,
+		arg.LeadAssignees,
+		arg.LeadUnassigned,
 		arg.Type,
 		arg.LeadID,
 		arg.CursorDueAt,
@@ -322,7 +329,8 @@ SET    state                       = $2,
        marked_sent_by_membership_id = $4,
        cancelled_at                = $5,
        cancelled_by_membership_id  = $6,
-       cancel_reason               = $7
+       cancel_reason               = $7,
+       assigned_to_membership_id   = $8
 WHERE  id = $1
 `
 
@@ -334,10 +342,12 @@ type UpdateReminderStateParams struct {
 	CancelledAt              pgtype.Timestamptz
 	CancelledByMembershipID  pgtype.UUID
 	CancelReason             string
+	AssignedToMembershipID   pgtype.UUID
 }
 
-// Rewrites the mutable lifecycle columns. tenant_id + lead_id +
-// assigned_to + created_by + source_call_log_id + type + due_at +
+// Rewrites the mutable columns: the lifecycle and the assignee (a pending
+// reminder follows its lead to the lead's new assignee, ADR 0076 W7).
+// tenant_id + lead_id + created_by + source_call_log_id + type + due_at +
 // notes + created_at are aggregate-immutable — this query
 // intentionally does NOT write them.
 func (q *Queries) UpdateReminderState(ctx context.Context, arg UpdateReminderStateParams) error {
@@ -349,6 +359,7 @@ func (q *Queries) UpdateReminderState(ctx context.Context, arg UpdateReminderSta
 		arg.CancelledAt,
 		arg.CancelledByMembershipID,
 		arg.CancelReason,
+		arg.AssignedToMembershipID,
 	)
 	return err
 }

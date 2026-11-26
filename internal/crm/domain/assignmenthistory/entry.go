@@ -62,7 +62,21 @@ type Entry struct {
 	reason                 string
 	assignedAt             time.Time
 	createdAt              time.Time
+	batchID                string // empty for a single assignment; shared by the rows of one bulk call
 }
+
+// InBatch returns a copy of the entry that belongs to one bulk reassignment call (ADR 0076 L6).
+func (e *Entry) InBatch(batchID string) (*Entry, error) {
+	if err := validateUUIDString("batch id", strings.TrimSpace(batchID)); err != nil {
+		return nil, err
+	}
+	c := *e
+	c.batchID = batchID
+	return &c, nil
+}
+
+// BatchID returns the bulk call this row was written by, empty for a single assignment.
+func (e *Entry) BatchID() string { return e.batchID }
 
 // New constructs a brand-new audit Entry. Append-only — no
 // state-mutation methods after construction.
@@ -159,6 +173,7 @@ type Snapshot struct {
 	Reason                 string
 	AssignedAt             time.Time
 	CreatedAt              time.Time
+	BatchID                string
 }
 
 // UnmarshalFromDB re-hydrates an Entry from persistence.
@@ -173,6 +188,7 @@ func UnmarshalFromDB(s Snapshot) *Entry {
 		reason:                 s.Reason,
 		assignedAt:             s.AssignedAt,
 		createdAt:              s.CreatedAt,
+		batchID:                s.BatchID,
 	}
 }
 

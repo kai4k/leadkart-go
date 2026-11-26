@@ -1028,15 +1028,15 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 			LeadTeam: newProductionHierarchyReader(pool, tx),
 			Commands: crmapp.Commands{
 				IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
-				AssignLead:            crmcommand.NewAssignLeadHandler(leads, history, tx, now, newHistoryID),
+				AssignLead:            crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, now, newHistoryID),
 				ChangeLeadStage:       crmcommand.NewChangeLeadStageHandler(leads, now),
 				ChangeLeadTemperature: crmcommand.NewChangeLeadTemperatureHandler(leads, now),
 				LogCall:               crmcommand.NewLogCallHandler(leads, calls, tx, now, newCallLogID),
 				ConvertLead:           crmcommand.NewConvertLeadHandler(leads, now),
 				LoseLead:              crmcommand.NewLoseLeadHandler(leads, now),
 				CreateReminder:        crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
-				MarkReminderSent:      crmcommand.NewMarkReminderSentHandler(reminders, now),
-				CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, now),
+				MarkReminderSent:      crmcommand.NewMarkReminderSentHandler(reminders, leads, now),
+				CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, leads, now),
 			},
 			Queries: crmapp.Queries{
 				GetLead:              crmquery.NewGetLeadHandler(leads),

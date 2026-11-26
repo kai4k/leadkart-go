@@ -58,10 +58,10 @@ func reminderToView(r *reminder.Reminder) ReminderView {
 // inputs for the dashboard "today / upcoming / overdue" view per BRD
 // §4.6. PageSize is clamped per ADR 0038.
 //
-// SelfFilter is the per-handler "only my reminders" enforcement — HTTP
-// layer populates it from the JWT membership claim when the caller
-// LACKS `crm.leads.read_all` (mirrors the leads list rule). When set +
-// non-zero, overrides Filter.AssigneeMembershipID.
+// SelfFilter is the caller's lead scope (ADR 0075, 0076 V6): only the
+// reminders on leads assigned to one of these members are listed, whoever a
+// reminder reminds. nil = unrestricted. Filter.AssigneeMembershipID still
+// narrows to the member a reminder reminds.
 type ListPendingRemindersQuery struct {
 	TenantID   tenant.ID
 	Cursor     pagination.Cursor
@@ -91,7 +91,7 @@ func (h ListPendingRemindersHandler) Handle(ctx context.Context, q ListPendingRe
 	}
 	filter := q.Filter
 	if q.SelfFilter != nil {
-		filter.AssigneeIn = q.SelfFilter
+		filter.LeadAssigneeIn = q.SelfFilter
 	}
 	page, err := h.reminders.ListPagePending(ctx, q.TenantID, filter, q.Cursor, pagination.ClampPageSize(q.PageSize))
 	if err != nil {

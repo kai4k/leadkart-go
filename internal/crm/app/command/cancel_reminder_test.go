@@ -24,7 +24,7 @@ func TestCancelReminder_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	h := command.NewCancelReminderHandler(reminders, fixedTime)
+	h := command.NewCancelReminderHandler(reminders, newFakeLeads(), fixedTime)
 	if err := h.Handle(t.Context(), command.CancelReminderCommand{
 		TenantID: testTenantID, ReminderID: out.ReminderID,
 		CancelledByMembershipID: testReminderCreator, Reason: "lead pivot",
@@ -43,7 +43,7 @@ func TestCancelReminder_HappyPath(t *testing.T) {
 func TestCancelReminder_RequiresReason(t *testing.T) {
 	t.Parallel()
 	reminders := newFakeReminders()
-	h := command.NewCancelReminderHandler(reminders, fixedTime)
+	h := command.NewCancelReminderHandler(reminders, newFakeLeads(), fixedTime)
 	err := h.Handle(t.Context(), command.CancelReminderCommand{
 		TenantID: testTenantID, ReminderID: reminder.ID("01923400-0000-7000-8000-cccccccc0001"),
 		CancelledByMembershipID: testReminderCreator, Reason: "",
@@ -68,7 +68,7 @@ func TestCancelReminder_DoubleCancelIsConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	h := command.NewCancelReminderHandler(reminders, fixedTime)
+	h := command.NewCancelReminderHandler(reminders, newFakeLeads(), fixedTime)
 	if err := h.Handle(t.Context(), command.CancelReminderCommand{
 		TenantID: testTenantID, ReminderID: out.ReminderID,
 		CancelledByMembershipID: testReminderCreator, Reason: "first",

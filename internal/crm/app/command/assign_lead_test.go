@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -8,6 +9,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -20,7 +23,7 @@ func TestAssignLead_FirstAssignment(t *testing.T) {
 	leads := newFakeLeads()
 	history := newFakeHistory()
 	id := seedLead(t, leads)
-	h := command.NewAssignLeadHandler(leads, history, fakeUoW{}, fixedTime, newTestHistoryID)
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, fixedTime, newTestHistoryID)
 	out, err := h.Handle(t.Context(), command.AssignLeadCommand{
 		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: "01923400-0000-7000-8000-cccccccc0004", AssignedByMembershipID: "01923400-0000-7000-8000-cccccccc0006",
 	})
@@ -50,7 +53,7 @@ func TestAssignLead_IdempotentSelfAssignWritesNoHistory(t *testing.T) {
 	leads := newFakeLeads()
 	history := newFakeHistory()
 	id := seedLead(t, leads)
-	h := command.NewAssignLeadHandler(leads, history, fakeUoW{}, fixedTime, newTestHistoryID)
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, fixedTime, newTestHistoryID)
 	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{
 		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: "01923400-0000-7000-8000-cccccccc0004", AssignedByMembershipID: "01923400-0000-7000-8000-cccccccc0006",
 	}); err != nil {
@@ -77,7 +80,7 @@ func TestAssignLead_Reassignment(t *testing.T) {
 	leads := newFakeLeads()
 	history := newFakeHistory()
 	id := seedLead(t, leads)
-	h := command.NewAssignLeadHandler(leads, history, fakeUoW{}, fixedTime, newTestHistoryID)
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, fixedTime, newTestHistoryID)
 	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{
 		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: "01923400-0000-7000-8000-cccccccc0004", AssignedByMembershipID: "01923400-0000-7000-8000-cccccccc0006",
 	}); err != nil {
@@ -108,7 +111,7 @@ func TestAssignLead_NotFound(t *testing.T) {
 	t.Parallel()
 	leads := newFakeLeads()
 	history := newFakeHistory()
-	h := command.NewAssignLeadHandler(leads, history, fakeUoW{}, fixedTime, newTestHistoryID)
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, fixedTime, newTestHistoryID)
 	_, err := h.Handle(t.Context(), command.AssignLeadCommand{
 		TenantID: testTenantID, LeadID: "nope", AssigneeMembershipID: "01923400-0000-7000-8000-cccccccc0004", AssignedByMembershipID: "01923400-0000-7000-8000-cccccccc0006",
 	})
@@ -117,7 +120,8 @@ func TestAssignLead_NotFound(t *testing.T) {
 	}
 }
 
-func TestAssignLead_Terminal(t *testing.T) {
+// ADR 0076 W6: a converted lead (a customer) changes hands like any other.
+func TestAssignLead_ConvertedLeadChangesHands(t *testing.T) {
 	t.Parallel()
 	leads := newFakeLeads()
 	history := newFakeHistory()
@@ -126,12 +130,87 @@ func TestAssignLead_Terminal(t *testing.T) {
 	if err := convert.Handle(t.Context(), command.ConvertLeadCommand{TenantID: testTenantID, LeadID: id, ConvertedByMembershipID: "01923400-0000-7000-8000-cccccccc000a"}); err != nil {
 		t.Fatalf("convert: %v", err)
 	}
-	h := command.NewAssignLeadHandler(leads, history, fakeUoW{}, fixedTime, newTestHistoryID)
-	_, err := h.Handle(t.Context(), command.AssignLeadCommand{
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, fixedTime, newTestHistoryID)
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{
 		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: "01923400-0000-7000-8000-cccccccc0004", AssignedByMembershipID: "01923400-0000-7000-8000-cccccccc0006",
+	}); err != nil {
+		t.Fatalf("assign a converted lead: %v", err)
+	}
+	got, _ := leads.GetByID(t.Context(), testTenantID, id)
+	if got.AssigneeMembershipID() != "01923400-0000-7000-8000-cccccccc0004" || got.Stage() != crmlead.StageConverted {
+		t.Fatalf("assignee %q stage %s", got.AssigneeMembershipID(), got.Stage())
+	}
+}
+
+const (
+	memLeaver = "01923400-0000-7000-8000-cccccccc00a1"
+	memHeir   = "01923400-0000-7000-8000-cccccccc00a2"
+	memActor  = "01923400-0000-7000-8000-cccccccc00a3"
+)
+
+// ADR 0076 W5 + W2: the scope answer (404) comes before the target answer (422), and a refused
+// target changes nothing.
+func TestAssignLead_TargetMustBeEligible_AfterTheScopeCheck(t *testing.T) {
+	t.Parallel()
+	never := func(context.Context, string) (bool, error) { return false, nil }
+	leads := newFakeLeads()
+	history := newFakeHistory()
+	id := seedLead(t, leads)
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, fixedTime, newTestHistoryID)
+
+	_, err := h.Handle(t.Context(), command.AssignLeadCommand{
+		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor,
+		EligibleAssignee: never, OnlyAssignedTo: []string{memLeaver}, // the lead is unassigned: outside this scope
 	})
-	if !errors.Is(err, command.ErrLeadTerminal) {
-		t.Fatalf("want ErrLeadTerminal, got %v", err)
+	if !errors.Is(err, command.ErrLeadNotFound) {
+		t.Fatalf("out of scope and ineligible: %v, want ErrLeadNotFound (404 before 422)", err)
+	}
+	_, err = h.Handle(t.Context(), command.AssignLeadCommand{
+		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor,
+		EligibleAssignee: never,
+	})
+	if !errors.Is(err, command.ErrAssigneeNotEligible) {
+		t.Fatalf("ineligible target: %v, want ErrAssigneeNotEligible", err)
+	}
+	got, _ := leads.GetByID(t.Context(), testTenantID, id)
+	rows, _ := history.ListByLead(t.Context(), testTenantID, id)
+	if got.AssigneeMembershipID() != "" || len(rows) != 0 {
+		t.Fatalf("a refused target changed state: assignee %q, history rows %d", got.AssigneeMembershipID(), len(rows))
+	}
+}
+
+// ADR 0076 W7: in the same transaction, the leaver's pending reminders on the lead follow it;
+// a reminder on another lead or one that is already finished stays put.
+func TestAssignLead_PendingRemindersFollowTheLead(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	reminders := newFakeReminders()
+	id, other := seedLead(t, leads), seedLead(t, leads)
+	h := command.NewAssignLeadHandler(leads, newFakeHistory(), reminders, fakeUoW{}, fixedTime, newTestHistoryID)
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memLeaver, AssignedByMembershipID: memActor}); err != nil {
+		t.Fatal(err)
+	}
+	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, fixedTime, newTestReminderID)
+	mk := func(lead crmlead.ID) reminder.ID {
+		out, err := create.Handle(t.Context(), command.CreateReminderCommand{TenantID: testTenantID, LeadID: lead, AssignedToMembershipID: memLeaver, CreatedByMembershipID: memActor, Type: reminder.TypeManual, DueAt: dueAt()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.ReminderID
+	}
+	follows, elsewhere, finished := mk(id), mk(other), mk(id)
+	if err := command.NewCancelReminderHandler(reminders, leads, fixedTime).Handle(t.Context(), command.CancelReminderCommand{TenantID: testTenantID, ReminderID: finished, CancelledByMembershipID: memActor, Reason: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor, Reason: "handover"}); err != nil {
+		t.Fatal(err)
+	}
+	owner := func(r reminder.ID) string {
+		got, _ := reminders.GetByID(t.Context(), testTenantID, r)
+		return got.AssignedToMembershipID()
+	}
+	if owner(follows) != memHeir || owner(elsewhere) != memLeaver || owner(finished) != memLeaver {
+		t.Fatalf("reminders: followed %q (want heir), other lead %q and finished %q (want leaver)", owner(follows), owner(elsewhere), owner(finished))
 	}
 }
 
@@ -163,7 +242,7 @@ func TestAssignLead_InputValidation(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := command.NewAssignLeadHandler(newFakeLeads(), newFakeHistory(), fakeUoW{}, fixedTime, newTestHistoryID)
+			h := command.NewAssignLeadHandler(newFakeLeads(), newFakeHistory(), newFakeReminders(), fakeUoW{}, fixedTime, newTestHistoryID)
 			_, err := h.Handle(t.Context(), tc.cmd)
 			if err == nil {
 				t.Fatal("want input-validation error, got nil")
@@ -187,7 +266,7 @@ func TestAssignLead_HistoryFactoryRejection_Wrapped(t *testing.T) {
 	// Inject the empty-ID factory so the assignmenthistory.New ctor fires
 	// its "id required" branch. Verifies the handler's "history factory"
 	// wrap path is exercised (this branch was previously untested).
-	h := command.NewAssignLeadHandler(leads, history, fakeUoW{}, fixedTime, historyIDFactoryEmpty)
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, fixedTime, historyIDFactoryEmpty)
 	_, err := h.Handle(t.Context(), command.AssignLeadCommand{
 		TenantID: testTenantID, LeadID: id,
 		AssigneeMembershipID:   "01923400-0000-7000-8000-cccccccc0004",

@@ -47,8 +47,9 @@ FROM   crm.reminders
 WHERE  id = $1;
 
 -- name: UpdateReminderState :exec
--- Rewrites the mutable lifecycle columns. tenant_id + lead_id +
--- assigned_to + created_by + source_call_log_id + type + due_at +
+-- Rewrites the mutable columns: the lifecycle and the assignee (a pending
+-- reminder follows its lead to the lead's new assignee, ADR 0076 W7).
+-- tenant_id + lead_id + created_by + source_call_log_id + type + due_at +
 -- notes + created_at are aggregate-immutable — this query
 -- intentionally does NOT write them.
 UPDATE crm.reminders
@@ -57,7 +58,8 @@ SET    state                       = $2,
        marked_sent_by_membership_id = $4,
        cancelled_at                = $5,
        cancelled_by_membership_id  = $6,
-       cancel_reason               = $7
+       cancel_reason               = $7,
+       assigned_to_membership_id   = $8
 WHERE  id = $1;
 
 -- name: ListPendingRemindersPage :many
@@ -75,11 +77,16 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
        created_at
-FROM   crm.reminders
-WHERE  tenant_id = $1
-  AND  state = 'pending'
-  AND  (sqlc.narg('assignee')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('assignees')::uuid[] IS NULL OR assigned_to_membership_id = ANY(sqlc.narg('assignees')::uuid[]))
+FROM   crm.reminders rem
+WHERE  rem.tenant_id = $1
+  AND  rem.state = 'pending'
+  AND  (sqlc.narg('assignee')::uuid IS NULL OR rem.assigned_to_membership_id = sqlc.narg('assignee')::uuid)
+  -- the caller's lead scope (ADR 0076 V6): a reminder is visible exactly when its lead is
+  AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR rem.lead_id IN (
+            SELECT l.id FROM crm.crm_leads l
+            WHERE  l.tenant_id = $1
+              AND  (l.assignee_membership_id = ANY(sqlc.narg('lead_assignees')::uuid[])
+                    OR (sqlc.arg('lead_unassigned')::bool AND l.assignee_membership_id IS NULL))))
   AND  (sqlc.narg('type')::text IS NULL OR type = sqlc.narg('type')::text)
   AND  (sqlc.narg('lead_id')::uuid IS NULL OR lead_id = sqlc.narg('lead_id')::uuid)
   AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR

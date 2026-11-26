@@ -42,6 +42,18 @@ type FakeRepository struct {
 	// via PullEvents on each Add / committed UpdateByID. Tests assert
 	// on this slice to verify the integration-event surface.
 	EmittedEventsByReminder map[reminder.ID][]reminder.Event
+
+	// LeadAssignee answers who a lead is assigned to ("" when unassigned); the
+	// SQL adapter joins crm.crm_leads for this. Tests that filter by lead scope
+	// set it; without it every lead looks unassigned.
+	LeadAssignee func(crmlead.ID) string
+}
+
+func (r *FakeRepository) leadAssignee(rem *reminder.Reminder) string {
+	if r.LeadAssignee == nil {
+		return ""
+	}
+	return r.LeadAssignee(rem.LeadID())
 }
 
 // NewFakeRepository returns an empty in-memory reminder repository.
@@ -164,7 +176,7 @@ func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, 
 		if filter.AssigneeMembershipID != "" && rem.AssignedToMembershipID() != filter.AssigneeMembershipID {
 			continue
 		}
-		if filter.AssigneeIn != nil && !slices.Contains(filter.AssigneeIn, rem.AssignedToMembershipID()) {
+		if filter.LeadAssigneeIn != nil && !slices.Contains(filter.LeadAssigneeIn, r.leadAssignee(rem)) {
 			continue
 		}
 		if filter.Type != "" && rem.Type() != filter.Type {

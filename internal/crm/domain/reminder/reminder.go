@@ -397,6 +397,20 @@ func (r *Reminder) MarkSent(markedBy string, now time.Time) error {
 	return nil
 }
 
+// Reassign points a PENDING reminder at a new member: the reminder follows its lead to the
+// lead's new assignee (ADR 0076 W7). Attribution (created-by) never changes. A sent or
+// cancelled reminder is history and returns [ErrConflict].
+func (r *Reminder) Reassign(to string) error {
+	if err := validateUUIDString("assignee membership id", strings.TrimSpace(to)); err != nil {
+		return err
+	}
+	if r.state.IsTerminal() {
+		return fmt.Errorf("%w: state=%s; reassign not allowed", ErrConflict, r.state)
+	}
+	r.assignedToMembershipID = to
+	return nil
+}
+
 // Cancel transitions the reminder to [StateCancelled]. Refuses when the
 // reminder is already in any terminal state.
 //

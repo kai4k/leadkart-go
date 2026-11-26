@@ -159,6 +159,7 @@ const (
 	errCodeInvalidOutcome      = "invalid_outcome"
 	errCodeInvalidCursor       = "invalid_cursor"
 	errCodeLeadNotFound        = "lead_not_found"
+	errCodeAssigneeNotEligible = "assignee_not_eligible"
 	errCodeLeadTerminal        = "lead_terminal"
 	errCodeReasonRequired      = "reason_required"
 	errCodeForbidden           = "forbidden"

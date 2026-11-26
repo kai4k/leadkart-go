@@ -14,7 +14,7 @@ import (
 const getAssignmentHistoryByID = `-- name: GetAssignmentHistoryByID :one
 SELECT id, tenant_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id,
-       assigned_by_membership_id, reason, assigned_at, created_at
+       assigned_by_membership_id, reason, assigned_at, created_at, batch_id
 FROM   crm.assignment_history
 WHERE  id = $1
 `
@@ -32,6 +32,7 @@ func (q *Queries) GetAssignmentHistoryByID(ctx context.Context, id pgtype.UUID) 
 		&i.Reason,
 		&i.AssignedAt,
 		&i.CreatedAt,
+		&i.BatchID,
 	)
 	return i, err
 }
@@ -41,8 +42,8 @@ const insertAssignmentHistory = `-- name: InsertAssignmentHistory :exec
 INSERT INTO crm.assignment_history (
     id, tenant_id, lead_id,
     previous_assignee_membership_id, assignee_membership_id,
-    assigned_by_membership_id, reason, assigned_at, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    assigned_by_membership_id, reason, assigned_at, created_at, batch_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertAssignmentHistoryParams struct {
@@ -55,10 +56,12 @@ type InsertAssignmentHistoryParams struct {
 	Reason                       string
 	AssignedAt                   pgtype.Timestamptz
 	CreatedAt                    pgtype.Timestamptz
+	BatchID                      pgtype.UUID
 }
 
 // AssignmentHistory queries — crm.assignment_history is RLS+FORCE per
 // ADR 0006 + migration 20260602000001. Append-only: no UPDATE / DELETE.
+// batch_id (migration 20261126000020) is set by the bulk reassignment call (ADR 0076 L6).
 func (q *Queries) InsertAssignmentHistory(ctx context.Context, arg InsertAssignmentHistoryParams) error {
 	_, err := q.db.Exec(ctx, insertAssignmentHistory,
 		arg.ID,
@@ -70,6 +73,7 @@ func (q *Queries) InsertAssignmentHistory(ctx context.Context, arg InsertAssignm
 		arg.Reason,
 		arg.AssignedAt,
 		arg.CreatedAt,
+		arg.BatchID,
 	)
 	return err
 }
@@ -77,7 +81,7 @@ func (q *Queries) InsertAssignmentHistory(ctx context.Context, arg InsertAssignm
 const listAssignmentHistoryByLead = `-- name: ListAssignmentHistoryByLead :many
 SELECT id, tenant_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id,
-       assigned_by_membership_id, reason, assigned_at, created_at
+       assigned_by_membership_id, reason, assigned_at, created_at, batch_id
 FROM   crm.assignment_history
 WHERE  lead_id = $1
 ORDER  BY assigned_at DESC, id DESC
@@ -102,6 +106,7 @@ func (q *Queries) ListAssignmentHistoryByLead(ctx context.Context, leadID pgtype
 			&i.Reason,
 			&i.AssignedAt,
 			&i.CreatedAt,
+			&i.BatchID,
 		); err != nil {
 			return nil, err
 		}

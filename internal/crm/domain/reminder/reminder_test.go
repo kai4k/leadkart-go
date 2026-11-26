@@ -133,6 +133,31 @@ func TestNewManualReminder_HappyPath(t *testing.T) {
 	}
 }
 
+// ADR 0076 W7: a pending reminder follows its lead to the new assignee; a finished one stays as it was.
+func TestReminder_ReassignOnlyWhilePending(t *testing.T) {
+	t.Parallel()
+	const newOwner = "01923400-0000-7000-8000-aaaaaaaa0009"
+	r, err := reminder.NewManualReminder(testReminderID, testTenantID, testLeadID, testAssignee, testCreator, pinnedDueAt(), "follow up", pinnedNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reassign(newOwner); err != nil || r.AssignedToMembershipID() != newOwner {
+		t.Fatalf("Reassign: %v, assignee %q", err, r.AssignedToMembershipID())
+	}
+	if r.CreatedByMembershipID() != testCreator {
+		t.Fatalf("attribution changed to %q", r.CreatedByMembershipID())
+	}
+	if err := r.Reassign("nope"); !errors.Is(err, reminder.ErrInvalid) {
+		t.Fatalf("a malformed assignee: %v, want ErrInvalid", err)
+	}
+	if err := r.Cancel(testCreator, "done", pinnedNow()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reassign(testAssignee); !errors.Is(err, reminder.ErrConflict) {
+		t.Fatalf("a cancelled reminder: %v, want ErrConflict", err)
+	}
+}
+
 func TestNewManualReminder_RequiresCreatedBy(t *testing.T) {
 	t.Parallel()
 	_, err := reminder.NewManualReminder(

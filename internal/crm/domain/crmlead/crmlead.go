@@ -465,7 +465,9 @@ func (l *CrmLead) CreatedByMembershipID() string { return l.createdByMembershipI
 // command writes the history row).
 //
 // Idempotent: assigning the same member twice no-ops + returns nil.
-// Refuses transitions on terminal stages.
+// Allowed in every stage (ADR 0076 W6): a converted lead is a customer and a lost lead is
+// still someone's record, so both can change hands. Stage and temperature changes on a
+// terminal lead stay refused.
 //
 // `reason` is optional — empty is allowed for the first assignment;
 // reassignments SHOULD carry one for audit (the App layer can enforce).
@@ -477,9 +479,6 @@ func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) 
 	}
 	if err := validateUUIDString("assigned-by membership id", strings.TrimSpace(assignedBy)); err != nil {
 		return err
-	}
-	if l.stage.IsTerminal() {
-		return fmt.Errorf("%w: stage=%s; assignment not allowed", ErrTerminal, l.stage)
 	}
 	if l.assigneeMembershipID == newAssignee {
 		return nil // idempotent

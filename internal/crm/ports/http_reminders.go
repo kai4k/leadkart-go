@@ -144,14 +144,9 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		// Mirror of the leads-list privilege-probe guard (reviewer H8):
-		// caller without read_all + an explicit assignee= that doesn't
-		// match their own membership is a probe.
-		if filter.AssigneeMembershipID != "" && !inScope(selfFilter, filter.AssigneeMembershipID) {
-			writeError(w, http.StatusForbidden, errCodeForbidden,
-				"caller lacks crm.leads.read_all; ?assignee must be the caller's own membership or, with crm.leads.read_team, one of their team")
-			return
-		}
+		// ?assignee= names the member a reminder REMINDS; the list is already narrowed to the
+		// reminders on the caller's leads (ADR 0076 V6), so it can only narrow further and there
+		// is nothing to probe: no 403.
 
 		page, err := a.Queries.ListPendingReminders.Handle(r.Context(), query.ListPendingRemindersQuery{
 			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter,

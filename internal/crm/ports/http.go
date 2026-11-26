@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -144,6 +145,26 @@ func scopeAssignees(scope leadscope.Scope) []string {
 		return []string{noAssignee}
 	}
 	return members
+}
+
+// assigneeEligibility is ADR 0076 W5 as the command's predicate: a restricted caller may hand a
+// lead to an active member of their own team (the scope knows who that is); an all-scope caller
+// to any ACTIVE member of the company, which the hierarchy reader confirms (it answers nothing
+// for an id that is not a member here, and the member's status when it is).
+func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID) command.AssigneeEligibility {
+	return func(ctx context.Context, member string) (bool, error) {
+		if !scope.Unrestricted() {
+			return scope.MayAssignTo(member), nil
+		}
+		if a.LeadTeam == nil {
+			return false, errors.New("crm: no member directory wired")
+		}
+		nodes, err := a.LeadTeam.Subtree(ctx, tenancy.ID(tid), member)
+		if err != nil {
+			return false, fmt.Errorf("crm: look up assignee: %w", err)
+		}
+		return len(nodes) > 0 && nodes[0].Active && strings.EqualFold(nodes[0].ID, member), nil
+	}
 }
 
 // scopeOr500 resolves the caller's lead scope for a handler; when it cannot, it logs
@@ -327,18 +348,24 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
 			return
 		}
-		scope, ok := scopeOr500(w, r, log, a)
-		if !ok {
+		ls, err := resolveScope(r.Context(), a)
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out, err := a.Commands.AssignLead.Handle(r.Context(), command.AssignLeadCommand{
 			TenantID: tid, LeadID: id, AssigneeMembershipID: assignee,
 			AssignedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: scope,
+			OnlyAssignedTo:   scopeAssignees(ls),
+			EligibleAssignee: assigneeEligibility(a, ls, tid),
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
 			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			return
+		case errors.Is(err, command.ErrAssigneeNotEligible):
+			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
 			return
 		case errors.Is(err, command.ErrLeadTerminal):
 			writeError(w, http.StatusConflict, errCodeLeadTerminal, "")

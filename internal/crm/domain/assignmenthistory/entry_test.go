@@ -51,6 +51,26 @@ func TestNew_HappyReassignment(t *testing.T) {
 	}
 }
 
+// ADR 0076 L6: the history rows written by one bulk call share a batch id.
+func TestEntry_InBatch(t *testing.T) {
+	t.Parallel()
+	e, err := assignmenthistory.New(histID, tenant.ID(tenantID), leadID, memA, memB, memManager, "handover", fixedNow, fixedNow)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if e.BatchID() != "" {
+		t.Fatalf("a single assignment has no batch, got %q", e.BatchID())
+	}
+	batch := "01923400-0000-7000-8000-ffffffff0001"
+	b, err := e.InBatch(batch)
+	if err != nil || b.BatchID() != batch {
+		t.Fatalf("InBatch: %v, batch %q", err, b.BatchID())
+	}
+	if _, err := e.InBatch("not-a-uuid"); !errors.Is(err, assignmenthistory.ErrInvalid) {
+		t.Fatalf("a malformed batch id: %v, want ErrInvalid", err)
+	}
+}
+
 func TestNew_Invariants(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
