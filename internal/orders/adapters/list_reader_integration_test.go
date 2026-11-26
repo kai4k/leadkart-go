@@ -1,0 +1,154 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped txs.
+
+package adapters_test
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+)
+
+func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, lead string, at time.Time) *order.Order {
+	t.Helper()
+	o, err := order.New(order.NewInput{
+		ID:                    order.ID(uuid.NewString()),
+		TenantID:              tid,
+		ApprovedQuotationID:   quotation.ID(uuid.NewString()),
+		CustomerLeadID:        quotation.CustomerLeadID(lead),
+		ConfirmedItems:        []quotation.LineItem{sampleLineItem()},
+		CreatedByMembershipID: membership.ID(uuid.NewString()),
+		Now:                   at,
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), o))
+	return o
+}
+
+func seedQuotationAt(t *testing.T, repo *adapters.QuotationRepository, tid tenant.ID, lead string, at time.Time) *quotation.Quotation {
+	t.Helper()
+	q, err := quotation.New(quotation.NewInput{
+		ID:                    quotation.ID(uuid.NewString()),
+		TenantID:              tid,
+		CustomerLeadID:        quotation.CustomerLeadID(lead),
+		InitialItems:          []quotation.LineItem{sampleLineItem()},
+		CreatedByMembershipID: membership.ID(uuid.NewString()),
+		Now:                   at,
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), q))
+	return q
+}
+
+func TestOrderReader_ListOrders(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewOrderRepository(pool, tx)
+	reader := adapters.NewOrderReader(pool, tx)
+	tidA, tidB := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	leadX, leadY := uuid.NewString(), uuid.NewString()
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 10, 0, 0, 0, time.UTC) }
+
+	o1 := seedOrderAt(t, repo, tidA, leadX, day(1))
+	o2 := seedOrderAt(t, repo, tidA, leadY, day(2))
+	o3 := seedOrderAt(t, repo, tidA, leadX, day(3))
+	foreign := seedOrderAt(t, repo, tidB, leadX, day(2))
+
+	list := func(tid tenant.ID, f query.OrderListFilter, cur pagination.Cursor, limit int) []query.OrderView {
+		t.Helper()
+		got, err := reader.ListOrders(t.Context(), tid, f, cur, limit)
+		require.NoError(t, err)
+		return got
+	}
+	ids := func(vs []query.OrderView) []string {
+		out := []string{}
+		for _, v := range vs {
+			out = append(out, v.ID)
+		}
+		return out
+	}
+
+	t.Run("newest first, tenant scoped", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
+		got := list(tidA, query.OrderListFilter{}, pagination.Cursor{}, 50)
+		require.Equal(t, []string{o3.ID().String(), o2.ID().String(), o1.ID().String()}, ids(got))
+		require.NotContains(t, ids(got), foreign.ID().String())
+		require.Equal(t, tidA.String(), got[0].TenantID)
+		require.Len(t, got[0].Items, 1)
+		require.Equal(t, "quotation_approved", got[0].State)
+	})
+	t.Run("other tenant sees only its own", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
+		require.Equal(t, []string{foreign.ID().String()}, ids(list(tidB, query.OrderListFilter{}, pagination.Cursor{}, 50)))
+	})
+	t.Run("customer filter", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
+		got := list(tidA, query.OrderListFilter{CustomerLeadID: leadX}, pagination.Cursor{}, 50)
+		require.Equal(t, []string{o3.ID().String(), o1.ID().String()}, ids(got))
+	})
+	t.Run("state filter", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
+		require.Len(t, list(tidA, query.OrderListFilter{State: "quotation_approved"}, pagination.Cursor{}, 50), 3)
+		require.Empty(t, list(tidA, query.OrderListFilter{State: "cancelled"}, pagination.Cursor{}, 50))
+	})
+	t.Run("placed range is [from, to)", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
+		from, to := day(2), day(3)
+		got := list(tidA, query.OrderListFilter{PlacedFrom: &from, PlacedTo: &to}, pagination.Cursor{}, 50)
+		require.Equal(t, []string{o2.ID().String()}, ids(got))
+	})
+	t.Run("keyset paging walks every row once", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
+		first := list(tidA, query.OrderListFilter{}, pagination.Cursor{}, 2)
+		require.Equal(t, []string{o3.ID().String(), o2.ID().String()}, ids(first))
+		last := first[1]
+		rest := list(tidA, query.OrderListFilter{}, pagination.Cursor{SortValue: last.CreatedAt, ID: last.ID}, 2)
+		require.Equal(t, []string{o1.ID().String()}, ids(rest))
+	})
+}
+
+func TestQuotationReader_ListQuotations(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewQuotationRepository(pool, tx)
+	reader := adapters.NewQuotationReader(pool, tx)
+	tidA, tidB := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	leadX, leadY := uuid.NewString(), uuid.NewString()
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 10, 0, 0, 0, time.UTC) }
+
+	q1 := seedQuotationAt(t, repo, tidA, leadX, day(1))
+	q2 := seedQuotationAt(t, repo, tidA, leadY, day(2))
+	foreign := seedQuotationAt(t, repo, tidB, leadX, day(2))
+
+	ids := func(vs []query.QuotationView) []string {
+		out := []string{}
+		for _, v := range vs {
+			out = append(out, v.ID)
+		}
+		return out
+	}
+	list := func(tid tenant.ID, f query.QuotationListFilter, cur pagination.Cursor, limit int) []query.QuotationView {
+		t.Helper()
+		got, err := reader.ListQuotations(t.Context(), tid, f, cur, limit)
+		require.NoError(t, err)
+		return got
+	}
+	require.Equal(t, []string{q2.ID().String(), q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{}, pagination.Cursor{}, 50)), "newest first")
+	require.Equal(t, []string{foreign.ID().String()}, ids(list(tidB, query.QuotationListFilter{}, pagination.Cursor{}, 50)), "tenant scoped")
+	require.Equal(t, []string{q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{CustomerLeadID: leadX}, pagination.Cursor{}, 50)))
+	require.Equal(t, []string{q2.ID().String(), q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{State: "draft"}, pagination.Cursor{}, 50)))
+	require.Empty(t, list(tidA, query.QuotationListFilter{State: "approved"}, pagination.Cursor{}, 50))
+	from := day(2)
+	require.Equal(t, []string{q2.ID().String()}, ids(list(tidA, query.QuotationListFilter{PlacedFrom: &from}, pagination.Cursor{}, 50)))
+	first := list(tidA, query.QuotationListFilter{}, pagination.Cursor{}, 1)
+	rest := list(tidA, query.QuotationListFilter{}, pagination.Cursor{SortValue: first[0].CreatedAt, ID: first[0].ID}, 1)
+	require.Equal(t, []string{q1.ID().String()}, ids(rest), fmt.Sprint("keyset page 2"))
+}

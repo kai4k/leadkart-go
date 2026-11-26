@@ -1,0 +1,152 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
+
+// End-to-end HTTP contract of the per-person look preferences (G1c):
+// GET and PUT /api/v1/auth/me/preferences. One row per person across companies; GET with nothing
+// stored answers the defaults; PUT replaces the whole look and answers the stored resource (ADR
+// 0038); an unlisted value is a 422 with per-field errors.
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
+)
+
+const prefsPath = "/api/v1/auth/me/preferences"
+
+func prefsBody(palette, mode, dock string, autoHide bool, density, transparency string) map[string]any {
+	return map[string]any{
+		"palette": palette, "mode": mode, "dock": dock, "auto_hide_dock": autoHide,
+		"density": density, "transparency": transparency,
+	}
+}
+
+func getPrefs(t *testing.T, f e2eFixture, tok string) ports.PreferencesDto {
+	t.Helper()
+	r := f.authedJSON(t, http.MethodGet, prefsPath, tok, nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("GET preferences: %d %s", r.status, r.body)
+	}
+	var out ports.PreferencesDto
+	if err := json.Unmarshal(r.body, &out); err != nil {
+		t.Fatalf("decode: %v %s", err, r.body)
+	}
+	return out
+}
+
+func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
+	f := newE2EFixture(t)
+	owner := f.registerAndLogin(t, "prefs")
+	tok := owner.AccessToken
+
+	want := ports.PreferencesDto{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
+	if got := getPrefs(t, f, tok); got != want {
+		t.Fatalf("defaults = %+v, want %+v", got, want)
+	}
+
+	r := f.authedJSON(t, http.MethodPut, prefsPath, tok, prefsBody("ocean", "dark", "side", true, "compact", "reduced"))
+	if r.status != http.StatusOK {
+		t.Fatalf("PUT: %d %s", r.status, r.body)
+	}
+	var put ports.PreferencesDto
+	if err := json.Unmarshal(r.body, &put); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	saved := ports.PreferencesDto{Palette: "ocean", Mode: "dark", Dock: "side", AutoHideDock: true, Density: "compact", Transparency: "reduced"}
+	if put != saved {
+		t.Fatalf("PUT returned %+v, want the stored resource %+v", put, saved)
+	}
+	if got := getPrefs(t, f, tok); got != saved {
+		t.Fatalf("GET after PUT = %+v, want %+v", got, saved)
+	}
+
+	// A second PUT replaces the whole look (upsert, one row per person).
+	r = f.authedJSON(t, http.MethodPut, prefsPath, tok, prefsBody("emerald", "auto", "bottom", false, "comfortable", "off"))
+	if r.status != http.StatusOK {
+		t.Fatalf("second PUT: %d %s", r.status, r.body)
+	}
+	second := ports.PreferencesDto{Palette: "emerald", Mode: "auto", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "off"}
+	if got := getPrefs(t, f, tok); got != second {
+		t.Fatalf("GET after second PUT = %+v, want %+v", got, second)
+	}
+}
+
+func TestE2E_Preferences_PerPersonNotPerTenant(t *testing.T) {
+	f := newE2EFixture(t)
+	a := f.registerAndLogin(t, "prefa")
+	b := f.registerAndLogin(t, "prefb")
+	// A member of A holds no role at all: saving their own look needs no permission.
+	_, memberTok := f.createMemberAndLogin(t, a, "prefmember")
+
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, a.AccessToken, prefsBody("coral", "dark", "side", true, "compact", "off")); r.status != http.StatusOK {
+		t.Fatalf("owner PUT: %d %s", r.status, r.body)
+	}
+	defaults := ports.PreferencesDto{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
+	if got := getPrefs(t, f, b.AccessToken); got != defaults {
+		t.Fatalf("another company's owner sees %+v, want defaults", got)
+	}
+	if got := getPrefs(t, f, memberTok); got != defaults {
+		t.Fatalf("another member of the same company sees %+v, want defaults", got)
+	}
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, memberTok, prefsBody("ocean", "light", "bottom", false, "comfortable", "glass")); r.status != http.StatusOK {
+		t.Fatalf("member PUT: %d %s", r.status, r.body)
+	}
+	if got := getPrefs(t, f, a.AccessToken); got.Palette != "coral" {
+		t.Fatalf("a member's save changed the owner's look: %+v", got)
+	}
+}
+
+func TestE2E_Preferences_RefusalsNameTheirFields(t *testing.T) {
+	f := newE2EFixture(t)
+	owner := f.registerAndLogin(t, "prefbad")
+	tok := owner.AccessToken
+
+	body := prefsBody("magenta", "sepia", "side", true, "compact", "glass")
+	r := f.authedJSON(t, http.MethodPut, prefsPath, tok, body)
+	if r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("PUT unlisted values: %d %s, want 422", r.status, r.body)
+	}
+	var e ports.ErrorResponse
+	if err := json.Unmarshal(r.body, &e); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if e.Error != "validation_failed" || len(e.Errors["palette"]) != 1 || e.Errors["palette"][0] != "not_in_list" ||
+		len(e.Errors["mode"]) != 1 || e.Errors["mode"][0] != "not_in_list" || len(e.Errors) != 2 {
+		t.Fatalf("error body = %+v, want validation_failed with palette and mode not_in_list", e)
+	}
+	// Nothing was written.
+	if got := getPrefs(t, f, tok); got.Palette != "iris" {
+		t.Fatalf("a refused PUT stored %+v", got)
+	}
+
+	// A missing key is a full-replace error (400, names the field), a wrong type too.
+	partial := prefsBody("ocean", "dark", "side", true, "compact", "glass")
+	delete(partial, "auto_hide_dock")
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, tok, partial); r.status != http.StatusBadRequest {
+		t.Fatalf("PUT missing key: %d %s, want 400", r.status, r.body)
+	}
+	wrong := prefsBody("ocean", "dark", "side", true, "compact", "glass")
+	wrong["palette"] = 5
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, tok, wrong); r.status != http.StatusBadRequest {
+		t.Fatalf("PUT wrong type: %d %s, want 400", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, tok, "not an object"); r.status != http.StatusBadRequest {
+		t.Fatalf("PUT garbage: %d %s, want 400", r.status, r.body)
+	}
+}
+
+func TestE2E_Preferences_RequireSignIn(t *testing.T) {
+	f := newE2EFixture(t)
+	if r := f.authedJSON(t, http.MethodGet, prefsPath, "", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("anon GET: %d, want 401", r.status)
+	}
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, "", prefsBody("iris", "light", "bottom", false, "comfortable", "glass")); r.status != http.StatusUnauthorized {
+		t.Fatalf("anon PUT: %d, want 401", r.status)
+	}
+}

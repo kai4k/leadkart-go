@@ -300,6 +300,18 @@ type IdentityPerson struct {
 	PasswordResetFailedAttempts int32
 }
 
+// A person's saved look (palette, mode, dock, density, transparency). One row per person across all companies; never deleted.
+type IdentityPersonPreference struct {
+	PersonID     pgtype.UUID
+	Palette      string
+	Mode         string
+	Dock         string
+	AutoHideDock bool
+	Density      string
+	Transparency string
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // Per-handler inbox dedup. (message_id, handler_name) PK guarantees at-most-once-per-handler delivery.
 type IdentityProcessedMessage struct {
 	MessageID      pgtype.UUID

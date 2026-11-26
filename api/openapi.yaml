@@ -163,6 +163,8 @@ tags:
     description: Login, refresh, logout, password + email change flows
   - name: capabilities
     description: Caller-self introspection (`/me/*`)
+  - name: preferences
+    description: The signed-in person's saved look, per person across companies
   - name: sessions
     description: Refresh-token family management (per-device sign-out)
   - name: tenants
@@ -518,6 +520,50 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CapabilitiesDto' }
+
+  /api/v1/auth/me/preferences:
+    get:
+      tags: [preferences]
+      summary: The signed-in person's look (palette, mode, dock, density, transparency)
+      description: |
+        Needs only a signed-in session: the person is the token's subject, so no permission is
+        involved and no other person's look can be named. The look belongs to the PERSON, not to a
+        company: it is the same in every company they act in. A person who never saved one gets the
+        defaults (`iris`, `light`, `bottom`, `auto_hide_dock` false, `comfortable`, `glass`).
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The saved look, or the defaults
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreferencesDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [preferences]
+      summary: Save the signed-in person's look (full replace)
+      description: |
+        Replaces the whole look and answers the stored resource (200, ADR 0038). Every key is
+        required (a missing or mistyped key is 400 `invalid_body` naming the field). A value outside
+        its list is 422 `validation_failed` with `errors.<field>: ["not_in_list"]` (an empty one is
+        `required`) for every refused field, and nothing is written. The row is created on the first
+        save and updated after; it is never deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PreferencesDto' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The stored look
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreferencesDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { description: "`validation_failed` with the refused fields in `errors`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/auth/me/activity:
     get:
@@ -3728,6 +3774,39 @@ paths:
         '409': { $ref: '#/components/responses/TenantNotActive' }
         '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [orders]
+      summary: List the company's quotations, newest first (cursor-paginated)
+      description: |
+        Requires `orders.quotations.read` (the same permission as the single read). Lists only the
+        caller's company; an operator acting in a company through `X-Tenant-Id` lists that company.
+
+        Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
+        `status` (`draft`, `approved`, `rejected`; anything else is 400 `invalid_status_filter`),
+        `customer_lead_id` (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to`
+        (UTC dates, `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`,
+        `invalid_placed_to`, or `invalid_placed_range` when from is after to). A bad `cursor` is
+        400 `invalid_cursor`. Each item is the same shape as `GET /orders/quotations/{quotationId}`.
+      x-required-permissions: [orders.quotations.read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: status, in: query, required: false, schema: { type: string, enum: [draft, approved, rejected] } }
+        - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: placed_to, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Quotations page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListQuotationsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/quotations/{quotationId}:
     get:
@@ -3842,6 +3921,41 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: "`reason_invalid_characters` — the reason holds the NUL character (U+0000; it used to be a 500); otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/orders/orders:
+    get:
+      tags: [orders]
+      summary: List the company's orders, newest first (cursor-paginated)
+      description: |
+        Requires `orders.orders.read` (the same permission as the single read). Lists only the
+        caller's company; an operator acting in a company through `X-Tenant-Id` lists that company.
+
+        Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
+        `status` (an order state; anything else is 400 `invalid_status_filter`), `customer_lead_id`
+        (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (UTC dates,
+        `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`, `invalid_placed_to`, or
+        `invalid_placed_range` when from is after to). A bad `cursor` is 400 `invalid_cursor`. Each
+        item is the same shape as `GET /orders/orders/{orderId}`.
+      x-required-permissions: [orders.orders.read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: status, in: query, required: false, schema: { type: string, enum: [quotation_draft, quotation_approved, token_paid, confirmed, packed, invoiced, dispatched, delivered, complete, cancelled] } }
+        - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: placed_to, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Orders page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListOrdersResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}:
     get:
@@ -5529,6 +5643,17 @@ components:
         token: { type: string }
 
     # ===== Capabilities ================================================
+    PreferencesDto:
+      type: object
+      required: [palette, mode, dock, auto_hide_dock, density, transparency]
+      properties:
+        palette:        { type: string, enum: [iris, ocean, coral, emerald] }
+        mode:           { type: string, enum: [light, dark, auto] }
+        dock:           { type: string, enum: [bottom, side] }
+        auto_hide_dock: { type: boolean }
+        density:        { type: string, enum: [comfortable, compact] }
+        transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
+
     CapabilitiesDto:
       type: object
       required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy]
@@ -7014,6 +7139,26 @@ components:
       required: [order_id]
       properties:
         order_id: { type: string, format: uuid }
+
+    ListQuotationsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/QuotationDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string, description: 'Present when has_more is true; pass it back as `cursor`.' }
+
+    ListOrdersResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string, description: 'Present when has_more is true; pass it back as `cursor`.' }
 
     QuotationDto:
       type: object

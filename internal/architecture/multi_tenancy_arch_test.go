@@ -304,6 +304,7 @@ func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 		"verificationcall":  true, // platform-only call log
 		"platformlead":      true, // platform-owned lead listing (cross-tenant marketplace)
 		"stockmovement":     true, // append-only ledger; tenant_id derived from parent Batch (composite FK)
+		"preference":        true, // a person's saved look: keyed by person across every company, no tenant
 	}
 
 	type violation struct {
@@ -402,6 +403,7 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 	// Adapters that are platform-only by design.
 	platformOnly := []string{
 		"internal/identity/adapters/auth_router_pg.go",
+		"internal/identity/adapters/preference_repository_pg.go", // per-person table (identity.person_preferences, no tenant, no RLS) — platform scope keyed on the token subject
 		"internal/identity/adapters/audit_reader_pg.go",
 		"internal/identity/adapters/impersonation_audit_pg.go",
 		"internal/identity/adapters/impersonation_inmemory_store.go",

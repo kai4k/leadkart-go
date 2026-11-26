@@ -65,7 +65,7 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //     the lifecycle commands (suspend, activate), the
 //     operator omni-search;
 //   - the self-service routes that act on "the caller": credential, email,
-//     sessions and activity of the synthetic membership an impersonation token
+//     sessions, activity and saved look (preferences) of the synthetic membership an impersonation token
 //     carries, and the permission-request commands (an impersonation session
 //     cannot submit, approve, deny or cancel; the command refuses it too).
 //
@@ -79,6 +79,7 @@ var impersonationRefusedRoutes = []string{
 	"DELETE /api/v1/auth/sessions",
 	"DELETE /api/v1/auth/sessions/{familyId}",
 	"GET /api/v1/auth/me/activity",
+	"GET /api/v1/auth/me/preferences",
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
@@ -90,6 +91,7 @@ var impersonationRefusedRoutes = []string{
 	"POST /api/v1/tenants",
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
+	"PUT /api/v1/auth/me/preferences",
 }
 
 // ImpersonationRefusals returns a copy of the pinned refusal list (the routes

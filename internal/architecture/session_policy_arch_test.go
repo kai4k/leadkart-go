@@ -207,6 +207,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"DELETE /api/v1/auth/sessions",
 	"DELETE /api/v1/auth/sessions/{familyId}",
 	"GET /api/v1/auth/me/activity",
+	"GET /api/v1/auth/me/preferences",
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
@@ -218,6 +219,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"POST /api/v1/tenants",
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
+	"PUT /api/v1/auth/me/preferences",
 }
 
 // impersonationOpenSelfService are the routes with no permission gate that an

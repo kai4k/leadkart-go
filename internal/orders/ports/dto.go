@@ -90,6 +90,21 @@ type OrderDto struct {
 	CreatedAt           time.Time     `json:"created_at"`
 }
 
+// ListOrdersResponse is the wire shape returned by GET /orders/orders:
+// the keyset envelope shared by every list (ADR 0038).
+type ListOrdersResponse struct {
+	Items      []OrderDto `json:"items"`
+	HasMore    bool       `json:"has_more"`
+	NextCursor string     `json:"next_cursor,omitempty"`
+}
+
+// ListQuotationsResponse is the wire shape returned by GET /orders/quotations.
+type ListQuotationsResponse struct {
+	Items      []QuotationDto `json:"items"`
+	HasMore    bool           `json:"has_more"`
+	NextCursor string         `json:"next_cursor,omitempty"`
+}
+
 // RecordTokenPaymentRequest is the body for POST /orders/{id}/token-payment.
 type RecordTokenPaymentRequest struct {
 	Method            string `json:"method"`

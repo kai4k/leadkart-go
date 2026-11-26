@@ -35,10 +35,12 @@ import (
 // Routes (all under /api/v1/orders/):
 //
 //	POST quotations                          create draft (quotations.manage)
+//	GET  quotations                          list         (quotations.read)
 //	GET  quotations/{quotationId}            read         (quotations.read)
 //	POST quotations/{quotationId}/revise     revise       (quotations.manage)
 //	POST quotations/{quotationId}/approve    approve+seed order (quotations.manage)
 //	POST quotations/{quotationId}/reject     reject       (quotations.manage)
+//	GET  orders                              list         (orders.read)
 //	GET  orders/{orderId}                    read         (orders.read)
 //	POST orders/{orderId}/token-payment      token + advance (payments.record — it WRITES a payment row)
 //	POST orders/{orderId}/confirm            confirm      (orders.manage)
@@ -63,11 +65,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	paymentRecord := authn.RequirePermission(verifier, stampValidator, p.Payments.Record)
 
 	mux.Handle("POST /api/v1/orders/quotations", quoteManage(handleCreateQuotation(log, a)))
+	mux.Handle("GET /api/v1/orders/quotations", quoteRead(handleListQuotations(log, a)))
 	mux.Handle("GET /api/v1/orders/quotations/{quotationId}", quoteRead(handleGetQuotation(log, a)))
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/revise", quoteManage(handleReviseQuotation(log, a)))
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/approve", quoteManage(handleApproveQuotation(log, a)))
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/reject", quoteManage(handleRejectQuotation(log, a)))
 
+	mux.Handle("GET /api/v1/orders/orders", orderRead(handleListOrders(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}", orderRead(handleGetOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/token-payment", paymentRecord(handleRecordTokenPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/confirm", orderManage(handleConfirmOrder(log, a)))

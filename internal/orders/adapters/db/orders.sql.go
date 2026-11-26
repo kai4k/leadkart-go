@@ -165,6 +165,90 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 	return err
 }
 
+const listOrdersPage = `-- name: ListOrdersPage :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    ($2::text = '' OR state = $2)
+AND    ($3::uuid IS NULL OR customer_lead_id = $3)
+AND    ($4::timestamptz IS NULL OR created_at >= $4)
+AND    ($5::timestamptz IS NULL OR created_at < $5)
+AND    (created_at, id) < ($6::timestamptz, $7::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $8
+`
+
+type ListOrdersPageParams struct {
+	TenantID        pgtype.UUID
+	State           string
+	CustomerLeadID  pgtype.UUID
+	PlacedFrom      pgtype.Timestamptz
+	PlacedTo        pgtype.Timestamptz
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+// Read model for the order list. Keyset on (created_at, id) DESC per ADR 0038.
+// Filters are off at their neutral value: state ” = every state; a NULL
+// customer_lead_id / placed_from / placed_to = unbounded. created_at is the
+// order's placed instant: created_at >= placed_from AND created_at < placed_to.
+func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) ([]OrdersOrder, error) {
+	rows, err := q.db.Query(ctx, listOrdersPage,
+		arg.TenantID,
+		arg.State,
+		arg.CustomerLeadID,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersOrder
+	for rows.Next() {
+		var i OrdersOrder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ApprovedQuotationID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.ConfirmedItems,
+			&i.SubtotalPaise,
+			&i.TaxPaise,
+			&i.GrandTotalPaise,
+			&i.InvoiceID,
+			&i.ConsignmentNoteID,
+			&i.ConfirmedAt,
+			&i.PackedAt,
+			&i.InvoicedAt,
+			&i.DispatchedAt,
+			&i.DeliveredAt,
+			&i.CompletedAt,
+			&i.CancelledAt,
+			&i.CancellationReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateOrder = `-- name: UpdateOrder :exec
 UPDATE orders.orders SET
     state               = $2,

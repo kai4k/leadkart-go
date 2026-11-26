@@ -44,3 +44,20 @@ UPDATE orders.quotations SET
     rejected_by_membership_id = $7,
     rejection_reason          = $8
 WHERE id = $1;
+
+-- name: ListQuotationsPage :many
+-- Read model for the quotation list. Keyset on (created_at, id) DESC per ADR
+-- 0038; same filter semantics as ListOrdersPage.
+SELECT id, tenant_id, customer_lead_id, state, revisions,
+       approved_at, approved_by_membership_id,
+       rejected_at, rejected_by_membership_id, rejection_reason,
+       created_at, created_by_membership_id
+FROM   orders.quotations
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))
+AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
+AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
+AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');

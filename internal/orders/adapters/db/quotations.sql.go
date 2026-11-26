@@ -122,6 +122,77 @@ func (q *Queries) InsertQuotation(ctx context.Context, arg InsertQuotationParams
 	return err
 }
 
+const listQuotationsPage = `-- name: ListQuotationsPage :many
+SELECT id, tenant_id, customer_lead_id, state, revisions,
+       approved_at, approved_by_membership_id,
+       rejected_at, rejected_by_membership_id, rejection_reason,
+       created_at, created_by_membership_id
+FROM   orders.quotations
+WHERE  tenant_id = $1
+AND    ($2::text = '' OR state = $2)
+AND    ($3::uuid IS NULL OR customer_lead_id = $3)
+AND    ($4::timestamptz IS NULL OR created_at >= $4)
+AND    ($5::timestamptz IS NULL OR created_at < $5)
+AND    (created_at, id) < ($6::timestamptz, $7::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $8
+`
+
+type ListQuotationsPageParams struct {
+	TenantID        pgtype.UUID
+	State           string
+	CustomerLeadID  pgtype.UUID
+	PlacedFrom      pgtype.Timestamptz
+	PlacedTo        pgtype.Timestamptz
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+// Read model for the quotation list. Keyset on (created_at, id) DESC per ADR
+// 0038; same filter semantics as ListOrdersPage.
+func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPageParams) ([]OrdersQuotation, error) {
+	rows, err := q.db.Query(ctx, listQuotationsPage,
+		arg.TenantID,
+		arg.State,
+		arg.CustomerLeadID,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersQuotation
+	for rows.Next() {
+		var i OrdersQuotation
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.Revisions,
+			&i.ApprovedAt,
+			&i.ApprovedByMembershipID,
+			&i.RejectedAt,
+			&i.RejectedByMembershipID,
+			&i.RejectionReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateQuotation = `-- name: UpdateQuotation :exec
 UPDATE orders.quotations SET
     state                     = $2,

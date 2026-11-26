@@ -121,6 +121,19 @@ type ChangePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+// ----- Preferences (GET/PUT /v1/auth/me/preferences) -----------------------
+
+// PreferencesDto is the signed-in person's look: the response of GET and PUT and the PUT body
+// (a full replace, so every key is required). Per person, not per company.
+type PreferencesDto struct {
+	Palette      string `json:"palette"`
+	Mode         string `json:"mode"`
+	Dock         string `json:"dock"`
+	AutoHideDock bool   `json:"auto_hide_dock"`
+	Density      string `json:"density"`
+	Transparency string `json:"transparency"`
+}
+
 // ----- Audit-log reads (GET /v1/auth/me/activity, GET /v1/tenants/{id}/audit/events) ----
 
 // AuditEventDto is one audit-log row per ADR 0027 (outbox doubles as

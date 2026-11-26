@@ -285,6 +285,8 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `POST /api/v1/auth/request-email-change` | signed in (any member) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/auth/sessions` | signed in (any member) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/auth/me/capabilities` | signed in (any member) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
+| `GET /api/v1/auth/me/preferences` | signed in (any member) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
+| `PUT /api/v1/auth/me/preferences` | signed in (any member) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `DELETE /api/v1/auth/sessions/{familyId}` | signed in (any member) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `DELETE /api/v1/auth/sessions` | signed in (any member) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/tenants` | any of `identity.tenants.view`, `platform.tenants.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
