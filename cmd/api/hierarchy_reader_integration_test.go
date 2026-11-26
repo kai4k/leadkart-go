@@ -321,6 +321,90 @@ func TestHierarchyReader_GuardsAgainstCyclesAndDepth(t *testing.T) {
 	})
 }
 
+// Review G4 scope M-15: the upward walk over a cycle written by raw SQL never answers the member
+// themself, and reports the truncation like the downward walk does (H9).
+func TestHierarchyReader_EffectiveManagerOverACycleExcludesTheMemberAndReports(t *testing.T) {
+	w := newHierarchyWorld(t)
+	tid := w.owner.TenantID
+	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
+	w.reportsTo(t, x, w.owner.MembershipID)
+	w.reportsTo(t, y, x)
+	w.reportsTo(t, z, y)
+	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.reportsTo(t, x, z) // x -> z -> y -> x
+	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+
+	before := w.truncations(t)
+	got, err := w.reader.EffectiveManager(t.Context(), tenancy.ID(tid), x)
+	if err != nil {
+		t.Fatalf("EffectiveManager over a cycle: %v", err)
+	}
+	if got == x {
+		t.Errorf("a member's effective manager is the member themself (%s) on a cycle", got)
+	}
+	if got != z {
+		t.Errorf("effective manager = %s, want the nearest active member above on the cycle (%s)", got, z)
+	}
+	if after := w.truncations(t); after <= before {
+		t.Errorf("walk_truncated counter = %d, want it raised past %d", after, before)
+	}
+	if !strings.Contains(w.logs.String(), "walk truncated") {
+		t.Errorf("no ERROR log for the cycle: %q", w.logs.String())
+	}
+}
+
+// Review G4 scope M-4: the trigger takes the tenant authority lock, so two writes that bypass the
+// command (seed, import, repair SQL) cannot each pass the check against the committed tree and
+// then close a cycle together: the second waits for the first, then sees it and refuses.
+func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *testing.T) {
+	w := newHierarchyWorld(t)
+	a, b := w.member(t, "a"), w.member(t, "b")
+	w.reportsTo(t, a, w.owner.MembershipID)
+	w.reportsTo(t, b, w.owner.MembershipID)
+	dsn, ok := ownerDSNs.Load(w.f.Pool)
+	if !ok {
+		t.Fatal("no owner DSN for this fixture")
+	}
+	begin := func() pgx.Tx {
+		conn, err := pgx.Connect(t.Context(), dsn.(string))
+		if err != nil {
+			t.Fatalf("owner connect: %v", err)
+		}
+		t.Cleanup(func() { _ = conn.Close(context.Background()) }) // arch-test:context-background — close after the test context is canceled
+		tx, err := conn.Begin(t.Context())
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		return tx
+	}
+	const set = `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`
+	tx1, tx2 := begin(), begin()
+	if _, err := tx1.Exec(t.Context(), set, a, b); err != nil { // a -> b, uncommitted
+		t.Fatalf("first write: %v", err)
+	}
+	second := make(chan error, 1)
+	go func() {
+		_, err := tx2.Exec(t.Context(), set, b, a) // b -> a would close the cycle once tx1 commits
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		t.Errorf("the second write ran while the first was open (err %v): the trigger does not serialise writers", err)
+		_ = tx2.Rollback(t.Context())
+		_ = tx1.Rollback(t.Context())
+		return
+	case <-time.After(750 * time.Millisecond):
+	}
+	if err := tx1.Commit(t.Context()); err != nil {
+		t.Fatalf("commit first: %v", err)
+	}
+	err := <-second
+	if err == nil || !strings.Contains(err.Error(), "reporting line would form a cycle") {
+		t.Errorf("second write after the first committed: %v, want the cycle refused", err)
+	}
+	_ = tx2.Rollback(t.Context())
+}
+
 // The membership repository's two reads behind the manager commands (ADR 0076 H8, L8): the
 // height of the subtree under a member, cycle-safe and capped, and a member's direct reports of
 // any status.
