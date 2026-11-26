@@ -60,9 +60,8 @@ func (h CancelReminderHandler) Handle(ctx context.Context, cmd CancelReminderCom
 	if cmd.CancelledByMembershipID == "" {
 		return errors.New("crm cancel_reminder: cancelled-by membership id required")
 	}
-	if cmd.Reason == "" {
-		return errors.New("crm cancel_reminder: reason required")
-	}
+	// a blank reason is refused by the domain (reminder.ErrInvalid), after the scope check: a reminder
+	// outside the caller's scope is not found whatever else is wrong (ADR 0076 W2)
 	now := h.now()
 	if err := reminderInLeadScope(ctx, h.reminders, h.leads, cmd.TenantID, cmd.ReminderID, cmd.OnlyAssignedTo); err != nil {
 		return mapReminderError(err)

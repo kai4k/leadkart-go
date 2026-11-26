@@ -248,10 +248,7 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for cancel")
-			return
-		}
+		// a blank reason is the domain's 422, answered after the scope check (404 first, ADR 0076 W2)
 		scope, ok := scopeOr500(w, r, log, a)
 		if !ok {
 			return

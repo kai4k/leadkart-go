@@ -239,6 +239,30 @@ func TestSingleLeadRoutes_AssigneeOnlyUnlessReadAllOrOperator(t *testing.T) {
 	}
 }
 
+// Review G4 M-11 (ADR 0076 W2): a reminder outside the caller's scope is 404 before the reason is
+// looked at, as for Tasks; inside the scope a blank reason is 422 reason_required.
+func TestCancelReminder_ScopeAnswersBeforeTheReason(t *testing.T) {
+	t.Parallel()
+	log := silentLog()
+	cancel := func(w *accessWorld, c *jwt.Claims, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(h8Ctx(t.Context(), c), http.MethodPost, "/", strings.NewReader(body))
+		r.SetPathValue("reminderId", w.remID)
+		rec := httptest.NewRecorder()
+		handleCancelReminder(log, w.app).ServeHTTP(rec, r)
+		return rec
+	}
+	w := newAccessWorld(t)
+	if rec := cancel(w, w.claims(w.other), `{"reason":"  "}`); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"`+errCodeReminderNotFound+`"`) {
+		t.Errorf("out of scope with a blank reason: %d %s, want 404 reminder_not_found", rec.Code, rec.Body.String())
+	}
+	if rec := cancel(w, w.claims(w.owner), `{"reason":"  "}`); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"`+errCodeReasonRequired+`"`) {
+		t.Errorf("in scope with a blank reason: %d %s, want 422 reason_required", rec.Code, rec.Body.String())
+	}
+	if w.reminder(t).State() != reminder.StatePending {
+		t.Error("a refused cancel changed the reminder")
+	}
+}
+
 // A lead that does not exist and a lead the caller may not see answer the same
 // way, so a lead id leaks nothing.
 func TestSingleLeadRoutes_UnseenLeadLooksLikeMissingLead(t *testing.T) {
