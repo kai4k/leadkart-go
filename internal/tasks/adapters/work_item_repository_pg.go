@@ -265,13 +265,13 @@ func (r *WorkItemRepository) ListOverdueCandidates(ctx context.Context, tenantID
 }
 
 // CountDashboard satisfies [workitem.Repository].
-func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, asOf time.Time) (workitem.DashboardCounts, error) {
+func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return workitem.DashboardCounts{}, fmt.Errorf("tasks repo: parse tenant id %q: %w", tenantID, err)
 	}
-	var visible []pgtype.UUID
-	if len(visibleMembershipIDs) > 0 {
+	var visible []pgtype.UUID // nil = the whole company (SQL NULL); an empty non-nil slice = nobody
+	if visibleMembershipIDs != nil {
 		visible = make([]pgtype.UUID, 0, len(visibleMembershipIDs))
 		for _, raw := range visibleMembershipIDs {
 			parsed, err := uuid.Parse(raw)
@@ -289,6 +289,7 @@ func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenant
 			TenantID:             pgconv.PgUUID(tid),
 			AsOf:                 pgconv.PgRequiredTimestamp(asOf),
 			VisibleMembershipIds: visible,
+			AlsoAssignedBy:       pgUUIDOpt(alsoAssignedBy),
 		})
 		if err != nil {
 			return fmt.Errorf("tasks repo: dashboard counts: %w", err)

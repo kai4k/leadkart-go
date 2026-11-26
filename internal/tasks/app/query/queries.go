@@ -173,40 +173,34 @@ func (h ListWorkItemsHandler) Handle(ctx context.Context, q ListWorkItemsQuery) 
 
 // ----- Dashboard -----------------------------------------------------------
 
-// DashboardQuery carries the dashboard counts request. When
-// IncludeTeam is true the handler expands the actor's subordinate
-// scope (via HierarchyReader) into the visible-membership filter;
-// otherwise only the actor's own tasks are counted.
+// DashboardQuery carries the dashboard counts request. The counts follow the same scope as the
+// list (ADR 0076 V8): the work items assigned to one of Members (nil = the whole company;
+// the caller's port resolves it, inactive members included) plus those AssignedBy made.
 type DashboardQuery struct {
-	TenantID     tenant.ID
-	MembershipID string
-	IncludeTeam  bool
-	// WholeCompany, with IncludeTeam, counts every member's work items: the caller's scope
-	// is the company (ADR 0076), not just their reporting subtree.
-	WholeCompany bool
-	AsOf         time.Time
+	TenantID tenant.ID
+	// Members is the scope's member set; nil counts every member of the company.
+	Members []string
+	// AssignedBy adds "assigned by me": the work items this member assigned stay counted.
+	AssignedBy string
+	AsOf       time.Time
 }
 
 // DashboardHandler runs the dashboard counts query.
 type DashboardHandler struct {
-	repo      workitem.Repository
-	hierarchy HierarchyReader
-	now       func() time.Time
+	repo workitem.Repository
+	now  func() time.Time
 }
 
 // NewDashboardHandler wires the handler. `now` is the injected
 // wall-clock (Pure Domain canon — ADR 0047); nil → time.Now.
-func NewDashboardHandler(repo workitem.Repository, hierarchy HierarchyReader, now func() time.Time) DashboardHandler {
+func NewDashboardHandler(repo workitem.Repository, now func() time.Time) DashboardHandler {
 	if repo == nil {
 		panic("query: NewDashboardHandler repo required")
-	}
-	if hierarchy == nil {
-		panic("query: NewDashboardHandler hierarchy required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return DashboardHandler{repo: repo, hierarchy: hierarchy, now: now}
+	return DashboardHandler{repo: repo, now: now}
 }
 
 // Handle returns the dashboard counts read model.
@@ -214,32 +208,11 @@ func (h DashboardHandler) Handle(ctx context.Context, q DashboardQuery) (Dashboa
 	if q.TenantID.IsZero() {
 		return DashboardView{}, errors.New("tasks dashboard: tenant id required")
 	}
-	if q.MembershipID == "" {
-		return DashboardView{}, errors.New("tasks dashboard: membership id required")
-	}
 	asOf := q.AsOf
 	if asOf.IsZero() {
 		asOf = h.now().UTC()
 	}
-	visible := []string{q.MembershipID}
-	if q.IncludeTeam && q.WholeCompany {
-		visible = nil // nil counts every member of the tenant
-	} else if q.IncludeTeam {
-		subs, err := h.hierarchy.ListSubordinateMembershipIDs(ctx, q.TenantID, q.MembershipID)
-		if err != nil {
-			return DashboardView{}, fmt.Errorf("tasks dashboard: hierarchy: %w", err)
-		}
-		// Hierarchy ALWAYS includes the actor — but defensively dedup.
-		seen := map[string]struct{}{q.MembershipID: {}}
-		for _, s := range subs {
-			if _, ok := seen[s]; ok {
-				continue
-			}
-			seen[s] = struct{}{}
-			visible = append(visible, s)
-		}
-	}
-	counts, err := h.repo.CountDashboard(ctx, q.TenantID, visible, asOf)
+	counts, err := h.repo.CountDashboard(ctx, q.TenantID, q.Members, q.AssignedBy, asOf)
 	if err != nil {
 		return DashboardView{}, fmt.Errorf("tasks dashboard: counts: %w", err)
 	}

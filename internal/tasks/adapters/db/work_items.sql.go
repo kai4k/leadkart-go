@@ -59,7 +59,8 @@ WITH scoped AS (
     WHERE  tenant_id = $2::uuid
       AND  NOT is_deleted
       AND  ($3::uuid[] IS NULL
-            OR assigned_to_membership_id = ANY($3::uuid[]))
+            OR assigned_to_membership_id = ANY($3::uuid[])
+            OR assigned_by_membership_id = $4::uuid)
 )
 SELECT
     COUNT(*) FILTER (
@@ -87,6 +88,7 @@ type DashboardCountsParams struct {
 	AsOf                 pgtype.Timestamptz
 	TenantID             pgtype.UUID
 	VisibleMembershipIds []pgtype.UUID
+	AlsoAssignedBy       pgtype.UUID
 }
 
 type DashboardCountsRow struct {
@@ -106,10 +108,16 @@ type DashboardCountsRow struct {
 //	total_pending   — tasks in StatePending
 //
 // visible_membership_ids is an optional uuid[] — when non-NULL the
-// counts span only those memberships (team view); when NULL the counts
+// counts span only those memberships plus the work items also_assigned_by
+// made (the same rule as the list, ADR 0076 V8); when NULL the counts
 // span every membership in the tenant.
 func (q *Queries) DashboardCounts(ctx context.Context, arg DashboardCountsParams) (DashboardCountsRow, error) {
-	row := q.db.QueryRow(ctx, dashboardCounts, arg.AsOf, arg.TenantID, arg.VisibleMembershipIds)
+	row := q.db.QueryRow(ctx, dashboardCounts,
+		arg.AsOf,
+		arg.TenantID,
+		arg.VisibleMembershipIds,
+		arg.AlsoAssignedBy,
+	)
 	var i DashboardCountsRow
 	err := row.Scan(
 		&i.Today,

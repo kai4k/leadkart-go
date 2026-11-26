@@ -90,7 +90,7 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 		cmd.OnlyVisibleTo = visibilityOf(scope, c.MembershipID)
-		cmd.AnyActiveMember = scope.Unrestricted()
+		cmd.MayAssignTo = mayAssignTo(scope)
 
 		out, err := a.Commands.BulkReassign.Handle(r.Context(), cmd)
 		switch {

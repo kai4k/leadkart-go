@@ -101,6 +101,24 @@ func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	require.True(t, got.CancelledAt().IsZero(), "a completed task carries no cancellation")
 }
 
+// Review G4 M-2: the dashboard counts take the list's rule: the scope's members plus "assigned by me";
+// nil members count the whole company, an empty set counts nobody.
+func TestWorkItemRepository_DashboardCountsFollowTheListRule(t *testing.T) {
+	repo, tid, _, owner, now := newLockFixture(t) // one pending task, assigned to and by owner
+	other := uuid.NewString()
+	count := func(members []string, by string) int {
+		t.Helper()
+		got, err := repo.CountDashboard(t.Context(), tid, members, by, now)
+		require.NoError(t, err)
+		return got.TotalPending
+	}
+	require.Equal(t, 1, count(nil, ""), "nil members: the whole company")
+	require.Equal(t, 1, count([]string{owner}, ""), "assigned to a member")
+	require.Equal(t, 0, count([]string{other}, ""), "outside the member set")
+	require.Equal(t, 1, count([]string{other}, owner), "outside the set but assigned by me")
+	require.Equal(t, 0, count([]string{}, ""), "an empty set counts nobody")
+}
+
 // The tenant predicate is explicit on the load: another company's id is simply not found.
 func TestWorkItemRepository_OtherTenantsTaskIsNotFound(t *testing.T) {
 	repo, _, id, _, now := newLockFixture(t)

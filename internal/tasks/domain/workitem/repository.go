@@ -83,12 +83,12 @@ type Repository interface {
 	// optional and zero means "all tenants".
 	ListOverdueCandidates(ctx context.Context, tenantID tenant.ID, asOf time.Time, limit int) ([]*WorkItem, error)
 
-	// CountDashboard returns the BRD §6.8 dashboard tallies for a
-	// membership scope. When visibleMembershipIDs is non-empty, the
-	// counts span those memberships (team view); otherwise the counts
-	// are scoped to a single membership (self view). `asOf` is the
+	// CountDashboard returns the BRD §6.8 dashboard tallies for the caller's scope, the same
+	// rule as the list (ADR 0076 V8): the work items assigned to one of visibleMembershipIDs
+	// (inactive members included), plus those alsoAssignedBy made ("assigned by me", ""
+	// for none). A nil visibleMembershipIDs counts the whole company. `asOf` is the
 	// reference instant for Today (same calendar day) + CompletedToday.
-	CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, asOf time.Time) (DashboardCounts, error)
+	CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (DashboardCounts, error)
 
 	// CountOpenByState returns how many open tasks (pending, in progress, overdue) one member
 	// holds: what a leaver leaves behind (ADR 0076 handover summary).

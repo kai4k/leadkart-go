@@ -1062,21 +1062,20 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 // ----- Tasks wiring ----------------------------------------------------------
 
 // buildTasksApp wires the Tasks module per BRD §6.8 (Phase C.2). Shares
-// the pool + transactor with Identity / Platform / CRM. HierarchyReader
-// + MembershipReader bind to the identity-side composition-root
-// adapters declared in tasks_hierarchy_bridge.go.
+// the pool + transactor with Identity / Platform / CRM. MembershipReader
+// binds to the identity-side composition-root adapter declared in
+// tasks_hierarchy_bridge.go; the work-item scope reads the shared reporting-tree reader.
 func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Application {
 	tx := pg.NewTransactor(pool)
 
 	repo := tasksadapters.NewWorkItemRepository(pool, tx)
-	hierarchy := newTasksHierarchyAdapter(pool, tx)
 	members := newTasksMembershipAdapter(pool, tx)
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
-	reassign := taskscommand.NewReassignWorkItemHandler(repo, hierarchy, members, now)
+	reassign := taskscommand.NewReassignWorkItemHandler(repo, members, now)
 
 	return tasksapp.Application{
 		// the team tier of the work-item scope walks the reporting tree (ADR 0076 section 2.3)
-		Team: hierarchy.tree,
+		Team: newProductionHierarchyReader(tx),
 		Commands: tasksapp.Commands{
 			CreateWorkItem:        taskscommand.NewCreateWorkItemHandler(repo, members, now, newWorkItemID),
 			StartWorkItem:         taskscommand.NewStartWorkItemHandler(repo, now),
@@ -1092,7 +1091,7 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 		Queries: tasksapp.Queries{
 			GetWorkItem:   tasksquery.NewGetWorkItemHandler(repo),
 			ListWorkItems: tasksquery.NewListWorkItemsHandler(repo),
-			Dashboard:     tasksquery.NewDashboardHandler(repo, hierarchy, now),
+			Dashboard:     tasksquery.NewDashboardHandler(repo, now),
 
 			HandoverSummary: tasksquery.NewHandoverSummaryHandler(repo),
 		},

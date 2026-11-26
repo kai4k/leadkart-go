@@ -159,7 +159,8 @@ GROUP  BY state;
 --   total_pending   — tasks in StatePending
 --
 -- visible_membership_ids is an optional uuid[] — when non-NULL the
--- counts span only those memberships (team view); when NULL the counts
+-- counts span only those memberships plus the work items also_assigned_by
+-- made (the same rule as the list, ADR 0076 V8); when NULL the counts
 -- span every membership in the tenant.
 WITH scoped AS (
     SELECT state, due_at, completed_at, assigned_to_membership_id
@@ -167,7 +168,8 @@ WITH scoped AS (
     WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
       AND  NOT is_deleted
       AND  (sqlc.narg('visible_membership_ids')::uuid[] IS NULL
-            OR assigned_to_membership_id = ANY(sqlc.narg('visible_membership_ids')::uuid[]))
+            OR assigned_to_membership_id = ANY(sqlc.narg('visible_membership_ids')::uuid[])
+            OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
 )
 SELECT
     COUNT(*) FILTER (

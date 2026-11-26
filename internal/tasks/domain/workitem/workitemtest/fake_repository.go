@@ -226,12 +226,12 @@ func (r *FakeRepository) CountOpenByState(_ context.Context, tenantID tenant.ID,
 // CountDashboard mirrors the SQL CTE in the adapter. Filters by
 // visibleMembershipIDs (set semantics) — empty/nil means count
 // everything in the tenant.
-func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenant.ID, visibleMembershipIDs []string, asOf time.Time) (workitem.DashboardCounts, error) {
+func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenant.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error) {
 	visible := map[string]struct{}{}
 	for _, id := range visibleMembershipIDs {
 		visible[id] = struct{}{}
 	}
-	hasFilter := len(visible) > 0
+	hasFilter := visibleMembershipIDs != nil
 
 	asOfDay := truncateDay(asOf)
 	out := workitem.DashboardCounts{}
@@ -243,7 +243,7 @@ func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenant.ID, v
 			continue
 		}
 		if hasFilter {
-			if _, ok := visible[w.AssignedToMembershipID()]; !ok {
+			if _, ok := visible[w.AssignedToMembershipID()]; !ok && (alsoAssignedBy == "" || w.AssignedByMembershipID() != alsoAssignedBy) {
 				continue
 			}
 		}

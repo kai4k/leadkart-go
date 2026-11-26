@@ -3,6 +3,7 @@ package ports
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -56,20 +57,6 @@ func (tm team) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.
 	return out, nil
 }
 
-// subordinates serves the command's own hierarchy gate from the same team.
-type subordinates struct{ team }
-
-func (s subordinates) ListSubordinateMembershipIDs(ctx context.Context, tid tenant.ID, id string) ([]string, error) {
-	nodes, err := s.Subtree(ctx, tenancy.ID(tid), id)
-	var out []string
-	for _, n := range nodes {
-		if n.Active {
-			out = append(out, n.ID)
-		}
-	}
-	return out, err
-}
-
 type activeMembers struct{ team }
 
 func (a activeMembers) ExistsActiveInTenant(_ context.Context, _ tenant.ID, id string) (bool, error) {
@@ -110,7 +97,7 @@ func newScopeWorld(t *testing.T) *scopeWorld {
 	}
 	w.mine, w.teams, w.outside, w.assignedByMe = add(w.self, w.self), add(w.report, w.outsider), add(w.outsider, w.outsider), add(w.outsider, w.self)
 	w.leavers = []workitem.ID{add(w.leaver, w.self), add(w.leaver, w.self)}
-	reassign := command.NewReassignWorkItemHandler(w.repo, subordinates{tm}, activeMembers{tm}, now)
+	reassign := command.NewReassignWorkItemHandler(w.repo, activeMembers{tm}, now)
 	w.app = app.Application{
 		Team: tm,
 		Commands: app.Commands{
@@ -118,9 +105,10 @@ func newScopeWorld(t *testing.T) *scopeWorld {
 			StartWorkItem:    command.NewStartWorkItemHandler(w.repo, now),
 			CompleteWorkItem: command.NewCompleteWorkItemHandler(w.repo, now),
 			CancelWorkItem:   command.NewCancelWorkItemHandler(w.repo, now),
-			ReassignWorkItem: command.NewReassignWorkItemHandler(w.repo, subordinates{tm}, activeMembers{tm}, now),
+			ReassignWorkItem: reassign,
 		},
-		Queries: app.Queries{GetWorkItem: query.NewGetWorkItemHandler(w.repo), ListWorkItems: query.NewListWorkItemsHandler(w.repo), HandoverSummary: query.NewHandoverSummaryHandler(w.repo)},
+		Queries: app.Queries{GetWorkItem: query.NewGetWorkItemHandler(w.repo), ListWorkItems: query.NewListWorkItemsHandler(w.repo), HandoverSummary: query.NewHandoverSummaryHandler(w.repo),
+			Dashboard: query.NewDashboardHandler(w.repo, now)},
 	}
 	return w
 }
@@ -234,6 +222,9 @@ func TestReassign_TargetMustBeActiveAndInScope(t *testing.T) {
 		target func(w *scopeWorld) string
 		want   int
 	}{
+		// review G4 M-3: an actor who holds reassign without a team tier reaches only themselves
+		{"own: an active report is outside an own-scope actor", nil, func(w *scopeWorld) string { return w.report }, 422},
+		{"own: themselves", nil, func(w *scopeWorld) string { return w.self }, 200},
 		{"team: an active report", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.report }, 200},
 		{"team: an inactive report", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.leaver }, 422},
 		{"team: an active member outside the team", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.outsider }, 422},
@@ -251,6 +242,40 @@ func TestReassign_TargetMustBeActiveAndInScope(t *testing.T) {
 				t.Fatalf("%d %s, want %d", rec.Code, rec.Body.String(), tc.want)
 			}
 		})
+	}
+}
+
+// Review G4 M-2 and V-14: the dashboard counts follow the same scope as the list (the scope's members,
+// leavers included, plus "assigned by me"); include_team without a team tier is 403.
+func TestDashboard_CountsFollowTheScope(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Tasks.WorkItems
+	w := newScopeWorld(t)
+	get := func(c *jwt.Claims, target string) (int, DashboardResponse) {
+		ctx := tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(c.TenantID))
+		rec := httptest.NewRecorder()
+		handleDashboard(silent(), w.app).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody))
+		var out DashboardResponse
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatalf("decode: %v %s", err, rec.Body.String())
+			}
+		}
+		return rec.Code, out
+	}
+	// own: mine, the one assigned to an outsider by me, and the two the leaver holds that I assigned
+	if code, got := get(w.claims(), "/api/v1/tasks/work-items/dashboard"); code != 200 || got.TotalPending != 4 {
+		t.Errorf("own: %d pending %d, want 200 and 4", code, got.TotalPending)
+	}
+	// team: me, my report and the leaver under me (inactive members stay counted, H4), plus assigned by me
+	if code, got := get(w.claims(p.ReadTeam), "/api/v1/tasks/work-items/dashboard?include_team=true"); code != 200 || got.TotalPending != 5 {
+		t.Errorf("team: %d pending %d, want 200 and 5", code, got.TotalPending)
+	}
+	if code, got := get(w.claims(p.ReadAll), "/api/v1/tasks/work-items/dashboard?include_team=true"); code != 200 || got.TotalPending != 6 {
+		t.Errorf("all: %d pending %d, want 200 and 6", code, got.TotalPending)
+	}
+	if code, _ := get(w.claims(), "/api/v1/tasks/work-items/dashboard?include_team=true"); code != http.StatusForbidden {
+		t.Errorf("include_team without a team tier: %d, want 403", code)
 	}
 }
 

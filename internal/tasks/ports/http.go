@@ -385,7 +385,7 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			NewAssigneeMembershipID:  newAssignee,
 			ReassignedByMembershipID: c.MembershipID,
 			Reason:                   req.Reason,
-			AnyActiveMember:          scope.Unrestricted(),
+			MayAssignTo:              mayAssignTo(scope),
 			OnlyVisibleTo:            visibilityOf(scope, c.MembershipID),
 		})
 		switch {
@@ -424,9 +424,18 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		// the counts follow the list's scope (ADR 0076 V8): without include_team the caller's own
+		// work items, with it the whole scope (leavers included); both add "assigned by me"
+		me, _ := authn.CanonicalID(c.MembershipID)
+		members := []string{noMember}
+		if me != "" {
+			members = []string{me}
+		}
+		if includeTeam {
+			members = scopeMembers(scope) // nil = the whole company
+		}
 		counts, err := a.Queries.Dashboard.Handle(r.Context(), query.DashboardQuery{
-			TenantID: tid, MembershipID: c.MembershipID,
-			IncludeTeam: includeTeam, WholeCompany: includeTeam && scope.Unrestricted(), AsOf: time.Now().UTC(),
+			TenantID: tid, Members: members, AssignedBy: me, AsOf: time.Now().UTC(),
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: dashboard", "err", err)

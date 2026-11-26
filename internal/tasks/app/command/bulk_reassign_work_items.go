@@ -34,9 +34,9 @@ type BulkReassignWorkItemsCommand struct {
 	// OnlyVisibleTo is the caller's scope as for a single reassignment (nil = the company); a task
 	// outside it is skipped as [SkipCodeWorkItemNotFound].
 	OnlyVisibleTo *Visibility
-	// AnyActiveMember is the single reassignment's W5 switch: the target may be any active member
-	// (the caller's scope is the company), not only someone in the caller's subtree.
-	AnyActiveMember bool
+	// MayAssignTo is the caller's scope as a target rule (W5, the resolved scope's MayAssignTo): nil
+	// means any active member (the caller's scope is the company).
+	MayAssignTo func(member string) bool
 }
 
 // BulkSkip is a task the call did not move and why.
@@ -84,7 +84,7 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 	if err := bulktransfer.CheckSelection(len(cmd.WorkItemIDs), cmd.FromAssignee); err != nil {
 		return BulkReassignWorkItemsResult{}, err
 	}
-	if err := checkAssignee(ctx, h.reassign.memberships, h.reassign.hierarchy, cmd.TenantID, cmd.ToAssignee, cmd.ActedBy, cmd.AnyActiveMember); err != nil {
+	if err := checkAssignee(ctx, h.reassign.memberships, cmd.TenantID, cmd.ToAssignee, cmd.MayAssignTo); err != nil {
 		return BulkReassignWorkItemsResult{}, err
 	}
 	ids, remaining, err := h.selectWorkItems(ctx, cmd)
