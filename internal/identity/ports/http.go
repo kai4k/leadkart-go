@@ -163,10 +163,12 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		userSelfOrView := authn.RequirePermissionOrSelf(verifier, stampValidator, "userId", p.Users.View)
 		userSelfOrUpdate := authn.RequirePermissionOrSelf(verifier, stampValidator, "userId", p.Users.Update)
 		mux.Handle("GET /api/v1/users", usersView(handleListUsers(log, a)))
-		// The member picker of lead reassignment: readable by whoever may reassign leads.
-		// A literal path beats the {userId} wildcard in the mux.
-		leadsAssign := authn.RequirePermission(verifier, stampValidator, p.Crm.Leads.Assign)
-		mux.Handle("GET /api/v1/users/search", leadsAssign(handleSearchMembers(log, a)))
+		// The member picker of reassignment: readable by whoever may reassign leads OR tasks; the
+		// handler then requires the permission of the purpose it was asked for (?for=leads, the
+		// default, or ?for=tasks) and bounds the result to who the caller may assign THAT kind of
+		// work to. A literal path beats the {userId} wildcard in the mux.
+		anyAssign := authn.RequireAnyPermission(verifier, stampValidator, p.Crm.Leads.Assign, p.Tasks.WorkItems.Reassign)
+		mux.Handle("GET /api/v1/users/search", anyAssign(handleSearchMembers(log, a)))
 		// ADR 0076 V11: names for attribution (an actor stamp on a lead, a quotation, a history row),
 		// inactive members included. Readable by a member who can read any record that carries a
 		// stamp: that is exactly "anyone who can see the record". Nothing but id, display name and status.

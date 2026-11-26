@@ -79,6 +79,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/crm/leads/handover-summary", read(handleHandoverSummary(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/assignments", read(handleListLeadAssignments(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/reminder-assignments", read(handleListLeadReminderAssignments(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/{leadId}/closed-reminders", read(handleListLeadClosedReminders(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/calls", read(handleListLeadCalls(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/stage", manage(handleChangeStage(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/temperature", manage(handleChangeTemperature(log, a)))

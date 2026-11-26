@@ -172,6 +172,28 @@ WHERE  rem.tenant_id = $1
 ORDER  BY due_at ASC, id ASC
 LIMIT  sqlc.arg('page_size')::int;
 
+-- name: ListClosedRemindersPageByLead :many
+-- A lead's closed (sent or cancelled) reminders, newest closed first, keyset on (closed instant, id)
+-- per ADR 0038. The closed instant is COALESCE(sent_at, cancelled_at) and the index
+-- idx_crm_reminders_tenant_lead_closed is on exactly that expression, so the read repeats it verbatim.
+-- LIMIT is page_size + 1 (peek one extra). The explicit tenant_id is the index condition; RLS alone
+-- (an OR with is_platform()) never becomes one.
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1
+  AND  lead_id = $2
+  AND  state <> 'pending'
+  AND  (sqlc.narg('cursor_closed_at')::timestamptz IS NULL OR
+        (COALESCE(sent_at, cancelled_at), id) < (sqlc.narg('cursor_closed_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY COALESCE(sent_at, cancelled_at) DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
 -- name: FindPendingMatureForLead :one
 -- Hot-path probe for the mature-lead scheduler — saves the round-trip
 -- of catching a SQLSTATE 23505 on the partial unique index. Returns at

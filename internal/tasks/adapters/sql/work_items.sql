@@ -111,7 +111,38 @@ WHERE  tenant_id = $1
         OR assigned_to_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
         OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
   AND  (sqlc.narg('batch_id')::uuid IS NULL OR batch_id = sqlc.narg('batch_id')::uuid)
-  AND  (sqlc.narg('lead_id')::uuid IS NULL OR lead_id = sqlc.narg('lead_id')::uuid)
+  AND  (NOT sqlc.arg('open_only')::bool OR state IN ('pending', 'in_progress', 'overdue'))
+  AND  (sqlc.narg('due_before')::timestamptz IS NULL OR due_at <  sqlc.narg('due_before')::timestamptz)
+  AND  (sqlc.narg('due_after')::timestamptz  IS NULL OR due_at >  sqlc.narg('due_after')::timestamptz)
+  AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR
+        (due_at, id) < (sqlc.narg('cursor_due_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY due_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListLeadWorkItemsPage :many
+-- The tasks raised for ONE lead (the lead_id filter of the list, the lead-move and the web's lead page).
+-- A statement of its own so the lead predicate is a plain equality served by
+-- idx_tasks_work_items_tenant_lead under a custom AND a generic plan; as one more
+-- "$n IS NULL OR ..." arm of the general list a generic plan could not use that index. Same keyset,
+-- scope and filters as ListWorkItemsPage.
+SELECT id, tenant_id, type, priority, state,
+       title, description,
+       assigned_to_membership_id, assigned_by_membership_id,
+       due_at, completed_at, cancelled_at, cancellation_reason,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
+       created_at, created_by_membership_id
+FROM   tasks.work_items
+WHERE  tenant_id = $1
+  AND  lead_id = sqlc.arg('lead_id')::uuid
+  AND  NOT is_deleted
+  AND  (sqlc.narg('state')::text    IS NULL OR state    = sqlc.narg('state')::text)
+  AND  (sqlc.narg('type')::text     IS NULL OR type     = sqlc.narg('type')::text)
+  AND  (sqlc.narg('priority')::text IS NULL OR priority = sqlc.narg('priority')::text)
+  AND  (sqlc.narg('assignee')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('assignee')::uuid)
+  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
+        OR assigned_to_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
+        OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
+  AND  (sqlc.narg('batch_id')::uuid IS NULL OR batch_id = sqlc.narg('batch_id')::uuid)
   AND  (NOT sqlc.arg('open_only')::bool OR state IN ('pending', 'in_progress', 'overdue'))
   AND  (sqlc.narg('due_before')::timestamptz IS NULL OR due_at <  sqlc.narg('due_before')::timestamptz)
   AND  (sqlc.narg('due_after')::timestamptz  IS NULL OR due_at >  sqlc.narg('due_after')::timestamptz)

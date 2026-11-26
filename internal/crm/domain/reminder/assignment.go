@@ -25,6 +25,13 @@ type Assignment struct {
 	At               time.Time
 }
 
+// ClosedLister reads a lead's closed reminders (sent or cancelled), newest closed first, keyset-paged on
+// (closed instant, id) per ADR 0038: the history the lead page shows beside the pending ones. A reader
+// of its own, not part of [Repository]: only this read needs it.
+type ClosedLister interface {
+	ListClosedByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*Reminder], error)
+}
+
 // AssignmentLister reads the reminder moves of one lead, newest first, keyset-paged per ADR 0038.
 type AssignmentLister interface {
 	ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[Assignment], error)

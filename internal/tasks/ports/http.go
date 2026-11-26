@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -492,6 +493,20 @@ func parseListFilter(params url.Values) (workitem.ListFilter, error) {
 			return workitem.ListFilter{}, errors.New("assignee must be a UUID")
 		}
 		f.AssignedToMembershipID = canon
+	}
+	if s := params.Get("lead_id"); s != "" {
+		canon, ok := authn.CanonicalID(s)
+		if !ok {
+			return workitem.ListFilter{}, errors.New("lead_id must be a UUID")
+		}
+		f.LeadID = canon
+	}
+	if s := strings.TrimSpace(params.Get("open")); s != "" {
+		open, err := strconv.ParseBool(s)
+		if err != nil {
+			return workitem.ListFilter{}, errors.New("open must be true or false")
+		}
+		f.OpenOnly = open
 	}
 	if s := params.Get("batch_id"); s != "" {
 		canon, ok := authn.CanonicalID(s)

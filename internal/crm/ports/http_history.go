@@ -102,6 +102,29 @@ func handleListLeadReminderAssignments(log *slog.Logger, a app.Application) http
 	})
 }
 
+// handleListLeadClosedReminders is GET /api/v1/crm/leads/{leadId}/closed-reminders: the lead's sent and
+// cancelled reminders, newest closed first, beside the pending ones the reminder list returns. It
+// follows the lead's scope, because a reminder is visible exactly when its lead is.
+func handleListLeadClosedReminders(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListClosedLeadReminders.Handle(r.Context(), query.ListClosedLeadRemindersQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: list lead closed reminders", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := ListRemindersResponse{Items: make([]ReminderDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, reminderToDto(v))
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
+
 // handleListLeadCalls is GET /api/v1/crm/leads/{leadId}/calls (ADR 0076 section 5.3): the calls
 // logged on the lead, newest first, each naming who logged it; members who have left stay on the rows.
 func handleListLeadCalls(log *slog.Logger, a app.Application) http.Handler {

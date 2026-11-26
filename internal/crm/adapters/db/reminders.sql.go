@@ -231,6 +231,81 @@ func (q *Queries) InsertReminder(ctx context.Context, arg InsertReminderParams) 
 	return err
 }
 
+const listClosedRemindersPageByLead = `-- name: ListClosedRemindersPageByLead :many
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1
+  AND  lead_id = $2
+  AND  state <> 'pending'
+  AND  ($3::timestamptz IS NULL OR
+        (COALESCE(sent_at, cancelled_at), id) < ($3::timestamptz, $4::uuid))
+ORDER  BY COALESCE(sent_at, cancelled_at) DESC, id DESC
+LIMIT  $5::int
+`
+
+type ListClosedRemindersPageByLeadParams struct {
+	TenantID       pgtype.UUID
+	LeadID         pgtype.UUID
+	CursorClosedAt pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	PageSize       int32
+}
+
+// A lead's closed (sent or cancelled) reminders, newest closed first, keyset on (closed instant, id)
+// per ADR 0038. The closed instant is COALESCE(sent_at, cancelled_at) and the index
+// idx_crm_reminders_tenant_lead_closed is on exactly that expression, so the read repeats it verbatim.
+// LIMIT is page_size + 1 (peek one extra). The explicit tenant_id is the index condition; RLS alone
+// (an OR with is_platform()) never becomes one.
+func (q *Queries) ListClosedRemindersPageByLead(ctx context.Context, arg ListClosedRemindersPageByLeadParams) ([]CrmReminder, error) {
+	rows, err := q.db.Query(ctx, listClosedRemindersPageByLead,
+		arg.TenantID,
+		arg.LeadID,
+		arg.CursorClosedAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmReminder
+	for rows.Next() {
+		var i CrmReminder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.AssignedToMembershipID,
+			&i.CreatedByMembershipID,
+			&i.SourceCallLogID,
+			&i.Type,
+			&i.State,
+			&i.DueAt,
+			&i.Notes,
+			&i.SentAt,
+			&i.MarkedSentByMembershipID,
+			&i.CancelledAt,
+			&i.CancelledByMembershipID,
+			&i.CancelReason,
+			&i.CreatedAt,
+			&i.ResponsibleMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listConvertedLeadsForMatureScanAllTenants = `-- name: ListConvertedLeadsForMatureScanAllTenants :many
 SELECT id, tenant_id, assignee_membership_id, contact_name, converted_at
 FROM   crm.crm_leads

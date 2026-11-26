@@ -80,4 +80,6 @@ type Queries struct {
 	ListCallLogs          query.ListCallLogsHandler
 	// ListReminderAssignments is the trail of reminders following their lead (ADR 0076 W7).
 	ListReminderAssignments query.ListReminderAssignmentsHandler
+	// ListClosedLeadReminders is a lead's sent and cancelled reminders, newest closed first.
+	ListClosedLeadReminders query.ListClosedLeadRemindersHandler
 }

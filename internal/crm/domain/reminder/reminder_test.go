@@ -333,6 +333,27 @@ func TestMarkSent_HappyPath(t *testing.T) {
 	}
 }
 
+// ClosedAt is the instant a reminder left the pending set (the sort key of a lead's closed reminders):
+// when it was sent, or when it was cancelled; zero while it is pending.
+func TestClosedAt_IsTheInstantTheReminderLeftPending(t *testing.T) {
+	t.Parallel()
+	pending := mustNewPending(t)
+	if !pending.ClosedAt().IsZero() {
+		t.Fatalf("a pending reminder has no closed instant, got %v", pending.ClosedAt())
+	}
+	sent, cancelled := mustNewPending(t), mustNewPending(t)
+	sentAt, cancelledAt := pinnedNow().Add(time.Hour), pinnedNow().Add(2*time.Hour)
+	if err := sent.MarkSent(testCreator, sentAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancelled.Cancel(testCreator, "done", cancelledAt); err != nil {
+		t.Fatal(err)
+	}
+	if !sent.ClosedAt().Equal(sentAt) || !cancelled.ClosedAt().Equal(cancelledAt) {
+		t.Fatalf("closed instants: sent %v (want %v), cancelled %v (want %v)", sent.ClosedAt(), sentAt, cancelled.ClosedAt(), cancelledAt)
+	}
+}
+
 func TestMarkSent_RejectsAlreadySent(t *testing.T) {
 	t.Parallel()
 	r := mustNewPending(t)

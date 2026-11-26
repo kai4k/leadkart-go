@@ -370,6 +370,15 @@ func (r *Reminder) CancelledByMembershipID() string { return r.cancelledByMember
 // CancelReason returns the audit reason supplied at cancellation.
 func (r *Reminder) CancelReason() string { return r.cancelReason }
 
+// ClosedAt is the instant the reminder left the pending set: when it was sent or when it was
+// cancelled; zero while it is pending. It is the sort key of a lead's closed reminders.
+func (r *Reminder) ClosedAt() time.Time {
+	if !r.sentAt.IsZero() {
+		return r.sentAt
+	}
+	return r.cancelledAt
+}
+
 // CreatedAt returns the row-insert timestamp.
 func (r *Reminder) CreatedAt() time.Time { return r.createdAt }
 

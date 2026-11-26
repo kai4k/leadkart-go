@@ -423,6 +423,137 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 	return err
 }
 
+const listLeadWorkItemsPage = `-- name: ListLeadWorkItemsPage :many
+SELECT id, tenant_id, type, priority, state,
+       title, description,
+       assigned_to_membership_id, assigned_by_membership_id,
+       due_at, completed_at, cancelled_at, cancellation_reason,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
+       created_at, created_by_membership_id
+FROM   tasks.work_items
+WHERE  tenant_id = $1
+  AND  lead_id = $2::uuid
+  AND  NOT is_deleted
+  AND  ($3::text    IS NULL OR state    = $3::text)
+  AND  ($4::text     IS NULL OR type     = $4::text)
+  AND  ($5::text IS NULL OR priority = $5::text)
+  AND  ($6::uuid IS NULL OR assigned_to_membership_id = $6::uuid)
+  AND  ($7::uuid[] IS NULL
+        OR assigned_to_membership_id = ANY($7::uuid[])
+        OR assigned_by_membership_id = $8::uuid)
+  AND  ($9::uuid IS NULL OR batch_id = $9::uuid)
+  AND  (NOT $10::bool OR state IN ('pending', 'in_progress', 'overdue'))
+  AND  ($11::timestamptz IS NULL OR due_at <  $11::timestamptz)
+  AND  ($12::timestamptz  IS NULL OR due_at >  $12::timestamptz)
+  AND  ($13::timestamptz IS NULL OR
+        (due_at, id) < ($13::timestamptz, $14::uuid))
+ORDER  BY due_at DESC, id DESC
+LIMIT  $15::int
+`
+
+type ListLeadWorkItemsPageParams struct {
+	TenantID       pgtype.UUID
+	LeadID         pgtype.UUID
+	State          *string
+	Type           *string
+	Priority       *string
+	Assignee       pgtype.UUID
+	SelfAssignees  []pgtype.UUID
+	AlsoAssignedBy pgtype.UUID
+	BatchID        pgtype.UUID
+	OpenOnly       bool
+	DueBefore      pgtype.Timestamptz
+	DueAfter       pgtype.Timestamptz
+	CursorDueAt    pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	PageSize       int32
+}
+
+type ListLeadWorkItemsPageRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	Type                   string
+	Priority               string
+	State                  string
+	Title                  string
+	Description            string
+	AssignedToMembershipID pgtype.UUID
+	AssignedByMembershipID pgtype.UUID
+	DueAt                  pgtype.Timestamptz
+	CompletedAt            pgtype.Timestamptz
+	CancelledAt            pgtype.Timestamptz
+	CancellationReason     string
+	BatchID                pgtype.UUID
+	SourceModule           string
+	SourceEntityType       *string
+	SourceEntityID         *string
+	LeadID                 pgtype.UUID
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+}
+
+// The tasks raised for ONE lead (the lead_id filter of the list, the lead-move and the web's lead page).
+// A statement of its own so the lead predicate is a plain equality served by
+// idx_tasks_work_items_tenant_lead under a custom AND a generic plan; as one more
+// "$n IS NULL OR ..." arm of the general list a generic plan could not use that index. Same keyset,
+// scope and filters as ListWorkItemsPage.
+func (q *Queries) ListLeadWorkItemsPage(ctx context.Context, arg ListLeadWorkItemsPageParams) ([]ListLeadWorkItemsPageRow, error) {
+	rows, err := q.db.Query(ctx, listLeadWorkItemsPage,
+		arg.TenantID,
+		arg.LeadID,
+		arg.State,
+		arg.Type,
+		arg.Priority,
+		arg.Assignee,
+		arg.SelfAssignees,
+		arg.AlsoAssignedBy,
+		arg.BatchID,
+		arg.OpenOnly,
+		arg.DueBefore,
+		arg.DueAfter,
+		arg.CursorDueAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeadWorkItemsPageRow
+	for rows.Next() {
+		var i ListLeadWorkItemsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Type,
+			&i.Priority,
+			&i.State,
+			&i.Title,
+			&i.Description,
+			&i.AssignedToMembershipID,
+			&i.AssignedByMembershipID,
+			&i.DueAt,
+			&i.CompletedAt,
+			&i.CancelledAt,
+			&i.CancellationReason,
+			&i.BatchID,
+			&i.SourceModule,
+			&i.SourceEntityType,
+			&i.SourceEntityID,
+			&i.LeadID,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOverdueCandidates = `-- name: ListOverdueCandidates :many
 SELECT id, tenant_id, type, priority, state,
        title, description,
@@ -530,14 +661,13 @@ WHERE  tenant_id = $1
         OR assigned_to_membership_id = ANY($6::uuid[])
         OR assigned_by_membership_id = $7::uuid)
   AND  ($8::uuid IS NULL OR batch_id = $8::uuid)
-  AND  ($9::uuid IS NULL OR lead_id = $9::uuid)
-  AND  (NOT $10::bool OR state IN ('pending', 'in_progress', 'overdue'))
-  AND  ($11::timestamptz IS NULL OR due_at <  $11::timestamptz)
-  AND  ($12::timestamptz  IS NULL OR due_at >  $12::timestamptz)
-  AND  ($13::timestamptz IS NULL OR
-        (due_at, id) < ($13::timestamptz, $14::uuid))
+  AND  (NOT $9::bool OR state IN ('pending', 'in_progress', 'overdue'))
+  AND  ($10::timestamptz IS NULL OR due_at <  $10::timestamptz)
+  AND  ($11::timestamptz  IS NULL OR due_at >  $11::timestamptz)
+  AND  ($12::timestamptz IS NULL OR
+        (due_at, id) < ($12::timestamptz, $13::uuid))
 ORDER  BY due_at DESC, id DESC
-LIMIT  $15::int
+LIMIT  $14::int
 `
 
 type ListWorkItemsPageParams struct {
@@ -549,7 +679,6 @@ type ListWorkItemsPageParams struct {
 	SelfAssignees  []pgtype.UUID
 	AlsoAssignedBy pgtype.UUID
 	BatchID        pgtype.UUID
-	LeadID         pgtype.UUID
 	OpenOnly       bool
 	DueBefore      pgtype.Timestamptz
 	DueAfter       pgtype.Timestamptz
@@ -593,7 +722,6 @@ func (q *Queries) ListWorkItemsPage(ctx context.Context, arg ListWorkItemsPagePa
 		arg.SelfAssignees,
 		arg.AlsoAssignedBy,
 		arg.BatchID,
-		arg.LeadID,
 		arg.OpenOnly,
 		arg.DueBefore,
 		arg.DueAfter,

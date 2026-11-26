@@ -380,6 +380,9 @@ const (
 	// characters after trim. 400 surface.
 	ErrCodeSearchQueryTooLong = "search_query_too_long"
 
+	// ErrCodeInvalidSearchPurpose — GET /v1/users/search ?for= is neither leads nor tasks. 400 surface.
+	ErrCodeInvalidSearchPurpose = "invalid_search_purpose"
+
 	// ErrCodeIDsRequired — GET /v1/users/names needs at least one id in ?ids=. 400 surface.
 	ErrCodeIDsRequired = "ids_required"
 

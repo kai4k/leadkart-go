@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -791,21 +792,47 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 
 // ----- SearchMembers --------------------------------------------------------
 
-// handleSearchMembers serves GET /api/v1/users/search?q=&limit= — the member
-// picker of lead reassignment. The route's permission gate is crm.leads.assign;
-// the search is scoped to the caller's effective tenant and returns display
-// names and designations only.
+// searchPurpose is what the member picker is for: it decides the permission the caller must hold and
+// the scope that bounds who they may pick (ADR 0076 W5).
+type searchPurpose struct {
+	assign string          // the reassignment permission the caller must hold
+	perms  leadscope.Perms // the scope permissions of that kind of work
+}
+
+// searchPurposes keys the picker's ?for= values: leads (the default) and tasks.
+func searchPurposes() map[string]searchPurpose {
+	leads, tasks := permission.IdentityPermissions.Crm.Leads, permission.IdentityPermissions.Tasks.WorkItems
+	return map[string]searchPurpose{
+		"leads": {assign: leads.Assign, perms: leadscope.Perms{ReadAll: leads.ReadAll, ReadTeam: leads.ReadTeam}},
+		"tasks": {assign: tasks.Reassign, perms: leadscope.Perms{ReadAll: tasks.ReadAll, ReadTeam: tasks.ReadTeam}},
+	}
+}
+
+// handleSearchMembers serves GET /api/v1/users/search?q=&limit=&for= — the member picker of
+// reassignment. The route's gate is "crm.leads.assign or tasks.work_items.reassign"; ?for= (leads, the
+// default, or tasks) names what is being reassigned, the caller must hold THAT kind's permission (403
+// otherwise), and the result is bounded to who the caller may assign that kind of work to: the scope
+// of that module (ADR 0076 W5). The search is scoped to the caller's effective tenant and returns
+// display names and designations only.
 func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
+	purposes := searchPurposes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
 			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
+		purpose, known := purposes[cmp.Or(r.URL.Query().Get("for"), "leads")]
+		if !known {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidSearchPurpose, "for must be leads or tasks")
+			return
+		}
+		if !authn.Satisfies(r.Context(), purpose.assign) {
+			writeError(w, http.StatusForbidden, ErrCodeForbidden, "")
+			return
+		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		// The picker offers who the caller may assign a lead to: the CRM lead scope (ADR 0076 W5).
-		p := permission.IdentityPermissions.Crm.Leads
-		reach, _ := authn.LeadScopeInput(r.Context(), leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
+		reach, _ := authn.LeadScopeInput(r.Context(), purpose.perms)
 		hits, err := a.Queries.SearchMembers.Handle(r.Context(), query.SearchMembersQuery{
 			TenantID: tenant.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit, Reach: reach})
 		switch {

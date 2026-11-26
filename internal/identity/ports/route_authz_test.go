@@ -64,7 +64,7 @@ func azServe(t *testing.T, c *jwt.Claims, method, path, body string) *httptest.R
 	return azServeApp(t, app.Application{}, c, method, path, body)
 }
 
-func azServeApp(t *testing.T, a app.Application, c *jwt.Claims, method, path, body string) *httptest.ResponseRecorder {
+func azServeApp(t *testing.T, a app.Application, c *jwt.Claims, method, path, body string, headers ...[2]string) *httptest.ResponseRecorder {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
@@ -72,6 +72,9 @@ func azServeApp(t *testing.T, a app.Application, c *jwt.Claims, method, path, bo
 	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
+	for _, h := range headers {
+		req.Header.Set(h[0], h[1])
+	}
 	rec := httptest.NewRecorder()
 	// An impersonation token writes only into an active company: answer "active" for every tenant.
 	active := func(context.Context, string) (authn.TenantScopeState, error) { return authn.TenantScopeActive, nil }

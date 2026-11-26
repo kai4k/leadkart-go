@@ -78,7 +78,8 @@ func TestSlugLookups_DecideViaSatisfiesInTenant(t *testing.T) {
 			if (len(list.Tenants) == 1) != tc.visible {
 				t.Errorf("list: %d tenants, visible want %v", len(list.Tenants), tc.visible)
 			}
-			rec = azServeApp(t, a, tc.claims, "GET", "/api/v1/tenants/by-slug/acme", "")
+			// an operator entering another company by slug gives the reason (review G4 final M-9)
+			rec = azServeApp(t, a, tc.claims, "GET", "/api/v1/tenants/by-slug/acme", "", [2]string{authn.TenantScopeReasonHeader, "support ticket 9"})
 			want := http.StatusOK
 			if !tc.visible {
 				want = http.StatusNotFound

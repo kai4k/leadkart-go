@@ -96,6 +96,44 @@ func TestLeadReminderAssignments_ReadsTheTrailOfEveryReminderMove(t *testing.T) 
 	}
 }
 
+// GET /crm/leads/{id}/closed-reminders: the lead page's closed (sent or cancelled) reminders follow
+// the lead's scope like the other history reads, never list a pending one, and refuse a bad page size.
+func TestLeadClosedReminders_FollowTheLeadsScopeAndListOnlyClosedOnes(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	w.app.Queries.ListClosedLeadReminders = cmdquery.NewListClosedLeadRemindersHandler(w.reminders)
+	h := handleListLeadClosedReminders(silentLog(), w.app)
+
+	// the seeded reminder is pending: nothing is closed yet
+	var got ListRemindersResponse
+	rec := w.get(t, h, w.owner, "/")
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Items) != 0 {
+		t.Fatalf("a pending reminder is not closed: %d %s", rec.Code, rec.Body.String())
+	}
+	cancel := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner)), http.MethodPost, "/", strings.NewReader(`{"reason":"called already"}`))
+	cancel.SetPathValue("reminderId", w.remID)
+	if crec := httptest.NewRecorder(); func() int { handleCancelReminder(silentLog(), w.app).ServeHTTP(crec, cancel); return crec.Code }() >= 300 {
+		t.Fatal("cancel the reminder")
+	}
+	rec = w.get(t, h, w.owner, "/")
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Items) != 1 ||
+		got.Items[0].ID != w.remID || got.Items[0].State != "cancelled" || got.Items[0].CancelReason != "called already" {
+		t.Fatalf("closed reminders: %d %s, want the cancelled one", rec.Code, rec.Body.String())
+	}
+	// the lead's scope decides: outside it the answer is 404 like the lead itself
+	if rec := w.get(t, h, w.other, "/"); rec.Code != http.StatusNotFound {
+		t.Errorf("a member outside the lead's scope: %d, want 404", rec.Code)
+	}
+	if rec := w.get(t, h, w.other, "/", permission.IdentityPermissions.Crm.Leads.ReadAll); rec.Code != http.StatusOK {
+		t.Errorf("read_all: %d, want 200", rec.Code)
+	}
+	for _, bad := range []string{"?page_size=0", "?cursor=!!!"} {
+		if rec := w.get(t, h, w.owner, "/"+bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", bad, rec.Code)
+		}
+	}
+}
+
 func TestLeadHistoryReads_FollowTheLeadsScope(t *testing.T) {
 	t.Parallel()
 	w, leaver := historyWorld(t)

@@ -1027,12 +1027,23 @@ paths:
         Requires `identity.tenants.view` (held by a tenant admin through `tenant.admin`, in the
         caller's own tenant) or `platform.tenants.view`; a caller holding neither is refused with
         403 `forbidden` before any lookup.
+
+        A platform operator reading a company other than their own enters it, exactly like the
+        `X-Tenant-Id` and `/tenants/{tenantId}/...` doors (ADR 0076 P3, P4; review G4 final M-9): the
+        request needs `X-Tenant-Scope-Reason` (400 `tenant_scope_reason_required` without it) and leaves
+        one `platform.scope.read` row in the access trail. The company's own people, and an operator
+        reading their own company, need no reason.
       x-required-permissions: [identity.tenants.view, platform.tenants.view]
       parameters:
         - name: slug
           in: path
           required: true
           schema: { type: string, minLength: 2, maxLength: 100, pattern: '^[a-z0-9-]+$' }
+        - name: X-Tenant-Scope-Reason
+          in: header
+          required: false
+          description: Why an operator enters another company (1 to 500 characters). Required only for a platform operator reading a company other than their own.
+          schema: { type: string, minLength: 1, maxLength: 500 }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -1176,15 +1187,20 @@ paths:
       tags: [users]
       summary: Member picker (search active members by name)
       description: |
-        The picker behind lead reassignment. Requires `crm.leads.assign` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068), and searches the caller's effective tenant only.
+        The picker behind reassignment, of leads or of tasks (`for`). The route is open to whoever holds `crm.leads.assign` OR `tasks.work_items.reassign` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068); the permission that is then required is the one of the purpose asked for: `for=leads` (the default) needs `crm.leads.assign`, `for=tasks` needs `tasks.work_items.reassign`, otherwise 403 `forbidden` (an Accounts, Purchase, Dispatch or HR manager hands tasks over but never leads). An unknown `for` is 400 `invalid_search_purpose`. It searches the caller's effective tenant only.
 
-        Returns ACTIVE members whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign a lead to (ADR 0076 W5): the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`); the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager); the caller alone otherwise. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name` and `designation` only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
-      x-required-permissions: [crm.leads.assign]
+        Returns ACTIVE members whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign THAT KIND of work to (ADR 0076 W5), by the scope of that module: for leads the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`), the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager), the caller alone otherwise; for tasks the same three tiers through `tasks.work_items.read_all`, `tasks.work_items.read_team` and own. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name` and `designation` only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
+      x-required-permissions: [crm.leads.assign, tasks.work_items.reassign]
       parameters:
         - name: q
           in: query
           required: true
           schema: { type: string, minLength: 2, maxLength: 100 }
+        - name: for
+          in: query
+          required: false
+          description: What is being reassigned. Decides the permission required and the scope that bounds the result.
+          schema: { type: string, enum: [leads, tasks], default: leads }
         - name: limit
           in: query
           required: false
@@ -1197,7 +1213,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SearchMembersResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { description: "`search_query_too_short`, `search_query_too_long` or `invalid_search_purpose`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
 
   /api/v1/users/names:
@@ -3579,6 +3595,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/crm/leads/{leadId}/closed-reminders:
+    get:
+      tags: [crm]
+      summary: The lead's closed (sent or cancelled) reminders
+      description: |
+        The history beside the pending reminders (`GET /api/v1/crm/reminders?lead_id=`): the
+        lead's reminders that were sent or cancelled, newest closed first, cursor-paginated on an
+        SQL keyset over (the instant it was sent or cancelled, id) served by an index (ADR 0038).
+        Each row is the reminder as the pending list returns it, with `state` `sent` or `cancelled`
+        and how it closed (`sent_at` and `marked_sent_by_membership_id`, or `cancelled_at`,
+        `cancelled_by_membership_id` and `cancel_reason`). A reminder is visible exactly when its
+        lead is: gate `crm.leads.read`; a lead outside the caller's lead scope is 404
+        `lead_not_found`. A `page_size` that is not a positive integer is 400 `invalid_page_size`.
+        A read, so ADR 0074's mutation answers do not apply; it carries no `X-Command-Id`.
+      x-required-permissions: [crm.leads.read]
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of closed reminders
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListRemindersResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/calls:
     get:
       tags: [crm]
@@ -3727,9 +3782,26 @@ paths:
         at any depth, leavers included. `tasks.work_items.read_all` (or `tenant.admin`,
         operator reach) sees the company. A `?assignee=` outside the caller's scope is 403.
         A scope that cannot be resolved is 500, never an empty list.
+
+        `lead_id` keeps the tasks raised for one CRM lead and `open=true` keeps only the tasks that are
+        not finished (pending, in progress or overdue). Both only narrow: they never widen what the
+        caller's scope shows (a task on the lead assigned outside the scope stays hidden), and both
+        are served by an index with the keyset order (`due_at`, `id`, newest first) unchanged, so a
+        handover page never receives pages of finished tasks. A `lead_id` that is not a UUID or an
+        `open` that is not `true` or `false` is 400. A `page_size` that is not a positive integer is
+        400 `invalid_page_size`.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: lead_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: open
+          in: query
+          required: false
+          description: "`true` keeps only open tasks (pending, in_progress, overdue)."
+          schema: { type: boolean }
         - name: state
           in: query
           required: false

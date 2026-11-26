@@ -1056,6 +1056,7 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 				ListCallLogs:          crmquery.NewListCallLogsHandler(calls),
 
 				ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
+				ListClosedLeadReminders: crmquery.NewListClosedLeadRemindersHandler(reminders),
 			},
 		},
 	}

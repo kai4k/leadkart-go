@@ -51,6 +51,38 @@ func operatorClaims(membershipID string, super bool, perms ...string) *jwt.Claim
 	}
 }
 
+// The web's handover pages read the tasks of one lead (lead_id) and only the open ones (open=true),
+// and neither may widen what the caller's scope shows: the scope filter is still forwarded.
+func TestHandleListWorkItems_LeadAndOpenFilters(t *testing.T) {
+	t.Parallel()
+	self, lead := uuid.NewString(), uuid.NewString()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	run := func(target string) (*httptest.ResponseRecorder, *recordingWorkItems) {
+		repo := &recordingWorkItems{}
+		a := app.Application{Queries: app.Queries{ListWorkItems: query.NewListWorkItemsHandler(repo)}}
+		c := operatorClaims(self, false)
+		ctx := tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(c.TenantID))
+		rec := httptest.NewRecorder()
+		handleListWorkItems(log, a).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody))
+		return rec, repo
+	}
+	rec, repo := run("/api/v1/tasks/work-items?lead_id=" + lead + "&open=true")
+	if rec.Code != http.StatusOK || repo.last.LeadID != lead || !repo.last.OpenOnly {
+		t.Fatalf("lead_id+open: %d %s, forwarded lead %q open %v; want lead %s and open", rec.Code, rec.Body.String(), repo.last.LeadID, repo.last.OpenOnly, lead)
+	}
+	if !slices.Equal(repo.last.SelfFilter, []string{self}) {
+		t.Fatalf("the scope filter must still narrow a lead read: SelfFilter = %q, want [%s]", repo.last.SelfFilter, self)
+	}
+	if rec, repo = run("/api/v1/tasks/work-items"); rec.Code != http.StatusOK || repo.last.LeadID != "" || repo.last.OpenOnly {
+		t.Fatalf("no filters: lead %q open %v", repo.last.LeadID, repo.last.OpenOnly)
+	}
+	for _, bad := range []string{"lead_id=nope", "open=maybe"} {
+		if rec, _ = run("/api/v1/tasks/work-items?" + bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("?%s = %d, want 400", bad, rec.Code)
+		}
+	}
+}
+
 // Platform-tenant membership is not scope authority: a zero-permission platform
 // member is narrowed to their own work items (probing another assignee is 403),
 // a super user and an operator holding platform.tenants.view are not.

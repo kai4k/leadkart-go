@@ -175,18 +175,41 @@ func (r *WorkItemRepository) ListPage(
 		SelfAssignees:  uuidArrayOpt(filter.SelfFilter),
 		AlsoAssignedBy: pgUUIDOpt(filter.AlsoAssignedBy),
 		BatchID:        pgUUIDOpt(filter.BatchID),
-		LeadID:         pgUUIDOpt(filter.LeadID),
 		OpenOnly:       filter.OpenOnly,
 		DueBefore:      pgconv.PgTimestamp(filter.DueBefore),
 		DueAfter:       pgconv.PgTimestamp(filter.DueAfter),
 		CursorDueAt:    pgconv.PgTimestamp(cursor.SortValue),
 		CursorID:       pgUUIDOpt(cursor.ID),
 	}
+	read := func(ctx context.Context, q *db.Queries) ([]db.ListWorkItemsPageRow, error) {
+		return q.ListWorkItemsPage(ctx, params)
+	}
+	if filter.LeadID != "" {
+		// a lead's tasks have a statement of their own, so the lead predicate keeps its index under a
+		// generic plan; its row type is the same columns, converted field for field
+		lead, perr := pgconv.ParseUUID("lead id", filter.LeadID)
+		if perr != nil {
+			return pagination.Page[*workitem.WorkItem]{}, fmt.Errorf("tasks repo: %w", perr)
+		}
+		leadParams := db.ListLeadWorkItemsPageParams{
+			TenantID: params.TenantID, LeadID: lead, PageSize: params.PageSize, State: params.State, Type: params.Type,
+			Priority: params.Priority, Assignee: params.Assignee, SelfAssignees: params.SelfAssignees,
+			AlsoAssignedBy: params.AlsoAssignedBy, BatchID: params.BatchID, OpenOnly: params.OpenOnly,
+			DueBefore: params.DueBefore, DueAfter: params.DueAfter, CursorDueAt: params.CursorDueAt, CursorID: params.CursorID,
+		}
+		read = func(ctx context.Context, q *db.Queries) ([]db.ListWorkItemsPageRow, error) {
+			got, err := q.ListLeadWorkItemsPage(ctx, leadParams)
+			rows := make([]db.ListWorkItemsPageRow, len(got))
+			for i, row := range got {
+				rows[i] = db.ListWorkItemsPageRow(row)
+			}
+			return rows, err
+		}
+	}
 
 	var rows []db.ListWorkItemsPageRow
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		got, err := q.ListWorkItemsPage(ctx, params)
+		got, err := read(ctx, r.q.WithTx(tx))
 		if err != nil {
 			return fmt.Errorf("tasks repo: list page: %w", err)
 		}
