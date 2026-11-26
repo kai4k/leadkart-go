@@ -441,8 +441,9 @@ func TestE2E_Dispatch_TextOverItsDatabaseLimitIs422(t *testing.T) {
 			t.Fatalf("%s: status %d body %s; want 422 %s", stage, status, body, code)
 		}
 	}
+	// the order is looked up before the input is judged (ADR 0076 W2: 404 before 422), so it must exist
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes", tok, dispatchports.CreateConsignmentNoteRequest{
-		OrderID: uuid.NewString(), CarrierName: strings.Repeat("c", 201), BoxCount: 1, WeightGrams: 100,
+		OrderID: invoicedOrderID(t, f, tok, "DISP-TXT-0"), CarrierName: strings.Repeat("c", 201), BoxCount: 1, WeightGrams: 100,
 	})
 	want("carrier 201", resp.status, resp.body, "carrier_name_too_long")
 

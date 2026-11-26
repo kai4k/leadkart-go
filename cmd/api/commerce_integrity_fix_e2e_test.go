@@ -103,7 +103,8 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 
 	// ----- dispatch -------------------------------------------------------------
 	notes := "/api/v1/dispatch/consignment-notes"
-	want("consignment carrier", post(notes, dispatchports.CreateConsignmentNoteRequest{OrderID: uuid.NewString(), CarrierName: "Blue\x00Dart", BoxCount: 1, WeightGrams: 100}), "carrier_name_invalid_characters")
+	// the order must exist: it is looked up before the input is judged (ADR 0076 W2, 404 before 422)
+	want("consignment carrier", post(notes, dispatchports.CreateConsignmentNoteRequest{OrderID: invoicedOrderID(t, f, tok, "NUL-DISP-0"), CarrierName: "Blue\x00Dart", BoxCount: 1, WeightGrams: 100}), "carrier_name_invalid_characters")
 	newNote := func() string {
 		r := post(notes, dispatchports.CreateConsignmentNoteRequest{OrderID: invoicedOrderID(t, f, tok, "NUL-DISP"), CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 		var out dispatchports.CreateConsignmentNoteResponse
