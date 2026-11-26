@@ -117,6 +117,14 @@ func newE2EFixtureGrace(t *testing.T, now func() time.Time, cascade bool, grace 
 // zero leaves only the absolute lifetime (every older fixture's behaviour).
 func newE2EFixtureIdle(t *testing.T, now func() time.Time, cascade bool, grace, idle time.Duration) e2eFixture {
 	t.Helper()
+	return newE2EFixtureCustom(t, now, cascade, grace, idle, nil)
+}
+
+// newE2EFixtureCustom is newE2EFixtureIdle plus a seam into the wired Identity module: wire (when
+// non-nil) may replace handlers of the application before the server starts, for a test that
+// needs an interleaving the HTTP surface cannot produce by itself.
+func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace, idle time.Duration, wire func(w *identityWiring, pool *pgxpool.Pool)) e2eFixture {
+	t.Helper()
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.AppConfig{
 		JWT: config.JWTConfig{
@@ -133,6 +141,9 @@ func newE2EFixtureIdle(t *testing.T, now func() time.Time, cascade bool, grace, 
 	wiring, err := buildIdentityApp(pool, hybrid, cfg, now)
 	if err != nil {
 		t.Fatalf("buildIdentityApp: %v", err)
+	}
+	if wire != nil {
+		wire(&wiring, pool)
 	}
 	if cascade {
 		startStampCascade(t, pool, wiring)
