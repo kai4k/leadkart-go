@@ -31,8 +31,11 @@
 package tenanttest
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -136,6 +139,48 @@ func (f *FakeRepository) GetBySlug(_ context.Context, s slug.Slug) (*tenant.Tena
 		return nil, tenant.ErrNotFound
 	}
 	return t, nil
+}
+
+// ListPage mirrors the SQL adapter: newest first on (created_at, id) after the cursor, the platform
+// company left out, narrowed by status and by a case-insensitive "contains" over slug, legal and
+// display name.
+func (f *FakeRepository) ListPage(_ context.Context, pf tenant.PageFilter, beforeCreatedAt time.Time, beforeID string, limit int) ([]*tenant.Tenant, error) {
+	var out []*tenant.Tenant
+	for _, t := range f.rows {
+		if t.Slug().String() == tenant.PlatformSlug || (pf.Status != nil && t.Status() != *pf.Status) {
+			continue
+		}
+		names := strings.ToLower(t.Slug().String() + " " + t.LegalName() + " " + t.DisplayName())
+		if pf.Query != "" && !strings.Contains(names, strings.ToLower(pf.Query)) {
+			continue
+		}
+		if t.CreatedAt().Before(beforeCreatedAt) || (t.CreatedAt().Equal(beforeCreatedAt) && t.ID().String() < beforeID) {
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b *tenant.Tenant) int {
+		return cmp.Or(b.CreatedAt().Compare(a.CreatedAt()), cmp.Compare(b.ID().String(), a.ID().String()))
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// CountByStatus counts every tenant per status.
+func (f *FakeRepository) CountByStatus(_ context.Context) (tenant.StatusCounts, error) {
+	var out tenant.StatusCounts
+	for _, t := range f.rows {
+		switch t.Status() {
+		case tenant.StatusActive:
+			out.Active++
+		case tenant.StatusSuspended:
+			out.Suspended++
+		case tenant.StatusPending:
+			out.Pending++
+		}
+	}
+	return out, nil
 }
 
 // ListAll returns every tenant ordered by created_at — same order as

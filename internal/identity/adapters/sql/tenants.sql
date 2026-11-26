@@ -86,6 +86,36 @@ SELECT id, slug, legal_name, display_name, status,
 FROM   identity.tenants
 ORDER  BY created_at DESC;
 
+-- name: ListTenantsPage :many
+-- The operator's companies list (C3-3): newest first, keyset on (created_at, id) DESC, optionally of
+-- one status and/or whose names contain the search. The platform company is not in it (the list puts it
+-- first itself). The table is not behind RLS, so the trigram expression below is the one of
+-- idx_tenants_search_trgm and that index serves the search; status '' / search '' = off.
+SELECT id, slug, legal_name, display_name, status,
+       created_at, activated_at, suspended_at,
+       gst_number, pan_number, drug_licence_number,
+       admin_phone, admin_address_street, admin_address_city,
+       admin_address_district, admin_address_state, admin_address_state_code,
+       admin_address_pincode,
+       password_min_length, password_require_uppercase, password_require_lowercase,
+       password_require_digit, password_require_symbol,
+       password_max_failed_attempts, password_lockout_minutes,
+       locale, time_zone, date_format, currency, version
+FROM   identity.tenants
+WHERE  slug <> sqlc.arg('exclude_slug')::text
+  AND  (sqlc.arg('status')::text = '' OR status = sqlc.arg('status')::text)
+  AND  (sqlc.arg('pattern')::text = ''
+        OR (lower(slug) || ' ' || lower(legal_name) || ' ' || lower(display_name)) ILIKE sqlc.arg('pattern')::text)
+  AND  (created_at, id) < (sqlc.arg('before_created_at')::timestamptz, sqlc.arg('before_id')::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: CountTenantsByStatus :many
+-- The status chips: one grouped read of the whole table.
+SELECT status, count(*)::bigint AS total
+FROM   identity.tenants
+GROUP  BY status;
+
 -- name: UpdateTenant :exec
 -- General-purpose update covering UpdateProfile + UpdateStatutory +
 -- UpdateAdminContact + UpdateSettings + UpdateDisplayPreferences +

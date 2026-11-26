@@ -159,6 +159,8 @@ type ListUsersPagedQuery struct {
 	Manager membership.ManagerFilter
 	// RoleID keeps the holders of one role.
 	RoleID role.ID
+	// Query keeps the members whose name, email, designation or department contains it (C3-2).
+	Query string
 }
 
 // ListUsersPagedHandler runs the keyset list query + Person hydration.
@@ -199,7 +201,7 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 	if filter == "" {
 		filter = membership.FilterActive
 	}
-	lf := membership.ListFilter{Status: filter, ReportsTo: q.ReportsTo, Manager: q.Manager, RoleID: q.RoleID}
+	lf := membership.ListFilter{Status: filter, ReportsTo: q.ReportsTo, Manager: q.Manager, RoleID: q.RoleID, Query: q.Query}
 	var mems []*membership.Membership
 	var err error
 	if lf.Narrowed() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -119,6 +120,58 @@ func (r *TenantRepository) ListAll(ctx context.Context) ([]*tenant.Tenant, error
 			return nil, err
 		}
 		out = append(out, t)
+	}
+	return out, nil
+}
+
+// ListPage satisfies [tenant.Repository]: the keyset page of the operator's companies list (C3-3).
+func (r *TenantRepository) ListPage(ctx context.Context, f tenant.PageFilter, beforeCreatedAt time.Time, beforeID string, limit int) ([]*tenant.Tenant, error) {
+	before, err := uuid.Parse(beforeID)
+	if err != nil {
+		return nil, fmt.Errorf("tenant repo: list page: parse before id: %w", err)
+	}
+	status := ""
+	if f.Status != nil {
+		status = f.Status.String()
+	}
+	rows, err := r.q.ListTenantsPage(ctx, db.ListTenantsPageParams{
+		ExcludeSlug:     tenant.PlatformSlug,
+		Status:          status,
+		Pattern:         containsPattern(f.Query),
+		BeforeCreatedAt: pgconv.PgRequiredTimestamp(beforeCreatedAt),
+		BeforeID:        pgconv.PgUUID(before),
+		RowLimit:        int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("tenant repo: list page: %w", err)
+	}
+	out := make([]*tenant.Tenant, 0, len(rows))
+	for _, row := range rows {
+		t, herr := rowToTenant(row)
+		if herr != nil {
+			return nil, herr
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// CountByStatus satisfies [tenant.Repository].
+func (r *TenantRepository) CountByStatus(ctx context.Context) (tenant.StatusCounts, error) {
+	rows, err := r.q.CountTenantsByStatus(ctx)
+	if err != nil {
+		return tenant.StatusCounts{}, fmt.Errorf("tenant repo: count by status: %w", err)
+	}
+	var out tenant.StatusCounts
+	for _, row := range rows {
+		switch row.Status {
+		case tenant.StatusActive.String():
+			out.Active = row.Total
+		case tenant.StatusSuspended.String():
+			out.Suspended = row.Total
+		case tenant.StatusPending.String():
+			out.Pending = row.Total
+		}
 	}
 	return out, nil
 }

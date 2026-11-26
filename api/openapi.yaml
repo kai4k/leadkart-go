@@ -1128,6 +1128,11 @@ paths:
           required: false
           description: "Only the holders of this role (a role id)."
           schema: { type: string, format: uuid }
+        - name: q
+          in: query
+          required: false
+          description: "C3-2, the directory search: members whose first and last name, email, designation or department CONTAINS this text, ignoring case (a `%` or `_` typed is a character, not a wildcard). 2 to 100 characters after trim (400 `search_query_too_short` / `search_query_too_long`). Combines with `status`, `reports_to`, `manager`, `role` and the keyset: `has_more` and `next_cursor` describe the narrowed list, `status_counts` stay the whole company's. The search is a filter over the company's own members (Postgres cannot serve a LIKE or trigram operator from an index behind row-level security: those operators are not leakproof), so its cost is bounded by the company's member count, with the person read by primary key."
+          schema: { type: string, minLength: 2, maxLength: 100 }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -1136,7 +1141,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListUsersResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     post:
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -1964,16 +1969,29 @@ paths:
   /api/v1/platform/tenants:
     get:
       tags: [platform]
-      summary: List all tenants (operator dashboard)
+      summary: List the companies (operator dashboard), paged (C3-3)
       description: |
         Requires `platform.tenants.view` held by a platform-tenant operator; platform-tenant membership alone is refused with 403 `forbidden`.
+
+        A keyset page (ADR 0038), newest first on `(created_at, id)` DESC. The platform company itself rides on
+        top of the FIRST page (it does not count toward `page_size`, and is on no other page) when it matches the
+        filters. `status` keeps one lifecycle status; `q` keeps the companies whose slug, legal name or display
+        name contains it (case-insensitive, served by the trigram index: the table is not behind row-level
+        security). `status_counts` ride the first page only and are the whole platform's per status, whatever
+        the filters are (the status chips).
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [active, suspended, pending] }, description: 'Any other value is 400 `invalid_status_filter`.' }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 }, description: '2 to 100 characters after trim: 400 `search_query_too_short` / `search_query_too_long`.' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: Tenants
+          description: A page of companies
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListAllTenantsResponse' }
+        '400': { description: "`invalid_status_filter`, `invalid_cursor`, `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/v1/platform/persons/{personId}:
@@ -7152,11 +7170,21 @@ components:
 
     ListAllTenantsResponse:
       type: object
-      required: [tenants]
+      required: [tenants, has_more]
       properties:
         tenants:
           type: array
           items: { $ref: '#/components/schemas/TenantDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        status_counts:
+          type: object
+          required: [active, suspended, pending]
+          description: 'First page only: the whole platform''s companies per status, whatever the filters are.'
+          properties:
+            active:    { type: integer, format: int64 }
+            suspended: { type: integer, format: int64 }
+            pending:   { type: integer, format: int64 }
 
     ListTenantsResponse:
       type: object

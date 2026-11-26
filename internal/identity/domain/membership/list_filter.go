@@ -35,10 +35,13 @@ type ListFilter struct {
 	Manager ManagerFilter
 	// RoleID keeps the holders of one role.
 	RoleID role.ID
+	// Query keeps the members whose name, email, designation or department contains it, ignoring case
+	// (C3-2); "" is no search. The port bounds it to 2..100 characters.
+	Query string
 }
 
 // Narrowed reports whether any filter beyond the status is set (those listings read through the
 // filtered statement; the plain ones keep the ADR 0038 partial-index path).
 func (f ListFilter) Narrowed() bool {
-	return !f.ReportsTo.IsZero() || f.Manager != ManagerAny || f.RoleID != ""
+	return !f.ReportsTo.IsZero() || f.Manager != ManagerAny || f.RoleID != "" || f.Query != ""
 }

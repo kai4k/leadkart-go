@@ -1,0 +1,99 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
+// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
+
+// C3-2 end to end: GET /users?q= finds members by name, email, designation or department, case-insensitively,
+// inside the company, combined with the status filter and the keyset, with the refusals a bad q gets.
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
+)
+
+func TestE2E_Users_DirectorySearch(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "usersearch")
+	priya := f.createMember(t, owner, "priya") // priya Member, priya-xxxx@e2e.test
+	amit := f.createMember(t, owner, "amit")
+	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+amit.membershipID+"/profile", owner.AccessToken,
+		ports.UpdateUserProfileRequest{Designation: "Regional Sales Head", Department: "Pharma Distribution", StatusMessage: ""}); r.status != http.StatusOK {
+		t.Fatalf("set designation: %d %s", r.status, r.body)
+	}
+
+	search := func(q string, extra string) (int, []string, []byte) {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/users?q="+url.QueryEscape(q)+extra, owner.AccessToken, nil)
+		var out ports.ListUsersResponse
+		if r.status == http.StatusOK {
+			if err := json.Unmarshal(r.body, &out); err != nil {
+				t.Fatalf("list body: %v %s", err, r.body)
+			}
+		}
+		ids := []string{}
+		for _, u := range out.Users {
+			ids = append(ids, u.MembershipID)
+		}
+		return r.status, ids, r.body
+	}
+	for name, tc := range map[string]struct {
+		q    string
+		want []string
+	}{
+		"a first name, any case":    {"PRIYA", []string{priya.membershipID}},
+		"the last name of both":     {"member", []string{amit.membershipID, priya.membershipID}},
+		"part of an email":          {"amit-", []string{amit.membershipID}},
+		"a designation":             {"sales head", []string{amit.membershipID}},
+		"a department":              {"distribution", []string{amit.membershipID}},
+		"nothing matches":           {"zzzz", []string{}},
+		"a % is a character, not *": {"pri%", []string{}},
+	} {
+		st, got, body := search(tc.q, "")
+		if st != http.StatusOK || !sameMembers(got, tc.want) {
+			t.Errorf("%s (q=%q): %d %v %s, want %v", name, tc.q, st, got, body, tc.want)
+		}
+	}
+	// the status counts stay the whole company's whatever the search narrows to
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/users?q=priya", owner.AccessToken, nil)
+	var page ports.ListUsersResponse
+	if err := json.Unmarshal(r.body, &page); err != nil || page.StatusCounts == nil || page.StatusCounts.Active < 3 {
+		t.Errorf("status_counts on a search: %+v (%v), want the whole company's (owner + 2 members)", page.StatusCounts, err)
+	}
+	for q, code := range map[string]string{"a": "search_query_too_short", string(make([]byte, 0)) + longQuery(): "search_query_too_long"} {
+		if st, _, body := search(q, ""); st != http.StatusBadRequest || !jsonHasError(body, code) {
+			t.Errorf("q of %d characters: %d %s, want 400 %s", len(q), st, body, code)
+		}
+	}
+}
+
+func sameMembers(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, g := range got {
+		seen[g] = true
+	}
+	for _, w := range want {
+		if !seen[w] {
+			return false
+		}
+	}
+	return true
+}
+
+func longQuery() string {
+	b := make([]byte, 101)
+	for i := range b {
+		b[i] = 'a'
+	}
+	return string(b)
+}

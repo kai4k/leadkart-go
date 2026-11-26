@@ -492,6 +492,18 @@ type ListPersonMembershipsResponse struct {
 // Cross-tenant operator dashboard listing.
 type ListAllTenantsResponse struct {
 	Tenants []TenantDto `json:"tenants"`
+	// HasMore / NextCursor are the keyset envelope of the page (ADR 0038, C3-3).
+	HasMore    bool   `json:"has_more"`
+	NextCursor string `json:"next_cursor,omitzero"`
+	// StatusCounts are the whole platform's per status, whatever the filter is; first page only.
+	StatusCounts *TenantStatusCountsDto `json:"status_counts,omitzero"`
+}
+
+// TenantStatusCountsDto is the number of companies per status (the chips of the operator's list).
+type TenantStatusCountsDto struct {
+	Active    int64 `json:"active"`
+	Suspended int64 `json:"suspended"`
+	Pending   int64 `json:"pending"`
 }
 
 // ListTenantsResponse — GET /api/v1/tenants?slug=acme. Canonical slug

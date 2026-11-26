@@ -96,26 +96,28 @@ type Commands struct {
 // Queries aggregates all Identity query handlers. Read-side only — no
 // state mutation. Mirrors the [Commands] composition shape.
 type Queries struct {
-	ListSessions              query.ListSessionsHandler
-	GetPreferences            query.GetPreferencesHandler
-	GetCapabilities           query.CachedGetCapabilitiesHandler
-	GetOwnPasswordPolicy      query.GetOwnPasswordPolicyHandler
-	GetTenant                 query.GetTenantHandler
-	GetTenantBySlug           query.GetTenantBySlugHandler
-	GetUser                   query.GetUserHandler
-	GetUserOverrides          query.GetUserOverridesHandler
-	GetReportingHistory       query.GetReportingHistoryHandler
-	ResolveMemberNames        query.ResolveMemberNamesHandler
-	SearchMembers             query.SearchMembersHandler
-	ListUsers                 query.ListUsersHandler
-	ListUsersPaged            query.ListUsersPagedHandler
-	CountUsersByStatus        query.CountUsersByStatusHandler
-	GetRole                   query.GetRoleHandler
-	ListRoles                 query.ListRolesHandler
-	GetPerson                 query.GetPersonHandler
-	GetPersonByEmail          query.GetPersonByEmailHandler
-	ListPersonMemberships     query.ListPersonMembershipsHandler
-	ListAllTenants            query.ListAllTenantsHandler
+	ListSessions          query.ListSessionsHandler
+	GetPreferences        query.GetPreferencesHandler
+	GetCapabilities       query.CachedGetCapabilitiesHandler
+	GetOwnPasswordPolicy  query.GetOwnPasswordPolicyHandler
+	GetTenant             query.GetTenantHandler
+	GetTenantBySlug       query.GetTenantBySlugHandler
+	GetUser               query.GetUserHandler
+	GetUserOverrides      query.GetUserOverridesHandler
+	GetReportingHistory   query.GetReportingHistoryHandler
+	ResolveMemberNames    query.ResolveMemberNamesHandler
+	SearchMembers         query.SearchMembersHandler
+	ListUsers             query.ListUsersHandler
+	ListUsersPaged        query.ListUsersPagedHandler
+	CountUsersByStatus    query.CountUsersByStatusHandler
+	GetRole               query.GetRoleHandler
+	ListRoles             query.ListRolesHandler
+	GetPerson             query.GetPersonHandler
+	GetPersonByEmail      query.GetPersonByEmailHandler
+	ListPersonMemberships query.ListPersonMembershipsHandler
+	ListAllTenants        query.ListAllTenantsHandler
+	// ListTenantsPage is the operator's companies list: keyset page, status and name filters, status counts (C3-3).
+	ListTenantsPage           query.ListTenantsPageHandler
 	ListImpersonationSessions query.ListImpersonationSessionsHandler
 	PlatformStats             query.CachedPlatformStatsHandler
 	Search                    query.CachedSearchHandler

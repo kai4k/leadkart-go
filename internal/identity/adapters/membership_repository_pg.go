@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -1010,6 +1011,17 @@ func (r *MembershipRepository) ListForTenantPageByStatus(
 	return out, nil
 }
 
+// containsPattern is the LIKE pattern of "contains q" ("" for no search). The characters that mean
+// something inside a LIKE pattern are escaped, so a person typing "a_b" or "50%" searches for those
+// characters.
+func containsPattern(q string) string {
+	if q == "" {
+		return ""
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
+	return "%" + escaped + "%"
+}
+
 // ListForTenantPageFiltered satisfies [membership.Repository]: the users list narrowed by direct
 // reports, manager state and role over the status asked for, one statement, the same keyset.
 func (r *MembershipRepository) ListForTenantPageFiltered(
@@ -1036,6 +1048,7 @@ func (r *MembershipRepository) ListForTenantPageFiltered(
 		TenantID:       pgconv.PgUUID(tid),
 		StatusFilter:   string(status),
 		ManagerFilter:  string(f.Manager),
+		SearchPattern:  containsPattern(f.Query),
 		BeforeJoinedAt: pgconv.PgRequiredTimestamp(beforeJoinedAt),
 		BeforeID:       pgconv.PgUUID(beforeUUID),
 		Limit:          int32(limit), //nolint:gosec // page_size capped at 200 well within int32
