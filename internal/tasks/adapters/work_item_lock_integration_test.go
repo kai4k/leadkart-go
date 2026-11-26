@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:no-synctest — the second writer blocks on a real Postgres row lock across the wire
+// protocol, which a virtual clock cannot advance.
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 
