@@ -212,7 +212,7 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 	if err := h.history.Add(ctx, entry); err != nil {
 		return AssignLeadResult{}, fmt.Errorf("crm assign: history persist: %w", err)
 	}
-	if err := h.moveReminders(ctx, cmd.TenantID, cmd.LeadID, captured.previous, cmd.AssigneeMembershipID); err != nil {
+	if err := h.moveReminders(ctx, cmd, captured.previous, now); err != nil {
 		return AssignLeadResult{}, err
 	}
 	return AssignLeadResult{AssignmentID: entry.ID()}, nil
@@ -221,7 +221,8 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 // moveReminders is ADR 0076 W7: the previous assignee's pending reminders on this lead follow
 // it to the new assignee, in the assignment's transaction. A lead with no previous assignee
 // has none to move.
-func (h AssignLeadHandler) moveReminders(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, from, to string) error {
+func (h AssignLeadHandler) moveReminders(ctx context.Context, cmd AssignLeadCommand, from string, now time.Time) error {
+	tenantID, leadID, to := cmd.TenantID, cmd.LeadID, cmd.AssigneeMembershipID
 	if from == "" {
 		return nil
 	}
@@ -232,7 +233,7 @@ func (h AssignLeadHandler) moveReminders(ctx context.Context, tenantID tenant.ID
 		}
 		for _, rem := range page.Items {
 			if err := h.reminders.UpdateByID(ctx, tenantID, rem.ID(), func(r *reminder.Reminder) (bool, error) {
-				return true, r.Reassign(to)
+				return true, r.Reassign(to, cmd.AssignedByMembershipID, cmd.Reason, cmd.BatchID, now)
 			}); err != nil {
 				return fmt.Errorf("crm assign: move reminder %s: %w", rem.ID(), err)
 			}

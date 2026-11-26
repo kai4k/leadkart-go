@@ -62,6 +62,40 @@ func (w *accessWorld) get(t *testing.T, h http.Handler, member, target string, p
 	return rec
 }
 
+// I-3 (ADR 0076 W7): when the lead moves, its pending reminders follow, and every follow is a row
+// anyone who may see the lead can read: from whom to whom, who moved it, why, in which batch.
+func TestLeadReminderAssignments_ReadsTheTrailOfEveryReminderMove(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	w.app.Queries.ListReminderAssignments = cmdquery.NewListReminderAssignmentsHandler(w.reminders)
+
+	// the lead moves from the owner to "other": the owner's pending reminder follows it
+	r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner, permission.IdentityPermissions.Crm.Leads.ReadAll)), http.MethodPost, "/",
+		strings.NewReader(`{"assignee_membership_id":"`+w.other+`","reason":"leaver"}`))
+	r.SetPathValue("leadId", w.leadID)
+	if rec := httptest.NewRecorder(); func() int { handleAssignLead(silentLog(), w.app).ServeHTTP(rec, r); return rec.Code }() != http.StatusOK {
+		t.Fatal("assign the lead")
+	}
+
+	readAll := permission.IdentityPermissions.Crm.Leads.ReadAll
+	h := handleListLeadReminderAssignments(silentLog(), w.app)
+	rec := w.get(t, h, w.other, "/", readAll)
+	var got ListLeadReminderAssignmentsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Items) != 1 {
+		t.Fatalf("reminder moves: %d %s, want one row", rec.Code, rec.Body.String())
+	}
+	row := got.Items[0]
+	if row.ReminderID != w.remID || row.PreviousAssignee != w.owner || row.Assignee != w.other || row.AssignedBy != w.owner || row.Reason != "leaver" {
+		t.Errorf("row %+v", row)
+	}
+	// the lead's scope decides: outside it the answer is 404, like the lead itself
+	w2 := newAccessWorld(t)
+	w2.app.Queries.ListReminderAssignments = cmdquery.NewListReminderAssignmentsHandler(w2.reminders)
+	if rec := w2.get(t, handleListLeadReminderAssignments(silentLog(), w2.app), w2.other, "/"); rec.Code != http.StatusNotFound {
+		t.Errorf("a member outside the lead's scope: %d, want 404", rec.Code)
+	}
+}
+
 func TestLeadHistoryReads_FollowTheLeadsScope(t *testing.T) {
 	t.Parallel()
 	w, leaver := historyWorld(t)
@@ -82,6 +116,12 @@ func TestLeadHistoryReads_FollowTheLeadsScope(t *testing.T) {
 		}
 		if rec := w.get(t, h, w.owner, "/?cursor=!!!"); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: a bad cursor: %d, want 400", name, rec.Code)
+		}
+		// M-6: a page_size that is not a positive integer is refused, not silently ignored
+		for _, bad := range []string{"abc", "0", "-3"} {
+			if rec := w.get(t, h, w.owner, "/?page_size="+bad); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_page_size"`) {
+				t.Errorf("%s: page_size=%s: %d %s, want 400 invalid_page_size", name, bad, rec.Code, rec.Body.String())
+			}
 		}
 	}
 

@@ -281,7 +281,7 @@ func TestReminders_FollowTheLeadsScopeNotTheRemindersAssignee(t *testing.T) {
 		w := newAccessWorld(t)
 		// the lead stays with w.owner; the reminder points at w.other (the lead moved, the reminder not yet)
 		err := w.reminders.UpdateByID(t.Context(), tenant.ID(w.tenantID), reminder.ID(w.remID), func(r *reminder.Reminder) (bool, error) {
-			return true, r.Reassign(w.other)
+			return true, r.Reassign(w.other, w.owner, "handover", "", time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
@@ -36,19 +38,25 @@ func NewLeadAssignedSubscriber(move command.MoveLeadWorkItemsHandler, log *slog.
 // Handle is the typed cqrs handler for `crm.lead_assigned.v1`. A first assignment has no previous
 // assignee and moves nothing.
 func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *integrationevents.CrmLeadAssignedV1) error {
-	if evt.PreviousAssignee.String() == zeroUUID {
-		return nil
+	from := ""
+	if evt.PreviousAssignee != uuid.Nil {
+		from = evt.PreviousAssignee.String()
 	}
 	out, err := h.move.Handle(ctx, command.MoveLeadWorkItemsCommand{
 		TenantID: tenant.ID(evt.TenantIDClaim.String()),
 		LeadID:   evt.LeadID.String(),
-		From:     evt.PreviousAssignee.String(),
+		From:     from,
 		To:       evt.AssigneeMembershipID.String(),
 		By:       evt.AssignedByMembershipID.String(),
 		Reason:   evt.Reason,
+		At:       evt.OccurredAtUTC,
 	})
 	if err != nil {
 		return fmt.Errorf("tasks subscribers: move lead work items: %w", err) // retry: the move is idempotent
+	}
+	if out.Stale {
+		h.log.WarnContext(ctx, "tasks: stale lead-assigned event (a newer assignment was applied first); tasks follow the lead's current holder",
+			"lead_id", evt.LeadID.String(), "tenant_id", evt.TenantIDClaim.String(), "event_assigned_at", evt.OccurredAtUTC)
 	}
 	if out.Moved > 0 {
 		h.log.InfoContext(ctx, "tasks: open tasks followed their reassigned lead",
@@ -56,5 +64,3 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *integrationeve
 	}
 	return nil
 }
-
-const zeroUUID = "00000000-0000-0000-0000-000000000000"

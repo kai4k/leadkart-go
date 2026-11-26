@@ -34,6 +34,10 @@ package assignmenthistorytest
 
 import (
 	"context"
+	"slices"
+	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -87,6 +91,26 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id assig
 		return nil, assignmenthistory.ErrNotFound
 	}
 	return e, nil
+}
+
+// ListPageByLead mirrors the adapter's keyset page: newest first on (assigned_at, id).
+func (r *FakeRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
+	rows, _ := r.ListByLead(ctx, tenantID, leadID)
+	slices.SortFunc(rows, func(a, b *assignmenthistory.Entry) int {
+		if c := b.AssignedAt().Compare(a.AssignedAt()); c != 0 {
+			return c
+		}
+		return strings.Compare(b.ID().String(), a.ID().String())
+	})
+	if cursor != (pagination.Cursor{}) {
+		rows = slices.DeleteFunc(rows, func(e *assignmenthistory.Entry) bool {
+			c := e.AssignedAt().Compare(cursor.SortValue)
+			return c > 0 || (c == 0 && e.ID().String() >= cursor.ID)
+		})
+	}
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(e *assignmenthistory.Entry) pagination.Cursor {
+		return pagination.Cursor{SortValue: e.AssignedAt(), ID: e.ID().String()}
+	}), nil
 }
 
 // ListByLead returns every assignment-history entry for the supplied

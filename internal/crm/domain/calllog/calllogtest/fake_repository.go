@@ -33,7 +33,10 @@ package calllogtest
 
 import (
 	"context"
+	"slices"
+	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -86,6 +89,26 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id calll
 		return nil, calllog.ErrNotFound
 	}
 	return c, nil
+}
+
+// ListPageByLead mirrors the adapter's keyset page: newest first on (logged_at, id).
+func (r *FakeRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
+	rows, _ := r.ListByLead(ctx, tenantID, leadID)
+	slices.SortFunc(rows, func(a, b *calllog.CallLog) int {
+		if c := b.LoggedAt().Compare(a.LoggedAt()); c != 0 {
+			return c
+		}
+		return strings.Compare(b.ID().String(), a.ID().String())
+	})
+	if cursor != (pagination.Cursor{}) {
+		rows = slices.DeleteFunc(rows, func(c *calllog.CallLog) bool {
+			cmp := c.LoggedAt().Compare(cursor.SortValue)
+			return cmp > 0 || (cmp == 0 && c.ID().String() >= cursor.ID)
+		})
+	}
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(c *calllog.CallLog) pagination.Cursor {
+		return pagination.Cursor{SortValue: c.LoggedAt(), ID: c.ID().String()}
+	}), nil
 }
 
 // ListByLead returns every call log for the supplied (tenant, leadID)

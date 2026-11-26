@@ -75,11 +75,39 @@ func (e CrmReminderCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC 
 // TenantID satisfies [TenantScoped].
 func (e CrmReminderCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// CrmReminderReassignedV1 — a pending reminder followed its lead to the lead's new assignee
+// (ADR 0076 W7). The same transaction writes the reminder's assignment-history row.
+//
+// Wire alias: `crm.reminder_reassigned.v1`.
+type CrmReminderReassignedV1 struct {
+	ReminderID               uuid.UUID `json:"reminder_id"`
+	TenantIDClaim            uuid.UUID `json:"tenant_id"`
+	LeadID                   uuid.UUID `json:"lead_id"`
+	PreviousAssignee         uuid.UUID `json:"previous_assignee"`
+	NewAssigneeMembershipID  uuid.UUID `json:"new_assignee_membership_id"`
+	ReassignedByMembershipID uuid.UUID `json:"reassigned_by_membership_id"`
+	Reason                   string    `json:"reason,omitzero"`
+	BatchID                  string    `json:"batch_id,omitzero"`
+	OccurredAtUTC            time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmReminderReassignedV1) Topic() string { return "crm.reminder_reassigned.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CrmReminderReassignedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmReminderReassignedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // Compile-time assertions + registry binding.
 var (
 	_ TenantScoped = CrmReminderCreatedV1{}
 	_ TenantScoped = CrmReminderMarkedSentV1{}
 	_ TenantScoped = CrmReminderCancelledV1{}
+	_ TenantScoped = CrmReminderReassignedV1{}
+
+	_ = register(CrmReminderReassignedV1{})
 
 	_ = register(CrmReminderCreatedV1{})
 	_ = register(CrmReminderMarkedSentV1{})

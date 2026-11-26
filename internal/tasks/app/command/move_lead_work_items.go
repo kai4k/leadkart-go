@@ -21,31 +21,45 @@ type MoveLeadWorkItemsCommand struct {
 	To       string
 	By       string
 	Reason   string
+	// At is when the lead was assigned (the event's occurred-at); the watermark orders events by it.
+	// Zero means "now".
+	At time.Time
 }
 
-// MoveLeadWorkItemsResult is how many tasks moved.
+// MoveLeadWorkItemsResult is how many tasks moved, and whether the event was stale (an
+// assignment older than one already applied, so the tasks went to the lead's current holder).
 type MoveLeadWorkItemsResult struct {
 	Moved int
+	Stale bool
 }
 
 // MoveLeadWorkItemsHandler moves a reassigned lead's open tasks. It is a system flow driven by the
 // crm.lead_assigned.v1 event, so it runs with no caller scope: the CRM decided who may hold the
 // lead. Only tasks still held by the previous assignee move, so a replay or a hand-edited task is
 // never overwritten, and a finished task is history and stays.
+//
+// Events can be applied out of order (a dead-letter replay), so the move is gated by a per-lead
+// watermark ([workitem.LeadOwnerTracker]): a stale event (older than one already applied) never moves
+// a task backwards. It moves the previous holder's tasks to the lead's CURRENT holder by the
+// watermark, which for an in-order event is the event's own target.
 type MoveLeadWorkItemsHandler struct {
-	repo workitem.Repository
-	now  func() time.Time
+	repo  workitem.Repository
+	owner workitem.LeadOwnerTracker
+	now   func() time.Time
 }
 
 // NewMoveLeadWorkItemsHandler wires the handler.
-func NewMoveLeadWorkItemsHandler(repo workitem.Repository, now func() time.Time) MoveLeadWorkItemsHandler {
+func NewMoveLeadWorkItemsHandler(repo workitem.Repository, owner workitem.LeadOwnerTracker, now func() time.Time) MoveLeadWorkItemsHandler {
 	if repo == nil {
 		panic("command: NewMoveLeadWorkItemsHandler repo required")
+	}
+	if owner == nil {
+		panic("command: NewMoveLeadWorkItemsHandler lead ownership required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return MoveLeadWorkItemsHandler{repo: repo, now: now}
+	return MoveLeadWorkItemsHandler{repo: repo, owner: owner, now: now}
 }
 
 // Handle moves the tasks, one transaction per task.
@@ -53,12 +67,26 @@ func (h MoveLeadWorkItemsHandler) Handle(ctx context.Context, cmd MoveLeadWorkIt
 	if cmd.TenantID.IsZero() || cmd.LeadID == "" || cmd.To == "" || cmd.By == "" {
 		return MoveLeadWorkItemsResult{}, errors.New("tasks move lead work items: tenant, lead, target and actor required")
 	}
+	now := h.now()
+	at := cmd.At
+	if at.IsZero() {
+		at = now
+	}
+	// the watermark sees every event, a first assignment included: it is the lead's owner of record
+	current, err := h.owner.Advance(ctx, cmd.TenantID, cmd.LeadID, cmd.To, at)
+	if err != nil {
+		return MoveLeadWorkItemsResult{}, fmt.Errorf("tasks move lead work items: lead watermark: %w", err)
+	}
+	stale := current != cmd.To
 	if cmd.From == "" {
-		return MoveLeadWorkItemsResult{}, nil
+		return MoveLeadWorkItemsResult{Stale: stale}, nil
+	}
+	cmd.To = current // a stale event moves tasks to who holds the lead now, never to its own target
+	if cmd.From == cmd.To {
+		return MoveLeadWorkItemsResult{Stale: stale}, nil
 	}
 	filter := workitem.ListFilter{LeadID: cmd.LeadID, AssignedToMembershipID: cmd.From, OpenOnly: true}
-	now := h.now()
-	var out MoveLeadWorkItemsResult
+	out := MoveLeadWorkItemsResult{Stale: stale}
 	var cursor pagination.Cursor
 	for {
 		page, err := h.repo.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)

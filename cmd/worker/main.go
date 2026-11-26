@@ -334,7 +334,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete, logger)
 	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
-	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, time.Now), logger)
+	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
 
 	// Dispatch module (ADR 0063 — BRD §6.6). Consumes the Orders
 	// `orders.order_packed.v1` event → mint a pending ConsignmentNote slot;

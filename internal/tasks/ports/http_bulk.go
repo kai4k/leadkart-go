@@ -5,8 +5,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -95,6 +98,64 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 			resp.Skipped = append(resp.Skipped, BulkReassignSkipped{WorkItemID: s.ID.String(), Code: s.Code})
 		}
 		writeJSON(w, http.StatusOK, resp)
+	})
+}
+
+// handleListWorkItemAssignments is GET /api/v1/tasks/work-items/{workItemId}/assignments (ADR 0076
+// A1/A2): the task's reassignment history, newest first, every row naming who moved it from whom to
+// whom, when, why and in which bulk batch; members who have left stay on the rows. It follows the
+// task's scope: a task the caller cannot see is 404, exactly like the detail.
+func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		tid := tenant.ID(effTenant)
+		id, ok := parseWorkItemID(w, r)
+		if !ok {
+			return
+		}
+		params := r.URL.Query()
+		cursor, err := pagination.Decode(params.Get("cursor"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			return
+		}
+		pageSize := 0
+		if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
+			n, perr := strconv.Atoi(raw)
+			if perr != nil || n < 1 {
+				writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, "page_size must be a positive integer")
+				return
+			}
+			pageSize = n
+		}
+		// the task's scope decides: one the caller cannot see is 404, before anything is read
+		if _, err := readWorkItemDto(r.Context(), a, tid, id); err != nil {
+			if errors.Is(err, query.ErrWorkItemNotFound) {
+				writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
+			} else {
+				log.ErrorContext(r.Context(), "tasks: work item scope check", "err", err)
+				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			}
+			return
+		}
+		page, err := a.Queries.ListAssignments.Handle(r.Context(), query.ListAssignmentsQuery{TenantID: tid, WorkItemID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "tasks: list work item assignments", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := ListWorkItemAssignmentsResponse{Items: make([]WorkItemAssignmentDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, WorkItemAssignmentDto{
+				ID: v.ID, WorkItemID: v.WorkItemID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
+				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
 	})
 }
 

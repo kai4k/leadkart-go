@@ -160,7 +160,7 @@ func TestReminder_ResponsibleStandsInForALeaver(t *testing.T) {
 	if err := r.StandInFor(manager); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Reassign(newOwner); err != nil || r.ResponsibleMembershipID() != "" {
+	if err := r.Reassign(newOwner, testCreator, "lead moved", "", pinnedNow()); err != nil || r.ResponsibleMembershipID() != "" {
 		t.Fatalf("reassignment ends the stand-in: %v, responsible %q", err, r.ResponsibleMembershipID())
 	}
 	if err := r.Cancel(testCreator, "done", pinnedNow()); err != nil {
@@ -179,19 +179,30 @@ func TestReminder_ReassignOnlyWhilePending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Reassign(newOwner); err != nil || r.AssignedToMembershipID() != newOwner {
+	_ = r.PullEvents() // the creation event
+	const batch = "01923400-0000-7000-8000-bbbbbbbb0001"
+	if err := r.Reassign(newOwner, testCreator, "the lead moved", batch, pinnedNow()); err != nil || r.AssignedToMembershipID() != newOwner {
 		t.Fatalf("Reassign: %v, assignee %q", err, r.AssignedToMembershipID())
+	}
+	// I-3: the move is an event naming who moved it from whom to whom, why and in which batch
+	evs := r.PullEvents()
+	ev, ok := evs[0].(reminder.ReassignedEvent)
+	if len(evs) != 1 || !ok || ev.PreviousAssignee != testAssignee || ev.NewAssignee != newOwner || ev.ReassignedByMembershipID != testCreator || ev.Reason != "the lead moved" || ev.BatchID != batch {
+		t.Fatalf("events %+v, want one ReassignedEvent %s -> %s by %s", evs, testAssignee, newOwner, testCreator)
 	}
 	if r.CreatedByMembershipID() != testCreator {
 		t.Fatalf("attribution changed to %q", r.CreatedByMembershipID())
 	}
-	if err := r.Reassign("nope"); !errors.Is(err, reminder.ErrInvalid) {
+	if err := r.Reassign("nope", testCreator, "", "", pinnedNow()); !errors.Is(err, reminder.ErrInvalid) {
 		t.Fatalf("a malformed assignee: %v, want ErrInvalid", err)
+	}
+	if err := r.Reassign(newOwner, testCreator, "again", "", pinnedNow()); err != nil || len(r.PullEvents()) != 0 {
+		t.Fatalf("reassigning to the current assignee: %v, want a silent no-op", err)
 	}
 	if err := r.Cancel(testCreator, "done", pinnedNow()); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Reassign(testAssignee); !errors.Is(err, reminder.ErrConflict) {
+	if err := r.Reassign(testAssignee, testCreator, "", "", pinnedNow()); !errors.Is(err, reminder.ErrConflict) {
 		t.Fatalf("a cancelled reminder: %v, want ErrConflict", err)
 	}
 }

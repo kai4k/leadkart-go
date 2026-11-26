@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -32,4 +33,8 @@ type Repository interface {
 	// ListByLead returns every assignment-history entry for a lead under
 	// the supplied tenant, newest first. No pagination at slice 1.
 	ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*Entry, error)
+
+	// ListPageByLead is one keyset page (ADR 0038) of a lead's history, newest first on
+	// (assigned_at, id): the SQL does the paging, so a long-lived lead never loads whole.
+	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*Entry], error)
 }

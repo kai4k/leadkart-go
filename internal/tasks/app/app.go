@@ -39,4 +39,6 @@ type Queries struct {
 	Dashboard     query.DashboardHandler
 	// HandoverSummary answers what one member holds, for the leaver's handover (ADR 0076).
 	HandoverSummary query.HandoverSummaryHandler
+	// ListAssignments answers a task's reassignment history (ADR 0076 A1).
+	ListAssignments query.ListAssignmentsHandler
 }

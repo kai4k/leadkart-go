@@ -11,6 +11,8 @@ import (
 // after 20261126000051, so the range between them is closed for good: a new migration is numbered
 // above the highest one already released (today 20261126100002), never "the next consecutive
 // number" of an older block.
+//
+// arch-test:no-negative-fixture (the closed range is a fixed pair of version numbers, not a pattern over source text; a fixture would itself be a migration inside the closed range)
 func TestArch_MigrationVersionsNeverFillAGapBelowAReleasedOne(t *testing.T) {
 	const (
 		lowerBlockTop = 20261126000051 // the last file of the block numbered 0000NN

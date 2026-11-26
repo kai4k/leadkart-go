@@ -207,6 +207,21 @@ type CrmReminder struct {
 	ResponsibleMembershipID pgtype.UUID
 }
 
+// ADR 0076 W7. Append-only: one row per move of a reminder to a lead's new assignee. Never updated, never deleted.
+type CrmReminderAssignmentHistory struct {
+	ID                           pgtype.UUID
+	TenantID                     pgtype.UUID
+	ReminderID                   pgtype.UUID
+	LeadID                       pgtype.UUID
+	PreviousAssigneeMembershipID pgtype.UUID
+	AssigneeMembershipID         pgtype.UUID
+	AssignedByMembershipID       pgtype.UUID
+	Reason                       string
+	BatchID                      pgtype.UUID
+	AssignedAt                   pgtype.Timestamptz
+	CreatedAt                    pgtype.Timestamptz
+}
+
 // Transport document per shipment (ADR 0063). State machine: pending → dispatched → in_transit → delivered | failed. One per order via UNIQUE(tenant_id, order_id). Tenant-scoped RLS.
 type DispatchConsignmentNote struct {
 	ID                    pgtype.UUID
@@ -776,6 +791,15 @@ type SharedProductCategoryGstDefault struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+// ADR 0076 W7. Per-lead watermark of the lead-assigned events the Tasks module has applied: the assignee and the time of the newest one. A stale (older) event is skipped.
+type TasksLeadOwner struct {
+	TenantID             pgtype.UUID
+	LeadID               pgtype.UUID
+	AssigneeMembershipID pgtype.UUID
+	AssignedAt           pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+}
+
 // WorkItem aggregate per BRD §6.8. State machine: pending → in_progress → completed | overdue | cancelled. Auto-creation idempotency via (source_entity_type, source_entity_id) partial unique index. Bulk assignment via batch_id.
 type TasksWorkItem struct {
 	ID                     pgtype.UUID
@@ -801,4 +825,18 @@ type TasksWorkItem struct {
 	DeletedAt              pgtype.Timestamptz
 	// The CRM lead this task is about (crm.crm_leads.id; soft reference). Set by the auto-create paths; the open tasks of a reassigned lead follow it (ADR 0076 W7). NULL = no lead.
 	LeadID pgtype.UUID
+}
+
+// ADR 0076 A1. Append-only: one row per reassignment of a task (previous, new, by, reason, batch, when). Never updated, never deleted.
+type TasksWorkItemAssignmentHistory struct {
+	ID                           pgtype.UUID
+	TenantID                     pgtype.UUID
+	WorkItemID                   pgtype.UUID
+	PreviousAssigneeMembershipID pgtype.UUID
+	AssigneeMembershipID         pgtype.UUID
+	AssignedByMembershipID       pgtype.UUID
+	Reason                       string
+	BatchID                      pgtype.UUID
+	AssignedAt                   pgtype.Timestamptz
+	CreatedAt                    pgtype.Timestamptz
 }

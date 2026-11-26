@@ -426,6 +426,12 @@ func drainWorkItemEvents(ctx context.Context, tx pgx.Tx, w *workitem.WorkItem) e
 	asAny := make([]any, len(evs))
 	for i, e := range evs {
 		asAny[i] = e
+		// the trail of a reassignment is written in the same transaction as the move (ADR 0076 A1)
+		if re, ok := e.(workitem.ReassignedEvent); ok {
+			if err := recordReassignment(ctx, tx, re); err != nil {
+				return err
+			}
+		}
 	}
 	mapped, err := mapDomainEvents(asAny)
 	if err != nil {

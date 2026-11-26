@@ -328,6 +328,12 @@ func drainReminderEvents(ctx context.Context, tx pgx.Tx, r *reminder.Reminder) e
 	asAny := make([]any, len(evs))
 	for i, e := range evs {
 		asAny[i] = e
+		// the trail of a move is written in the same transaction as the move (ADR 0076 W7)
+		if re, ok := e.(reminder.ReassignedEvent); ok {
+			if err := recordReminderMove(ctx, tx, re); err != nil {
+				return err
+			}
+		}
 	}
 	mapped, err := mapDomainEvents(asAny)
 	if err != nil {

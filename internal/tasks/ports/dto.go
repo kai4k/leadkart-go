@@ -105,6 +105,27 @@ type ReassignWorkItemRequest struct {
 	Reason                  string `json:"reason,omitzero"`
 }
 
+// WorkItemAssignmentDto is one row of GET /api/v1/tasks/work-items/{workItemId}/assignments (ADR
+// 0076 A1): who moved the task from whom to whom, when, why and in which bulk batch. Every id is a
+// membership id; resolve names through the member names read, which includes members who have left.
+type WorkItemAssignmentDto struct {
+	ID               string    `json:"id"`
+	WorkItemID       string    `json:"work_item_id"`
+	PreviousAssignee string    `json:"previous_assignee_membership_id,omitzero"`
+	Assignee         string    `json:"assignee_membership_id"`
+	AssignedBy       string    `json:"assigned_by_membership_id"`
+	Reason           string    `json:"reason,omitzero"`
+	BatchID          string    `json:"batch_id,omitzero"`
+	AssignedAt       time.Time `json:"assigned_at"`
+}
+
+// ListWorkItemAssignmentsResponse is a cursor page of a task's reassignment history, newest first.
+type ListWorkItemAssignmentsResponse struct {
+	Items      []WorkItemAssignmentDto `json:"items"`
+	HasMore    bool                    `json:"has_more"`
+	NextCursor string                  `json:"next_cursor,omitzero"`
+}
+
 // DashboardResponse is the wire shape for GET /api/v1/tasks/work-items/dashboard.
 type DashboardResponse struct {
 	Today          int `json:"today"`

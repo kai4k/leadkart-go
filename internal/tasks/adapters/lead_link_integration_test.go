@@ -29,6 +29,8 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 	pool := sharedPG.Pool()
 	ctx := t.Context()
 	repo := adapters.NewWorkItemRepository(pool, pg.NewTransactor(pool))
+	owner := adapters.NewLeadOwnershipPG(pool, pg.NewTransactor(pool))
+	history := adapters.NewAssignmentHistoryPG(pool, pg.NewTransactor(pool))
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
@@ -82,7 +84,7 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 	}
 
 	// W7: the lead moves, its open task follows, the finished one and the other lead's stay
-	out, err := command.NewMoveLeadWorkItemsHandler(repo, clock).Handle(ctx, command.MoveLeadWorkItemsCommand{
+	out, err := command.NewMoveLeadWorkItemsHandler(repo, owner, clock).Handle(ctx, command.MoveLeadWorkItemsCommand{
 		TenantID: tid, LeadID: lead, From: leaver, To: to, By: by, Reason: "leaver",
 	})
 	if err != nil || out.Moved != 1 {
@@ -90,6 +92,27 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 	}
 	if assigneeOf(pending) != to || assigneeOf(finished) != leaver || assigneeOf(elsewhere) != leaver {
 		t.Errorf("assignees after the move: pending %s finished %s elsewhere %s", assigneeOf(pending), assigneeOf(finished), assigneeOf(elsewhere))
+	}
+
+	// I-3: the move left a durable, readable row in the same transaction: who, from whom, to whom, why
+	rows, err := history.ListByWorkItem(ctx, tid, pending, pagination.Cursor{}, 50)
+	if err != nil || len(rows.Items) != 1 || rows.Items[0].PreviousAssignee != leaver || rows.Items[0].Assignee != to ||
+		rows.Items[0].AssignedBy != by || rows.Items[0].Reason != "leaver" {
+		t.Fatalf("history of the moved task = %+v, %v; want one row leaver -> to by %s for \"leaver\"", rows.Items, err, by)
+	}
+
+	// I-7: an older lead-assigned event, replayed after a newer one, never moves a task backwards:
+	// the watermark answers with the newer holder
+	newer, err := owner.Advance(ctx, tid, uuid.NewString(), to, now.Add(time.Hour))
+	if err != nil || newer != to {
+		t.Fatalf("first advance = %q, %v", newer, err)
+	}
+	staleLead := uuid.NewString()
+	if cur, err := owner.Advance(ctx, tid, staleLead, by, now.Add(2*time.Minute)); err != nil || cur != by {
+		t.Fatalf("advance = %q, %v, want the event's own holder", cur, err)
+	}
+	if cur, err := owner.Advance(ctx, tid, staleLead, leaver, now); err != nil || cur != by {
+		t.Fatalf("stale advance = %q, %v, want the newer holder %s", cur, err, by)
 	}
 
 	// the by-state count is what the handover summary reads: the leaver now holds one open task

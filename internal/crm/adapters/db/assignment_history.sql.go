@@ -117,3 +117,60 @@ func (q *Queries) ListAssignmentHistoryByLead(ctx context.Context, leadID pgtype
 	}
 	return items, nil
 }
+
+const listAssignmentHistoryPageByLead = `-- name: ListAssignmentHistoryPageByLead :many
+SELECT id, tenant_id, lead_id,
+       previous_assignee_membership_id, assignee_membership_id,
+       assigned_by_membership_id, reason, assigned_at, created_at, batch_id
+FROM   crm.assignment_history
+WHERE  lead_id = $1
+  AND  ($2::timestamptz IS NULL OR
+        (assigned_at, id) < ($2::timestamptz, $3::uuid))
+ORDER  BY assigned_at DESC, id DESC
+LIMIT  $4::int
+`
+
+type ListAssignmentHistoryPageByLeadParams struct {
+	LeadID           pgtype.UUID
+	CursorAssignedAt pgtype.Timestamptz
+	CursorID         pgtype.UUID
+	PageSize         int32
+}
+
+// One keyset page of a lead's history, newest first on (assigned_at, id) per ADR 0038 (LIMIT is
+// page_size + 1: peek one extra).
+func (q *Queries) ListAssignmentHistoryPageByLead(ctx context.Context, arg ListAssignmentHistoryPageByLeadParams) ([]CrmAssignmentHistory, error) {
+	rows, err := q.db.Query(ctx, listAssignmentHistoryPageByLead,
+		arg.LeadID,
+		arg.CursorAssignedAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmAssignmentHistory
+	for rows.Next() {
+		var i CrmAssignmentHistory
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.PreviousAssigneeMembershipID,
+			&i.AssigneeMembershipID,
+			&i.AssignedByMembershipID,
+			&i.Reason,
+			&i.AssignedAt,
+			&i.CreatedAt,
+			&i.BatchID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

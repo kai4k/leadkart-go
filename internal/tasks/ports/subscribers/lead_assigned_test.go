@@ -31,7 +31,7 @@ func TestLeadAssigned_MovesTheLeadsOpenTasksAndIgnoresAFirstAssignment(t *testin
 	})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), w))
-	sub := subscribers.NewLeadAssignedSubscriber(command.NewMoveLeadWorkItemsHandler(repo, func() time.Time { return now }), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewLeadAssignedSubscriber(command.NewMoveLeadWorkItemsHandler(repo, workitemtest.NewFakeLeadOwnership(), func() time.Time { return now }), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	first := &integrationevents.CrmLeadAssignedV1{LeadID: lead, TenantIDClaim: tid, AssigneeMembershipID: to, AssignedByMembershipID: by}
 	require.NoError(t, sub.Handle(t.Context(), first))

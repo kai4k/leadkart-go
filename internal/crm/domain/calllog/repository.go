@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -34,4 +35,8 @@ type Repository interface {
 	// tenant, newest first. No pagination at slice 1 — high-volume leads
 	// can switch to a paged variant in slice 2.
 	ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*CallLog, error)
+
+	// ListPageByLead is one keyset page (ADR 0038) of a lead's call log, newest first on
+	// (logged_at, id): the SQL does the paging, so a long-lived customer's log never loads whole.
+	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*CallLog], error)
 }

@@ -47,8 +47,9 @@ func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 	elsewhere := add(from, otherLead, nil)
 	someoneElses := add(other, lead, nil)
 
-	out, err := command.NewMoveLeadWorkItemsHandler(repo, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
-		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver",
+	owner := workitemtest.NewFakeLeadOwnership()
+	out, err := command.NewMoveLeadWorkItemsHandler(repo, owner, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
+		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver", At: fixedNow,
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, out.Moved)
@@ -59,17 +60,50 @@ func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 	require.Equal(t, other, repo.ByID[someoneElses].AssignedToMembershipID(), "another holder's task stays")
 
 	// replay: nothing left to move
-	again, err := command.NewMoveLeadWorkItemsHandler(repo, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
-		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver",
+	again, err := command.NewMoveLeadWorkItemsHandler(repo, owner, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
+		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver", At: fixedNow,
 	})
 	require.NoError(t, err)
 	require.Zero(t, again.Moved)
 }
 
+// I-7 (W7 out of order): event 1 (A to B) fails and goes to the dead-letter queue; event 2 (B to C)
+// is applied and finds the tasks still with A; a later replay of event 1 must not hand the tasks to
+// B while C holds the lead. They go to the lead's current holder by the watermark, C.
+func TestMoveLeadWorkItems_AStaleEventNeverMovesATaskBackwards(t *testing.T) {
+	t.Parallel()
+	now := func() time.Time { return fixedNow.Add(time.Hour) }
+	tid := tenant.ID(uuid.NewString())
+	a, b, c, by, lead := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	repo := workitemtest.NewFakeRepository()
+	id := workitem.ID(uuid.NewString())
+	w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
+		ID: id, TenantID: tid, Type: workitem.TypeCallbackReminder, Title: "Callback",
+		AssignedToMembershipID: a, AssignedByMembershipID: a, CreatedByMembershipID: a,
+		DueAt: fixedNow.Add(time.Hour), Now: fixedNow, LeadID: lead,
+		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), w))
+	h := command.NewMoveLeadWorkItemsHandler(repo, workitemtest.NewFakeLeadOwnership(), now)
+
+	t1, t2 := fixedNow, fixedNow.Add(time.Minute)
+	// event 2 first: the tasks are still with A, B holds nothing: no move
+	out, err := h.Handle(t.Context(), command.MoveLeadWorkItemsCommand{TenantID: tid, LeadID: lead, From: b, To: c, By: by, Reason: "second", At: t2})
+	require.NoError(t, err)
+	require.Zero(t, out.Moved)
+	require.Equal(t, a, repo.ByID[id].AssignedToMembershipID())
+	// then the replay of event 1: stale, so A's tasks go to C, not to B
+	out, err = h.Handle(t.Context(), command.MoveLeadWorkItemsCommand{TenantID: tid, LeadID: lead, From: a, To: b, By: by, Reason: "first", At: t1})
+	require.NoError(t, err)
+	require.Equal(t, 1, out.Moved)
+	require.Equal(t, c, repo.ByID[id].AssignedToMembershipID(), "the task follows the lead's current holder, never B")
+}
+
 func TestMoveLeadWorkItems_FirstAssignmentMovesNothing(t *testing.T) {
 	t.Parallel()
 	repo := workitemtest.NewFakeRepository()
-	out, err := command.NewMoveLeadWorkItemsHandler(repo, func() time.Time { return fixedNow }).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
+	out, err := command.NewMoveLeadWorkItemsHandler(repo, workitemtest.NewFakeLeadOwnership(), func() time.Time { return fixedNow }).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
 		TenantID: tenant.ID(uuid.NewString()), LeadID: uuid.NewString(), To: uuid.NewString(), By: uuid.NewString(),
 	})
 	require.NoError(t, err)

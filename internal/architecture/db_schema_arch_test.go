@@ -605,6 +605,10 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"crm.assignment_history":      "append-only assignment audit (carries assigned_by_membership_id) per ADR 0060",
 		// ADR 0076 L12: the people-side twin of crm.assignment_history; the row IS the audit of who changed the link.
 		"identity.reporting_line_history": "append-only reporting-line audit (carries changed_by_membership_id, or act_operator_id for platform staff) per ADR 0076 L12",
+		// G4 fix wave (I-3, I-7): the twins of crm.assignment_history for tasks and reminders, and the Tasks-side lead watermark.
+		"tasks.work_item_assignment_history": "append-only reassignment audit (carries assigned_by_membership_id) per ADR 0076 A1",
+		"crm.reminder_assignment_history":    "append-only reminder-move audit (carries assigned_by_membership_id) per ADR 0076 W7",
+		"tasks.lead_owner":                   "system watermark of applied lead-assigned events (no author; the lead's own history names the actor)",
 		// Platform globals:
 		"platform.platform_leads":      "marketplace global (carries verified_by_membership_id + sold_to_membership_id)",
 		"platform.lead_credits":        "balance aggregate (no creation event)",

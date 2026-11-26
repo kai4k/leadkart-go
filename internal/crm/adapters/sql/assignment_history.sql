@@ -16,6 +16,19 @@ SELECT id, tenant_id, lead_id,
 FROM   crm.assignment_history
 WHERE  id = $1;
 
+-- name: ListAssignmentHistoryPageByLead :many
+-- One keyset page of a lead's history, newest first on (assigned_at, id) per ADR 0038 (LIMIT is
+-- page_size + 1: peek one extra).
+SELECT id, tenant_id, lead_id,
+       previous_assignee_membership_id, assignee_membership_id,
+       assigned_by_membership_id, reason, assigned_at, created_at, batch_id
+FROM   crm.assignment_history
+WHERE  lead_id = $1
+  AND  (sqlc.narg('cursor_assigned_at')::timestamptz IS NULL OR
+        (assigned_at, id) < (sqlc.narg('cursor_assigned_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY assigned_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
 -- name: ListAssignmentHistoryByLead :many
 SELECT id, tenant_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id,

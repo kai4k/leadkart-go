@@ -1054,6 +1054,8 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 
 				ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
 				ListCallLogs:          crmquery.NewListCallLogsHandler(calls),
+
+				ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
 			},
 		},
 	}
@@ -1095,6 +1097,7 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 			Dashboard:     tasksquery.NewDashboardHandler(repo, hierarchy, now),
 
 			HandoverSummary: tasksquery.NewHandoverSummaryHandler(repo),
+			ListAssignments: tasksquery.NewListAssignmentsHandler(tasksadapters.NewAssignmentHistoryPG(pool, tx)),
 		},
 	}
 }

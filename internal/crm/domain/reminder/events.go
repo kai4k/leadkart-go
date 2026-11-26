@@ -50,6 +50,23 @@ type MarkedSentEvent struct {
 
 func (MarkedSentEvent) isReminderEvent() {}
 
+// ReassignedEvent fires when [Reminder.Reassign] points a pending reminder at a new member (it
+// follows its lead, ADR 0076 W7). It is the durable record of the move: who moved it from whom
+// to whom, why, and in which bulk batch.
+type ReassignedEvent struct {
+	ReminderID               ID
+	TenantID                 tenant.ID
+	LeadID                   crmlead.ID
+	PreviousAssignee         string
+	NewAssignee              string
+	ReassignedByMembershipID string
+	Reason                   string
+	BatchID                  string // the bulk call that moved the lead; "" for a single assignment
+	At                       time.Time
+}
+
+func (ReassignedEvent) isReminderEvent() {}
+
 // CancelledEvent fires when [Reminder.Cancel] flips state to
 // [StateCancelled]. Carries the audit reason — required by the cancel
 // mutator.
