@@ -140,10 +140,15 @@ func (r *CallLogRepository) ListPageByLead(ctx context.Context, tenantID tenant.
 	if err != nil {
 		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: parse lead id %q: %w", leadID, err)
 	}
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: parse tenant id %q: %w", tenantID, err)
+	}
 	clamped := pagination.ClampPageSize(pageSize)
 	var items []*calllog.CallLog
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListCallLogsPageByLead(ctx, db.ListCallLogsPageByLeadParams{
+			TenantID:       pgconv.PgUUID(tid),
 			LeadID:         pgconv.PgUUID(lid),
 			CursorLoggedAt: pgconv.PgTimestamp(cursor.SortValue),
 			CursorID:       uuidParamOpt(cursor.ID),

@@ -1,0 +1,76 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
+// package's shared testcontainer, whose startup is bounded in TestMain.
+// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:raw-sql-justified — seeds 40,000 history rows per table in one statement as the schema owner and
+// reads the plan of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
+// aggregate at a time.
+
+package adapters_test
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+)
+
+// Review G4 final I-2: the lead-history keyset reads must carry the tenant predicate. The RLS policy is
+// "tenant_id = current_tenant OR is_platform", an OR, so it can never become an index condition; only
+// an explicit tenant_id lets the planner use the (tenant_id, lead_id, ...) indexes. Without it every
+// lead-detail open scans every company's rows. Checked as the app role under RLS on the shipped SQL.
+func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(ctx) })
+
+	// 20 companies x 100 leads, 20 rows per lead in each table. Foreign keys are skipped for the bulk seed.
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at)
+		SELECT gen_random_uuid(), md5('t' || (g % 20))::uuid, md5('l' || (g % 2000))::uuid, 'connected',
+		       md5('m' || (g % 7))::uuid, now() - (g || ' minutes')::interval
+		FROM generate_series(1, 40000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO crm.assignment_history (id, tenant_id, lead_id, assignee_membership_id, assigned_by_membership_id, assigned_at)
+		SELECT gen_random_uuid(), md5('t' || (g % 20))::uuid, md5('l' || (g % 2000))::uuid,
+		       md5('m' || (g % 7))::uuid, md5('m' || (g % 5))::uuid, now() - (g || ' minutes')::interval
+		FROM generate_series(1, 40000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE crm.call_logs; ANALYZE crm.assignment_history`)
+	require.NoError(t, err)
+
+	// g = 20 lands in company 0, lead 20
+	var tenantID, leadID uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('t0')::uuid, md5('l20')::uuid`).Scan(&tenantID, &leadID))
+
+	for _, tc := range []struct{ file, name, index string }{
+		{"sql/call_logs.sql", "ListCallLogsPageByLead", "idx_call_logs_tenant_lead_logged"},
+		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := pgtest.ShippedStatement(t, tc.file, tc.name)
+			args := st.Args([]any{tenantID, leadID}, map[string]any{"page_size": 51})
+			plans := map[string]func(pgx.Tx) (string, error){
+				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
+				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+			}
+			for mode, plan := range plans {
+				tx, err := sharedPG.Pool().Begin(ctx)
+				require.NoError(t, err)
+				rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+				got, err := plan(tx)
+				_ = tx.Rollback(ctx)
+				require.NoError(t, err)
+				require.Contains(t, got, tc.index, "%s plan does not use the tenant+lead index:\n%s", mode, got)
+				require.NotContains(t, got, "Seq Scan", "%s plan scans the whole table:\n%s", mode, got)
+			}
+		})
+	}
+}

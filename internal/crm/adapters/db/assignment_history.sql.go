@@ -123,14 +123,16 @@ SELECT id, tenant_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id,
        assigned_by_membership_id, reason, assigned_at, created_at, batch_id
 FROM   crm.assignment_history
-WHERE  lead_id = $1
-  AND  ($2::timestamptz IS NULL OR
-        (assigned_at, id) < ($2::timestamptz, $3::uuid))
+WHERE  tenant_id = $1
+  AND  lead_id = $2
+  AND  ($3::timestamptz IS NULL OR
+        (assigned_at, id) < ($3::timestamptz, $4::uuid))
 ORDER  BY assigned_at DESC, id DESC
-LIMIT  $4::int
+LIMIT  $5::int
 `
 
 type ListAssignmentHistoryPageByLeadParams struct {
+	TenantID         pgtype.UUID
 	LeadID           pgtype.UUID
 	CursorAssignedAt pgtype.Timestamptz
 	CursorID         pgtype.UUID
@@ -138,9 +140,11 @@ type ListAssignmentHistoryPageByLeadParams struct {
 }
 
 // One keyset page of a lead's history, newest first on (assigned_at, id) per ADR 0038 (LIMIT is
-// page_size + 1: peek one extra).
+// page_size + 1: peek one extra). The explicit tenant_id is what lets the (tenant_id, lead_id, ...) index
+// serve the read: the RLS policy is an OR with is_platform(), which never becomes an index condition.
 func (q *Queries) ListAssignmentHistoryPageByLead(ctx context.Context, arg ListAssignmentHistoryPageByLeadParams) ([]CrmAssignmentHistory, error) {
 	rows, err := q.db.Query(ctx, listAssignmentHistoryPageByLead,
+		arg.TenantID,
 		arg.LeadID,
 		arg.CursorAssignedAt,
 		arg.CursorID,

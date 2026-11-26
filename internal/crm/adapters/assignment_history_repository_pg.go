@@ -142,10 +142,15 @@ func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenant
 	if err != nil {
 		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: parse lead id %q: %w", leadID, err)
 	}
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: parse tenant id %q: %w", tenantID, err)
+	}
 	clamped := pagination.ClampPageSize(pageSize)
 	var items []*assignmenthistory.Entry
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListAssignmentHistoryPageByLead(ctx, db.ListAssignmentHistoryPageByLeadParams{
+			TenantID:         pgconv.PgUUID(tid),
 			LeadID:           pgconv.PgUUID(lid),
 			CursorAssignedAt: pgconv.PgTimestamp(cursor.SortValue),
 			CursorID:         uuidParamOpt(cursor.ID),

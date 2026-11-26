@@ -1,0 +1,141 @@
+//go:build integration
+
+package pgtest
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	sqlcNamed      = regexp.MustCompile(`sqlc\.n?arg\('(\w+)'\)`)
+	sqlcPositional = regexp.MustCompile(`\$(\d+)`)
+)
+
+// Statement is one sqlc query read from a module's .sql file with every sqlc.arg / sqlc.narg macro
+// replaced by the numbered placeholder sqlc itself emits, so an EXPLAIN gate plans the text the
+// repository ships, not a hand-copied approximation that can drift from it.
+type Statement struct {
+	SQL   string
+	count int
+	named map[string]int
+}
+
+// ShippedStatement reads the sqlc query called name out of file (a path relative to the test's package
+// directory). Positional $n placeholders keep their number; named macros take the next numbers in order
+// of first appearance, as sqlc numbers them.
+func ShippedStatement(t testing.TB, file, name string) Statement {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("pgtest.ShippedStatement: %v", err)
+	}
+	var body []string
+	found := false
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		switch {
+		case !found:
+			found = strings.HasPrefix(line, "-- name: "+name+" ")
+		case strings.HasPrefix(strings.TrimSpace(line), "--"):
+			// a comment inside the statement
+		default:
+			body = append(body, line)
+			if strings.HasSuffix(strings.TrimSpace(line), ";") {
+				return numberPlaceholders(strings.TrimSuffix(strings.TrimSpace(strings.Join(body, "\n")), ";"))
+			}
+		}
+	}
+	t.Fatalf("pgtest.ShippedStatement: query %q not found (or unterminated) in %s", name, file)
+	return Statement{}
+}
+
+func numberPlaceholders(sql string) Statement {
+	st := Statement{named: map[string]int{}}
+	for _, m := range sqlcPositional.FindAllStringSubmatch(sql, -1) {
+		n, _ := strconv.Atoi(m[1])
+		st.count = max(st.count, n)
+	}
+	st.SQL = sqlcNamed.ReplaceAllStringFunc(sql, func(macro string) string {
+		argName := sqlcNamed.FindStringSubmatch(macro)[1]
+		n, ok := st.named[argName]
+		if !ok {
+			st.count++
+			n = st.count
+			st.named[argName] = n
+		}
+		return "$" + strconv.Itoa(n)
+	})
+	return st
+}
+
+// Args lays the positional values ($1..) then the named ones out in placeholder order. A named
+// argument that is not listed is NULL (a first-page cursor).
+func (s Statement) Args(positional []any, named map[string]any) []any {
+	out := make([]any, s.count)
+	copy(out, positional)
+	for argName, n := range s.named {
+		out[n-1] = named[argName]
+	}
+	return out
+}
+
+// Plan returns the EXPLAIN (FORMAT JSON) text of the statement planned as a custom plan, the way a
+// parameterised pgx query is planned on its first executions.
+func (s Statement) Plan(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
+	var raw []byte
+	if err := tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+s.SQL, args...).Scan(&raw); err != nil {
+		return "", fmt.Errorf("pgtest: explain: %w", err)
+	}
+	return string(raw), nil
+}
+
+// GenericPlan returns the plan Postgres keeps once a prepared statement has switched to its generic
+// plan (what pgx's statement cache reaches after five executions): the parameters are unknown to the
+// planner, so a catch-all "$n IS NULL OR ..." predicate cannot be simplified away. Runs inside tx.
+func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
+	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_generic_plan"); err != nil {
+		return "", fmt.Errorf("pgtest: generic plan mode: %w", err)
+	}
+	const prep = "pgtest_generic_plan"
+	if _, err := tx.Exec(ctx, "PREPARE "+prep+" AS "+s.SQL); err != nil {
+		return "", fmt.Errorf("pgtest: prepare: %w", err)
+	}
+	// session-level state outlives the transaction on a pooled connection
+	defer func() { _, _ = tx.Exec(ctx, "DEALLOCATE "+prep) }()
+	lits := make([]string, len(args))
+	for i, a := range args {
+		lits[i] = literal(a)
+	}
+	var raw []byte
+	if err := tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) EXECUTE "+prep+"("+strings.Join(lits, ", ")+")").Scan(&raw); err != nil {
+		return "", fmt.Errorf("pgtest: explain execute: %w", err)
+	}
+	return string(raw), nil
+}
+
+func literal(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "NULL"
+	case int:
+		return strconv.Itoa(x)
+	case int32:
+		return strconv.Itoa(int(x))
+	case bool:
+		return strconv.FormatBool(x)
+	case time.Time:
+		return "'" + x.UTC().Format(time.RFC3339Nano) + "'"
+	case []string:
+		return "'{" + strings.Join(x, ",") + "}'"
+	default:
+		return "'" + strings.ReplaceAll(fmt.Sprint(x), "'", "''") + "'"
+	}
+}
