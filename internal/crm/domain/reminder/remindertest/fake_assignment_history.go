@@ -2,8 +2,8 @@ package remindertest
 
 import (
 	"context"
+	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -20,13 +20,14 @@ var _ reminder.AssignmentLister = (*FakeRepository)(nil)
 func (r *FakeRepository) ListByLead(_ context.Context, _ tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
 	var rows []reminder.Assignment
 	for _, evs := range r.EmittedEventsByReminder {
-		for _, e := range evs {
+		for i, e := range evs {
 			ev, ok := e.(reminder.ReassignedEvent)
 			if !ok || ev.LeadID != leadID {
 				continue
 			}
+			// the id sorts by time, then by emission order, so two moves at one instant keep their order
 			rows = append(rows, reminder.Assignment{
-				ID: strconv.FormatInt(ev.At.UnixNano(), 10) + "-" + ev.ReminderID.String(), ReminderID: ev.ReminderID, LeadID: ev.LeadID,
+				ID: fmt.Sprintf("%020d-%08d-%s", ev.At.UnixNano(), i, ev.ReminderID), ReminderID: ev.ReminderID, LeadID: ev.LeadID,
 				PreviousAssignee: ev.PreviousAssignee, Assignee: ev.NewAssignee, AssignedBy: ev.ReassignedByMembershipID,
 				Reason: ev.Reason, BatchID: ev.BatchID, At: ev.At,
 			})

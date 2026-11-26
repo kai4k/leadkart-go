@@ -2,8 +2,8 @@ package workitemtest
 
 import (
 	"context"
+	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -18,13 +18,14 @@ var _ workitem.AssignmentLister = (*FakeRepository)(nil)
 // derives the same rows from the events it recorded. Newest first.
 func (r *FakeRepository) ListByWorkItem(_ context.Context, _ tenant.ID, id workitem.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[workitem.Assignment], error) {
 	var rows []workitem.Assignment
-	for _, e := range r.EmittedEventsByID[id] {
+	for i, e := range r.EmittedEventsByID[id] {
 		ev, ok := e.(workitem.ReassignedEvent)
 		if !ok {
 			continue
 		}
+		// the id sorts by time, then by emission order, so two moves at one instant keep their order
 		rows = append(rows, workitem.Assignment{
-			ID: strconv.FormatInt(ev.At.UnixNano(), 10) + "-" + ev.NewAssigneeMembershipID, WorkItemID: ev.WorkItemID,
+			ID: fmt.Sprintf("%020d-%08d", ev.At.UnixNano(), i), WorkItemID: ev.WorkItemID,
 			PreviousAssignee: ev.PreviousAssignee, Assignee: ev.NewAssigneeMembershipID, AssignedBy: ev.ReassignedByMembershipID,
 			Reason: ev.Reason, BatchID: ev.BatchID, At: ev.At,
 		})
