@@ -15,14 +15,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The team tier of every lead scope reads the reporting tree through the shared
-// hierarchyReader (hierarchy_reader.go), which satisfies leadscope.TeamReader directly.
-var _ leadscope.TeamReader = (*hierarchyReader)(nil)
+// hierarchypg.Reader (internal/common/hierarchy/hierarchypg, shared with cmd/worker), which
+// satisfies leadscope.TeamReader directly.
+var _ leadscope.TeamReader = (*hierarchypg.Reader)(nil)
 
 // crmLeadAssignments answers leadscope.LeadSource from the current assignee
 // recorded on crm.crm_leads (tenant-scoped transaction, so RLS binds too).

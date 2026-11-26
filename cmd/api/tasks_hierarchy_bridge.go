@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -42,13 +43,14 @@ type tasksHierarchyAdapter struct {
 }
 
 func newTasksHierarchyAdapter(pool *pgxpool.Pool, tx *pg.Transactor) *tasksHierarchyAdapter {
-	return &tasksHierarchyAdapter{tree: newProductionHierarchyReader(pool, tx)}
+	_ = pool // the transactor owns the pool; kept so wiring reads like its siblings
+	return &tasksHierarchyAdapter{tree: newProductionHierarchyReader(tx)}
 }
 
-// newProductionHierarchyReader is the one construction of the tree reader the
-// running API uses: slog's default logger and the global OpenTelemetry meter.
-func newProductionHierarchyReader(pool *pgxpool.Pool, tx *pg.Transactor) *hierarchyReader {
-	return newHierarchyReader(pool, tx, slog.Default(), otel.Meter("leadkart/hierarchy"))
+// newProductionHierarchyReader is the one construction of the tree reader the running API
+// uses: slog's default logger and the global OpenTelemetry meter.
+func newProductionHierarchyReader(tx *pg.Transactor) *hierarchypg.Reader {
+	return hierarchypg.New(tx, slog.Default(), otel.Meter(hierarchypg.MeterName))
 }
 
 // ListSubordinateMembershipIDs satisfies the Tasks-side
