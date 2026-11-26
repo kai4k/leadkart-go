@@ -352,9 +352,14 @@ AND    (
         NOT $10::boolean
         OR s.earliest_expiry <= $11::date
        )
-AND    (p.created_at, p.id) < ($12::timestamptz, $13::uuid)
+AND    (
+        NOT $12::boolean
+        OR EXISTS (SELECT 1 FROM inventory.batches qb
+                   WHERE  qb.tenant_id = p.tenant_id AND qb.product_id = p.id AND qb.quantity_quarantined > 0)
+       )
+AND    (p.created_at, p.id) < ($13::timestamptz, $14::uuid)
 ORDER  BY p.created_at DESC, p.id DESC
-LIMIT  $14
+LIMIT  $15
 `
 
 type ListProductStockPageParams struct {
@@ -369,6 +374,7 @@ type ListProductStockPageParams struct {
 	LowStock        bool
 	ExpiringFilter  bool
 	ExpiringUpper   pgtype.Date
+	Quarantined     bool
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	Limit           int32
@@ -419,6 +425,9 @@ type ListProductStockPageRow struct {
 //	manufacturer         ''   exact, case-insensitive
 //	low_stock            false; true = reorder_level > 0 AND sellable stock <
 //	                     reorder_level (the reorder scan's rule)
+//	quarantined          false; true = at least one batch with units set apart
+//	                     (quantity_quarantined > 0), found through the partial index
+//	                     idx_batches_tenant_quarantined (C-7)
 //	expiring_filter      false; true = a sellable batch with stock whose LAST
 //	                     SELLABLE DAY is on or before the window's end:
 //	                     expiry_date <= expiring_upper
@@ -440,6 +449,7 @@ func (q *Queries) ListProductStockPage(ctx context.Context, arg ListProductStock
 		arg.LowStock,
 		arg.ExpiringFilter,
 		arg.ExpiringUpper,
+		arg.Quarantined,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.Limit,

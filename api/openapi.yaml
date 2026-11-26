@@ -2875,6 +2875,11 @@ paths:
           required: false
           schema: { type: string, enum: ['true', 'false'] }
           description: "`true`: only products with `reorder_level` above 0 whose `stock_on_hand` is below it (the rule of the daily reorder alert; a product with `reorder_level` 0 is never low on stock). `false` or absent: no filter. Any other value: 400 `invalid_query`, `errors.low_stock: [invalid_type]`."
+        - name: quarantined
+          in: query
+          required: false
+          schema: { type: string, enum: ['true', 'false'] }
+          description: "C-7, the \"Held back\" view: `true` keeps only products with units set apart in quarantine (`stock_quarantined` above 0), filtered in SQL before the keyset page is cut and found through a partial index over the few batches that hold quarantined units. `false` or absent: no filter. Any other value: 400 `invalid_query`, `errors.quarantined: [invalid_type]`."
         - name: expiring_within_days
           in: query
           required: false
@@ -3023,6 +3028,35 @@ paths:
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+
+  /api/v1/inventory/products/{productId}/movements:
+    get:
+      tags: [inventory]
+      summary: The ledger of a whole product, across its batches (C-5)
+      description: |
+        "What happened to this medicine's stock": every movement of every batch of the product, newest
+        first (keyset on `(occurred_at, id)` DESC, ADR 0038, served by a (tenant, product, occurred_at,
+        id) index), each row with the `batch_number` of its batch (one join, never a lookup per line).
+        Optionally one movement `type`. The company's stock has no own/team/all scope (ADR 0076).
+        Gate `inventory.stock.read` or `.manage`, as the per-batch ledger.
+      parameters:
+        - { $ref: '#/components/parameters/ProductId' }
+        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker] }, description: 'Any other value is 400 `invalid_query`.' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: A page of the product's ledger
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListProductMovementsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`product_not_found`: the product is not in the company", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/inventory/products/{productId}/batches:
     post:
@@ -8048,13 +8082,32 @@ components:
         actor_membership_id:      { type: string, format: uuid }
         source_reference:         { type: string, maxLength: 200, description: 'Optional opaque external reference (future OrderID, PurchaseOrderID).' }
         occurred_at:              { type: string, format: date-time }
+        direction:                { type: string, enum: [up, down], description: 'Only on an `adjustment` row (C-6): `up` when the count added stock, `down` when it took stock away (the sign of `quantity`). Absent on every other type.' }
+
+    ProductMovementDto:
+      description: 'A ledger row of a whole product (C-5): the movement plus the number of the batch it moved, so a line names its batch without a lookup per line.'
+      allOf:
+        - { $ref: '#/components/schemas/MovementDto' }
+        - type: object
+          required: [batch_number]
+          properties:
+            batch_number: { type: string }
+
+    ListProductMovementsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ProductMovementDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     LogMovementRequest:
       type: object
       required: [type, quantity, reason]
       properties:
         type:             { type: string, enum: [inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker], description: 'Request-only enum: the types a caller may log. `quarantine` sets free units apart as "Not for sale" (never available or shippable); `release_quarantine` returns them (refused once the printed expiry month is over); `write_off` and `return_to_maker` take quarantined units out of on hand (write-off: destroyed or disposed of; return to the maker: sent back to the manufacturer; both are state changes: the batch and every ledger row stay; 409 `insufficient_quarantined` when asked for more than is set apart; both are allowed past the printed expiry). `outbound` is refused once the batch is past its PRINTED expiry (409 `batch_expired`): expired stock is never shipped, whoever reserved it. `reservation` and `release` belong to the order saga; they appear in the movement ledger READ shape (`MovementDto.type`) but are refused here with 422 invalid_movement_type, like any other value.' }
-        quantity:         { type: integer, format: int64, minimum: 1, description: 'Positive magnitude; direction implicit in type.' }
+        quantity:         { type: integer, format: int64, minimum: 1, description: 'Positive magnitude; direction implicit in type, and explicit in `direction` for an adjustment.' }
+        direction:        { type: string, enum: [up, down], description: 'C-6: REQUIRED when `type` is `adjustment` (422 `direction_required`; any other value is 422 `invalid_direction`), refused for every other type (422 `direction_not_allowed`). `up` adds `quantity` to the batch, `down` takes it away under the same rule as stock out (409 `insufficient_stock` below the units held by reservations and quarantine).' }
         reason:           { type: string, minLength: 1, maxLength: 500 }
         source_reference: { type: string, maxLength: 200 }
 

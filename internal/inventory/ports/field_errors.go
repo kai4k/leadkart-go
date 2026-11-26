@@ -94,6 +94,14 @@ func productStockFilters(q url.Values, filter *query.ProductListFilter) map[stri
 		errs.add("low_stock", ruleInvalidType)
 	}
 
+	switch q.Get("quarantined") {
+	case "", "false":
+	case "true":
+		filter.Quarantined = true
+	default:
+		errs.add("quarantined", ruleInvalidType)
+	}
+
 	if raw := q.Get("expiring_within_days"); raw != "" {
 		days, err := strconv.Atoi(raw)
 		if err != nil {

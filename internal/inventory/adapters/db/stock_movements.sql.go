@@ -211,6 +211,89 @@ func (q *Queries) ListMovementsByBatchPage(ctx context.Context, arg ListMovement
 	return items, nil
 }
 
+const listMovementsByProductPage = `-- name: ListMovementsByProductPage :many
+SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
+       m.type, m.quantity, m.quantity_on_hand_after,
+       m.reason, m.actor_membership_id, m.source_reference,
+       m.occurred_at, b.batch_number
+FROM   inventory.stock_movements m
+JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id
+WHERE  m.tenant_id = $1
+AND    m.product_id = $2
+AND    ($3::text = '' OR m.type = $3)
+AND    (m.occurred_at, m.id) < ($4::timestamptz, $5::uuid)
+ORDER  BY m.occurred_at DESC, m.id DESC
+LIMIT  $6
+`
+
+type ListMovementsByProductPageParams struct {
+	TenantID         pgtype.UUID
+	ProductID        pgtype.UUID
+	Type             string
+	CursorOccurredAt pgtype.Timestamptz
+	CursorID         pgtype.UUID
+	RowLimit         int32
+}
+
+type ListMovementsByProductPageRow struct {
+	ID                  pgtype.UUID
+	BatchID             pgtype.UUID
+	ProductID           pgtype.UUID
+	TenantID            pgtype.UUID
+	Type                string
+	Quantity            int64
+	QuantityOnHandAfter int64
+	Reason              string
+	ActorMembershipID   pgtype.UUID
+	SourceReference     *string
+	OccurredAt          pgtype.Timestamptz
+	BatchNumber         string
+}
+
+// The ledger of a WHOLE product across its batches (C-5), newest first, keyset on (occurred_at, id) DESC
+// per ADR 0038, each row carrying the number of its batch (one join, never a lookup per line). The
+// batch join is on the composite key the ledger's own foreign key uses. type ” = every type.
+// Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
+func (q *Queries) ListMovementsByProductPage(ctx context.Context, arg ListMovementsByProductPageParams) ([]ListMovementsByProductPageRow, error) {
+	rows, err := q.db.Query(ctx, listMovementsByProductPage,
+		arg.TenantID,
+		arg.ProductID,
+		arg.Type,
+		arg.CursorOccurredAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMovementsByProductPageRow
+	for rows.Next() {
+		var i ListMovementsByProductPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BatchID,
+			&i.ProductID,
+			&i.TenantID,
+			&i.Type,
+			&i.Quantity,
+			&i.QuantityOnHandAfter,
+			&i.Reason,
+			&i.ActorMembershipID,
+			&i.SourceReference,
+			&i.OccurredAt,
+			&i.BatchNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOutstandingReservationsForSource = `-- name: ListOutstandingReservationsForSource :many
 SELECT batch_id,
        product_id,
@@ -269,4 +352,20 @@ func (q *Queries) ListOutstandingReservationsForSource(ctx context.Context, arg 
 		return nil, err
 	}
 	return items, nil
+}
+
+const productExistsForTenant = `-- name: ProductExistsForTenant :one
+SELECT EXISTS (SELECT 1 FROM inventory.products WHERE tenant_id = $1 AND id = $2)
+`
+
+type ProductExistsForTenantParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+func (q *Queries) ProductExistsForTenant(ctx context.Context, arg ProductExistsForTenantParams) (bool, error) {
+	row := q.db.QueryRow(ctx, productExistsForTenant, arg.TenantID, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
