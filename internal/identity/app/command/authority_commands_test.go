@@ -97,6 +97,8 @@ func (u authzScopeUoW) WithinTx(ctx context.Context, _ pg.TxScope, fn func(conte
 
 type authzWorld struct {
 	members *membershiptest.FakeRepository
+	// history is the reporting-line history every manager command appends to (ADR 0076 L12).
+	history *membershiptest.FakeReportingHistory
 	// rotations collects the reason of every stamp rotation the handlers applied.
 	rotations                             []string
 	roles                                 *roletest.FakeRepository
@@ -108,7 +110,7 @@ type authzWorld struct {
 func newAuthzWorld(t *testing.T) *authzWorld {
 	t.Helper()
 	p := permission.IdentityPermissions
-	w := &authzWorld{members: membershiptest.NewFakeRepository(), roles: roletest.NewFakeRepository(), lock: &fakeAuthorityLock{}, next: 100}
+	w := &authzWorld{members: membershiptest.NewFakeRepository(), history: membershiptest.NewFakeReportingHistory(), roles: roletest.NewFakeRepository(), lock: &fakeAuthorityLock{}, next: 100}
 	w.owner = w.addRole(t, 1, role.SystemRoles.Tenant.CompanyOwner, true, role.HierarchyLevelOwner, p.Meta.TenantAdmin)
 	w.admin = w.addRole(t, 2, role.SystemRoles.Tenant.Administrator, false, role.HierarchyLevelAdmin, p.Meta.TenantAdmin)
 	w.manager = w.addRole(t, 3, role.SystemRoles.Tenant.SalesManager, false, role.HierarchyLevelManager, p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Roles.Approve)
@@ -219,8 +221,8 @@ func (w *authzWorld) handlersAt(now func() time.Time) handlers {
 		assign:   command.NewAssignUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 		revoke:   command.NewRevokeUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 		override: command.NewReplaceUserPermissionOverridesHandler(fakeUoW{}, l, w.members, w.roles, p, now),
-		setMgr:   command.NewAssignUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, now),
-		clearMgr: command.NewRemoveUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, now),
+		setMgr:   command.NewAssignUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
+		clearMgr: command.NewRemoveUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
 		deact:    command.NewDeactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 		react:    command.NewReactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 	}

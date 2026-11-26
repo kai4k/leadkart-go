@@ -380,6 +380,15 @@ const (
 	// characters after trim. 400 surface.
 	ErrCodeSearchQueryTooLong = "search_query_too_long"
 
+	// ErrCodeIDsRequired — GET /v1/users/names needs at least one id in ?ids=. 400 surface.
+	ErrCodeIDsRequired = "ids_required"
+
+	// ErrCodeTooManyIDs — GET /v1/users/names was asked for more than 100 ids. 400 surface.
+	ErrCodeTooManyIDs = "too_many_ids"
+
+	// ErrCodeInvalidIDs — an entry of GET /v1/users/names ?ids= is not a UUID. 400 surface.
+	ErrCodeInvalidIDs = "invalid_ids"
+
 	// ErrCodeInvalidStatusFilter — GET /v1/users ?status= is not one of
 	// active, inactive, all. 400 surface.
 	ErrCodeInvalidStatusFilter = "invalid_status_filter"

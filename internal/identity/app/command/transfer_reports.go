@@ -37,8 +37,8 @@ type TransferReportsCommand struct {
 	// NewManagerID is the member the reports move under. Zero means the leaver's effective
 	// manager (the nearest active member above them, else the Company Owner).
 	NewManagerID membership.ID
-	// Reason is why the reports move. It is validated by the port; ADR 0076 L12 (the
-	// reporting-line history, not built yet) is where it will be kept.
+	// Reason is why the reports move. It is validated by the port and kept on every row the call
+	// writes to the reporting-line history (ADR 0076 L12).
 	Reason string
 	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
@@ -58,11 +58,18 @@ type TransferReportsResult struct {
 }
 
 // TransferReportsHandler runs the bulk manager change.
-type TransferReportsHandler struct{ w authorityWriter }
+type TransferReportsHandler struct {
+	w   authorityWriter
+	log reportingLog
+}
 
 // NewTransferReportsHandler wires the handler. `now` is the explicit time source; nil means time.Now.
-func NewTransferReportsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) TransferReportsHandler {
-	return TransferReportsHandler{w: newAuthorityWriter("NewTransferReportsHandler", uow, lock, m, r, p, now)}
+// One row per moved report goes to `history` in the same transaction, all sharing one batch id.
+func NewTransferReportsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, history membership.ReportingHistory, now func() time.Time) TransferReportsHandler {
+	return TransferReportsHandler{
+		w:   newAuthorityWriter("NewTransferReportsHandler", uow, lock, m, r, p, now),
+		log: newReportingLog("NewTransferReportsHandler", history),
+	}
 }
 
 // Handle runs under the tenant authority lock, in one transaction. The new manager must be an
@@ -81,6 +88,9 @@ func (h TransferReportsHandler) Handle(ctx context.Context, cmd TransferReportsC
 	if !cmd.Actor.Valid() {
 		return TransferReportsResult{}, authority.ErrNoAuthority
 	}
+	if err := checkReason("reason", cmd.Reason); err != nil {
+		return TransferReportsResult{}, err
+	}
 	now := h.w.now()
 	var out TransferReportsResult
 	err := h.w.locked(ctx, cmd.TenantID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor) error {
@@ -91,15 +101,24 @@ func (h TransferReportsHandler) Handle(ctx context.Context, cmd TransferReportsC
 		// Every decision is made before the first write: nothing a write does can change what a
 		// later report's decision read, and a refusal leaves the call untouched.
 		out = plan.result
+		batch := newBatchID()
+		rows := make([]membership.ReportingChange, 0, len(plan.movers))
 		for _, id := range plan.movers {
 			if err := h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, id, func(m *membership.Membership) (bool, error) {
-				return true, m.AssignManager(plan.newManager, now)
+				prev := m.ReportsTo()
+				if err := m.AssignManager(plan.newManager, now); err != nil {
+					return false, err
+				}
+				if prev != plan.newManager {
+					rows = append(rows, reportingChange(actor, cmd.TenantID, id, prev, plan.newManager, cmd.Reason, batch, now))
+				}
+				return true, nil
 			}); err != nil {
 				return err
 			}
 			out.Moved = append(out.Moved, id)
 		}
-		return nil
+		return h.log.record(ctx, rows...)
 	})
 	if err != nil {
 		return TransferReportsResult{}, translateAuthorityWrite("transfer_reports", err)

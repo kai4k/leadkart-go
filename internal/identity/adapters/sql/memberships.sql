@@ -278,8 +278,23 @@ WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
   AND  p.is_active
   AND  NOT p.is_globally_suspended
   AND  (p.first_name || ' ' || p.last_name) ILIKE sqlc.arg(pattern)::text
+  -- ADR 0076 W5: bounded to the members the caller may assign to (their team, or themself).
+  -- restricted false is the whole company; restricted true with no ids is nobody.
+  AND  (NOT sqlc.arg(restricted)::bool OR m.id = ANY(sqlc.arg(within)::uuid[]))
 ORDER  BY lower(p.first_name), lower(p.last_name), m.id
 LIMIT  sqlc.arg('limit');
+
+-- name: ListMemberNames :many
+-- The names lookup of GET /users/names (ADR 0076 V11): the display-name parts and the status of
+-- the members of ONE tenant among a set of ids, any status (a leaver's name resolves for good).
+-- Nothing else is selected: no email, phone, person id, designation. tenant_id is bound
+-- explicitly on top of RLS, so an id of another company is simply absent. A primary-key probe
+-- per id.
+SELECT m.id AS membership_id, m.status, p.first_name, p.last_name
+FROM   identity.tenant_memberships m
+JOIN   identity.persons p ON p.id = m.person_id
+WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  m.id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: ListInactiveMembershipsInTenantPage :many
 -- Keyset-paginated INACTIVE listing (the ?status=inactive form of the users
@@ -305,6 +320,31 @@ FROM   identity.tenant_memberships
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
   AND  (joined_at, id) < (sqlc.arg(before_joined_at)::timestamptz, sqlc.arg(before_id)::uuid)
 ORDER  BY joined_at DESC, id DESC
+LIMIT  sqlc.arg('limit');
+
+-- name: ListMembershipsFilteredPage :many
+-- The users list narrowed by direct reports, by manager state and by role (ADR 0076 5.1), over
+-- the status the caller asks for ('active', 'inactive' or 'all'); same keyset as the three
+-- statements above. Every filter is optional (NULL / '' skip it). The manager and role tests are
+-- EXISTS probes on primary-key and idx_role_assignments lookups; reports_to has
+-- idx_memberships_reports_to.
+SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
+       m.designation, m.department, m.status_message, m.reports_to,
+       m.created_by_membership_id
+FROM   identity.tenant_memberships m
+WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  (sqlc.arg(status_filter)::text = 'all' OR m.status = sqlc.arg(status_filter)::text)
+  AND  (sqlc.narg(reports_to)::uuid IS NULL OR m.reports_to = sqlc.narg(reports_to)::uuid)
+  AND  (sqlc.arg(manager_filter)::text = ''
+        OR (sqlc.arg(manager_filter)::text = 'none' AND m.reports_to IS NULL)
+        OR (sqlc.arg(manager_filter)::text = 'inactive' AND EXISTS (
+              SELECT 1 FROM identity.tenant_memberships mgr
+              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'inactive')))
+  AND  (sqlc.narg(role_id)::uuid IS NULL OR EXISTS (
+              SELECT 1 FROM identity.role_assignments ra
+              WHERE  ra.membership_id = m.id AND ra.role_id = sqlc.narg(role_id)::uuid))
+  AND  (m.joined_at, m.id) < (sqlc.arg(before_joined_at)::timestamptz, sqlc.arg(before_id)::uuid)
+ORDER  BY m.joined_at DESC, m.id DESC
 LIMIT  sqlc.arg('limit');
 
 -- name: CountMembershipsByStatusInTenant :many

@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -41,6 +42,7 @@ func AuthorityFrom(ctx context.Context) authority.Actor {
 		IsPlatformOperator:   IsPlatformOperator(c),
 		IsImpersonation:      c.IsImpersonation(),
 		MayManageRoles:       mayManageRoles(c, own),
+		OperatorPersonID:     operatorPerson(c),
 		PlatformTenantID:     platformTenant,
 	})
 	if err != nil {
@@ -52,6 +54,16 @@ func AuthorityFrom(ctx context.Context) authority.Actor {
 // mayManageRoles is the fact the domain policy carries: the caller satisfies a role-management name
 // in its own tenant through platform authority (ADR 0073 addendum). The three names share one
 // rule (IsPlatformManagedRole), so any of them proves it.
+// operatorPerson is the platform person behind the call: the operator of an impersonation session
+// (the actor claim), else the token's own subject. It is stored only for the platform's own trail
+// (the reporting-line history), never decided on.
+func operatorPerson(c *jwt.Claims) person.ID {
+	if c.Act != nil && c.Act.Sub != "" {
+		return person.ID(c.Act.Sub)
+	}
+	return person.ID(c.Subject)
+}
+
 func mayManageRoles(c *jwt.Claims, own tenancy.ID) bool {
 	p := permission.IdentityPermissions.Roles
 	return satisfiesIn(c, own, p.Update) || satisfiesIn(c, own, p.Create) || satisfiesIn(c, own, p.Manage)

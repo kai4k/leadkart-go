@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -43,6 +44,10 @@ type ListAuditEventsByTenantQuery struct {
 	TenantID tenant.ID
 	Cursor   pagination.Cursor
 	PageSize int
+	// ActorMembershipID keeps what one member of the company did (active or not); From is
+	// inclusive and To exclusive. Zero values do not filter (ADR 0076 A3).
+	ActorMembershipID membership.ID
+	From, To          time.Time
 }
 
 // ListAuditEventsByTenantHandler depends on [audit.Reader] only; no
@@ -72,8 +77,15 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 		return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_tenant: parse tenant id: %w", err)
 	}
 
+	filter := audit.TenantFilter{From: q.From, To: q.To}
+	if !q.ActorMembershipID.IsZero() {
+		if filter.ActorMembershipID, err = uuid.Parse(q.ActorMembershipID.String()); err != nil {
+			return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_tenant: parse actor id: %w", err)
+		}
+	}
+
 	//nolint:gosec // pageSize capped at 200 by ClampPageSize
-	entries, err := h.reader.ListByTenant(ctx, tenantUUID, beforeAt, beforeID, int32(pageSize+1))
+	entries, err := h.reader.ListByTenant(ctx, tenantUUID, filter, beforeAt, beforeID, int32(pageSize+1))
 	if err != nil {
 		return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_tenant: %w", err)
 	}

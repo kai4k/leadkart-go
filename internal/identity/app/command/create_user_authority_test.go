@@ -74,7 +74,7 @@ func (w *authzWorld) createUserHandler(t *testing.T) (command.CreateUserHandler,
 	t.Helper()
 	persons := persontest.NewFakeRepository()
 	h := command.NewCreateUserHandler(fakeUoW{}, createUserPersons{persons}, w.members, awTenantRepo(t), awClock, testNewPersonID, testNewMembershipID).
-		WithAuthority(w.lock, w.roles)
+		WithAuthority(w.lock, w.roles).WithReportingHistory(w.history)
 	return h, persons
 }
 

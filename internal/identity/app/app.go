@@ -104,6 +104,8 @@ type Queries struct {
 	GetTenantBySlug           query.GetTenantBySlugHandler
 	GetUser                   query.GetUserHandler
 	GetUserOverrides          query.GetUserOverridesHandler
+	GetReportingHistory       query.GetReportingHistoryHandler
+	ResolveMemberNames        query.ResolveMemberNamesHandler
 	SearchMembers             query.SearchMembersHandler
 	ListUsers                 query.ListUsersHandler
 	ListUsersPaged            query.ListUsersPagedHandler

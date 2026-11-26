@@ -91,6 +91,7 @@ func TestRouteAuthz_IdentityRoutesRequirePermissions(t *testing.T) {
 		{"GET", "/api/v1/users", p.Users.View},
 		{"GET", "/api/v1/users/search?q=ab", p.Crm.Leads.Assign},
 		{"GET", u + azOther, p.Users.View},
+		{"GET", u + azOther + "/reporting-history", p.Users.View},
 		{"PATCH", u + azOther + "/profile", p.Users.Update},
 		{"POST", u + azOther + "/deactivate", p.Users.Deactivate},
 		{"POST", u + azOther + "/reactivate", p.Users.Reactivate},
@@ -148,11 +149,35 @@ func TestRouteAuthz_IdentityRoutesRequirePermissions(t *testing.T) {
 	}
 }
 
+// GET /users/names resolves names for attribution: a member who can read any record that carries an
+// actor stamp passes the gate (ADR 0076 V11, "anyone who can see the record"); one who can read none
+// does not.
+func TestRouteAuthz_MemberNamesNeedAReadablePartOfTheCompany(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	path := "/api/v1/users/names?ids=" + azOther
+	if rec := azServe(t, azClaims(), "GET", path, ""); rec.Code != http.StatusForbidden {
+		t.Errorf("member with no permission: status %d, want 403", rec.Code)
+	}
+	if rec := azServe(t, azClaims(p.Roles.View), "GET", path, ""); rec.Code != http.StatusForbidden {
+		t.Errorf("member who reads no record: status %d, want 403", rec.Code)
+	}
+	for _, perm := range []string{p.Crm.Leads.Read, p.Tasks.WorkItems.Read, p.Orders.Orders.Read, p.Orders.Quotations.Read, p.Dispatch.ConsignmentNotes.Read, p.Inventory.Stock.Read, p.Users.View, p.Tenants.View} {
+		if rec := azServe(t, azClaims(perm), "GET", path, ""); !gatePassed(rec.Code) {
+			t.Errorf("holder of %s: status %d, want gate pass (body %s)", perm, rec.Code, rec.Body.String())
+		}
+	}
+	// the literal route wins over {userId}: it is never read as a member id
+	if rec := azServe(t, azClaims(p.Crm.Leads.Read), "GET", "/api/v1/users/names", ""); strings.Contains(rec.Body.String(), "invalid_user_id") {
+		t.Errorf("GET /users/names was routed to GET /users/{userId}: %s", rec.Body.String())
+	}
+}
+
 func TestRouteAuthz_SelfServiceAndSelfTarget(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
 	u := "/api/v1/users/" + azSelf
-	for _, rt := range []struct{ method, path string }{{"GET", u}, {"PATCH", u + "/profile"}} {
+	for _, rt := range []struct{ method, path string }{{"GET", u}, {"GET", u + "/reporting-history"}, {"PATCH", u + "/profile"}} {
 		if rec := azServe(t, azClaims(), rt.method, rt.path, "{}"); !gatePassed(rec.Code) {
 			t.Errorf("self %s %s: status %d, want gate pass", rt.method, rt.path, rec.Code)
 		}
@@ -221,8 +246,8 @@ func selfTargetApp(t *testing.T) app.Application {
 	a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
 	a.Commands.RevokeUserRole = command.NewRevokeUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
 	a.Commands.ReplaceUserPermissionOverrides = command.NewReplaceUserPermissionOverridesHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
-	a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
-	a.Commands.RemoveUserManager = command.NewRemoveUserManagerHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
+	a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, membershiptest.NewFakeReportingHistory(), now)
+	a.Commands.RemoveUserManager = command.NewRemoveUserManagerHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, membershiptest.NewFakeReportingHistory(), now)
 	a.Commands.ReplaceRolePermissions = command.NewReplaceRolePermissionsHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
 	a.Commands.GrantRolePermission = command.NewGrantRolePermissionHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
 	a.Commands.RevokeRolePermission = command.NewRevokeRolePermissionHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)

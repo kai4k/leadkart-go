@@ -603,6 +603,8 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"platform.verification_calls": "append-only ledger (carries logged_by_membership_id)",
 		"crm.call_logs":               "append-only call audit (carries logged_by_membership_id) per ADR 0060",
 		"crm.assignment_history":      "append-only assignment audit (carries assigned_by_membership_id) per ADR 0060",
+		// ADR 0076 L12: the people-side twin of crm.assignment_history; the row IS the audit of who changed the link.
+		"identity.reporting_line_history": "append-only reporting-line audit (carries changed_by_membership_id, or act_operator_id for platform staff) per ADR 0076 L12",
 		// Platform globals:
 		"platform.platform_leads":      "marketplace global (carries verified_by_membership_id + sold_to_membership_id)",
 		"platform.lead_credits":        "balance aggregate (no creation event)",

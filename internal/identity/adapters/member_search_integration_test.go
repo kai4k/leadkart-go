@@ -21,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -75,7 +76,7 @@ func TestMemberSearchPG_OffersOnlyPeopleWhoCanBeAssigned(t *testing.T) {
 	seed(tnB.ID(), "OtherTenant", nil)
 
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tnA.ID().String()))
-	hits, err := search.SearchActiveMembers(ctx, tnA.ID(), marker, 20)
+	hits, err := search.SearchActiveMembers(ctx, tnA.ID(), marker, 20, query.Anyone())
 	if err != nil {
 		t.Fatalf("SearchActiveMembers: %v", err)
 	}
@@ -89,7 +90,7 @@ func TestMemberSearchPG_OffersOnlyPeopleWhoCanBeAssigned(t *testing.T) {
 
 	// The tenant B search sees only its own member, never tenant A's.
 	ctxB := tenancy.WithID(t.Context(), tenancy.ID(tnB.ID().String()))
-	hitsB, err := search.SearchActiveMembers(ctxB, tnB.ID(), marker, 20)
+	hitsB, err := search.SearchActiveMembers(ctxB, tnB.ID(), marker, 20, query.Anyone())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestMemberSearchPG_WildcardsMatchThemselves(t *testing.T) {
 	}
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
 	for q, want := range map[string]int{marker + " 50%": 1, marker + " a_": 1, marker + " ": 3, "%" + marker[:3] + "%": 0} {
-		hits, err := search.SearchActiveMembers(ctx, tn.ID(), q, 20)
+		hits, err := search.SearchActiveMembers(ctx, tn.ID(), q, 20, query.Anyone())
 		if err != nil {
 			t.Fatal(err)
 		}

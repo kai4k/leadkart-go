@@ -15,6 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -33,6 +34,11 @@ type ActorInput struct {
 	// platform operator, an impersonation session, a super user of the platform tenant. authn
 	// computes it with the one decision rule (satisfiesIn); false is the safe default.
 	MayManageRoles bool
+	// OperatorPersonID is the platform person behind the call when platform staff act: the
+	// operator of an impersonation session, or the caller's own person otherwise. authn
+	// supplies it for every caller; it is only ever stored for the platform's own trail
+	// (the reporting-line history), never decided on.
+	OperatorPersonID person.ID
 	// PlatformTenantID is the id of LeadKart's own tenant, read from the database and supplied by
 	// authn.AuthorityFrom for every caller (G2p). "Is this the platform tenant?" is decided on the
 	// TARGET tenant against this id, never on the actor's kind (G2o B1). Empty is the safe default:
@@ -54,6 +60,7 @@ type Actor struct {
 	platformOperator bool
 	impersonation    bool
 	mayManageRoles   bool
+	personID         person.ID // see ActorInput.OperatorPersonID
 	platformTenantID tenant.ID // canonical, or empty when unknown (see ActorInput.PlatformTenantID)
 	// holdUntil is, for a permission the actor holds ONLY through a time-bound
 	// override, when that override ends. Set by NarrowedBy from the fresh read;
@@ -95,12 +102,22 @@ func NewActor(in ActorInput) (Actor, error) {
 		ptid = tid
 	}
 	return Actor{valid: true, membershipID: mid, tenantID: tid, rank: rank, effective: effectiveSet(in.EffectivePermissions, in.MayManageRoles),
-		mayManageRoles: in.MayManageRoles, platformTenantID: ptid,
+		mayManageRoles: in.MayManageRoles, platformTenantID: ptid, personID: in.OperatorPersonID,
 		superUser: in.IsSuperUser, platformOperator: in.IsPlatformOperator, impersonation: in.IsImpersonation}, nil
 }
 
 // PlatformTenantID is the canonical id of LeadKart's own tenant the actor was built with, or empty when unknown.
 func (a Actor) PlatformTenantID() tenant.ID { return a.platformTenantID }
+
+// OperatorPersonID is the person behind the call (see [ActorInput.OperatorPersonID]), or empty.
+func (a Actor) OperatorPersonID() person.ID { return a.personID }
+
+// ActsAsMemberOf reports whether the actor's own membership is a member of tenantID and acts as
+// itself there: not platform staff in a foreign company and not an impersonation session. Only
+// then is [Actor.MembershipID] a member of that company; otherwise attribution is the operator.
+func (a Actor) ActsAsMemberOf(tenantID tenant.ID) bool {
+	return a.valid && !a.impersonation && sameTenant(a.tenantID, tenantID)
+}
 
 // Valid reports whether a was built by NewActor (the zero Actor is invalid and denies everything).
 func (a Actor) Valid() bool { return a.valid }

@@ -667,6 +667,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	tenants := adapters.NewTenantRepository(pool, tx)
 	persons := adapters.NewPersonRepository(pool, tx)
 	memberships := adapters.NewMembershipRepository(pool, tx)
+	reportingHistory := adapters.NewReportingHistoryPG(pool, tx)
 	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
 	preferences := adapters.NewPreferenceRepository(pool, tx)
 	roles := adapters.NewRoleRepository(pool, tx)
@@ -822,10 +823,10 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				ReplaceUserPermissionOverrides: command.NewReplaceUserPermissionOverridesHandler(tx, authorityLock, memberships, roles, persons, now),
-				AssignUserManager:              command.NewAssignUserManagerHandler(tx, authorityLock, memberships, roles, persons, now),
-				RemoveUserManager:              command.NewRemoveUserManagerHandler(tx, authorityLock, memberships, roles, persons, now),
-				TransferReports:                command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, now),
-				CreateUser:                     command.NewCreateUserHandler(tx, persons, memberships, tenants, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithArgonGate(argonGate),
+				AssignUserManager:              command.NewAssignUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
+				RemoveUserManager:              command.NewRemoveUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
+				TransferReports:                command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
+				CreateUser:                     command.NewCreateUserHandler(tx, persons, memberships, tenants, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
 				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -865,7 +866,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetTenantBySlug:           query.NewGetTenantBySlugHandler(tenants),
 				GetUser:                   query.NewGetUserHandler(memberships, persons),
 				GetUserOverrides:          query.NewGetUserOverridesHandler(memberships, roles, persons, now),
-				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx)),
+				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
+				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
+				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(pool, tx)),
 				ListUsers:                 query.NewListUsersHandler(memberships, persons),
 				ListUsersPaged:            query.NewListUsersPagedHandler(memberships, persons),
 				CountUsersByStatus:        query.NewCountUsersByStatusHandler(memberships),

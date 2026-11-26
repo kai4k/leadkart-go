@@ -554,6 +554,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"companysettings.policy_history":   {"SELECT", "INSERT"},
 		"common.dead_letter_replay":        {"SELECT", "INSERT"},
 		"common.dead_letter":               {"SELECT", "INSERT"},
+		"identity.reporting_line_history":  {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

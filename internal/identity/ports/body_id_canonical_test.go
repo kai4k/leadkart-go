@@ -166,7 +166,7 @@ func TestBodyID_ManagerIDReachesCommandCanonical(t *testing.T) {
 			roles := bodyManagerWorld(t, repo)
 			seedBodyActor(t, repo, roles)
 			var a app.Application
-			a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, repo, roles, bodyPersons{}, func() time.Time { return bodyNow })
+			a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, repo, roles, bodyPersons{}, membershiptest.NewFakeReportingHistory(), func() time.Time { return bodyNow })
 			a.Queries.GetUser = query.NewGetUserHandler(repo, bodyPersons{})
 			rec := azServeApp(t, a, bodyAdminClaims(permission.IdentityPermissions.Users.Update, permission.IdentityPermissions.Users.View), "PUT",
 				"/api/v1/users/"+azOther+"/manager", `{"manager_id":"`+spelled+`"}`)
@@ -192,7 +192,7 @@ func TestBodyID_ManagerIDSelfSpellingRejected(t *testing.T) {
 			repo := membershiptest.NewFakeRepository()
 			newBodyMembership(t, repo, azOther)
 			var a app.Application
-			a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, repo, roletest.NewFakeRepository(), bodyPersons{}, func() time.Time { return bodyNow })
+			a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, repo, roletest.NewFakeRepository(), bodyPersons{}, membershiptest.NewFakeReportingHistory(), func() time.Time { return bodyNow })
 			rec := azServeApp(t, a, bodyAdminClaims(permission.IdentityPermissions.Users.Update, permission.IdentityPermissions.Users.View), "PUT",
 				"/api/v1/users/"+azOther+"/manager", `{"manager_id":"`+spelled+`"}`)
 			if rec.Code != http.StatusUnprocessableEntity {

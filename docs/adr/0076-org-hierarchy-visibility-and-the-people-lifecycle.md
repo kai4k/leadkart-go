@@ -4,7 +4,7 @@
 **Date:** 2026-11-26
 **Amends:** [ADR 0075](0075-lead-scope-own-team-all.md) (the team walk, writes, reminders, the seeded grants) and two rules of [ADR 0069](0069-rank-hierarchy-and-grant-authority.md) (D3: replacing a manager who is inactive; D8: who "the requester's manager" is). ADR 0071, 0073 and 0074 stand as written. The amendments are also written into those two ADRs.
 **Closes review findings** (`.superpowers/sdd/final-review-go.md`): N-1, N-2, N-3, N-5, N-6, N-9, and N-4 through the test matrix. N-8 gets a measured trigger, not a build.
-**Delivered in phases.** Phase A (branch `feat/g4a-hierarchy-foundation`) builds the foundation; Phase B builds the CRM, Tasks, Orders and Dispatch behaviour on it. The section "Implementation status" at the end says exactly what each phase holds.
+**Delivered in phases.** Phase A (branch `feat/g4a-hierarchy-foundation`) builds the foundation; Phase B builds the CRM, Tasks, Orders and Dispatch behaviour on it; G4d (branch `feat/g4d-identity-lifecycle`) builds the identity items Phase A deferred (L12, names, directory filters, audit-feed filters). The section "Implementation status" at the end says exactly what each phase holds.
 
 ## Phase A resolver API (what the Phase B modules consume)
 
@@ -491,7 +491,7 @@ Steps 1 to 7 above, and:
 | `GET /api/v1/tasks/work-items/handover-summary?assignee={id}` | `tasks.work_items.read` | Count of that member's open work items within the caller's scope. |
 | `POST /api/v1/users/{userId}/reports/transfer` | `identity.users.update` | `{ manager_id?, reason }`; without `manager_id`, the member's effective manager. Works for an active or inactive `{userId}`. One transaction under the authority lock; each report decided as a single manager change. Answer 200 `{ moved: [], skipped: [{ user_id, code }] }`. |
 | `GET /api/v1/users/{userId}/reporting-history` | `identity.users.view`, or self | The reporting-line history of the member. |
-| `GET /api/v1/users/names?ids=` | any signed-in member of the company | Up to 100 ids. `[{ id, display_name, is_active }]`, inactive members included, nothing else (V11). |
+| `GET /api/v1/users/names?ids=` | any of the record-read permissions (as built, see section 10) | Up to 100 ids. `{ names: [{ id, display_name, is_active }] }`, inactive members included, nothing else (V11). Built in G4d. |
 | `GET /api/v1/platform/audit/access` | `platform.audit.view` | Platform-access rows, filtered by operator, company and time. |
 
 Each new write answers through `httpanswer.Answer` or is listed in ADR 0074 section 4 as answering its own envelope (the three bulk calls do). Each new route gets its OpenAPI operation and its row in the route gate table.
@@ -512,7 +512,7 @@ Everything is additive. No column is dropped, no row is deleted or rewritten, an
 |---|---|
 | Permission catalogue | Add `crm.leads.read_unassigned`, `tasks.work_items.read_team`, `platform.audit.view` (platform-reserved, in `platformReserved`). `tenant.admin` implies the first two automatically. |
 | Role catalogue | The grants of section 3; two new roles, Accounts Manager (20) and Accounts Executive (50), with their names in `role.SystemRoles`. |
-| `identity.reporting_line_history` (new) | `id`, `tenant_id`, `membership_id`, `previous_manager_id` (null), `manager_id` (null when cleared), `changed_by_membership_id` (null for an operator), `act_operator_id` (null), `reason`, `batch_id` (null), `changed_at`. Row-level security by tenant. The application role gets SELECT and INSERT only. Index `(tenant_id, membership_id, changed_at DESC)`. |
+| `identity.reporting_line_history` (new) | `id`, `tenant_id`, `membership_id`, `previous_manager_id` (null), `manager_id` (null when cleared), `changed_by_membership_id` (null for an operator), `act_operator_id` (null), `reason` (up to 500 characters), `batch_id` (null), `changed_at`. Row-level security by tenant. The application role gets SELECT and INSERT only. Index `(tenant_id, membership_id, changed_at DESC, id DESC)`. Built in G4d. |
 | Trigger on `identity.tenant_memberships.reports_to` | Refuses a cycle or a chain over 64 on INSERT and UPDATE (H8). |
 | `crm.assignment_history.batch_id` | New nullable uuid, set by the bulk call. |
 | Indexes | `crm.reminders (tenant_id, lead_id)` if absent; `tasks` work items `(tenant_id, assigned_by_membership_id)`; `common.audit_log_entry (tenant_id, user_id, occurred_at_utc DESC)`. Each is checked with EXPLAIN on the shipped statement, as the orders list indexes were. |
@@ -672,7 +672,28 @@ Decisions taken while building, where the draft left room:
 
 * **P4 writes a row for writes too** (`platform.scope.write`, next to `platform.scope.read`): the draft's headline is "every request a platform user runs in a foreign company writes one audit row", and a write's command audit row carries the operator but not the reason. Both actions are left out of the company feed.
 * **F2 measured**: the whole tree of a 5,000-member company (fan-out 8) reads in about 16 ms best-of-20 in the integration test container, row-level security evaluated per row (the 5 ms budget stays the target on production hardware; the closure-table trigger of F2 is unchanged). The planner needs statistics on `identity.tenant_memberships`: on a freshly seeded table without `ANALYZE` the same read took about 420 ms because it priced the tenant index as a few rows. Autovacuum does that in a real database.
-* **The transfer's `reason`** is required and validated, and is kept with the reporting-line history when L12 is built.
+* **The transfer's `reason`** is required and validated, and is kept with the reporting-line history (built in G4d).
+
+### G4d: the identity items Phase A deferred, built (branch `feat/g4d-identity-lifecycle`)
+
+| Rule | Where it lives |
+|---|---|
+| L12 reporting-line history | migration `20261126100001_identity_reporting_line_history.sql` (RLS, append-only: the application role holds SELECT and INSERT only, `pg.TablePrivilegeExceptions`); `membership.ReportingHistory` + `adapters.ReportingHistoryPG`; written inside the transaction of `AssignUserManager`, `RemoveUserManager`, `TransferReports` and `CreateUser` (`app/command/reporting_history.go`); a change that leaves the link as it was writes no row |
+| `GET /users/{userId}/reporting-history` | `identity.users.view` or the member themself, the gate of `GET /users/{userId}`; keyset, newest first; readable for a leaver; `app/query/reporting_history.go` |
+| The transfer's `reason` | stored on every row the call writes, all sharing one `batch_id`; bounded to 500 characters (`reason_too_long`, `reason_invalid_characters`, field-named like the commerce text limits) |
+| `POST /users` `manager_id` | decided by `authority.Actor.MayReplaceManager` + `rejectManagerCycle` before any write (a refusal creates nobody), first history row written with the member (`CreateUserHandler.placeUnderManager`) |
+| `GET /users` filters | `reports_to` (any status unless `status` is named), `manager=none\|inactive` (the leaver screen's flag), `role`; one filtered statement (`ListMembershipsFilteredPage`); the plain listings keep the ADR 0038 partial-index path |
+| `GET /users/names` (V11) | `query.ResolveMemberNamesHandler` over `MemberNamesPG`; `{id, display_name, is_active}` only, inactive members included, unknown and foreign ids absent |
+| Audit feed `actor`, `from`, `to` (A3) | `audit.TenantFilter`; the actor is resolved to the acting person inside the company in the same statement; index `idx_audit_tenant_user_time` (migration `20261126100002_audit_log_tenant_user_index.sql`, EXPLAIN-checked by `TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex`) |
+| `GET /users/search` (W5, 5.1) | bounded inside the statement to the caller's CRM lead scope (`authn.LeadScopeInput` + `leadscope.Resolve`) |
+
+Decisions taken while building, where the draft left room:
+
+* **Who changed it, for platform staff.** The draft's `changed_by_membership_id` (null for an operator) and `act_operator_id` are both columns; the operator of an impersonation session or the platform person of an operator-scope write is stored in `act_operator_id` (`authority.Actor.OperatorPersonID`, from the token's actor claim or subject) and never leaves the platform: the company-facing answer says `by_support` and nothing more, the rule the activity feed already follows.
+* **`GET /users/names` gate.** The draft said "any signed-in member". The route honours `X-Tenant-Id`, and the scope-classification gate allows that only behind a permission, so the gate is "any of the record-read permissions" (`identity.users.view`, `identity.tenants.view`, `crm.leads.read`, `tasks.work_items.read`, `orders.quotations.read`, `orders.orders.read`, `dispatch.consignment_notes.read`, `inventory.stock.read`): whoever can see a record that carries an actor stamp can resolve the name on it. No new permission key.
+* **`reports_to` lists every status by default.** "Direct reports, any status" (5.1): a leaver's reports must show whatever their status, so with `reports_to` and no `status` the listing is `all`; `status` still wins when named.
+* **The audit actor is a membership, the stored actor is a person.** The filter takes the membership id the web already holds and the SQL resolves it through `identity.tenant_memberships` of the same company, so another company's membership matches nothing. Rows an operator wrote under an impersonation session carry the operator's person and are therefore not part of a member's trail, as the feed already hides them.
+* **Not built:** the audit-feed filters on the platform-access trail (`GET /platform/audit/access`) already had `operator`, `tenant`, `from`, `to` in Phase A; nothing was added there.
 
 ### Phase B, G4c: built (branch `feat/g4c-orders-dispatch`)
 
@@ -689,8 +710,8 @@ Two decisions taken while building. A restricted caller's create of a consignmen
 
 ### Phase A: deferred to Phase B or later (named, not forgotten)
 
-* L12 `identity.reporting_line_history` and `GET /users/{userId}/reporting-history`; `POST /users` `manager_id`; the `GET /users` filters (`reports_to`, `manager=none|inactive`); `GET /users/names`; the audit-feed filters `actor`, `from`, `to`; the reporting-line side of the leaver screen.
 * W1 to W9, W11 (every Orders, Tasks and Dispatch write follows the read scope; assignment targets; terminal-stage reassignment; reminders and tasks that move with a lead), the unassigned pool in the CRM data path, the bulk lead and task transfers, the handover queue and summaries (G4b, G4c). The resolver they need is above. **G4c has since built W1 to W3 and W11 for Orders and Dispatch (section above); the CRM and Tasks parts stay with G4b.**
+* ~~L12 `identity.reporting_line_history` and `GET /users/{userId}/reporting-history`; `POST /users` `manager_id`; the `GET /users` filters (`reports_to`, `manager=none|inactive`); `GET /users/names`; the audit-feed filters `actor`, `from`, `to`; the reporting-line side of the leaver screen.~~ Built in G4d, above.
 * The owner-column plan of F3 (N-8) stays a measured trigger, not a build.
 
 ### Phase B, G4b: built (branch `feat/g4b-crm-tasks`: CRM leads, reminders, Tasks)

@@ -167,7 +167,16 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// A literal path beats the {userId} wildcard in the mux.
 		leadsAssign := authn.RequirePermission(verifier, stampValidator, p.Crm.Leads.Assign)
 		mux.Handle("GET /api/v1/users/search", leadsAssign(handleSearchMembers(log, a)))
+		// ADR 0076 V11: names for attribution (an actor stamp on a lead, a quotation, a history row),
+		// inactive members included. Readable by a member who can read any record that carries a
+		// stamp: that is exactly "anyone who can see the record". Nothing but id, display name and status.
+		recordReader := authn.RequireAnyPermission(verifier, stampValidator,
+			p.Users.View, p.Tenants.View, p.Crm.Leads.Read, p.Tasks.WorkItems.Read,
+			p.Orders.Quotations.Read, p.Orders.Orders.Read, p.Dispatch.ConsignmentNotes.Read, p.Inventory.Stock.Read)
+		mux.Handle("GET /api/v1/users/names", recordReader(handleMemberNames(log, a)))
 		mux.Handle("GET /api/v1/users/{userId}", userSelfOrView(handleGetUser(log, a)))
+		// ADR 0076 L12: every manager change of the member; the same gate as the member's own read.
+		mux.Handle("GET /api/v1/users/{userId}/reporting-history", userSelfOrView(handleGetReportingHistory(log, a)))
 		mux.Handle("PATCH /api/v1/users/{userId}/profile",
 			writable(userSelfOrUpdate(handleUpdateUserProfile(log, a))))
 		mux.Handle("POST /api/v1/users/{userId}/deactivate",

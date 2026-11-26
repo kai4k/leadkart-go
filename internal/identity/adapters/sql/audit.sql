@@ -21,13 +21,21 @@ SELECT id, action, user_id, tenant_id, correlation_id,
        occurred_at_utc, duration_ms, succeeded, failure_reason, payload,
        act_operator_id, act_session_id, act_reason
 FROM   common.audit_log_entry
-WHERE  tenant_id = $1
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 -- A re-announcement of an unchanged stored state (the daily anti-entropy job) is
 -- not an event in the tenant timeline.
 AND    action NOT LIKE '%.policy\_republished.v1'
 -- What LeadKart staff read in the company is not the company's timeline: those rows are read
 -- through the platform-access route (ADR 0076 P5, ListPlatformAccessPage).
 AND    action NOT IN ('platform.scope.read', 'platform.scope.write')
+-- ADR 0076 A3: what one member did, active or not. The member is resolved to the acting person
+-- inside THIS tenant (a membership of another company resolves to nothing, so it matches nothing).
+-- Backed by idx_audit_tenant_user_time (tenant_id, user_id, occurred_at_utc DESC).
+AND    (sqlc.narg('actor_membership_id')::uuid IS NULL OR user_id = (
+           SELECT m.person_id FROM identity.tenant_memberships m
+           WHERE  m.id = sqlc.narg('actor_membership_id')::uuid AND m.tenant_id = sqlc.arg(tenant_id)::uuid))
+AND    (sqlc.narg('from_at')::timestamptz IS NULL OR occurred_at_utc >= sqlc.narg('from_at')::timestamptz)
+AND    (sqlc.narg('to_at')::timestamptz IS NULL OR occurred_at_utc < sqlc.narg('to_at')::timestamptz)
 AND    (occurred_at_utc, id) < (sqlc.arg(before_occurred)::timestamptz, sqlc.arg(before_id)::uuid)
 ORDER  BY occurred_at_utc DESC, id DESC
 LIMIT  sqlc.arg('limit');

@@ -27,9 +27,10 @@ import (
 // Subsequent pages: pass the LAST row's (OccurredAtUTC, ID) from the
 // previous page.
 type Reader interface {
-	// ListByTenant returns up to limit entries scoped to tenantID,
-	// strictly older than (before, beforeID) in keyset tuple order.
-	ListByTenant(ctx context.Context, tenantID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int32) ([]Entry, error)
+	// ListByTenant returns up to limit entries scoped to tenantID that match f,
+	// strictly older than (before, beforeID) in keyset tuple order. The platform-
+	// access rows are never part of the company's feed (ADR 0076 P5).
+	ListByTenant(ctx context.Context, tenantID uuid.UUID, f TenantFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]Entry, error)
 
 	// ListByUser returns up to limit entries scoped to userID,
 	// strictly older than (before, beforeID) in keyset tuple order.
@@ -52,6 +53,16 @@ const (
 // IsPlatformAccessAction reports whether action is a platform-access row.
 func IsPlatformAccessAction(action string) bool {
 	return action == ActionPlatformScopeRead || action == ActionPlatformScopeWrite
+}
+
+// TenantFilter narrows a company's activity feed (ADR 0076 A3). A zero field does not filter.
+type TenantFilter struct {
+	// ActorMembershipID keeps what one member of the company did, active or not: the row's acting
+	// person is resolved through that membership in the same company. A membership that is not
+	// the company's matches nothing.
+	ActorMembershipID uuid.UUID
+	From              time.Time // inclusive
+	To                time.Time // exclusive
 }
 
 // AccessFilter narrows the platform-access trail. A zero field does not filter.

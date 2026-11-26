@@ -223,17 +223,29 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 // tenant.admin, Super Admin and platform users holding platform.tenants.view)
 // is all-scope here, so no module has to name it.
 func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, perms leadscope.Perms) (leadscope.Scope, error) {
-	c, ok := ClaimsFromContext(ctx)
+	in, ok := LeadScopeInput(ctx, perms)
 	if !ok {
 		return leadscope.Scope{}, nil
 	}
 	tenantID, _ := EffectiveTenantID(ctx)
-	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), leadscope.Input{
+	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), in)
+}
+
+// LeadScopeInput is what [ResolveLeadScope] resolves: the caller's own membership and which scope
+// tiers their permissions give them in the effective tenant. A handler that resolves the scope in
+// its own query handler (which owns the reporting-tree reader) hands this over instead. ok is false
+// without claims; the zero Input then reaches nobody.
+func LeadScopeInput(ctx context.Context, perms leadscope.Perms) (leadscope.Input, bool) {
+	c, ok := ClaimsFromContext(ctx)
+	if !ok {
+		return leadscope.Input{}, false
+	}
+	return leadscope.Input{
 		MembershipID: c.MembershipID,
 		All:          CanActAcrossTenants(c) || (perms.ReadAll != "" && Satisfies(ctx, perms.ReadAll)),
 		Team:         perms.ReadTeam != "" && Satisfies(ctx, perms.ReadTeam),
 		Unassigned:   perms.ReadUnassigned != "" && Satisfies(ctx, perms.ReadUnassigned),
-	})
+	}, true
 }
 
 // MaySelfOrSatisfy is the predicate behind RequirePermissionOrSelf: the target

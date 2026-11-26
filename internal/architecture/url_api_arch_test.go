@@ -227,6 +227,7 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"history":                true, // uncountable sub-resource: the version history of one policy (ADR 0070)
 		"bulk-assign":            true, // verb-as-resource: the bulk transfer of leads (ADR 0076 L6, section 5.2), like reset-password
 		"handover-summary":       true, // uncountable read: what a leaver holds, per member (ADR 0076 section 5.2)
+		"reporting-history":      true, // uncountable sub-resource: a member's manager-change history (ADR 0076 L12), the path the ADR names
 		"search":                 true,
 		"login":                  true,
 		"logout":                 true,
