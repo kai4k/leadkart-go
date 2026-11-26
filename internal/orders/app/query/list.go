@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
@@ -61,21 +62,55 @@ type ListOrdersPageQuery struct {
 	Scope leadscope.Scope
 }
 
+// ListOption configures a list handler.
+type ListOption func(*scopedListLog)
+
+// WithListLog sets the logger of the scoped-list measurement (ADR 0076 F3). The default discards it.
+func WithListLog(log *slog.Logger) ListOption {
+	return func(l *scopedListLog) { l.log = log }
+}
+
+// scopedListLog is the measurement ADR 0076 F3 waits on: for every list restricted to a caller's
+// scope, how many members the scope holds, how many lead ids the list was bound to, and how long the
+// list took. When a scoped list binds more than 50,000 lead ids or its 95th percentile passes 150 ms,
+// the owner column on orders and quotations is built; until then this line is the only evidence.
+type scopedListLog struct{ log *slog.Logger }
+
+func newScopedListLog(opts []ListOption) scopedListLog {
+	l := scopedListLog{log: slog.New(slog.DiscardHandler)}
+	for _, o := range opts {
+		o(&l)
+	}
+	return l
+}
+
+// record logs one scoped list; a whole-company list (restricted false) binds no ids and is not logged.
+func (l scopedListLog) record(ctx context.Context, list string, tenantID tenant.ID, scope leadscope.Scope, restricted bool, leadIDsBound int, started time.Time) {
+	if !restricted {
+		return
+	}
+	l.log.InfoContext(ctx, "scoped list",
+		"list", list, "tenant_id", tenantID.String(),
+		"members_in_scope", len(scope.Members()), "lead_ids_bound", leadIDsBound,
+		"duration_ms", time.Since(started).Milliseconds())
+}
+
 // ListOrdersPageHandler returns a keyset-paginated page of orders.
 type ListOrdersPageHandler struct {
-	orders OrderReader
-	leads  leadscope.LeadSource
+	orders  OrderReader
+	leads   leadscope.LeadSource
+	measure scopedListLog
 }
 
 // NewListOrdersPageHandler wires the handler. leads answers which leads belong to a scope.
-func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource) ListOrdersPageHandler {
+func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource, opts ...ListOption) ListOrdersPageHandler {
 	if orders == nil {
 		panic("query: NewListOrdersPageHandler orders required")
 	}
 	if leads == nil {
 		panic("query: NewListOrdersPageHandler leads required")
 	}
-	return ListOrdersPageHandler{orders: orders, leads: leads}
+	return ListOrdersPageHandler{orders: orders, leads: leads, measure: newScopedListLog(opts)}
 }
 
 // Handle asks the reader for one row more than the page holds;
@@ -85,11 +120,13 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	if q.TenantID.IsZero() {
 		return pagination.Page[OrderView]{}, errors.New("orders list_orders: tenant id required")
 	}
+	started := time.Now()
 	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	if restricted && len(leadIDs) == 0 {
+		h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[OrderView]{Items: []OrderView{}}, nil
 	}
 	q.Filter.RestrictToLeads, q.Filter.LeadIDs = restricted, leadIDs
@@ -98,6 +135,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
+	h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, len(leadIDs), started)
 	page := pagination.BuildPage(rows, size, func(v OrderView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
@@ -120,17 +158,18 @@ type ListQuotationsPageQuery struct {
 type ListQuotationsPageHandler struct {
 	quotations QuotationReader
 	leads      leadscope.LeadSource
+	measure    scopedListLog
 }
 
 // NewListQuotationsPageHandler wires the handler.
-func NewListQuotationsPageHandler(quotations QuotationReader, leads leadscope.LeadSource) ListQuotationsPageHandler {
+func NewListQuotationsPageHandler(quotations QuotationReader, leads leadscope.LeadSource, opts ...ListOption) ListQuotationsPageHandler {
 	if quotations == nil {
 		panic("query: NewListQuotationsPageHandler quotations required")
 	}
 	if leads == nil {
 		panic("query: NewListQuotationsPageHandler leads required")
 	}
-	return ListQuotationsPageHandler{quotations: quotations, leads: leads}
+	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: newScopedListLog(opts)}
 }
 
 // Handle mirrors [ListOrdersPageHandler.Handle].
@@ -138,11 +177,13 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 	if q.TenantID.IsZero() {
 		return pagination.Page[QuotationView]{}, errors.New("orders list_quotations: tenant id required")
 	}
+	started := time.Now()
 	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
 	if err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	if restricted && len(leadIDs) == 0 {
+		h.measure.record(ctx, "quotations", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[QuotationView]{Items: []QuotationView{}}, nil
 	}
 	q.Filter.RestrictToLeads, q.Filter.LeadIDs = restricted, leadIDs
@@ -151,6 +192,7 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 	if err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
+	h.measure.record(ctx, "quotations", q.TenantID, q.Scope, restricted, len(leadIDs), started)
 	page := pagination.BuildPage(rows, size, func(v QuotationView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})

@@ -1259,8 +1259,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:            ordersquery.NewGetOrderHandler(orders, leadAssignments),
-			ListOrdersPage:      ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments),
-			ListQuotationsPage:  ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments),
+			ListOrdersPage:      ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, ordersquery.WithListLog(slog.Default())),
+			ListQuotationsPage:  ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, ordersquery.WithListLog(slog.Default())),
 			GetQuotation:        ordersquery.NewGetQuotationHandler(quotations, leadAssignments),
 			GetInvoiceByOrder:   ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
 			ListPaymentsByOrder: ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
