@@ -29,7 +29,7 @@ import (
 )
 
 // tasksHierarchyAdapter answers the Tasks-side HierarchyReader interfaces
-// (command and query) from the shared reporting-tree reader (hierarchy_reader.go,
+// (command and query) from the shared reporting-tree reader (common/hierarchy/hierarchypg,
 // ADR 0076). Tasks wants the ACTIVE members of the subtree: a work item may only
 // be handed to a living subordinate. The walk itself now passes through inactive
 // members, so a report under a member who has left stays reachable (N-3), and it
