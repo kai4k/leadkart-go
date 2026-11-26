@@ -25,6 +25,7 @@ type Commands struct {
 	CompleteWorkItem      command.CompleteWorkItemHandler
 	CancelWorkItem        command.CancelWorkItemHandler
 	ReassignWorkItem      command.ReassignWorkItemHandler
+	BulkReassign          command.BulkReassignWorkItemsHandler
 	MarkOverdue           command.MarkOverdueHandler
 	AutoCreateFromCallLog command.AutoCreateFromCallLogHandler
 	AutoCreateFollowUp    command.AutoCreateFollowUpHandler
@@ -36,4 +37,6 @@ type Queries struct {
 	GetWorkItem   query.GetWorkItemHandler
 	ListWorkItems query.ListWorkItemsHandler
 	Dashboard     query.DashboardHandler
+	// HandoverSummary answers what one member holds, for the leaver's handover (ADR 0076).
+	HandoverSummary query.HandoverSummaryHandler
 }

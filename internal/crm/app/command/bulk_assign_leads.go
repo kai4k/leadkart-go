@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -13,10 +14,10 @@ import (
 )
 
 // MaxBulkLeads is the most leads one bulk call moves (ADR 0076 L6): one transaction, bounded.
-const MaxBulkLeads = 500
+const MaxBulkLeads = bulktransfer.Max
 
 // ErrBulkSelection surfaces when a bulk call names neither lead ids nor a source member, or both.
-var ErrBulkSelection = errors.New("crm bulk assign: name either lead ids or a source member")
+var ErrBulkSelection = bulktransfer.ErrSelection
 
 // SkipCodeLeadNotFound marks a lead the caller may not see (or that does not exist): skipped, not
 // failed, and indistinguishable between the two (ADR 0076 V10).
@@ -87,13 +88,10 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || cmd.ActedBy == "" {
 		return BulkAssignLeadsResult{}, errors.New("crm bulk assign: tenant, target and actor required")
 	}
-	if (len(cmd.LeadIDs) == 0) == (cmd.FromAssignee == "") {
-		return BulkAssignLeadsResult{}, ErrBulkSelection
+	if err := bulktransfer.CheckSelection(len(cmd.LeadIDs), cmd.FromAssignee); err != nil {
+		return BulkAssignLeadsResult{}, err
 	}
-	limit := cmd.Limit
-	if limit <= 0 || limit > MaxBulkLeads {
-		limit = MaxBulkLeads
-	}
+	limit := bulktransfer.Limit(cmd.Limit)
 	if cmd.EligibleAssignee != nil {
 		ok, err := cmd.EligibleAssignee(ctx, cmd.ToAssignee)
 		if err != nil {
@@ -136,40 +134,15 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 
 // selectLeads picks the leads of this call and, for "everything of member A", how many more match.
 func (h BulkAssignLeadsHandler) selectLeads(ctx context.Context, cmd BulkAssignLeadsCommand, limit int) (ids []crmlead.ID, remaining int, err error) {
-	if len(cmd.LeadIDs) > 0 {
-		ids = slices.Compact(slices.Clone(cmd.LeadIDs))
-		if len(ids) > limit {
-			return nil, 0, fmt.Errorf("crm bulk assign: %d leads named, at most %d: %w", len(ids), limit, ErrBulkSelection)
-		}
-		return ids, 0, nil
-	}
 	filter := crmlead.ListFilter{AssigneeMembershipID: cmd.FromAssignee, SelfFilter: cmd.OnlyAssignedTo}
 	if len(cmd.Stages) == 1 {
 		filter.Stage = cmd.Stages[0]
 	}
-	var cursor pagination.Cursor
-	for {
-		page, err := h.leads.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)
-		if err != nil {
-			return nil, 0, fmt.Errorf("crm bulk assign: list the source member's leads: %w", err)
-		}
-		for _, l := range page.Items {
-			if len(cmd.Stages) > 1 && !slices.Contains(cmd.Stages, l.Stage()) {
-				continue
-			}
-			if len(ids) < limit {
-				ids = append(ids, l.ID())
-			} else {
-				remaining++
-			}
-		}
-		if !page.HasMore || remaining >= MaxBulkLeads {
-			return ids, remaining, nil
-		}
-		next, err := pagination.Decode(page.NextCursor)
-		if err != nil {
-			return nil, 0, fmt.Errorf("crm bulk assign: next page: %w", err)
-		}
-		cursor = next
-	}
+	return bulktransfer.Pick(cmd.LeadIDs, limit,
+		func(cursor pagination.Cursor) (pagination.Page[*crmlead.CrmLead], error) {
+			return h.leads.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)
+		},
+		func(l *crmlead.CrmLead) (crmlead.ID, bool) {
+			return l.ID(), len(cmd.Stages) <= 1 || slices.Contains(cmd.Stages, l.Stage())
+		})
 }

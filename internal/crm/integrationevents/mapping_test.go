@@ -67,6 +67,7 @@ func TestFromDomainEvent_AssignedV1_FirstAndReassign(t *testing.T) {
 	}
 
 	reassign := first
+	reassign.Reason = "leaver"
 	reassign.PreviousAssignee = memberA.String()
 	reassign.AssigneeMembershipID = memberB.String()
 	got2, err := integrationevents.FromDomainEvent(reassign)
@@ -74,6 +75,9 @@ func TestFromDomainEvent_AssignedV1_FirstAndReassign(t *testing.T) {
 		t.Fatalf("reassign err: %v", err)
 	}
 	v2 := got2.(integrationevents.CrmLeadAssignedV1)
+	if v2.Reason != "leaver" || v1.Reason != "" {
+		t.Fatalf("reason: first %q, reassign %q (ADR 0076 W7: consumers audit the move with the same reason)", v1.Reason, v2.Reason)
+	}
 	if v2.PreviousAssignee != memberA {
 		t.Fatalf("prev: %v", v2.PreviousAssignee)
 	}

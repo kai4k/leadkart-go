@@ -86,6 +86,15 @@ type MatureLeadScanWorker struct {
 	create  command.CreateReminderHandler
 	log     *slog.Logger
 	now     func() time.Time
+	dir     Directory
+}
+
+// WithCustody makes the scan write a leaver's reminder to their effective manager (ADR 0076 L4):
+// the row keeps the leaver as assignee and names the manager as responsible. Without it the scan
+// writes the assignee only.
+func (w *MatureLeadScanWorker) WithCustody(dir Directory) *MatureLeadScanWorker {
+	w.dir = dir
+	return w
 }
 
 // NewMatureLeadScanWorker wires the worker. All args required.
@@ -125,14 +134,28 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 	duplicates := 0
 	failures := 0
 	due := now.Add(MatureLeadThreshold) // give the assignee a window equal to the threshold to act
+	var cust *custodian
+	if w.dir != nil {
+		cust = newCustodian(w.dir)
+	}
 	for _, c := range candidates {
+		var responsible string
+		if cust != nil { // ADR 0076 L4: a leaver's reminder is written to their manager, on the row
+			if responsible, err = cust.responsible(ctx, c.TenantID, c.AssignedToMembershipID); err != nil {
+				w.log.ErrorContext(ctx, "crm mature-lead scan: custody lookup",
+					"lead_id", c.LeadID.String(), "tenant_id", c.TenantID.String(), "err", err)
+				failures++
+				continue
+			}
+		}
 		out, err := w.create.Handle(ctx, command.CreateReminderCommand{
-			TenantID:               c.TenantID,
-			LeadID:                 c.LeadID,
-			AssignedToMembershipID: c.AssignedToMembershipID,
-			Type:                   reminder.TypeMatureLead,
-			DueAt:                  due,
-			Notes:                  matureLeadNotes(c, cutoff),
+			TenantID:                c.TenantID,
+			LeadID:                  c.LeadID,
+			AssignedToMembershipID:  c.AssignedToMembershipID,
+			ResponsibleMembershipID: responsible,
+			Type:                    reminder.TypeMatureLead,
+			DueAt:                   due,
+			Notes:                   matureLeadNotes(c, cutoff),
 		})
 		switch {
 		case err == nil && out.AlreadyExisted:

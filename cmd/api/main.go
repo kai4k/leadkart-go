@@ -868,7 +868,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetUserOverrides:          query.NewGetUserOverridesHandler(memberships, roles, persons, now),
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
 				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
-				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(pool, tx)),
+				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(tx)),
 				ListUsers:                 query.NewListUsersHandler(memberships, persons),
 				ListUsersPaged:            query.NewListUsersPagedHandler(memberships, persons),
 				CountUsersByStatus:        query.NewCountUsersByStatusHandler(memberships),
@@ -1026,7 +1026,7 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 
 	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, now, newHistoryID)
-	tree := newProductionHierarchyReader(pool, tx)
+	tree := newProductionHierarchyReader(tx)
 	return crmWiringResult{
 		App: crmapp.Application{
 			// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
@@ -1051,6 +1051,9 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 				GetLead:              crmquery.NewGetLeadHandler(leads),
 				ListLeads:            crmquery.NewListLeadsHandler(leads),
 				ListPendingReminders: crmquery.NewListPendingRemindersHandler(reminders),
+
+				ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
+				ListCallLogs:          crmquery.NewListCallLogsHandler(calls),
 			},
 		},
 	}
@@ -1069,6 +1072,7 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 	hierarchy := newTasksHierarchyAdapter(pool, tx)
 	members := newTasksMembershipAdapter(pool, tx)
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
+	reassign := taskscommand.NewReassignWorkItemHandler(repo, hierarchy, members, now)
 
 	return tasksapp.Application{
 		// the team tier of the work-item scope walks the reporting tree (ADR 0076 section 2.3)
@@ -1078,7 +1082,8 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 			StartWorkItem:         taskscommand.NewStartWorkItemHandler(repo, now),
 			CompleteWorkItem:      taskscommand.NewCompleteWorkItemHandler(repo, now),
 			CancelWorkItem:        taskscommand.NewCancelWorkItemHandler(repo, now),
-			ReassignWorkItem:      taskscommand.NewReassignWorkItemHandler(repo, hierarchy, members, now),
+			ReassignWorkItem:      reassign,
+			BulkReassign:          taskscommand.NewBulkReassignWorkItemsHandler(reassign, repo, func() string { return ids.NewV7().String() }),
 			MarkOverdue:           taskscommand.NewMarkOverdueHandler(repo, now),
 			AutoCreateFromCallLog: taskscommand.NewAutoCreateFromCallLogHandler(repo, now, newWorkItemID),
 			AutoCreateFollowUp:    taskscommand.NewAutoCreateFollowUpHandler(repo, now, newWorkItemID),
@@ -1088,6 +1093,8 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 			GetWorkItem:   tasksquery.NewGetWorkItemHandler(repo),
 			ListWorkItems: tasksquery.NewListWorkItemsHandler(repo),
 			Dashboard:     tasksquery.NewDashboardHandler(repo, hierarchy, now),
+
+			HandoverSummary: tasksquery.NewHandoverSummaryHandler(repo),
 		},
 	}
 }
@@ -1186,7 +1193,7 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 
 	return dispatchapp.Application{
 		// a consignment note follows its order's lead scope (ADR 0076 N-9)
-		LeadTeam:        newProductionHierarchyReader(pool, tx),
+		LeadTeam:        newProductionHierarchyReader(tx),
 		LeadAssignments: newCrmLeadAssignments(pool, tx),
 		OrderLeads:      orderLeadLookup{tx: tx},
 		Commands: dispatchapp.Commands{
@@ -1233,7 +1240,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	leadAssignments := newCrmLeadAssignments(pool, tx)
 
 	return ordersapp.Application{
-		LeadTeam: newProductionHierarchyReader(pool, tx),
+		LeadTeam: newProductionHierarchyReader(tx),
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
 			CreateQuotation:    orderscommand.NewCreateQuotationHandler(quotations, now, newQuotationID),

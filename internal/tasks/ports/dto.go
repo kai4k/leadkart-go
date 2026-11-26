@@ -27,6 +27,7 @@ type WorkItemDto struct {
 	CancelledAt            time.Time `json:"cancelled_at,omitzero"`
 	CancellationReason     string    `json:"cancellation_reason,omitzero"`
 	BatchID                string    `json:"batch_id,omitzero"`
+	LeadID                 string    `json:"lead_id,omitzero"`
 	SourceModule           string    `json:"source_module,omitzero"`
 	SourceEntityType       string    `json:"source_entity_type,omitzero"`
 	SourceEntityID         string    `json:"source_entity_id,omitzero"`
@@ -52,6 +53,40 @@ type CreateWorkItemRequest struct {
 	AssignedToMembershipID string    `json:"assigned_to_membership_id"`
 	BatchID                string    `json:"batch_id,omitzero"`
 	DueAt                  time.Time `json:"due_at"`
+}
+
+// BulkReassignWorkItemsRequest is the body for POST /api/v1/tasks/work-items/bulk-reassign (ADR 0076
+// L6), the twin of the CRM bulk-assign body. Name either work_item_ids (up to 500) or
+// from_assignee_membership_id (every open task that member holds); never both. reason is required.
+type BulkReassignWorkItemsRequest struct {
+	ToAssigneeMembershipID   string   `json:"to_assignee_membership_id"`
+	Reason                   string   `json:"reason"`
+	WorkItemIDs              []string `json:"work_item_ids,omitzero"`
+	FromAssigneeMembershipID string   `json:"from_assignee_membership_id,omitzero"`
+}
+
+// BulkReassignSkipped is a task one bulk call did not move.
+type BulkReassignSkipped struct {
+	WorkItemID string `json:"work_item_id"`
+	Code       string `json:"code"`
+}
+
+// BulkReassignWorkItemsResponse is the answer of one bulk call: the batch id the moved tasks'
+// events share, how many moved, the ones skipped, and how many more of the source member's open
+// tasks match (call again while it is above zero).
+type BulkReassignWorkItemsResponse struct {
+	BatchID   string                `json:"batch_id"`
+	Moved     int                   `json:"moved"`
+	Skipped   []BulkReassignSkipped `json:"skipped"`
+	Remaining int                   `json:"remaining"`
+}
+
+// HandoverSummaryResponse is GET /api/v1/tasks/work-items/handover-summary: the open tasks one
+// member holds, within the caller's scope, so a manager sees what a leaver leaves behind.
+type HandoverSummaryResponse struct {
+	AssigneeMembershipID string         `json:"assignee_membership_id"`
+	Open                 int            `json:"open"`
+	OpenByState          map[string]int `json:"open_by_state"`
 }
 
 // CreateWorkItemResponse returns the new work-item ID.

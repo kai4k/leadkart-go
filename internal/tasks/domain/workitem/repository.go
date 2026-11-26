@@ -89,6 +89,17 @@ type Repository interface {
 	// are scoped to a single membership (self view). `asOf` is the
 	// reference instant for Today (same calendar day) + CompletedToday.
 	CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, asOf time.Time) (DashboardCounts, error)
+
+	// CountOpenByState returns how many open tasks (pending, in progress, overdue) one member
+	// holds: what a leaver leaves behind (ADR 0076 handover summary).
+	CountOpenByState(ctx context.Context, tenantID tenant.ID, assignee string) (OpenCounts, error)
+}
+
+// OpenCounts is the open tasks one member holds, by state.
+type OpenCounts struct {
+	Pending    int
+	InProgress int
+	Overdue    int
 }
 
 // ListFilter narrows the work-item-list result set. All fields are
@@ -99,8 +110,12 @@ type ListFilter struct {
 	Priority               Priority
 	AssignedToMembershipID string
 	BatchID                string
-	DueBefore              time.Time
-	DueAfter               time.Time
+	// LeadID keeps the tasks raised for this CRM lead (ADR 0076 W7).
+	LeadID string
+	// OpenOnly keeps tasks that are not terminal: pending, in progress or overdue.
+	OpenOnly  bool
+	DueBefore time.Time
+	DueAfter  time.Time
 
 	// SelfFilter constrains the result set to work items assigned to one of these
 	// members: the caller's scope (ADR 0076 section 2.3: themselves, or their

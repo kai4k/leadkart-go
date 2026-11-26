@@ -37,6 +37,7 @@ type WorkItemView struct {
 	CancelledAt            time.Time
 	CancellationReason     string
 	BatchID                string
+	LeadID                 string
 	SourceModule           string
 	SourceEntityType       string
 	SourceEntityID         string
@@ -62,6 +63,7 @@ func newWorkItemView(w *workitem.WorkItem) WorkItemView {
 		CancelledAt:            w.CancelledAt(),
 		CancellationReason:     w.CancellationReason(),
 		BatchID:                w.BatchID(),
+		LeadID:                 w.LeadID(),
 		SourceModule:           src.Module,
 		SourceEntityType:       src.EntityType,
 		SourceEntityID:         src.EntityID,

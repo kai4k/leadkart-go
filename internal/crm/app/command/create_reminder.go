@@ -40,11 +40,14 @@ type CreateReminderCommand struct {
 	TenantID               tenant.ID
 	LeadID                 crmlead.ID
 	AssignedToMembershipID string
-	CreatedByMembershipID  string
-	SourceCallLogID        string
-	Type                   reminder.Type
-	DueAt                  time.Time
-	Notes                  string
+	// ResponsibleMembershipID names who stands in while the assignee has left (ADR 0076 L4): the
+	// mature-lead scan sets it to the assignee's effective manager. Empty = the assignee is active.
+	ResponsibleMembershipID string
+	CreatedByMembershipID   string
+	SourceCallLogID         string
+	Type                    reminder.Type
+	DueAt                   time.Time
+	Notes                   string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -151,6 +154,11 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 		var err error
 		if r, err = buildReminder(h.newReminderID(), cmd, h.now()); err != nil {
 			return fmt.Errorf("crm create_reminder: factory: %w", err)
+		}
+		if cmd.ResponsibleMembershipID != "" {
+			if err = r.StandInFor(cmd.ResponsibleMembershipID); err != nil {
+				return fmt.Errorf("crm create_reminder: stand-in: %w", err)
+			}
 		}
 		// A unique violation aborts the transaction, so a duplicate leaves the
 		// closure as an error (rolling back) and is turned into the success

@@ -203,6 +203,8 @@ type CrmReminder struct {
 	CancelledByMembershipID  pgtype.UUID
 	CancelReason             string
 	CreatedAt                pgtype.Timestamptz
+	// The assignee's nearest active manager while the assignee has left (ADR 0076 L4); NULL while the assignee is active. Cleared when the reminder follows its lead to a new assignee.
+	ResponsibleMembershipID pgtype.UUID
 }
 
 // Transport document per shipment (ADR 0063). State machine: pending → dispatched → in_transit → delivered | failed. One per order via UNIQUE(tenant_id, order_id). Tenant-scoped RLS.
@@ -797,4 +799,6 @@ type TasksWorkItem struct {
 	CreatedByMembershipID  pgtype.UUID
 	IsDeleted              bool
 	DeletedAt              pgtype.Timestamptz
+	// The CRM lead this task is about (crm.crm_leads.id; soft reference). Set by the auto-create paths; the open tasks of a reassigned lead follow it (ADR 0076 W7). NULL = no lead.
+	LeadID pgtype.UUID
 }

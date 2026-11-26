@@ -47,6 +47,7 @@ type WorkItemAssignedV1 struct {
 	NewAssigneeMembershipID  uuid.UUID `json:"new_assignee_membership_id"`
 	ReassignedByMembershipID uuid.UUID `json:"reassigned_by_membership_id"`
 	Reason                   string    `json:"reason,omitzero"`
+	BatchID                  string    `json:"batch_id,omitzero"` // the bulk call that moved it (ADR 0076 L6)
 	OccurredAtUTC            time.Time `json:"occurred_at_utc"`
 }
 

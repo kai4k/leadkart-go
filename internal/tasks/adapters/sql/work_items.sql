@@ -17,15 +17,15 @@ INSERT INTO tasks.work_items (
     title, description,
     assigned_to_membership_id, assigned_by_membership_id,
     due_at, completed_at, cancelled_at, cancellation_reason,
-    batch_id, source_module, source_entity_type, source_entity_id,
+    batch_id, source_module, source_entity_type, source_entity_id, lead_id,
     created_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
     $8, $9,
     $10, $11, $12, $13,
-    $14, $15, $16, $17,
-    $18, $19
+    $14, $15, $16, $17, $18,
+    $19, $20
 );
 
 -- name: GetWorkItemByID :one
@@ -33,7 +33,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  id = $1
@@ -44,7 +44,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  source_entity_type = $1
@@ -76,7 +76,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  tenant_id = $1
@@ -89,6 +89,8 @@ WHERE  tenant_id = $1
         OR assigned_to_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
         OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
   AND  (sqlc.narg('batch_id')::uuid IS NULL OR batch_id = sqlc.narg('batch_id')::uuid)
+  AND  (sqlc.narg('lead_id')::uuid IS NULL OR lead_id = sqlc.narg('lead_id')::uuid)
+  AND  (NOT sqlc.arg('open_only')::bool OR state IN ('pending', 'in_progress', 'overdue'))
   AND  (sqlc.narg('due_before')::timestamptz IS NULL OR due_at <  sqlc.narg('due_before')::timestamptz)
   AND  (sqlc.narg('due_after')::timestamptz  IS NULL OR due_at >  sqlc.narg('due_after')::timestamptz)
   AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR
@@ -104,7 +106,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  NOT is_deleted
@@ -114,6 +116,16 @@ WHERE  NOT is_deleted
 ORDER  BY due_at ASC
 LIMIT  sqlc.arg('row_limit')::int;
 
+
+-- name: CountOpenByAssignee :many
+-- The open tasks one member holds, by state: the tasks half of the handover summary (ADR 0076).
+SELECT state, COUNT(*)::int AS n
+FROM   tasks.work_items
+WHERE  tenant_id = $1
+  AND  NOT is_deleted
+  AND  assigned_to_membership_id = $2
+  AND  state IN ('pending', 'in_progress', 'overdue')
+GROUP  BY state;
 
 -- name: DashboardCounts :one
 -- Single-query CTE produces the BRD §6.8 dashboard counts:

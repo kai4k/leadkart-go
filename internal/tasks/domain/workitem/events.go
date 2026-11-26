@@ -95,6 +95,7 @@ type ReassignedEvent struct {
 	NewAssigneeMembershipID  string
 	ReassignedByMembershipID string
 	Reason                   string
+	BatchID                  string // the bulk call that moved it (ADR 0076 L6); "" for a single reassignment
 	At                       time.Time
 }
 

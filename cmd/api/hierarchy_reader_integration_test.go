@@ -29,6 +29,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -39,7 +40,7 @@ import (
 // hierarchyWorld is a fixture plus a reader whose log and counter the tests can read.
 type hierarchyWorld struct {
 	f       e2eFixture
-	reader  *hierarchyReader
+	reader  *hierarchypg.Reader
 	logs    *bytes.Buffer
 	metrics *metric.ManualReader
 	owner   registeredTenant
@@ -54,7 +55,7 @@ func newHierarchyWorld(t *testing.T) hierarchyWorld {
 	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) }) // arch-test:context-background — cleanup runs after the test context is canceled
 	return hierarchyWorld{
 		f:       f,
-		reader:  newHierarchyReader(f.Pool, pg.NewTransactor(f.Pool), slog.New(slog.NewTextHandler(logs, nil)), mp.Meter("test")),
+		reader:  hierarchypg.New(pg.NewTransactor(f.Pool), slog.New(slog.NewTextHandler(logs, nil)), mp.Meter("test")),
 		logs:    logs,
 		metrics: reader,
 		owner:   f.registerAndLogin(t, "hier"),

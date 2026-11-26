@@ -12,6 +12,10 @@ var ErrWorkItemNotFound = errors.New("tasks: work item not found")
 // task in a terminal state (completed / cancelled).
 var ErrWorkItemTerminal = errors.New("tasks: work item is terminal")
 
+// ErrReasonRequired surfaces when a command that needs a reason (cancel, reassign) got none; it
+// answers after the scope check (ADR 0076 W2).
+var ErrReasonRequired = errors.New("tasks: reason required")
+
 // ErrForbiddenReassign surfaces when a reassign command's actor
 // lacks the hierarchy authority to move the task to the requested
 // new assignee (BRD §6.7 visibility rule).

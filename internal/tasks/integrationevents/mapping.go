@@ -170,6 +170,7 @@ func FromDomainEvent(d any) (Event, error) {
 			NewAssigneeMembershipID:  newAssignee,
 			ReassignedByMembershipID: reassignedBy,
 			Reason:                   e.Reason,
+			BatchID:                  e.BatchID,
 			OccurredAtUTC:            e.At.UTC(),
 		}, nil
 

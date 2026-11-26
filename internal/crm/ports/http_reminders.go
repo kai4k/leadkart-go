@@ -328,6 +328,7 @@ func reminderToDto(v query.ReminderView) ReminderDto {
 		TenantID:                 v.TenantID,
 		LeadID:                   v.LeadID,
 		AssignedToMembershipID:   v.AssignedToMembershipID,
+		ResponsibleMembershipID:  v.ResponsibleMembershipID,
 		CreatedByMembershipID:    v.CreatedByMembershipID,
 		SourceCallLogID:          v.SourceCallLogID,
 		Type:                     v.Type,

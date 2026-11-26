@@ -106,6 +106,10 @@ type WorkItem struct {
 
 	batchID string
 	source  Source
+	// leadID links a task raised for a CRM lead to that lead (ADR 0076 W7), so the task follows the
+	// lead when it is reassigned. Empty for a task that belongs to no lead. A soft cross-module
+	// reference: no foreign key, the lead lives in the CRM schema.
+	leadID string
 
 	createdAt             time.Time
 	createdByMembershipID string
@@ -127,6 +131,7 @@ type NewParams struct {
 	CreatedByMembershipID  string
 	DueAt                  time.Time
 	BatchID                string // optional bulk-assignment correlation
+	LeadID                 string // optional CRM lead the task is about (ADR 0076 W7)
 	Now                    time.Time
 }
 
@@ -155,6 +160,7 @@ type AutoCreateParams struct {
 	DueAt                  time.Time
 	BatchID                string
 	Source                 Source
+	LeadID                 string // optional CRM lead the task is about (ADR 0076 W7)
 	Now                    time.Time
 }
 
@@ -186,6 +192,7 @@ func NewAutoCreated(p AutoCreateParams) (*WorkItem, error) {
 		CreatedByMembershipID:  p.CreatedByMembershipID,
 		DueAt:                  p.DueAt,
 		BatchID:                p.BatchID,
+		LeadID:                 p.LeadID,
 		Now:                    p.Now,
 	}, p.Source)
 }
@@ -207,6 +214,9 @@ func newCommon(p NewParams, src Source) (*WorkItem, error) {
 		return nil, err
 	}
 	if err := validateOptionalUUID("batch id", p.BatchID); err != nil {
+		return nil, err
+	}
+	if err := validateOptionalUUID("lead id", p.LeadID); err != nil {
 		return nil, err
 	}
 	if !p.Type.IsValid() {
@@ -250,6 +260,7 @@ func newCommon(p NewParams, src Source) (*WorkItem, error) {
 		dueAt:                  p.DueAt.UTC(),
 		batchID:                p.BatchID,
 		source:                 src,
+		leadID:                 p.LeadID,
 		createdAt:              p.Now.UTC(),
 		createdByMembershipID:  p.CreatedByMembershipID,
 	}
@@ -292,6 +303,7 @@ type Snapshot struct {
 	CancellationReason     string
 	BatchID                string
 	Source                 Source
+	LeadID                 string
 	CreatedAt              time.Time
 	CreatedByMembershipID  string
 }
@@ -316,6 +328,7 @@ func UnmarshalFromDB(s Snapshot) *WorkItem {
 		cancellationReason:     s.CancellationReason,
 		batchID:                s.BatchID,
 		source:                 s.Source,
+		leadID:                 s.LeadID,
 		createdAt:              s.CreatedAt,
 		createdByMembershipID:  s.CreatedByMembershipID,
 	}
@@ -351,6 +364,9 @@ func (w *WorkItem) AssignedToMembershipID() string { return w.assignedToMembersh
 // assigned the task (unchanged by Reassign — see [ReassignedEvent]
 // for the change-actor).
 func (w *WorkItem) AssignedByMembershipID() string { return w.assignedByMembershipID }
+
+// LeadID returns the CRM lead this task is about, or "" when it belongs to none (ADR 0076 W7).
+func (w *WorkItem) LeadID() string { return w.leadID }
 
 // DueAt returns the due timestamp (UTC).
 func (w *WorkItem) DueAt() time.Time { return w.dueAt }
@@ -517,7 +533,16 @@ func (w *WorkItem) MarkOverdue(now time.Time) error {
 // the identity hierarchy reader). Idempotent on self-transition.
 // Refuses reassignment of terminal tasks.
 func (w *WorkItem) Reassign(newAssigneeID, reassignedByID, reason string, now time.Time) error {
+	return w.ReassignInBatch(newAssigneeID, reassignedByID, reason, "", now)
+}
+
+// ReassignInBatch is [WorkItem.Reassign] for one task of a bulk transfer (ADR 0076 L6): the event
+// carries the id the call minted, shared by every task it moved. batchID is a UUID or "".
+func (w *WorkItem) ReassignInBatch(newAssigneeID, reassignedByID, reason, batchID string, now time.Time) error {
 	if err := validateUUIDString("new assignee id", newAssigneeID); err != nil {
+		return err
+	}
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
 		return err
 	}
 	if err := validateUUIDString("reassigned-by id", reassignedByID); err != nil {
@@ -541,6 +566,7 @@ func (w *WorkItem) Reassign(newAssigneeID, reassignedByID, reason string, now ti
 		NewAssigneeMembershipID:  newAssigneeID,
 		ReassignedByMembershipID: reassignedByID,
 		Reason:                   reason,
+		BatchID:                  batchID,
 		At:                       now.UTC(),
 	})
 	return nil

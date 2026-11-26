@@ -21,7 +21,7 @@ type AutoCreateFromCallLogCommand struct {
 	CallLogID            string // source.EntityID = call_log uuid
 	LoggedByMembershipID string
 	CallbackAt           time.Time
-	LeadID               string // for the task title; empty allowed
+	LeadID               string // the lead the call was about; the task follows it on reassignment (ADR 0076 W7); empty allowed
 	LeadContactName      string // for the task title; empty allowed
 }
 
@@ -86,6 +86,7 @@ func (h AutoCreateFromCallLogHandler) Handle(ctx context.Context, cmd AutoCreate
 		CreatedByMembershipID:  cmd.LoggedByMembershipID,
 		DueAt:                  cmd.CallbackAt,
 		Now:                    now,
+		LeadID:                 cmd.LeadID,
 		Source: workitem.Source{
 			Module:     "crm",
 			EntityType: "call_log",
@@ -184,6 +185,7 @@ func (h AutoCreateFollowUpHandler) Handle(ctx context.Context, cmd AutoCreateFol
 		CreatedByMembershipID:  cmd.ConvertedByMembershipID,
 		DueAt:                  cmd.DueAt,
 		Now:                    now,
+		LeadID:                 cmd.LeadID,
 		Source: workitem.Source{
 			Module:     "crm",
 			EntityType: "crm_lead",

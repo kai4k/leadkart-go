@@ -46,6 +46,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
+	"go.opentelemetry.io/otel"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/riverqueue/river"
@@ -55,6 +56,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -331,6 +333,8 @@ func run(ctx context.Context, stdout *os.File) error {
 	tasksMarkOverdue := taskscommand.NewMarkOverdueHandler(tasksRepo, time.Now)
 	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete, logger)
 	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
+	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
+	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, time.Now), logger)
 
 	// Dispatch module (ADR 0063 — BRD §6.6). Consumes the Orders
 	// `orders.order_packed.v1` event → mint a pending ConsignmentNote slot;
@@ -458,7 +462,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback)...)
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
-	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub)...)
+	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub)...)
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
@@ -480,10 +484,18 @@ func run(ctx context.Context, stdout *os.File) error {
 	workers := river.NewWorkers()
 	// CRM mature-lead daily scan (BRD §4.7) — flags converted leads
 	// with no reorder activity in the configured window.
+	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
+	// it at creation; the hourly custody sweep keeps rows current. Both read the shared tree reader.
+	reminderTree := hierarchypg.New(tx, logger, otel.Meter(hierarchypg.MeterName))
 	if err := river.AddWorkerSafely(workers, crmjobs.NewMatureLeadScanWorker(
 		crmMatureScanner, crmCreateReminder, logger, time.Now,
-	)); err != nil {
+	).WithCustody(reminderTree)); err != nil {
 		return fmt.Errorf("register crm mature-lead scan worker: %w", err)
+	}
+	if err := river.AddWorkerSafely(workers, crmjobs.NewReminderCustodyWorker(
+		crmadapters.NewReminderCustodyPG(pool, tx), reminderTree, logger,
+	)); err != nil {
+		return fmt.Errorf("register crm reminder custody worker: %w", err)
 	}
 	// Inventory expiry + reorder daily scans (BRD §6.5) — emit alert events
 	// for batches nearing expiry / products below reorder level.
@@ -532,6 +544,13 @@ func run(ctx context.Context, stdout *os.File) error {
 				return crmjobs.MatureLeadScanJob{}, nil
 			},
 			&river.PeriodicJobOpts{RunOnStart: false},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(crmjobs.ReminderCustodyInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return crmjobs.ReminderCustodyJob{}, nil
+			},
+			&river.PeriodicJobOpts{RunOnStart: true},
 		),
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.
 		inventoryjobs.ExpiryPeriodicJob(),

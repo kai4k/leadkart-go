@@ -1,8 +1,9 @@
-// hierarchy_reader.go — the composition-root implementation of hierarchy.Reader (ADR 0076
-// H1-H9): the one place that reads identity.tenant_memberships.reports_to for every module.
-// A module may not read another module's schema, so Tasks, CRM, Orders and Dispatch all reach the
-// reporting tree through small interfaces bound to this reader.
-package main
+// Package hierarchypg is the one Postgres implementation of hierarchy.Reader (ADR 0076
+// H1-H9): the single place that reads identity.tenant_memberships.reports_to for every
+// module. A module may not read another module's schema, so Tasks, CRM, Orders and
+// Dispatch reach the reporting tree through small interfaces bound to this reader, and
+// the two binaries (cmd/api, cmd/worker) construct it the same way ([New] with [MeterName]).
+package hierarchypg
 
 import (
 	"context"
@@ -13,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
@@ -21,10 +21,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-// hierarchySubtreeSQL walks DOWN from one member through every report at any depth, active or not
+// subtreeSQL walks DOWN from one member through every report at any depth, active or not
 // (H4). CYCLE stops a loop written by raw SQL (H9) and the depth predicate caps the walk at
 // MaxReportingDepth ($3); capped marks a node at the cap that still has reports.
-const hierarchySubtreeSQL = `
+const subtreeSQL = `
 WITH RECURSIVE tree AS (
     SELECT m.id, m.status, 0 AS depth
     FROM   identity.tenant_memberships m
@@ -43,9 +43,9 @@ FROM   tree
 ORDER  BY depth, id
 `
 
-// hierarchyEffectiveManagerSQL walks UP from one member and returns the nearest active member above
+// effectiveManagerSQL walks UP from one member and returns the nearest active member above
 // (H5); when none is active it falls back to an active Company Owner of the company.
-const hierarchyEffectiveManagerSQL = `
+const effectiveManagerSQL = `
 WITH RECURSIVE up AS (
     SELECT m.reports_to AS id, 1 AS hops
     FROM   identity.tenant_memberships m
@@ -73,29 +73,30 @@ ORDER  BY rank, id
 LIMIT  1
 `
 
-// hierarchyReader implements [hierarchy.Reader] on Postgres.
-type hierarchyReader struct {
+// Reader implements [hierarchy.Reader] on Postgres.
+type Reader struct {
 	tx        *pg.Transactor
 	log       *slog.Logger
 	truncated metric.Int64Counter
 }
 
-var _ hierarchy.Reader = (*hierarchyReader)(nil)
+var _ hierarchy.Reader = (*Reader)(nil)
 
-// newHierarchyReader wires the reader. meter carries the counter
-// leadkart.hierarchy.walk_truncated (production passes otel.Meter).
-func newHierarchyReader(pool *pgxpool.Pool, tx *pg.Transactor, log *slog.Logger, meter metric.Meter) *hierarchyReader {
-	_ = pool // the transactor owns the pool; kept in the signature so wiring reads like its siblings
+// New wires the reader. meter carries the counter leadkart.hierarchy.walk_truncated.
+func New(tx *pg.Transactor, log *slog.Logger, meter metric.Meter) *Reader {
 	counter, err := meter.Int64Counter("leadkart.hierarchy.walk_truncated",
 		metric.WithDescription("Reporting-tree walks cut short by a cycle or by the depth cap (ADR 0076 H9)"))
 	if err != nil {
 		log.Error("hierarchy: cannot create the walk_truncated counter", "err", err)
 	}
-	return &hierarchyReader{tx: tx, log: log, truncated: counter}
+	return &Reader{tx: tx, log: log, truncated: counter}
 }
 
+// MeterName is the OpenTelemetry meter both binaries pass to [New].
+const MeterName = "leadkart/hierarchy"
+
 // Subtree satisfies hierarchy.Reader.
-func (r *hierarchyReader) Subtree(ctx context.Context, tenantID tenancy.ID, memberID string) ([]hierarchy.Node, error) {
+func (r *Reader) Subtree(ctx context.Context, tenantID tenancy.ID, memberID string) ([]hierarchy.Node, error) {
 	tid, mid, err := parseTenantAndMember(tenantID, memberID)
 	if err != nil {
 		return nil, err
@@ -103,7 +104,7 @@ func (r *hierarchyReader) Subtree(ctx context.Context, tenantID tenancy.ID, memb
 	out := []hierarchy.Node{}
 	var cycles, capped int
 	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := tx.Query(ctx, hierarchySubtreeSQL, tid, mid, int32(hierarchy.MaxReportingDepth))
+		rows, qerr := tx.Query(ctx, subtreeSQL, tid, mid, int32(hierarchy.MaxReportingDepth))
 		if qerr != nil {
 			return fmt.Errorf("hierarchy subtree: query: %w", qerr)
 		}
@@ -138,9 +139,9 @@ func (r *hierarchyReader) Subtree(ctx context.Context, tenantID tenancy.ID, memb
 	return out, nil
 }
 
-// InactiveMemberIDs lists the company's members who are not active: those who have left (ADR 0076
-// L1), whose leads are the handover queue. It satisfies the CRM Directory.
-func (r *hierarchyReader) InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error) {
+// InactiveMemberIDs lists the company's members who are not active: those who have left (ADR
+// 0076 L1), whose leads are the handover queue. It satisfies the CRM Directory.
+func (r *Reader) InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
 		return nil, fmt.Errorf("hierarchy: parse tenant id %q: %w", tenantID, err)
@@ -165,7 +166,7 @@ func (r *hierarchyReader) InactiveMemberIDs(ctx context.Context, tenantID tenanc
 }
 
 // reportTruncated is H9: the walk returned what it found; make the bad data loud.
-func (r *hierarchyReader) reportTruncated(ctx context.Context, tenantID tenancy.ID, memberID string, cycles, capped int) {
+func (r *Reader) reportTruncated(ctx context.Context, tenantID tenancy.ID, memberID string, cycles, capped int) {
 	r.log.ErrorContext(ctx, "hierarchy walk truncated: the reporting tree has a cycle or is deeper than the cap",
 		"tenant_id", string(tenantID), "member_id", memberID, "cycle_rows", cycles, "capped_nodes", capped,
 		"max_depth", hierarchy.MaxReportingDepth)
@@ -175,7 +176,7 @@ func (r *hierarchyReader) reportTruncated(ctx context.Context, tenantID tenancy.
 }
 
 // EffectiveManager satisfies hierarchy.Reader.
-func (r *hierarchyReader) EffectiveManager(ctx context.Context, tenantID tenancy.ID, memberID string) (string, error) {
+func (r *Reader) EffectiveManager(ctx context.Context, tenantID tenancy.ID, memberID string) (string, error) {
 	tid, mid, err := parseTenantAndMember(tenantID, memberID)
 	if err != nil {
 		return "", err
@@ -183,7 +184,7 @@ func (r *hierarchyReader) EffectiveManager(ctx context.Context, tenantID tenancy
 	var out string
 	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var id pgtype.UUID
-		qerr := tx.QueryRow(ctx, hierarchyEffectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id)
+		qerr := tx.QueryRow(ctx, effectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id)
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return nil
 		}

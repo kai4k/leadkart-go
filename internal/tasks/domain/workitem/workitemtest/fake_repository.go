@@ -204,6 +204,25 @@ func (r *FakeRepository) ListOverdueCandidates(_ context.Context, tenantID tenan
 	return out, nil
 }
 
+// CountOpenByState mirrors the adapter: the open tasks one member holds, by state.
+func (r *FakeRepository) CountOpenByState(_ context.Context, tenantID tenant.ID, assignee string) (workitem.OpenCounts, error) {
+	var out workitem.OpenCounts
+	for _, w := range r.ByID {
+		if _, deleted := r.Deleted[w.ID()]; deleted || w.TenantID() != tenantID || w.AssignedToMembershipID() != assignee {
+			continue
+		}
+		switch w.State() {
+		case workitem.StatePending:
+			out.Pending++
+		case workitem.StateInProgress:
+			out.InProgress++
+		case workitem.StateOverdue:
+			out.Overdue++
+		}
+	}
+	return out, nil
+}
+
 // CountDashboard mirrors the SQL CTE in the adapter. Filters by
 // visibleMembershipIDs (set semantics) — empty/nil means count
 // everything in the tenant.
@@ -275,14 +294,24 @@ func matchesFilter(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if f.AssignedToMembershipID != "" && w.AssignedToMembershipID() != f.AssignedToMembershipID {
 		return false
 	}
+	return matchesLinks(w, f) && matchesDue(w, f)
+}
+
+// matchesLinks is the part of the filter that selects by what the task belongs to: its bulk batch,
+// its CRM lead and whether it is still open.
+func matchesLinks(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if f.BatchID != "" && w.BatchID() != f.BatchID {
 		return false
 	}
+	if f.LeadID != "" && w.LeadID() != f.LeadID {
+		return false
+	}
+	return !f.OpenOnly || !w.State().IsTerminal()
+}
+
+func matchesDue(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if !f.DueBefore.IsZero() && !w.DueAt().Before(f.DueBefore) {
 		return false
 	}
-	if !f.DueAfter.IsZero() && !w.DueAt().After(f.DueAfter) {
-		return false
-	}
-	return true
+	return f.DueAfter.IsZero() || w.DueAt().After(f.DueAfter)
 }

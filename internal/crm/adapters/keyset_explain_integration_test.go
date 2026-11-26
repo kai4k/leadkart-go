@@ -39,7 +39,7 @@ import (
 // Test shape:
 //
 //  1. Bring up testcontainers Postgres + apply migrations.
-//  2. Seed 200 active CRM leads in one tenant (enough rows that
+//  2. Seed 3000 active CRM leads in one tenant (enough rows that
 //     the planner prefers index over seq scan).
 //  3. Set RLS GUC to the test tenant.
 //  4. Run EXPLAIN (FORMAT JSON) on the same keyset query the
@@ -62,7 +62,10 @@ func TestKeysetCrmLeadsPage_UsesIndexUnderRLS(t *testing.T) {
 	tenantID := tenant.ID(tenantUUID.String())
 	tctx := tenancy.WithID(ctx, tenancy.ID(tenantUUID.String()))
 
-	const seedCount = 200
+	// 3000, not 200: with the (tenant_id, assignee) index of ADR 0076 L6 on the table, a few hundred
+	// rows are cheaper to sort than to walk in index order, so the planner stops preferring the
+	// keyset index; at this size the ordered walk with an early LIMIT wins again, as it does in production.
+	const seedCount = 3000
 	for i := 0; i < seedCount; i++ {
 		purchaseID := ids.NewV7().String()
 		snap := newSnapshot(t,

@@ -8,11 +8,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/tasks/app"
+	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
-	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
 // noMember is a membership id no work item can carry: a restricted caller with no usable
@@ -56,6 +55,26 @@ func scopeMembers(scope leadscope.Scope) []string {
 	return []string{noMember}
 }
 
+// visibilityOf is the scope as a command takes it (ADR 0076 W8): nil for the whole company,
+// otherwise the members whose work items the caller sees, plus those the caller assigned.
+func visibilityOf(scope leadscope.Scope, caller string) *command.Visibility {
+	if scope.Unrestricted() {
+		return nil
+	}
+	by, _ := authn.CanonicalID(caller)
+	return &command.Visibility{Members: scope.Members(), AssignedBy: by}
+}
+
+// visibilityOr500 resolves the caller's scope into a command's Visibility; when the scope cannot
+// be resolved it logs at ERROR, answers 500 and returns ok false.
+func visibilityOr500(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, caller string) (*command.Visibility, bool) {
+	scope, ok := scopeOr500(w, r, log, a)
+	if !ok {
+		return nil, false
+	}
+	return visibilityOf(scope, caller), true
+}
+
 // visible is the single-work-item rule: a work item is owned by the member it is assigned to, and
 // the member who assigned it keeps seeing it (ADR 0076 section 2.3, "assigned by me").
 func visible(scope leadscope.Scope, caller string, v query.WorkItemView) bool {
@@ -64,21 +83,4 @@ func visible(scope leadscope.Scope, caller string, v query.WorkItemView) bool {
 	}
 	c, ok := authn.CanonicalID(caller)
 	return ok && c == v.AssignedByMembershipID
-}
-
-// requireInScope answers 404 work_item_not_found, exactly as for an unknown id, for a work item
-// outside the caller's scope (ADR 0076 W1), so the write that follows never runs. It reports
-// whether the handler may go on.
-func requireInScope(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenant.ID, id workitem.ID) bool {
-	_, err := readWorkItemDto(r.Context(), a, tid, id)
-	switch {
-	case err == nil:
-		return true
-	case isNotFound(err):
-		writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
-	default:
-		log.ErrorContext(r.Context(), "tasks: scope check", "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
-	}
-	return false
 }

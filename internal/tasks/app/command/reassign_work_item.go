@@ -21,6 +21,9 @@ type ReassignWorkItemCommand struct {
 	// AnyActiveMember is set for an actor whose scope is the whole company (ADR 0076 W5): the
 	// target may be any ACTIVE member, not only someone in the actor's subtree.
 	AnyActiveMember bool
+	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8) before
+	// the target is looked at; nil = unrestricted.
+	OnlyVisibleTo *Visibility
 }
 
 // ReassignWorkItemHandler runs the hierarchy-gated reassignment flow.
@@ -58,9 +61,27 @@ func NewReassignWorkItemHandler(
 	return ReassignWorkItemHandler{repo: repo, hierarchy: hierarchy, memberships: memberships, now: now}
 }
 
-// Handle reassigns the task. Returns [ErrForbiddenReassign] when
-// the new assignee is outside the actor's subordinate scope.
+// Handle reassigns the task. Order of answers (ADR 0076 W2): a task outside the caller's scope is
+// [ErrWorkItemNotFound]; then a target that is unknown, inactive or outside the actor's scope is
+// [ErrInvalidAssignee] / [ErrForbiddenReassign]. All of it runs inside the update transaction.
 func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkItemCommand) error {
+	if err := validateReassign(cmd); err != nil {
+		return err
+	}
+	now := h.now()
+	err := h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {
+		if err := cmd.OnlyVisibleTo.guard(w); err != nil {
+			return false, err
+		}
+		if err := h.checkTarget(ctx, cmd); err != nil {
+			return false, err
+		}
+		return reassign(w, cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, cmd.Reason, now)
+	})
+	return mapErr(err)
+}
+
+func validateReassign(cmd ReassignWorkItemCommand) error {
 	if cmd.TenantID.IsZero() {
 		return errors.New("tasks reassign: tenant id required")
 	}
@@ -73,41 +94,44 @@ func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkIte
 	if cmd.ReassignedByMembershipID == "" {
 		return errors.New("tasks reassign: reassigned-by membership id required")
 	}
+	return nil
+}
 
-	// Validate target is an active membership before hierarchy probe —
-	// fast-fail on garbage input.
-	exists, err := h.memberships.ExistsActiveInTenant(ctx, cmd.TenantID, cmd.NewAssigneeMembershipID)
+// checkTarget is ADR 0076 W5 for one target: an active member, and, unless the actor's scope is the
+// company, inside the actor's subordinate set (self included).
+func (h ReassignWorkItemHandler) checkTarget(ctx context.Context, cmd ReassignWorkItemCommand) error {
+	return checkAssignee(ctx, h.memberships, h.hierarchy, cmd.TenantID, cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, cmd.AnyActiveMember)
+}
+
+// checkAssignee answers whether actor may hand work to target: target must be active in the
+// tenant (ErrInvalidAssignee) and, unless anyActive, inside actor's subordinate set
+// (ErrForbiddenReassign). Shared by the single and the bulk reassignment.
+func checkAssignee(ctx context.Context, memberships MembershipReader, hierarchy HierarchyReader, tenantID tenant.ID, target, actor string, anyActive bool) error {
+	exists, err := memberships.ExistsActiveInTenant(ctx, tenantID, target)
 	if err != nil {
 		return fmt.Errorf("tasks reassign: membership probe: %w", err)
 	}
 	if !exists {
 		return ErrInvalidAssignee
 	}
-
-	// Hierarchy gate — actor's subordinate set must include the new
-	// assignee. Self-assignment is allowed (subordinate set always
-	// includes the actor membership itself per HierarchyReader
-	// contract).
-	if !cmd.AnyActiveMember {
-		visible, err := h.hierarchy.ListSubordinateMembershipIDs(ctx, cmd.TenantID, cmd.ReassignedByMembershipID)
-		if err != nil {
-			return fmt.Errorf("tasks reassign: hierarchy lookup: %w", err)
-		}
-		if !slices.Contains(visible, cmd.NewAssigneeMembershipID) {
-			return ErrForbiddenReassign
-		}
+	if anyActive {
+		return nil
 	}
+	visible, err := hierarchy.ListSubordinateMembershipIDs(ctx, tenantID, actor)
+	if err != nil {
+		return fmt.Errorf("tasks reassign: hierarchy lookup: %w", err)
+	}
+	if !slices.Contains(visible, target) {
+		return ErrForbiddenReassign
+	}
+	return nil
+}
 
-	now := h.now()
-	err = h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {
-		old := w.AssignedToMembershipID()
-		if err := w.Reassign(cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, cmd.Reason, now); err != nil {
-			return false, err
-		}
-		if w.AssignedToMembershipID() == old {
-			return false, nil // idempotent
-		}
-		return true, nil
-	})
-	return mapErr(err)
+// reassign moves one work item inside an update closure; it reports whether anything changed.
+func reassign(w *workitem.WorkItem, to, by, reason string, now time.Time) (bool, error) {
+	old := w.AssignedToMembershipID()
+	if err := w.Reassign(to, by, reason, now); err != nil {
+		return false, err
+	}
+	return w.AssignedToMembershipID() != old, nil // unchanged = idempotent
 }

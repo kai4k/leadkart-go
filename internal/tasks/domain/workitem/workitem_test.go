@@ -153,6 +153,32 @@ func TestNewAutoCreated_Valid(t *testing.T) {
 	require.False(t, w.Source().IsZero())
 }
 
+// ADR 0076 W7: a task raised for a lead keeps a link to it, so the task follows the lead when it is
+// reassigned. The link is a UUID or absent.
+func TestNewAutoCreated_CarriesTheLeadLink(t *testing.T) {
+	t.Parallel()
+	lead := newID(t)
+	p := workitem.AutoCreateParams{
+		ID: workitem.ID(newID(t)), TenantID: tenant.ID(newID(t)), Type: workitem.TypeCallbackReminder,
+		Title: "Callback", AssignedToMembershipID: newID(t), AssignedByMembershipID: newID(t),
+		CreatedByMembershipID: newID(t), DueAt: fixedNow.Add(time.Hour), Now: fixedNow,
+		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: newID(t)},
+		LeadID: lead,
+	}
+	w, err := workitem.NewAutoCreated(p)
+	require.NoError(t, err)
+	require.Equal(t, lead, w.LeadID())
+
+	p.LeadID = "not-a-uuid"
+	_, err = workitem.NewAutoCreated(p)
+	require.ErrorIs(t, err, workitem.ErrInvalid)
+
+	p.LeadID = ""
+	w, err = workitem.NewAutoCreated(p)
+	require.NoError(t, err)
+	require.Empty(t, w.LeadID())
+}
+
 func TestStart_Transitions(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
@@ -353,6 +379,21 @@ func TestReassign_Transitions(t *testing.T) {
 	r, ok := evs[0].(workitem.ReassignedEvent)
 	require.True(t, ok)
 	require.Equal(t, newAssignee, r.NewAssigneeMembershipID)
+}
+
+// ADR 0076 L6: the moves of one bulk call share a batch id, so "who moved these tasks, and why"
+// reads as one event.
+func TestReassignInBatch_StampsTheEvent(t *testing.T) {
+	t.Parallel()
+	w := mustNewManual(t, fixedNow)
+	_ = w.PullEvents()
+	batch := newID(t)
+	require.NoError(t, w.ReassignInBatch(newID(t), newID(t), "leaver", batch, fixedNow))
+	r, ok := w.PullEvents()[0].(workitem.ReassignedEvent)
+	require.True(t, ok)
+	require.Equal(t, batch, r.BatchID)
+
+	require.ErrorIs(t, w.ReassignInBatch(newID(t), newID(t), "x", "not-a-uuid", fixedNow), workitem.ErrInvalid)
 }
 
 func TestReassign_IdempotentSelf(t *testing.T) {

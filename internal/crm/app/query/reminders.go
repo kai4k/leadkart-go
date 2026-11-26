@@ -19,6 +19,7 @@ type ReminderView struct {
 	TenantID                 string
 	LeadID                   string
 	AssignedToMembershipID   string
+	ResponsibleMembershipID  string
 	CreatedByMembershipID    string
 	SourceCallLogID          string
 	Type                     string
@@ -39,6 +40,7 @@ func reminderToView(r *reminder.Reminder) ReminderView {
 		TenantID:                 r.TenantID().String(),
 		LeadID:                   r.LeadID().String(),
 		AssignedToMembershipID:   r.AssignedToMembershipID(),
+		ResponsibleMembershipID:  r.ResponsibleMembershipID(),
 		CreatedByMembershipID:    r.CreatedByMembershipID(),
 		SourceCallLogID:          r.SourceCallLogID(),
 		Type:                     r.Type().String(),

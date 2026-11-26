@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -16,6 +17,8 @@ type StartWorkItemCommand struct {
 	TenantID   tenant.ID
 	WorkItemID workitem.ID
 	ActorID    string // the membership flipping the task to in_progress
+	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8); nil = unrestricted.
+	OnlyVisibleTo *Visibility
 }
 
 // StartWorkItemHandler runs the start-task flow.
@@ -48,6 +51,9 @@ func (h StartWorkItemHandler) Handle(ctx context.Context, cmd StartWorkItemComma
 	}
 	now := h.now()
 	err := h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {
+		if err := cmd.OnlyVisibleTo.guard(w); err != nil {
+			return false, err
+		}
 		old := w.State()
 		if err := w.Start(cmd.ActorID, now); err != nil {
 			return false, err
@@ -67,6 +73,8 @@ type CompleteWorkItemCommand struct {
 	TenantID   tenant.ID
 	WorkItemID workitem.ID
 	ActorID    string
+	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8); nil = unrestricted.
+	OnlyVisibleTo *Visibility
 }
 
 // CompleteWorkItemHandler runs the complete-task flow.
@@ -99,6 +107,9 @@ func (h CompleteWorkItemHandler) Handle(ctx context.Context, cmd CompleteWorkIte
 	}
 	now := h.now()
 	err := h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {
+		if err := cmd.OnlyVisibleTo.guard(w); err != nil {
+			return false, err
+		}
 		old := w.State()
 		if err := w.Complete(cmd.ActorID, now); err != nil {
 			return false, err
@@ -119,6 +130,8 @@ type CancelWorkItemCommand struct {
 	WorkItemID workitem.ID
 	ActorID    string
 	Reason     string
+	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8); nil = unrestricted.
+	OnlyVisibleTo *Visibility
 }
 
 // CancelWorkItemHandler runs the cancel-task flow.
@@ -149,11 +162,15 @@ func (h CancelWorkItemHandler) Handle(ctx context.Context, cmd CancelWorkItemCom
 	if cmd.ActorID == "" {
 		return errors.New("tasks cancel: actor id required")
 	}
-	if cmd.Reason == "" {
-		return errors.New("tasks cancel: reason required")
-	}
 	now := h.now()
 	err := h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {
+		if err := cmd.OnlyVisibleTo.guard(w); err != nil {
+			return false, err
+		}
+		// after the scope check: a task outside the caller's scope is not found whatever else is wrong (W2)
+		if strings.TrimSpace(cmd.Reason) == "" {
+			return false, ErrReasonRequired
+		}
 		old := w.State()
 		if err := w.Cancel(cmd.ActorID, cmd.Reason, now); err != nil {
 			return false, err

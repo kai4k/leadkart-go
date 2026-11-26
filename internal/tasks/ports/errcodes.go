@@ -15,6 +15,8 @@ const (
 	errCodeReasonRequired      = "reason_required"
 	errCodeAssigneeInactive    = "assignee_inactive"
 	errCodeAssigneeNotEligible = "assignee_not_eligible"
+	errCodeInvalidSelection    = "invalid_selection"
+	errCodeTooManyWorkItems    = "too_many_work_items"
 	errCodeForbidden           = "forbidden"
 	errCodeUnauthenticated     = "unauthenticated"
 	errCodeInternalError       = "internal_error"

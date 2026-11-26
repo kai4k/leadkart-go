@@ -174,6 +174,8 @@ func (r *WorkItemRepository) ListPage(
 		SelfAssignees:  uuidArrayOpt(filter.SelfFilter),
 		AlsoAssignedBy: pgUUIDOpt(filter.AlsoAssignedBy),
 		BatchID:        pgUUIDOpt(filter.BatchID),
+		LeadID:         pgUUIDOpt(filter.LeadID),
+		OpenOnly:       filter.OpenOnly,
 		DueBefore:      pgconv.PgTimestamp(filter.DueBefore),
 		DueAfter:       pgconv.PgTimestamp(filter.DueAfter),
 		CursorDueAt:    pgconv.PgTimestamp(cursor.SortValue),
@@ -304,6 +306,36 @@ func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenant
 	return out, nil
 }
 
+// CountOpenByState satisfies [workitem.Repository].
+func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tenant.ID, assignee string) (workitem.OpenCounts, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return workitem.OpenCounts{}, fmt.Errorf("tasks repo: parse tenant id %q: %w", tenantID, err)
+	}
+	var out workitem.OpenCounts
+	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).CountOpenByAssignee(ctx, db.CountOpenByAssigneeParams{
+			TenantID:               pgconv.PgUUID(tid),
+			AssignedToMembershipID: pgUUIDOpt(assignee),
+		})
+		if err != nil {
+			return fmt.Errorf("tasks repo: count open by assignee: %w", err)
+		}
+		for _, row := range rows {
+			switch workitem.State(row.State) {
+			case workitem.StatePending:
+				out.Pending = int(row.N)
+			case workitem.StateInProgress:
+				out.InProgress = int(row.N)
+			case workitem.StateOverdue:
+				out.Overdue = int(row.N)
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // ----- Helpers --------------------------------------------------------------
 
 func loadWorkItem(ctx context.Context, q *db.Queries, id workitem.ID) (*workitem.WorkItem, error) {
@@ -349,6 +381,7 @@ func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem)
 		SourceModule:           src.Module,
 		SourceEntityType:       pgconv.ZeroToNil(src.EntityType),
 		SourceEntityID:         pgconv.ZeroToNil(src.EntityID),
+		LeadID:                 pgUUIDOpt(w.LeadID()),
 		CreatedAt:              pgconv.PgRequiredTimestamp(w.CreatedAt()),
 		CreatedByMembershipID:  pgUUIDOpt(w.CreatedByMembershipID()),
 	})
