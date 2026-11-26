@@ -86,7 +86,9 @@ func TestE2E_ApproverQueue_CanApproveIsWhatApproveAnswers(t *testing.T) {
 func TestE2E_PermissionRequests_ApprovalNeverOutlivesTheApproversGrant(t *testing.T) {
 	w := newPRE2E(t)
 	f := w.f
-	assign := permission.IdentityPermissions.Crm.Leads.Assign
+	// a name the Team Lead role does not hold (it holds crm.leads.assign since ADR 0076, which would
+	// make the approver's hold durable and the cap moot)
+	assign := permission.IdentityPermissions.Inventory.Stock.Read
 	// the owner approves the Team Lead's own request for 3 days (day-to-day name: approved without holding it)
 	sub, tlReq := f.requestElevationFor(t, w.tlTok, assign, 3)
 	if sub.status != http.StatusCreated {
