@@ -201,47 +201,51 @@ func (h CreateUserHandler) Handle(
 	now := h.now()
 	var result CreateUserResult
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		actor, err := h.authorise(ctx, cmd, now)
-		if err != nil {
-			return err
-		}
-		p, perr := h.buildPerson(cmd, existing, pwd, now)
-		if perr != nil {
-			return perr
-		}
-		m, merr := h.newMembership(p.ID(), cmd.TenantID, cmd.CreatedByMembershipID, now)
-		if merr != nil {
-			return merr
-		}
-		// Every decision is made before the first write: a refused manager creates nobody.
-		change, derr := h.placeUnderManager(ctx, cmd, actor, m, p, now)
-		if derr != nil {
-			return derr
-		}
-		if existing == nil {
-			if perr := h.addPerson(ctx, p); perr != nil {
-				return perr
-			}
-		}
-		if merr := h.addMembership(ctx, m); merr != nil {
-			return merr
-		}
-		if change != nil {
-			if lerr := newReportingLog("CreateUserHandler", h.history).record(ctx, *change); lerr != nil {
-				return lerr
-			}
-		}
-		result = CreateUserResult{
-			PersonID:      p.ID(),
-			MembershipID:  m.ID(),
-			PersonExisted: existing != nil,
-		}
-		return nil
+		var err error
+		result, err = h.createInTx(ctx, cmd, existing, pwd, now)
+		return err
 	})
 	if err != nil {
 		return CreateUserResult{}, err
 	}
 	return result, nil
+}
+
+// createInTx is the transactional body of [CreateUserHandler.Handle]: authorise under the tenant
+// lock, decide everything (including the optional manager), then write the person, the membership
+// and the first reporting-line history row.
+func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand, existing *person.Person, pwd person.PasswordHash, now time.Time) (CreateUserResult, error) {
+	actor, err := h.authorise(ctx, cmd, now)
+	if err != nil {
+		return CreateUserResult{}, err
+	}
+	p, err := h.buildPerson(cmd, existing, pwd, now)
+	if err != nil {
+		return CreateUserResult{}, err
+	}
+	m, err := h.newMembership(p.ID(), cmd.TenantID, cmd.CreatedByMembershipID, now)
+	if err != nil {
+		return CreateUserResult{}, err
+	}
+	// Every decision is made before the first write: a refused manager creates nobody.
+	change, placed, err := h.placeUnderManager(ctx, cmd, actor, m, p, now)
+	if err != nil {
+		return CreateUserResult{}, err
+	}
+	if existing == nil {
+		if err := h.addPerson(ctx, p); err != nil {
+			return CreateUserResult{}, err
+		}
+	}
+	if err := h.addMembership(ctx, m); err != nil {
+		return CreateUserResult{}, err
+	}
+	if placed {
+		if err := newReportingLog("CreateUserHandler", h.history).record(ctx, change); err != nil {
+			return CreateUserResult{}, err
+		}
+	}
+	return CreateUserResult{PersonID: p.ID(), MembershipID: m.ID(), PersonExisted: existing != nil}, nil
 }
 
 // authorise is the decision the caller's authority is asked inside the
@@ -274,41 +278,41 @@ func (h CreateUserHandler) facts() authorityFacts {
 // placeUnderManager decides the optional manager of the new member with the rules of a single
 // manager change (the actor's authority over the member, an active and eligible manager the actor
 // may appoint, no cycle, a tree no deeper than the cap) and sets it on the member. It writes
-// nothing; the returned history row, nil when no manager was asked for, is written with the member.
-func (h CreateUserHandler) placeUnderManager(ctx context.Context, cmd CreateUserCommand, actor authority.Actor, m *membership.Membership, p *person.Person, now time.Time) (*membership.ReportingChange, error) {
+// nothing; the returned history row (placed false when no manager was asked for) is written with
+// the member.
+func (h CreateUserHandler) placeUnderManager(ctx context.Context, cmd CreateUserCommand, actor authority.Actor, m *membership.Membership, p *person.Person, now time.Time) (change membership.ReportingChange, placed bool, err error) {
 	if cmd.ManagerID.IsZero() {
-		return nil, nil
+		return membership.ReportingChange{}, false, nil
 	}
 	if h.history == nil {
-		return nil, errors.New("create user: reporting history not wired")
+		return membership.ReportingChange{}, false, errors.New("create user: reporting history not wired")
 	}
 	mgrID, err := membership.ParseID(string(cmd.ManagerID))
 	if err != nil {
-		return nil, err
+		return membership.ReportingChange{}, false, err
 	}
 	facts := h.facts()
 	mgrM, mgr, err := facts.memberByID(ctx, cmd.TenantID, mgrID, now)
 	if errors.Is(err, membership.ErrNotFound) {
-		return nil, fmt.Errorf("%w: manager not found in tenant", authority.ErrManagerNotEligible)
+		return membership.ReportingChange{}, false, fmt.Errorf("%w: manager not found in tenant", authority.ErrManagerNotEligible)
 	}
 	if err != nil {
-		return nil, err
+		return membership.ReportingChange{}, false, err
 	}
 	sub, _, err := memberFrom(m, nil, p, now)
 	if err != nil {
-		return nil, err
+		return membership.ReportingChange{}, false, err
 	}
 	if err := facts.rejectManagerCycle(ctx, cmd.TenantID, mgrM, m.ID()); err != nil {
-		return nil, err
+		return membership.ReportingChange{}, false, err
 	}
 	if err := actor.MayReplaceManager(sub, mgr, nil); err != nil {
-		return nil, err
+		return membership.ReportingChange{}, false, err
 	}
 	if err := m.AssignManager(mgrID, now); err != nil {
-		return nil, err
+		return membership.ReportingChange{}, false, err
 	}
-	c := reportingChange(actor, cmd.TenantID, m.ID(), "", mgrID, cmd.ManagerReason, "", now)
-	return &c, nil
+	return reportingChange(actor, cmd.TenantID, m.ID(), "", mgrID, cmd.ManagerReason, "", now), true, nil
 }
 
 func (h CreateUserHandler) hashPassword(ctx context.Context, plain string) (person.PasswordHash, error) {
