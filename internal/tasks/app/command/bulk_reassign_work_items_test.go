@@ -53,7 +53,7 @@ func newBulkWorld(t *testing.T, nOpen int) *bulkWorld {
 	w.otherHolds = add(w.lead, false)
 	mem := newFakeMemberships(w.leaver, w.to, w.lead)
 	hier := &fakeHierarchy{Subordinates: map[string][]string{w.lead: {w.lead, w.leaver, w.to}}}
-	w.h = command.NewBulkReassignWorkItemsHandler(command.NewReassignWorkItemHandler(w.repo, hier, mem, now), w.repo, func() string { return uuid.NewString() })
+	w.h = command.NewBulkReassignWorkItemsHandler(command.NewReassignWorkItemHandler(w.repo, hier, mem, now), w.repo, uuid.NewString)
 	return w
 }
 

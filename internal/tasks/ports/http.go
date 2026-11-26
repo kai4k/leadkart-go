@@ -254,8 +254,6 @@ func readWorkItemDto(ctx context.Context, a app.Application, tid tenant.ID, id w
 	return workItemToDto(*got), nil
 }
 
-func isNotFound(err error) bool { return errors.Is(err, query.ErrWorkItemNotFound) }
-
 func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
