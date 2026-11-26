@@ -108,8 +108,9 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("everything else the exemption allows stays allowed", func(t *testing.T) {
-		if r := assign(rolesOnly, exec, role.SystemRoles.Tenant.SalesExecutive); r.status != http.StatusOK {
-			t.Errorf("assign a day-to-day role without ownership: %d %s, want 200", r.status, r.body)
+		// roles.assign only: the write commits, and without identity.users.view it answers no body (ADR 0074)
+		if r := assign(rolesOnly, exec, role.SystemRoles.Tenant.SalesExecutive); r.status != http.StatusNoContent {
+			t.Errorf("assign a day-to-day role without ownership: %d %s, want 204", r.status, r.body)
 		}
 		if r := f.doWithHeaders(t, http.MethodPatch, user(exec, "/permission-overrides"), usersOnly,
 			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Crm.Leads.Read}, Revoked: []string{}}, hdr); r.status != http.StatusOK {
