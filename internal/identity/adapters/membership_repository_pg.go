@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -998,6 +999,67 @@ func (r *MembershipRepository) ListForTenantPageByStatus(
 		}
 		if qerr != nil {
 			return fmt.Errorf("membership repo: list-page-by-status: %w", qerr)
+		}
+		var herr error
+		out, herr = hydrateMemberships(ctx, q, rows)
+		return herr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListForTenantPageFiltered satisfies [membership.Repository]: the users list narrowed by direct
+// reports, manager state and role over the status asked for, one statement, the same keyset.
+func (r *MembershipRepository) ListForTenantPageFiltered(
+	ctx context.Context,
+	tenantID tenant.ID,
+	f membership.ListFilter,
+	beforeJoinedAt time.Time,
+	beforeID string,
+	limit int,
+) ([]*membership.Membership, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list-filtered: parse tenant id: %w", err)
+	}
+	beforeUUID, err := uuid.Parse(beforeID)
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list-filtered: parse before id: %w", err)
+	}
+	if limit <= 0 {
+		return nil, fmt.Errorf("membership repo: list-filtered: limit must be positive (got %d)", limit)
+	}
+	status := cmp.Or(f.Status, membership.FilterActive)
+	params := db.ListMembershipsFilteredPageParams{
+		TenantID:       pgconv.PgUUID(tid),
+		StatusFilter:   string(status),
+		ManagerFilter:  string(f.Manager),
+		BeforeJoinedAt: pgconv.PgRequiredTimestamp(beforeJoinedAt),
+		BeforeID:       pgconv.PgUUID(beforeUUID),
+		Limit:          int32(limit), //nolint:gosec // page_size capped at 200 well within int32
+	}
+	if !f.ReportsTo.IsZero() {
+		id, perr := uuid.Parse(f.ReportsTo.String())
+		if perr != nil {
+			return nil, fmt.Errorf("membership repo: list-filtered: parse reports_to: %w", perr)
+		}
+		params.ReportsTo = pgconv.PgUUID(id)
+	}
+	if f.RoleID != "" {
+		id, perr := uuid.Parse(f.RoleID.String())
+		if perr != nil {
+			return nil, fmt.Errorf("membership repo: list-filtered: parse role id: %w", perr)
+		}
+		params.RoleID = pgconv.PgUUID(id)
+	}
+	var out []*membership.Membership
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		rows, qerr := q.ListMembershipsFilteredPage(ctx, params)
+		if qerr != nil {
+			return fmt.Errorf("membership repo: list-filtered: %w", qerr)
 		}
 		var herr error
 		out, herr = hydrateMemberships(ctx, q, rows)

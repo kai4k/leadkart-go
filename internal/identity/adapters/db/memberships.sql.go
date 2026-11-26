@@ -544,6 +544,56 @@ func (q *Queries) ListInactiveMembershipsInTenantPage(ctx context.Context, arg L
 	return items, nil
 }
 
+const listMemberNames = `-- name: ListMemberNames :many
+SELECT m.id AS membership_id, m.status, p.first_name, p.last_name
+FROM   identity.tenant_memberships m
+JOIN   identity.persons p ON p.id = m.person_id
+WHERE  m.tenant_id = $1::uuid
+  AND  m.id = ANY($2::uuid[])
+`
+
+type ListMemberNamesParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type ListMemberNamesRow struct {
+	MembershipID pgtype.UUID
+	Status       string
+	FirstName    string
+	LastName     string
+}
+
+// The names lookup of GET /users/names (ADR 0076 V11): the display-name parts and the status of
+// the members of ONE tenant among a set of ids, any status (a leaver's name resolves for good).
+// Nothing else is selected: no email, phone, person id, designation. tenant_id is bound
+// explicitly on top of RLS, so an id of another company is simply absent. A primary-key probe
+// per id.
+func (q *Queries) ListMemberNames(ctx context.Context, arg ListMemberNamesParams) ([]ListMemberNamesRow, error) {
+	rows, err := q.db.Query(ctx, listMemberNames, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemberNamesRow
+	for rows.Next() {
+		var i ListMemberNamesRow
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.Status,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMembershipsByIDs = `-- name: ListMembershipsByIDs :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
@@ -558,6 +608,84 @@ ORDER  BY joined_at, id
 // projects each distinct requester once.
 func (q *Queries) ListMembershipsByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]IdentityTenantMembership, error) {
 	rows, err := q.db.Query(ctx, listMembershipsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityTenantMembership
+	for rows.Next() {
+		var i IdentityTenantMembership
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+			&i.JoinedAt,
+			&i.LeftAt,
+			&i.Designation,
+			&i.Department,
+			&i.StatusMessage,
+			&i.ReportsTo,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembershipsFilteredPage = `-- name: ListMembershipsFilteredPage :many
+SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
+       m.designation, m.department, m.status_message, m.reports_to,
+       m.created_by_membership_id
+FROM   identity.tenant_memberships m
+WHERE  m.tenant_id = $1::uuid
+  AND  ($2::text = 'all' OR m.status = $2::text)
+  AND  ($3::uuid IS NULL OR m.reports_to = $3::uuid)
+  AND  ($4::text = ''
+        OR ($4::text = 'none' AND m.reports_to IS NULL)
+        OR ($4::text = 'inactive' AND EXISTS (
+              SELECT 1 FROM identity.tenant_memberships mgr
+              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'inactive')))
+  AND  ($5::uuid IS NULL OR EXISTS (
+              SELECT 1 FROM identity.role_assignments ra
+              WHERE  ra.membership_id = m.id AND ra.role_id = $5::uuid))
+  AND  (m.joined_at, m.id) < ($6::timestamptz, $7::uuid)
+ORDER  BY m.joined_at DESC, m.id DESC
+LIMIT  $8
+`
+
+type ListMembershipsFilteredPageParams struct {
+	TenantID       pgtype.UUID
+	StatusFilter   string
+	ReportsTo      pgtype.UUID
+	ManagerFilter  string
+	RoleID         pgtype.UUID
+	BeforeJoinedAt pgtype.Timestamptz
+	BeforeID       pgtype.UUID
+	Limit          int32
+}
+
+// The users list narrowed by direct reports, by manager state and by role (ADR 0076 5.1), over
+// the status the caller asks for ('active', 'inactive' or 'all'); same keyset as the three
+// statements above. Every filter is optional (NULL / ” skip it). The manager and role tests are
+// EXISTS probes on primary-key and idx_role_assignments lookups; reports_to has
+// idx_memberships_reports_to.
+func (q *Queries) ListMembershipsFilteredPage(ctx context.Context, arg ListMembershipsFilteredPageParams) ([]IdentityTenantMembership, error) {
+	rows, err := q.db.Query(ctx, listMembershipsFilteredPage,
+		arg.TenantID,
+		arg.StatusFilter,
+		arg.ReportsTo,
+		arg.ManagerFilter,
+		arg.RoleID,
+		arg.BeforeJoinedAt,
+		arg.BeforeID,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,44 @@
+package membership
+
+import "github.com/leadkart/leadkart-go/internal/identity/domain/role"
+
+// ManagerFilter narrows a members listing by the state of the member's manager link
+// (ADR 0076 L8: the members list flags "reports to an inactive manager").
+type ManagerFilter string
+
+// The manager filters of the users list (?manager=).
+const (
+	ManagerAny ManagerFilter = ""
+	// ManagerNone: members with no manager (the top of a tree).
+	ManagerNone ManagerFilter = "none"
+	// ManagerInactive: members whose manager is an inactive member (the leaver's reports waiting to move).
+	ManagerInactive ManagerFilter = "inactive"
+)
+
+// ParseManagerFilter reads the ?manager= query value; empty is [ManagerAny].
+func ParseManagerFilter(s string) (ManagerFilter, bool) {
+	switch f := ManagerFilter(s); f {
+	case ManagerAny, ManagerNone, ManagerInactive:
+		return f, true
+	}
+	return ManagerAny, false
+}
+
+// ListFilter is every narrowing of the members listing; the zero value is "every member of the
+// listing's status". Filters combine with AND.
+type ListFilter struct {
+	// Status selects active, inactive or all members; the zero value is the active listing.
+	Status StatusFilter
+	// ReportsTo keeps the direct reports of one member, of any status the listing allows.
+	ReportsTo ID
+	// Manager keeps members by the state of their manager link.
+	Manager ManagerFilter
+	// RoleID keeps the holders of one role.
+	RoleID role.ID
+}
+
+// Narrowed reports whether any filter beyond the status is set (those listings read through the
+// filtered statement; the plain ones keep the ADR 0038 partial-index path).
+func (f ListFilter) Narrowed() bool {
+	return !f.ReportsTo.IsZero() || f.Manager != ManagerAny || f.RoleID != ""
+}

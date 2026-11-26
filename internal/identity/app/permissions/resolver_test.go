@@ -88,6 +88,9 @@ func (f *fakeMembershipRepo) ListForTenantPage(context.Context, tenant.ID, time.
 func (f *fakeMembershipRepo) ListForTenantPageByStatus(context.Context, tenant.ID, membership.StatusFilter, time.Time, string, int) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenantPageByStatus unused")
 }
+func (f *fakeMembershipRepo) ListForTenantPageFiltered(context.Context, tenant.ID, membership.ListFilter, time.Time, string, int) ([]*membership.Membership, error) {
+	return nil, errors.New("fake: ListForTenantPageFiltered unused")
+}
 func (f *fakeMembershipRepo) CountByStatus(context.Context, tenant.ID) (membership.StatusCounts, error) {
 	return membership.StatusCounts{}, errors.New("fake: CountByStatus unused")
 }

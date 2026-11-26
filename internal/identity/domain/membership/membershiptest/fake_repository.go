@@ -418,6 +418,54 @@ func (f *FakeRepository) ListForTenantPageByStatus(ctx context.Context, tenantID
 	return out, nil
 }
 
+// ListForTenantPageFiltered mirrors the SQL adapter: the status listing narrowed by every filter.
+func (f *FakeRepository) ListForTenantPageFiltered(_ context.Context, tenantID tenant.ID, lf membership.ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error) {
+	var out []*membership.Membership
+	for _, m := range f.rows {
+		if m.TenantID() != tenantID {
+			continue
+		}
+		switch lf.Status {
+		case membership.FilterInactive:
+			if m.Status() != membership.StatusInactive {
+				continue
+			}
+		case membership.FilterAll:
+		default:
+			if m.Status() != membership.StatusActive {
+				continue
+			}
+		}
+		if !lf.ReportsTo.IsZero() && m.ReportsTo() != lf.ReportsTo {
+			continue
+		}
+		switch lf.Manager {
+		case membership.ManagerNone:
+			if !m.ReportsTo().IsZero() {
+				continue
+			}
+		case membership.ManagerInactive:
+			mgr, ok := f.rows[m.ReportsTo()]
+			if !ok || mgr.TenantID() != tenantID || mgr.Status() != membership.StatusInactive {
+				continue
+			}
+		}
+		if lf.RoleID != "" && !slices.Contains(m.RoleAssignments(), lf.RoleID) {
+			continue
+		}
+		if m.JoinedAt().Before(beforeJoinedAt) || (m.JoinedAt().Equal(beforeJoinedAt) && m.ID().String() < beforeID) {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b *membership.Membership) int {
+		return cmp.Or(b.JoinedAt().Compare(a.JoinedAt()), cmp.Compare(b.ID().String(), a.ID().String()))
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // CountByStatus counts the tenant's memberships per status.
 func (f *FakeRepository) CountByStatus(_ context.Context, tenantID tenant.ID) (membership.StatusCounts, error) {
 	var out membership.StatusCounts

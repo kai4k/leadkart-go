@@ -1083,7 +1083,23 @@ paths:
         - name: status
           in: query
           required: false
+          description: "Default `active`; but with `reports_to` and no `status`, the default is `all` (direct reports of any status)."
           schema: { type: string, enum: [active, inactive, all], default: active }
+        - name: reports_to
+          in: query
+          required: false
+          description: "Only the direct reports of this member (ADR 0076 L8: a leaver's reports, active or inactive). A member of another company matches nobody."
+          schema: { type: string, format: uuid }
+        - name: manager
+          in: query
+          required: false
+          description: "`none` lists members with no manager; `inactive` lists members whose manager has left (the members list's \"reports to an inactive manager\" flag, ADR 0076 L8)."
+          schema: { type: string, enum: [none, inactive] }
+        - name: role
+          in: query
+          required: false
+          description: "Only the holders of this role (a role id)."
+          schema: { type: string, format: uuid }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -1092,7 +1108,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListUsersResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     post:
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -1165,6 +1181,45 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SearchMembersResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+
+  /api/v1/users/names:
+    get:
+      tags: [users]
+      summary: Resolve member names for attribution (inactive members included)
+      description: |
+        ADR 0076 V11, L3. Turns membership ids into display names, so a screen can show "reassigned by Priya Sharma"
+        for any actor stamp on a lead, quotation, order, task or history row. A name resolves for good: a member who
+        has left still has theirs, with `is_active: false`.
+
+        `ids` is a comma-separated list of membership ids (or the parameter repeated), 1 to 100 distinct ids; none is
+        400 `ids_required`, more than 100 is 400 `too_many_ids`, an entry that is not a UUID is 400 `invalid_ids`.
+        The answer lists the members found in the order asked, each once. An id that is unknown, or belongs to another
+        company, is simply absent: the answer never says whether an id exists elsewhere. Nothing but `id`,
+        `display_name` and `is_active` is returned: no email, phone, person id, designation or roles.
+
+        Readable by any member who can read at least one record that carries an actor stamp, which is "whoever can see
+        the record": it needs ANY of `identity.users.view`, `identity.tenants.view`, `crm.leads.read`,
+        `tasks.work_items.read`, `orders.quotations.read`, `orders.orders.read`, `dispatch.consignment_notes.read`,
+        `inventory.stock.read` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents
+        for platform operators; ADR 0068). A caller holding none is 403.
+      x-required-permissions: [identity.users.view, identity.tenants.view, crm.leads.read, tasks.work_items.read, orders.quotations.read, orders.orders.read, dispatch.consignment_notes.read, inventory.stock.read]
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          style: form
+          explode: false
+          schema: { type: array, minItems: 1, maxItems: 100, items: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The names found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberNamesResponse' }
+        '400': { description: "`ids_required`, `too_many_ids` or `invalid_ids`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
 
   /api/v1/users/{userId}:
@@ -6259,6 +6314,20 @@ components:
         reason:              { type: string }
         batch_id:            { type: string, format: uuid, description: "Set on every row one reports transfer wrote; absent on a single change." }
         changed_at:          { type: string, format: date-time }
+
+    MemberNamesResponse:
+      type: object
+      required: [names]
+      properties:
+        names:
+          type: array
+          items:
+            type: object
+            required: [id, display_name, is_active]
+            properties:
+              id:           { type: string, format: uuid, description: The membership id }
+              display_name: { type: string, description: "First name, a space, last name" }
+              is_active:    { type: boolean, description: "False for a member who has left; their name still resolves" }
 
     ListReportingHistoryResponse:
       type: object

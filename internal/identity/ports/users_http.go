@@ -148,11 +148,24 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
+		filters, ok := parseUserListFilters(w, r)
+		if !ok {
+			return
+		}
+		// "Direct reports, any status" (ADR 0076 5.1): a leaver's reports are listed whatever their
+		// status unless the caller names one.
+		if !filters.ReportsTo.IsZero() && r.URL.Query().Get("status") == "" {
+			status = membership.FilterAll
+		}
+
 		page, err := a.Queries.ListUsersPaged.Handle(r.Context(), query.ListUsersPagedQuery{
-			TenantID: tenant.ID(tid),
-			Cursor:   cursor,
-			PageSize: pageSize,
-			Status:   status,
+			TenantID:  tenant.ID(tid),
+			Cursor:    cursor,
+			PageSize:  pageSize,
+			Status:    status,
+			ReportsTo: filters.ReportsTo,
+			Manager:   filters.Manager,
+			RoleID:    filters.RoleID,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list users failed", "err", err)
@@ -181,6 +194,43 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
+}
+
+// userListFilters are the narrowings of GET /users beyond the status.
+type userListFilters struct {
+	ReportsTo membership.ID
+	Manager   membership.ManagerFilter
+	RoleID    role.ID
+}
+
+// parseUserListFilters reads ?reports_to= (a member id), ?manager=none|inactive and ?role= (a role
+// id); a value that does not parse is 400 invalid_filter naming the parameter.
+func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilters, bool) {
+	q := r.URL.Query()
+	var f userListFilters
+	if v := q.Get("reports_to"); v != "" {
+		id, ok := authn.CanonicalID(v)
+		if !ok {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "reports_to must be a UUID")
+			return f, false
+		}
+		f.ReportsTo = membership.ID(id)
+	}
+	if v := q.Get("role"); v != "" {
+		id, err := role.ParseID(v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "role must be a UUID")
+			return f, false
+		}
+		f.RoleID = id
+	}
+	m, ok := membership.ParseManagerFilter(q.Get("manager"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "manager must be one of none, inactive")
+		return f, false
+	}
+	f.Manager = m
+	return f, true
 }
 
 // ----- UpdateUserProfile ----------------------------------------------------
@@ -686,6 +736,53 @@ func handleGetReportingHistory(log *slog.Logger, a app.Application) http.Handler
 				ID: v.ID, PreviousManagerID: v.PreviousManagerID, ManagerID: v.ManagerID, ChangedBy: v.ChangedBy,
 				BySupport: v.BySupport, Reason: v.Reason, BatchID: v.BatchID, ChangedAt: v.ChangedAt,
 			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
+
+// ----- ResolveMemberNames ---------------------------------------------------
+
+// handleMemberNames serves GET /api/v1/users/names?ids=a,b,c (ADR 0076 V11): names for attribution,
+// inactive members included. ids is a comma-separated list or the parameter repeated; at most 100.
+func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		var asked []membership.ID
+		for _, raw := range r.URL.Query()["ids"] {
+			for part := range strings.SplitSeq(raw, ",") {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					continue
+				}
+				id, ok := authn.CanonicalID(part)
+				if !ok {
+					writeError(w, http.StatusBadRequest, ErrCodeInvalidIDs, "every entry of ids must be a UUID")
+					return
+				}
+				asked = append(asked, membership.ID(id))
+			}
+		}
+		names, err := a.Queries.ResolveMemberNames.Handle(r.Context(), query.ResolveMemberNamesQuery{TenantID: tenant.ID(tid), IDs: asked})
+		switch {
+		case errors.Is(err, query.ErrNoMemberIDs):
+			writeError(w, http.StatusBadRequest, ErrCodeIDsRequired, "ids is required")
+			return
+		case errors.Is(err, query.ErrTooManyMemberIDs):
+			writeError(w, http.StatusBadRequest, ErrCodeTooManyIDs, "ids takes at most 100 ids")
+			return
+		case err != nil:
+			log.ErrorContext(r.Context(), "member names failed", "err", err)
+			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		out := MemberNamesResponse{Names: make([]MemberNameDto, 0, len(names))}
+		for _, n := range names {
+			out.Names = append(out.Names, MemberNameDto{ID: n.ID, DisplayName: n.DisplayName, IsActive: n.IsActive})
 		}
 		writeJSON(w, http.StatusOK, out)
 	})

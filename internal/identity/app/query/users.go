@@ -153,6 +153,12 @@ type ListUsersPagedQuery struct {
 	PageSize int
 	// Status selects the listing; the zero value is the active listing.
 	Status membership.StatusFilter
+	// ReportsTo keeps the direct reports of one member (ADR 0076 L8).
+	ReportsTo membership.ID
+	// Manager keeps members with no manager, or whose manager is inactive.
+	Manager membership.ManagerFilter
+	// RoleID keeps the holders of one role.
+	RoleID role.ID
 }
 
 // ListUsersPagedHandler runs the keyset list query + Person hydration.
@@ -193,7 +199,14 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 	if filter == "" {
 		filter = membership.FilterActive
 	}
-	mems, err := h.memberships.ListForTenantPageByStatus(ctx, q.TenantID, filter, beforeAt, beforeID, pageSize+1)
+	lf := membership.ListFilter{Status: filter, ReportsTo: q.ReportsTo, Manager: q.Manager, RoleID: q.RoleID}
+	var mems []*membership.Membership
+	var err error
+	if lf.Narrowed() {
+		mems, err = h.memberships.ListForTenantPageFiltered(ctx, q.TenantID, lf, beforeAt, beforeID, pageSize+1)
+	} else {
+		mems, err = h.memberships.ListForTenantPageByStatus(ctx, q.TenantID, filter, beforeAt, beforeID, pageSize+1)
+	}
 	if err != nil {
 		return pagination.Page[UserView]{}, fmt.Errorf("list_users_paged: list memberships: %w", err)
 	}

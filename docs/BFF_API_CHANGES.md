@@ -333,6 +333,7 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `POST /api/v1/tenants/{tenantId}/activate` | platform operator and `identity.tenants.activate` | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 | `GET /api/v1/users` | `identity.users.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/search` | `crm.leads.assign` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
+| `GET /api/v1/users/names` | any of `identity.users.view`, `identity.tenants.view`, `crm.leads.read`, `tasks.work_items.read`, `orders.quotations.read`, `orders.orders.read`, `dispatch.consignment_notes.read`, `inventory.stock.read` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/{userId}` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/{userId}/reporting-history` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `PATCH /api/v1/users/{userId}/profile` | `identity.users.update`, or the member's own record (`{userId}`) | honoured; writes allowed |
