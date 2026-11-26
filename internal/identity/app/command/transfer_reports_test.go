@@ -32,7 +32,7 @@ func newTransferWorld(t *testing.T, leaverActive bool) *transferWorld {
 	w.tl2 = w.memberReporting(t, w.mgrM.ID(), w.teamLead)
 	w.exec1 = w.memberReporting(t, w.leaver.ID(), w.exec)
 	w.exec2 = w.memberReporting(t, w.leaver.ID(), w.exec)
-	w.h = command.NewTransferReportsHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, awClock)
+	w.h = command.NewTransferReportsHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, w.history, awClock)
 	return w
 }
 

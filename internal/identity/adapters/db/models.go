@@ -347,6 +347,20 @@ type IdentityRefreshTokenFamily struct {
 	RevokeReason *string
 }
 
+// ADR 0076 L12. Append-only: one row per manager change of a member (previous and new manager, who, why, when). Never updated, never deleted.
+type IdentityReportingLineHistory struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	MembershipID          pgtype.UUID
+	PreviousManagerID     pgtype.UUID
+	ManagerID             pgtype.UUID
+	ChangedByMembershipID pgtype.UUID
+	ActOperatorID         pgtype.UUID
+	Reason                string
+	BatchID               pgtype.UUID
+	ChangedAt             pgtype.Timestamptz
+}
+
 // Per-tenant Role catalogue. Tenant-scoped, FORCE RLS. SuperAdmin (is_super_admin=true) is seeded once in the platform tenant per multi-tenancy.md "SuperUser god-mode".
 type IdentityRole struct {
 	ID              pgtype.UUID

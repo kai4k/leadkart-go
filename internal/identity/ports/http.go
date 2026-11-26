@@ -168,6 +168,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		leadsAssign := authn.RequirePermission(verifier, stampValidator, p.Crm.Leads.Assign)
 		mux.Handle("GET /api/v1/users/search", leadsAssign(handleSearchMembers(log, a)))
 		mux.Handle("GET /api/v1/users/{userId}", userSelfOrView(handleGetUser(log, a)))
+		// ADR 0076 L12: every manager change of the member; the same gate as the member's own read.
+		mux.Handle("GET /api/v1/users/{userId}/reporting-history", userSelfOrView(handleGetReportingHistory(log, a)))
 		mux.Handle("PATCH /api/v1/users/{userId}/profile",
 			writable(userSelfOrUpdate(handleUpdateUserProfile(log, a))))
 		mux.Handle("POST /api/v1/users/{userId}/deactivate",

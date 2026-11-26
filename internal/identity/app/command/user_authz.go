@@ -359,17 +359,26 @@ type AssignUserManagerCommand struct {
 	TenantID     tenant.ID
 	MembershipID membership.ID
 	ManagerID    membership.ID
+	// Reason is the optional why, kept with the reporting-line history (ADR 0076 L12).
+	Reason string
 	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
 // AssignUserManagerHandler runs the manager assignment.
-type AssignUserManagerHandler struct{ w authorityWriter }
+type AssignUserManagerHandler struct {
+	w   authorityWriter
+	log reportingLog
+}
 
 // NewAssignUserManagerHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
-func NewAssignUserManagerHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) AssignUserManagerHandler {
-	return AssignUserManagerHandler{w: newAuthorityWriter("NewAssignUserManagerHandler", uow, lock, m, r, p, now)}
+// time source per the clock-injection refactor. Nil → time.Now. Every change appends a row to
+// `history` in the same transaction (ADR 0076 L12).
+func NewAssignUserManagerHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, history membership.ReportingHistory, now func() time.Time) AssignUserManagerHandler {
+	return AssignUserManagerHandler{
+		w:   newAuthorityWriter("NewAssignUserManagerHandler", uow, lock, m, r, p, now),
+		log: newReportingLog("NewAssignUserManagerHandler", history),
+	}
 }
 
 // Handle decides, under the tenant lock and in this order: may the caller act on
@@ -390,6 +399,9 @@ func (h AssignUserManagerHandler) Handle(ctx context.Context, cmd AssignUserMana
 	}
 	if !cmd.Actor.Valid() {
 		return authority.ErrNoAuthority
+	}
+	if err := checkReason("reason", cmd.Reason); err != nil {
+		return err
 	}
 	mgrID, err := membership.ParseID(string(cmd.ManagerID))
 	if err != nil {
@@ -431,7 +443,14 @@ func (h AssignUserManagerHandler) Handle(ctx context.Context, cmd AssignUserMana
 			if err := actor.MayReplaceManager(sub, mgr, asCurrent(cur, found)); err != nil {
 				return false, err
 			}
-			return true, m.AssignManager(mgrID, now)
+			prev := m.ReportsTo()
+			if err := m.AssignManager(mgrID, now); err != nil {
+				return false, err
+			}
+			if prev == mgrID {
+				return true, nil
+			}
+			return true, h.log.record(ctx, reportingChange(actor, cmd.TenantID, subID, prev, mgrID, cmd.Reason, "", now))
 		})
 	})
 	return translateAuthorityWrite("assign_user_manager", err)
@@ -443,17 +462,26 @@ func (h AssignUserManagerHandler) Handle(ctx context.Context, cmd AssignUserMana
 type RemoveUserManagerCommand struct {
 	TenantID     tenant.ID
 	MembershipID membership.ID
+	// Reason is the optional why, kept with the reporting-line history (ADR 0076 L12).
+	Reason string
 	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
 // RemoveUserManagerHandler runs the manager removal.
-type RemoveUserManagerHandler struct{ w authorityWriter }
+type RemoveUserManagerHandler struct {
+	w   authorityWriter
+	log reportingLog
+}
 
 // NewRemoveUserManagerHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
-func NewRemoveUserManagerHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) RemoveUserManagerHandler {
-	return RemoveUserManagerHandler{w: newAuthorityWriter("NewRemoveUserManagerHandler", uow, lock, m, r, p, now)}
+// time source per the clock-injection refactor. Nil → time.Now. Every change appends a row to
+// `history` in the same transaction (ADR 0076 L12).
+func NewRemoveUserManagerHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, history membership.ReportingHistory, now func() time.Time) RemoveUserManagerHandler {
+	return RemoveUserManagerHandler{
+		w:   newAuthorityWriter("NewRemoveUserManagerHandler", uow, lock, m, r, p, now),
+		log: newReportingLog("NewRemoveUserManagerHandler", history),
+	}
 }
 
 // Handle decides [authority.Actor.MayClearManager] under the tenant lock and
@@ -469,6 +497,9 @@ func (h RemoveUserManagerHandler) Handle(ctx context.Context, cmd RemoveUserMana
 	if !cmd.Actor.Valid() {
 		return authority.ErrNoAuthority
 	}
+	if err := checkReason("reason", cmd.Reason); err != nil {
+		return err
+	}
 	now := h.w.now()
 	err := h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
 		cur, found, err := h.w.facts.currentManager(ctx, cmd.TenantID, m, now)
@@ -478,7 +509,14 @@ func (h RemoveUserManagerHandler) Handle(ctx context.Context, cmd RemoveUserMana
 		if err := actor.MayClearManager(target, asCurrent(cur, found)); err != nil {
 			return err
 		}
-		return m.RemoveManager(now)
+		prev := m.ReportsTo()
+		if err := m.RemoveManager(now); err != nil {
+			return err
+		}
+		if prev.IsZero() {
+			return nil
+		}
+		return h.log.record(ctx, reportingChange(actor, cmd.TenantID, m.ID(), prev, "", cmd.Reason, "", now))
 	})
 	return translateAuthorityWrite("remove_user_manager", err)
 }

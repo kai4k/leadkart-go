@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -406,6 +407,7 @@ func handleAssignUserManager(log *slog.Logger, a app.Application) http.Handler {
 			TenantID:     tenant.ID(tid),
 			MembershipID: mid,
 			ManagerID:    managerID,
+			Reason:       req.Reason,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
@@ -517,7 +519,18 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		// keeps the command deterministic if a future code path
 		// invokes the handler without auth.
 		callerMembership := membership.ID(authn.ActorMembershipID(r.Context()))
+		var managerID membership.ID
+		if strings.TrimSpace(req.ManagerID) != "" {
+			id, perr := membership.ParseID(req.ManagerID)
+			if perr != nil {
+				writeError(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
+				return
+			}
+			managerID = id
+		}
 		out, err := a.Commands.CreateUser.Handle(r.Context(), command.CreateUserCommand{
+			ManagerID:             managerID,
+			ManagerReason:         req.ManagerReason,
 			TenantID:              tenant.ID(tid),
 			Email:                 addr,
 			Password:              req.Password,
@@ -532,6 +545,9 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		case writePasswordPolicyError(w, "password", err):
 			return
 		case writePasswordWorkRefusal(w, err):
+			return
+		case errors.Is(err, textlimit.ErrInvalid):
+			writeTextRefusal(w, err)
 			return
 		case errors.Is(err, command.ErrEmailHasActiveMembership):
 			writeError(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
@@ -554,6 +570,13 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // ----- helpers --------------------------------------------------------------
+
+// writeTextRefusal answers 422 with the text refusal's own code: "<field>_too_long" for a text
+// over its limit, "<field>_invalid_characters" for one holding U+0000.
+func writeTextRefusal(w http.ResponseWriter, err error) {
+	te, _ := textlimit.Of(err)
+	writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+}
 
 func parseUserIDPath(w http.ResponseWriter, r *http.Request) (membership.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("userId"))
@@ -579,6 +602,8 @@ func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 	switch {
 	case writeAuthorityError(w, err):
 		// ADR 0069 policy refusal, written by the shared translator.
+	case errors.Is(err, textlimit.ErrInvalid):
+		writeTextRefusal(w, err)
 	case errors.Is(err, command.ErrRoleNotFound):
 		writeError(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
 	case errors.Is(err, membership.ErrNotFound),
@@ -626,6 +651,44 @@ func projectOverridesToDto(v query.UserOverridesView) *UserPermissionOverridesDt
 		out.Granted = append(out.Granted, GrantedOverrideDto{Name: g.Name, ExpiresAt: g.ExpiresAt})
 	}
 	return out
+}
+
+// ----- GetReportingHistory --------------------------------------------------
+
+// handleGetReportingHistory serves GET /api/v1/users/{userId}/reporting-history (ADR 0076 L12):
+// every manager change of the member, newest first, keyset-paged. The route is gated by
+// identity.users.view or the member themself (the GET /users/{userId} gate). A leaver's history
+// stays readable. Platform staff show as by_support, never by name.
+func handleGetReportingHistory(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		id, ok := parseUserIDPath(w, r)
+		if !ok {
+			return
+		}
+		cursor, pageSize, ok := parsePaginationParams(w, r)
+		if !ok {
+			return
+		}
+		page, err := a.Queries.GetReportingHistory.Handle(r.Context(), query.GetReportingHistoryQuery{
+			TenantID: tenant.ID(tid), MembershipID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			writeUserReadError(w, log, r, err)
+			return
+		}
+		out := ListReportingHistoryResponse{Changes: make([]ReportingChangeDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Changes = append(out.Changes, ReportingChangeDto{
+				ID: v.ID, PreviousManagerID: v.PreviousManagerID, ManagerID: v.ManagerID, ChangedBy: v.ChangedBy,
+				BySupport: v.BySupport, Reason: v.Reason, BatchID: v.BatchID, ChangedAt: v.ChangedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
 }
 
 // ----- SearchMembers --------------------------------------------------------

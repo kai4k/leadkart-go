@@ -225,6 +225,7 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		// Action / verb endpoints.
 		"audit":                  true,
 		"history":                true, // uncountable sub-resource: the version history of one policy (ADR 0070)
+		"reporting-history":      true, // uncountable sub-resource: a member's manager-change history (ADR 0076 L12), the path the ADR names
 		"search":                 true,
 		"login":                  true,
 		"logout":                 true,

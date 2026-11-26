@@ -376,6 +376,30 @@ type ReplaceUserPermissionOverridesRequest struct {
 // cross-tenant → 422).
 type AssignUserManagerRequest struct {
 	ManagerID string `json:"manager_id"`
+	// Reason is optional (up to 500 characters) and is kept with the reporting-line history.
+	Reason string `json:"reason,omitzero"`
+}
+
+// ReportingChangeDto is one row of GET /api/v1/users/{userId}/reporting-history (ADR 0076 L12).
+// previous_manager_id is absent when the member had no manager, manager_id when the change cleared
+// it. changed_by is the member of this company who made the change; by_support is true (and
+// changed_by absent) when LeadKart support made it: the company never learns which operator.
+type ReportingChangeDto struct {
+	ID                string    `json:"id"`
+	PreviousManagerID string    `json:"previous_manager_id,omitzero"`
+	ManagerID         string    `json:"manager_id,omitzero"`
+	ChangedBy         string    `json:"changed_by,omitzero"`
+	BySupport         bool      `json:"by_support"`
+	Reason            string    `json:"reason,omitzero"`
+	BatchID           string    `json:"batch_id,omitzero"`
+	ChangedAt         time.Time `json:"changed_at"`
+}
+
+// ListReportingHistoryResponse — 200 of GET /api/v1/users/{userId}/reporting-history, newest first.
+type ListReportingHistoryResponse struct {
+	Changes    []ReportingChangeDto `json:"changes"`
+	HasMore    bool                 `json:"has_more"`
+	NextCursor string               `json:"next_cursor,omitzero"`
 }
 
 // TransferReportsRequest — POST /api/v1/users/{userId}/reports/transfer (ADR 0076 L8).
@@ -409,6 +433,11 @@ type CreateUserRequest struct {
 	Password  string `json:"password"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
+	// ManagerID is the optional member the new user reports to, decided by the same rules as
+	// PUT /users/{userId}/manager (ADR 0076 4.1). Refused as a whole: nobody is created.
+	ManagerID string `json:"manager_id,omitzero"`
+	// ManagerReason is the optional why (up to 500 characters), kept with the first history row.
+	ManagerReason string `json:"manager_reason,omitzero"`
 }
 
 // CreateUserResponse — POST /api/v1/users 201 body. PersonExisted tells

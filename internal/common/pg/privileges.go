@@ -49,6 +49,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"common.dead_letter":        {"SELECT", "INSERT"},
 		// The policy history is append-only for the application (ADR 0070).
 		"companysettings.policy_history": {"SELECT", "INSERT"},
+		// Every manager change of a member is kept, never edited (ADR 0076 L12).
+		"identity.reporting_line_history": {"SELECT", "INSERT"},
 	}
 }
 

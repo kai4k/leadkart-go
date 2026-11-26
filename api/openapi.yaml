@@ -1134,9 +1134,9 @@ paths:
         '403':
           description: "`forbidden` (the caller lacks `identity.users.create`, including every member below the Administrator tier), `admin_tier_required` (the caller's stored rank is below the Administrator tier), or `tenant_scope_forbidden` (see TenantScopeForbidden)"
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
-        '400': { description: "`invalid_body` — the body is not valid JSON; `invalid_email` — the email is not a valid address (with `errors{email: [\"invalid_email\"]}`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_body` — the body is not valid JSON; `invalid_email` — the email is not a valid address (with `errors{email: [\"invalid_email\"]}`); `invalid_manager_id` — `manager_id` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`email_has_active_membership` — the email already has an active membership in another tenant", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `user_invalid` — the new membership violates a domain invariant (see `message`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `user_invalid` — the new membership violates a domain invariant (see `message`); `manager_not_eligible` — `manager_id` is unknown, inactive, or would make the tree deeper than 64; `insufficient_rank` — the caller may not appoint that manager (more senior than themself); `manager_reason_too_long` / `manager_reason_invalid_characters`. Nothing is created on any of these.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/users/search:
     get:
@@ -1191,6 +1191,38 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/users/{userId}/reporting-history:
+    get:
+      tags: [users]
+      summary: A member's reporting-line history (every manager change, newest first)
+      description: |
+        ADR 0076 L12. One row per manager change of the member: set, replace, clear, the first manager given at
+        `POST /users`, and each report moved by `POST /users/{userId}/reports/transfer` (those rows share a `batch_id`
+        and carry the call's `reason`). Rows are append-only and never deleted, so a leaver's history stays readable;
+        the member may be active or inactive. Keyset-paginated, newest first (`cursor`, `page_size`).
+
+        Requires `identity.users.view` or self (path id equals the caller's membership), the same gate as
+        `GET /users/{userId}`; a manager, HR, the Administrator tier and platform staff through the operator scope
+        read it, a caller without the permission gets 403. `changed_by` is the member of this company who made
+        the change; a change made by LeadKart support shows `by_support: true` and no member, and never names the
+        operator. An unknown member (or one of another company) is 404 `user_not_found`.
+      x-required-permissions: [identity.users.view, self]
+      parameters:
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of history rows
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListReportingHistoryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/users/{userId}/profile:
     patch:
@@ -1395,7 +1427,7 @@ paths:
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`manager_not_eligible` — the manager is not an active member of this tenant more senior than the member, or the link would close a reporting cycle; otherwise validation (`user_invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`manager_not_eligible` — the manager is not an active member of this tenant more senior than the member, or the link would close a reporting cycle; `reason_too_long` / `reason_invalid_characters`; otherwise validation (`user_invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
     delete:
       tags: [users]
@@ -1460,7 +1492,7 @@ paths:
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the new manager's or the leaver's assigned roles cannot be loaded as this tenant's roles; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`manager_not_eligible` — the new manager is unknown, inactive, or the leaver; or nobody active is above the leaver and the company has no active Company Owner", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`manager_not_eligible` — the new manager is unknown, inactive, or the leaver; or nobody active is above the leaver and the company has no active Company Owner; `reason_too_long` (over 500 characters) / `reason_invalid_characters`. Each moved report appends a reporting-line history row with the `reason` and one shared `batch_id`.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   # ===== ROLES ==========================================================
   /api/v1/roles:
@@ -6154,6 +6186,18 @@ components:
         password:   { type: string, format: password, minLength: 8 }
         first_name: { type: string, description: "Trimmed first, then measured (1 to 100 bytes of UTF-8, not characters) and stored trimmed." }
         last_name:  { type: string, description: "Trimmed first, then measured (1 to 100 bytes of UTF-8, not characters) and stored trimmed." }
+        manager_id:
+          type: string
+          format: uuid
+          description: |
+            Optional. The member the new user reports to, decided by exactly the rules of `PUT /users/{userId}/manager`
+            (an active member of this company strictly more senior than the new user, whom the caller may appoint; no
+            cycle; a tree no deeper than 64). Refused as a whole: on any refusal nobody is created. The first
+            reporting-line history row is written in the same transaction.
+        manager_reason:
+          type: string
+          maxLength: 500
+          description: Optional why, kept on that history row. Over 500 characters is 422 `manager_reason_too_long`; U+0000 is 422 `manager_reason_invalid_characters`.
 
     CreateUserResponse:
       description: |
@@ -6193,6 +6237,36 @@ components:
       required: [manager_id]
       properties:
         manager_id: { type: string, format: uuid }
+        reason:
+          type: string
+          maxLength: 500
+          description: Optional why. Kept with the reporting-line history row of the change (`GET /users/{userId}/reporting-history`). Over 500 characters is 422 `reason_too_long`; U+0000 is 422 `reason_invalid_characters`.
+
+    ReportingChangeDto:
+      type: object
+      description: |
+        One manager change of a member (ADR 0076 L12). `previous_manager_id` is absent when the member had no manager,
+        `manager_id` when the change cleared it. `changed_by` is the member of this company who made the change;
+        `by_support` is true (and `changed_by` absent) when LeadKart support made it. The company never learns which
+        operator.
+      required: [id, by_support, changed_at]
+      properties:
+        id:                  { type: string, format: uuid }
+        previous_manager_id: { type: string, format: uuid }
+        manager_id:          { type: string, format: uuid }
+        changed_by:          { type: string, format: uuid }
+        by_support:          { type: boolean }
+        reason:              { type: string }
+        batch_id:            { type: string, format: uuid, description: "Set on every row one reports transfer wrote; absent on a single change." }
+        changed_at:          { type: string, format: date-time }
+
+    ListReportingHistoryResponse:
+      type: object
+      required: [changes, has_more]
+      properties:
+        changes:     { type: array, items: { $ref: '#/components/schemas/ReportingChangeDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     PlatformAccessDto:
       type: object

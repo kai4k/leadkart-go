@@ -118,7 +118,7 @@ var authorityWritePins = map[string]writePin{
 	"unresolved register_tenant.go:RegisterTenantHandler.seedRolesAndAssignOwner":            {"passes the roles repository to seed.ApplyDefaultRoles (identity/app/seed), whose own write is the pinned seeding of a brand-new tenant's default roles", false},
 	"membership.Add register_tenant.go:RegisterTenantHandler.createMembership":               {"the first member of a brand-new tenant: no actor, carries no roles (the owner role is assigned in seedRolesAndAssignOwner)", false},
 	"role.Add seed/role_catalog.go:ApplyDefaultRoles":                                        {"seeds the default role catalogue of a brand-new tenant (RegisterTenant, before any member exists); it is not callable from a route", false},
-	"membership.Add user_create.go:CreateUserHandler.createMembership":                       {"a new member carries no roles and no overrides; roles are assigned later through AssignUserRole", false},
+	"membership.Add user_create.go:CreateUserHandler.addMembership":                          {"a new member carries no roles and no overrides; roles are assigned later through AssignUserRole. The optional manager is decided by the manager policy under the tenant lock before this write (placeUnderManager)", false},
 	"role.Add role_management.go:CreateRoleHandler.Handle":                                   {"a new role has no holders; decided by MayCreateRole under the lock", true},
 	"permissionrequest.Add permission_request.go:RequestPermissionElevationHandler.Handle":   {"submitting a request carries no authority; the decision is a different write", false},
 }
