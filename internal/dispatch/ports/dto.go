@@ -31,6 +31,13 @@ type ConsignmentNoteDto struct {
 	CreatedByMembershipID string     `json:"created_by_membership_id"`
 }
 
+// ListConsignmentNotesResponse is the keyset envelope of GET /consignment-notes (C-3, ADR 0038).
+type ListConsignmentNotesResponse struct {
+	Items      []ConsignmentNoteDto `json:"items"`
+	HasMore    bool                 `json:"has_more"`
+	NextCursor string               `json:"next_cursor,omitempty"`
+}
+
 // ----- Mutation requests + responses ---------------------------------------
 
 // CreateConsignmentNoteRequest is the body for POST /consignment-notes.

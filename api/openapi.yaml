@@ -4274,21 +4274,40 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [dispatch]
-      summary: Get the consignment note attached to an order
-      description: Returns the single note for the given `order_id`, or 404.
+      summary: Get the consignment note of an order, or list the notes (C-3)
+      description: |
+        With `order_id`: the single note of that order (404 `consignment_note_not_found` when it has
+        none, or when the order is outside the caller's orders scope).
+
+        Without `order_id`: the list of notes, newest first (keyset on `(created_at, id)` DESC,
+        ADR 0038), optionally of one `status`. A note follows its order's lead scope (ADR 0076 N-9):
+        `orders.orders.read_all` (dispatch, accounts, owners) lists every note of the company,
+        `read_team` the notes of the orders of the caller's team's leads, otherwise those of the
+        caller's own leads; a note outside the scope is not listed. A read, never `204`. Gate
+        `dispatch.consignment_notes.read`.
       parameters:
         - name: order_id
           in: query
-          required: true
+          required: false
           schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
+          description: "List only. Any other value is 400 `invalid_status_filter`."
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: Consignment note
+          description: "The consignment note of the order (with `order_id`), or the page of notes (without)"
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/ConsignmentNoteDto' }
+                  - { $ref: '#/components/schemas/ListConsignmentNotesResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
@@ -8139,6 +8158,14 @@ components:
         overdue:         { type: integer, minimum: 0 }
         completed_today: { type: integer, minimum: 0 }
         total_pending:   { type: integer, minimum: 0 }
+
+    ListConsignmentNotesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ConsignmentNoteDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     ConsignmentNoteDto:
       type: object

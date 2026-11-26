@@ -39,6 +39,12 @@ type ConsignmentNoteView struct {
 	CreatedByMembershipID string
 }
 
+// NewConsignmentNoteView projects an aggregate into its read model; the list reader uses it too, so
+// the list and the single read can never disagree on a field.
+func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNoteView {
+	return newConsignmentNoteView(cn)
+}
+
 // newConsignmentNoteView projects an aggregate into its read model.
 func newConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNoteView {
 	return ConsignmentNoteView{
