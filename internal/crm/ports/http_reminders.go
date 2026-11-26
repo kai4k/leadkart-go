@@ -156,22 +156,9 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 			// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest
 			// active manager: mine, plus those whose custody projection names me (the sweep wrote
 			// it; one indexed read, no walk per leaver). The caller's lead scope still applies.
-			me, ok := authn.CanonicalID(c.MembershipID)
-			if !ok {
-				me = noAssignee
-			}
-			remindedIn, responsibleFor = []string{me}, me
-			// a leaver the sweep has not reached yet is resolved by the live walk, for that
-			// leaver only: nothing to walk once the projection is current
-			ls, lerr := resolveScope(r.Context(), a)
-			if lerr == nil {
-				var extra []string
-				if extra, lerr = unsweptStandIns(r.Context(), a, tid, me, ls); lerr == nil {
-					remindedIn = append(remindedIn, extra...)
-				}
-			}
-			if lerr != nil {
-				log.ErrorContext(r.Context(), "crm: reminders of the leavers I stand in for", "err", lerr)
+			var rerr error
+			if remindedIn, responsibleFor, rerr = responsibleReminded(r.Context(), a, tid, c.MembershipID); rerr != nil {
+				log.ErrorContext(r.Context(), "crm: reminders of the leavers I stand in for", "err", rerr)
 				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 				return
 			}
@@ -271,6 +258,26 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 		})
 		mapReminderMutationErr(w, log, r, err, "cancel reminder")
 	})
+}
+
+// responsibleReminded is ?responsible=me: the members whose reminders reach the caller (the caller,
+// plus a leaver the sweep has not reached yet whose effective manager the caller is) and the
+// member the custody projection is read for. A leaver the sweep already reached is served by the
+// projection (one indexed read).
+func responsibleReminded(ctx context.Context, a app.Application, tid tenant.ID, self string) (remindedIn []string, responsibleFor string, err error) {
+	me, ok := authn.CanonicalID(self)
+	if !ok {
+		me = noAssignee
+	}
+	ls, err := resolveScope(ctx, a)
+	if err != nil {
+		return nil, "", err
+	}
+	extra, err := unsweptStandIns(ctx, a, tid, me, ls)
+	if err != nil {
+		return nil, "", err
+	}
+	return append([]string{me}, extra...), me, nil
 }
 
 // maxUnsweptPages bounds the discovery of leavers whose custody projection is still empty.
