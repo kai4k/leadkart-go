@@ -2824,6 +2824,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProductDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -2850,6 +2851,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProductDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -2872,6 +2874,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProductDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -3659,7 +3662,12 @@ paths:
         Creates a pending ConsignmentNote for an order. Normally the
         OrderPacked subscriber mints the slot automatically; this route
         covers operator-driven creation. Idempotent on (tenant, order):
-        a pre-existing note returns 200 with `already_existed: true`.
+        a pre-existing note returns 200 with `already_existed: true`. A consignment note
+        follows its order's lead scope (ADR 0076 N-9): the caller's ORDERS scope
+        (`orders.orders.read_team` / `read_all`; dispatch and accounts roles hold `read_all`)
+        decides which notes they read and work. An order outside it answers 404 `order_not_found`,
+        as an unknown order, on this create, and 404 `consignment_note_not_found` on the reads
+        and the four transitions; nothing is written.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -3750,6 +3758,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3777,6 +3786,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3804,6 +3814,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3836,6 +3847,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3855,7 +3867,10 @@ paths:
       description: |
         `customer_lead_id` and every `items[].product_id` must be UUIDs (any RFC 4122
         spelling; stored and echoed in canonical form). A malformed one is 400
-        `invalid_body`; an absent one is the domain's 422 validation error.
+        `invalid_body`; an absent one is the domain's 422 validation error. The lead must be in
+        the caller's quotation scope (ADR 0076 W3): a lead outside it answers 404 `lead_not_found`,
+        the same as a lead that does not exist, and nothing is written. Answers 201 `{ quotation_id }`
+        whatever the caller may read.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -3957,6 +3972,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QuotationDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4016,6 +4032,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QuotationDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4107,6 +4124,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4134,6 +4152,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4166,6 +4185,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4211,10 +4231,11 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: Invoiced
+          description: Invoiced (the invoice id and its gapless number)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceOrderResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4246,6 +4267,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4273,6 +4295,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4332,10 +4355,11 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: Recorded
+          description: Recorded (the new payment id)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPaymentResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -4353,6 +4377,12 @@ paths:
       tags: [orders]
       summary: Mint an operator credit note against the order's invoice
       description: |
+        Every write on a quotation or an order (revise, approve, reject, token payment, confirm,
+        pack, invoice, cancel, complete, payments, credit notes) checks the caller's lead scope
+        first (ADR 0076 W1): a record outside it answers 404 `quotation_not_found` /
+        `order_not_found`, as a record that does not exist, and the command never runs. Order of
+        answers: 401, 403, 400, 404, then 409 and 422.
+
         Post-delivery return (BRD §A-014). Mints a credit_note (partial amount
         allowed) against the order's invoice with a gapless number. Requires
         `orders.orders.manage`. 404 if the order has no invoice.
@@ -4374,10 +4404,11 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: Credit note minted
+          description: Credit note minted (its id and gapless number)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MintCreditNoteResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -5198,6 +5229,13 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    MutationCommittedNoBody:
+      description: >-
+        The write committed and the caller gets no body (ADR 0074): the caller may write the resource
+        but not read it (the route's GET gate, which for orders and quotations includes the lead
+        scope, ADR 0076), or the follow-up read failed after the commit (logged; the client refetches
+        if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
+        the status once: 200/201 carries the body, 204 means refetch if the caller can.
     BadRequest:
       description: Malformed request (invalid body, bad param shape)
       content:
