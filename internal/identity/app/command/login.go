@@ -740,8 +740,10 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	if m == nil {
 		// Same surface as unknown email per OWASP "Authentication Cheat Sheet"
 		// enumeration-safety; the real verify above kept this branch's timing on the
-		// wrong-password path. The count was just cleared: every try is left.
-		return verifiedLogin{}, newInvalidCredentials(0)
+		// wrong-password path. The countdown is the one the attempt registered, exactly
+		// what a wrong password shows (a reset to "every try left" would tell a guesser
+		// the password was right).
+		return verifiedLogin{}, newInvalidCredentials(out.FailedCount)
 	}
 	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash}, nil
 }
