@@ -237,9 +237,30 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LoginResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '401':
+          description: |
+            `invalid_credentials`: a wrong password, an unknown or malformed email, a person
+            with no usable membership, all in the same shape. The body carries
+            `attempts_left`: how many more wrong passwords this address may try before the
+            account pauses (`423`), counted from the attempt just refused (`9` after the
+            first of ten). It is present for EVERY address, with the same countdown (a
+            real account keeps its own counter, an address with no account a counter keyed
+            by a hash of the email, and a malformed email always answers `9`), so it says
+            nothing about whether an account exists. The attempt that crosses the threshold
+            is the `423`, never a `401` with `0`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '403':
           description: |
+            `account_suspended`: the password was CORRECT but the person is deactivated or
+            globally suspended (an administrator turned the sign-in off). Answered only
+            after the password was verified, exactly like `tenant_suspended`: a wrong
+            password for the same person is the ordinary `401 invalid_credentials`, and
+            counts toward the same pause as an unknown email's. The web says "Your sign-in
+            at your company has been turned off. Ask your company's admin to turn it back
+            on." and never names the reason.
+
             `tenant_suspended`: the password was CORRECT but the person's company is
             suspended (an operator suspended it; reactivation restores sign-in). It is
             answered only after the password was verified, so a wrong password or an unknown
@@ -365,6 +386,11 @@ paths:
         enumeration). The answer is released no earlier than a fixed 300 ms after the handler starts, so
         response time does not reveal whether the address has an account either. The 300 ms is measured
         from when the handler starts: the limiters and middleware before it are not included.
+
+        The link the person receives works for one hour (a fixed product rule, not data). Asking
+        again too soon is refused with `429` and `Retry-After` in whole seconds (5 requests a
+        minute per client, so at most 12 s): that is the resend pause the "check your email"
+        screen counts down. The `204` stays empty and is never refused by a rule about the address.
       security: []
       requestBody:
         required: true
@@ -5964,6 +5990,13 @@ components:
         message: { type: string, description: 'human-readable message (LeadKart legacy)' }
         holders: { type: integer, minimum: 0, description: 'Only on 409 `role_in_use`: how many members, active or inactive, still hold the role.' }
         holder_names: { type: array, maxItems: 5, items: { type: string }, description: 'Only on 409 `role_in_use`: display names of up to 5 of the holders.' }
+        attempts_left:
+          type: integer
+          minimum: 0
+          description: |
+            Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
+            tried before the account pauses (`423`). Present for every address with the same
+            countdown; absent on a refusal that is not a counted failed attempt.
         reason:
           type: string
           description: |

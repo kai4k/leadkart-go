@@ -399,6 +399,14 @@ New reads and parameters (all additive; none changes an existing answer unless t
 
 Behaviour that did not change the contract but that the web may notice: the custody write skips a reminder that is mid-assignment (the next sweep or event refreshes it); a reminder sent or cancelled while a lead is being reassigned is simply left where it is (the assignment and a 500-lead bulk call no longer fail on it); the scoped Orders and quotation lists no longer log an INFO line per page (two OTel histograms record them).
 
+## 4p. Lane A: the sign-in answers and the Home summary (web contract requests A-1 to A-4, branch `feat/g5a-home-auth`)
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/login` (A-2) | A person who is deactivated or globally suspended and sends the CORRECT password now gets its own answer, only after the password verified (the same rule as `tenant_suspended`). A wrong password for the same person is still the ordinary 401 and counts toward the pause like an unknown email's, so the code tells a stranger nothing. | 403 `account_suspended` (body: the usual `{type, title, status, error}`) | Show "Your sign-in at your company has been turned off. Ask your company's admin to turn it back on." Add `account_suspended` to `COMPANY_REFUSAL_KEYS`. Never retry. |
+| `POST /auth/login` (A-3) | The 401 `invalid_credentials` body gains `attempts_left`: how many more wrong passwords this address may try before the 15-minute pause, counted from the attempt just refused (`9` after the first). Present for EVERY address with the same countdown (a real account, one with no account, a person with no membership, a deactivated one); a malformed email always answers `9`. The attempt that crosses the threshold is the 423, never a 401 with `0`. | 401 `{error: invalid_credentials, attempts_left: 1..9}` | Draw "N tries left before a 15-minute pause" from the number; the BFF sign-in action passes it on. Draw nothing when it is absent. |
+| `POST /auth/request-password-reset` (A-4) | Nothing new on the wire: the route's own 429 already carries `Retry-After` (whole seconds, rounded up; 5 requests a minute per client, so at most 12). It is now pinned by a test and documented. The one-hour life of the link is a fixed product rule, not data; the 204 stays empty. | 204; 429 + `Retry-After` | Count the resend pause down from `Retry-After`. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

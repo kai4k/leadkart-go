@@ -26,36 +26,64 @@ func newPersonSuspended(t *testing.T, plain string) *person.Person {
 	})
 }
 
-// Fix round 13, item 1: a globally suspended person's CORRECT password must not
-// sign them in. Before the fix the pre-verify gate read only active, so
-// the ban lasted until the next login. The answer is the unknown-email answer: 401,
-// no family, and the person's own counter never moves.
-func TestLogin_SuspendedPerson_CorrectPassword_IsRefusedWithoutASession(t *testing.T) {
+// Fix round 13, item 1 + web contract A-2: a globally suspended or deactivated
+// person's CORRECT password must not sign them in, and it answers
+// ErrAccountSuspended: the password was verified, so naming the state tells a
+// stranger nothing (the same rule as ErrTenantSuspended). No family opens and the
+// person's own counter never moves.
+func TestLogin_TerminalPerson_CorrectPassword_AnswersAccountSuspendedWithoutASession(t *testing.T) {
 	t.Parallel()
-	rig := newLoginRig(t)
-
 	const plain = "correct horse battery staple"
-	p := newPersonSuspended(t, plain)
-	tn := newTenantWithSlug(t, "acme")
-	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
-	if err := rig.tenants.Add(t.Context(), tn); err != nil {
-		t.Fatalf("tenants.Add: %v", err)
-	}
+	for name, mk := range map[string]func(*testing.T, string) *person.Person{
+		"globally suspended": newPersonSuspended,
+		"deactivated":        newPersonInactive,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newLoginRig(t)
+			p := mk(t, plain)
+			tn := newTenantWithSlug(t, "acme")
+			m := activeMembership(t, p, tn)
+			seedLoginCandidate(t, rig, p, m)
+			if err := rig.tenants.Add(t.Context(), tn); err != nil {
+				t.Fatalf("tenants.Add: %v", err)
+			}
 
-	_, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "banned"})
-	if !errors.Is(err, command.ErrInvalidCredentials) {
-		t.Fatalf("suspended person, correct password = %v, want ErrInvalidCredentials", err)
+			_, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "banned"})
+			if !errors.Is(err, command.ErrAccountSuspended) {
+				t.Fatalf("%s person, correct password = %v, want ErrAccountSuspended", name, err)
+			}
+			fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(fams) != 0 {
+				t.Fatalf("%d refresh families for a %s person, want 0", len(fams), name)
+			}
+			if p.FailedLoginCount() != 0 {
+				t.Fatalf("a %s person's real counter moved to %d", name, p.FailedLoginCount())
+			}
+		})
 	}
-	fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(fams) != 0 {
-		t.Fatalf("%d refresh families for a suspended person, want 0", len(fams))
-	}
-	if p.FailedLoginCount() != 0 {
-		t.Fatalf("a suspended person's real counter moved to %d", p.FailedLoginCount())
+}
+
+// A terminal person's WRONG password is still the ordinary refusal: nothing is said
+// to someone who does not know the password.
+func TestLogin_TerminalPerson_WrongPassword_IsTheOrdinaryRefusal(t *testing.T) {
+	t.Parallel()
+	for name, mk := range map[string]func(*testing.T, string) *person.Person{
+		"globally suspended": newPersonSuspended,
+		"deactivated":        newPersonInactive,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := mk(t, "the-real-password")
+			h := loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p))
+			_, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-password"})
+			if !errors.Is(err, command.ErrInvalidCredentials) || errors.Is(err, command.ErrAccountSuspended) {
+				t.Fatalf("%s person, wrong password = %v, want ErrInvalidCredentials only", name, err)
+			}
+		})
 	}
 }
 
@@ -77,8 +105,8 @@ func TestLogin_SuspensionLifted_SignsInAgain(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "d"}); !errors.Is(err, command.ErrInvalidCredentials) {
-		t.Fatalf("while suspended: %v, want ErrInvalidCredentials", err)
+	if _, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "d"}); !errors.Is(err, command.ErrAccountSuspended) {
+		t.Fatalf("while suspended: %v, want ErrAccountSuspended", err)
 	}
 	if err := rig.persons.UpdateByID(t.Context(), p.ID(), func(loaded *person.Person) (bool, error) {
 		return true, loaded.LiftGlobalSuspension(testNow)

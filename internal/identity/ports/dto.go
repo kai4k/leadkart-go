@@ -862,6 +862,12 @@ type ErrorResponse struct {
 	// "tenant_suspended" (the company is suspended). Empty otherwise.
 	Reason string `json:"reason,omitzero"`
 
+	// AttemptsLeft is how many more wrong passwords a sign-in may try before the
+	// account pauses (web contract A-3). Only 401 invalid_credentials carries it, and
+	// it carries it for every address (a real account, one with no account, a malformed
+	// one) with the same countdown, so it says nothing about whether an account exists.
+	AttemptsLeft int `json:"attempts_left,omitzero"`
+
 	// Field-level errors (RFC 9457 §3.1 extension; key = JSON field
 	// name, value = list of error messages). Populated by validation
 	// failures; nil for non-validation errors.

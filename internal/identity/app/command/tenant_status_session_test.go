@@ -76,8 +76,8 @@ func TestLogin_SuspendedTenant_WrongPasswordIsAnOrdinaryWrongPassword(t *testing
 	p, families := seedTenantMember(t, rig, tenant.StatusSuspended)
 
 	err := loginAs(t, rig, p, "not the password at all")
-	if err != command.ErrInvalidCredentials { //nolint:errorlint // identity, not wrapping: the surface must be byte-identical
-		t.Fatalf("suspended tenant, wrong password = %v, want exactly ErrInvalidCredentials", err)
+	if !errors.Is(err, command.ErrInvalidCredentials) || errors.Is(err, command.ErrTenantSuspended) {
+		t.Fatalf("suspended tenant, wrong password = %v, want ErrInvalidCredentials and nothing more specific", err)
 	}
 	if n := families(); n != 0 {
 		t.Fatalf("%d refresh families, want 0", n)
@@ -106,8 +106,8 @@ func TestLogin_NotActiveTenant_CorrectPasswordIsRefusedAsTenantNotActive(t *test
 				t.Fatalf("%d refresh families for a refused login, want 0", n)
 			}
 			// Enumeration: a wrong password is the ordinary wrong password.
-			if err := loginAs(t, rig, p, "not the password at all"); err != command.ErrInvalidCredentials { //nolint:errorlint // identity: the surface must be byte-identical
-				t.Fatalf("%s tenant, wrong password = %v, want exactly ErrInvalidCredentials", status, err)
+			if err := loginAs(t, rig, p, "not the password at all"); !errors.Is(err, command.ErrInvalidCredentials) || errors.Is(err, command.ErrTenantNotActive) {
+				t.Fatalf("%s tenant, wrong password = %v, want ErrInvalidCredentials and nothing more specific", status, err)
 			}
 		})
 	}

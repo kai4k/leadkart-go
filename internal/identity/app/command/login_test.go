@@ -808,7 +808,7 @@ func TestLogin_InactivePerson_ReturnsInvalidCredentials(t *testing.T) {
 	priorFailed := p.FailedLoginCount()
 	_, err := h.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
-		Password: "anything",
+		Password: "not-the-password",
 	})
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("got %v, want ErrInvalidCredentials", err)

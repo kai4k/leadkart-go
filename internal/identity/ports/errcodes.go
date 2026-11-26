@@ -88,6 +88,13 @@ const (
 	// support".
 	ErrCodeTenantNotActive = "tenant_not_active"
 
+	// ErrCodeAccountSuspended — login with the CORRECT password of a person who is
+	// deactivated or globally suspended (403). Answered only after the password was
+	// verified, exactly like [ErrCodeTenantSuspended], so a wrong password or an
+	// unknown email still answers invalid_credentials. The web shows "your sign-in has
+	// been turned off; ask your company's admin".
+	ErrCodeAccountSuspended = "account_suspended"
+
 	// ErrCodeInternalError — generic 500 surface. Detail goes to
 	// slog.ErrorContext server-side; HTTP body stays empty to avoid
 	// leaking stack traces / SQL fragments to clients.

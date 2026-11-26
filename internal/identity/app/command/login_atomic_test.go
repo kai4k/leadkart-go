@@ -88,10 +88,6 @@ func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
 			a, _ := email.New("nobody-here@flow.test")
 			return &fakeAuthRouter{}, persontestRepo(t), a
 		}, "WRONG-2"},
-		{"inactive", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonInactive(t, plain)
-			return routerFor(p, nil), seedPersonRepo(t, p), p.Email()
-		}, "WRONG-3"},
 	} {
 		t.Run(b.name, func(t *testing.T) {
 			t.Parallel()
@@ -114,17 +110,29 @@ func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
 }
 
 // A real account's wrong password verifies the supplied password against ITS hash.
+// So does a deactivated or globally suspended person's (web contract A-2: only the
+// real hash can say the password is right, and then the answer is ErrAccountSuspended).
 func TestLogin_WrongPasswordVerifiesTheSuppliedPasswordAgainstTheRealHash(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "the-real-password")
-	spy := &verifySpy{}
-	h := loginHandlerForFailurePaths(t, routerFor(p, someMembership(t, p)), seedPersonRepo(t, p)).WithPasswordVerifier(spy.verify)
-	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-5"}); !errors.Is(err, command.ErrInvalidCredentials) {
-		t.Fatalf("err = %v", err)
-	}
-	got := spy.snapshot()
-	if len(got) != 1 || got[0].password != "WRONG-5" || got[0].encoded != p.PasswordHash().String() {
-		t.Fatalf("verify calls = %+v", got)
+	const plain = "the-real-password"
+	for name, mk := range map[string]func(*testing.T) *person.Person{
+		"real account":       func(t *testing.T) *person.Person { return newPersonWithPassword(t, plain) },
+		"deactivated":        func(t *testing.T) *person.Person { return newPersonInactive(t, plain) },
+		"globally suspended": func(t *testing.T) *person.Person { return newPersonSuspended(t, plain) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := mk(t)
+			spy := &verifySpy{}
+			h := loginHandlerForFailurePaths(t, routerFor(p, someMembership(t, p)), seedPersonRepo(t, p)).WithPasswordVerifier(spy.verify)
+			if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-5"}); !errors.Is(err, command.ErrInvalidCredentials) {
+				t.Fatalf("err = %v", err)
+			}
+			got := spy.snapshot()
+			if len(got) != 1 || got[0].password != "WRONG-5" || got[0].encoded != p.PasswordHash().String() {
+				t.Fatalf("verify calls = %+v", got)
+			}
+		})
 	}
 }
 

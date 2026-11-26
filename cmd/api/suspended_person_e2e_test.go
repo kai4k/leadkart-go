@@ -57,10 +57,15 @@ func TestE2E_SuspendedPerson_CannotLogInRefreshOrReset_AndLiftRestores(t *testin
 
 	f.suspend(t, m.personID)
 
-	// Login with the CORRECT password: 401, no new family.
+	// Login with the CORRECT password: 403 account_suspended (web contract A-2), no new family.
 	r := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: m.password, DeviceLabel: "banned"})
-	if r.status != http.StatusUnauthorized || decodeError(t, r.body).Error != ports.ErrCodeInvalidCredentials {
-		t.Fatalf("suspended login: %d %s, want 401 invalid_credentials", r.status, r.body)
+	if r.status != http.StatusForbidden || decodeError(t, r.body).Error != ports.ErrCodeAccountSuspended {
+		t.Fatalf("suspended login: %d %s, want 403 account_suspended", r.status, r.body)
+	}
+	// With a WRONG password the same person is the ordinary 401: the code is only ever
+	// given to someone who proved the password.
+	if w := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: "Wrong-Password-1!", DeviceLabel: "banned"}); w.status != http.StatusUnauthorized || decodeError(t, w.body).Error != ports.ErrCodeInvalidCredentials {
+		t.Fatalf("suspended person, wrong password: %d %s, want 401 invalid_credentials", w.status, w.body)
 	}
 	if got := f.familyCount(t, m.personID); got != before {
 		t.Fatalf("families %d -> %d: a suspended login must not open one", before, got)
