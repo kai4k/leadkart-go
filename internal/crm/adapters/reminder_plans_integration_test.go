@@ -55,7 +55,7 @@ func TestMyRemindersRead_KeepsBothIndexArmsUnderCustomAndGenericPlans(t *testing
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 		got, err := plan(tx)
-		_ = tx.Rollback(ctx)
+		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
 		require.Contains(t, got, "idx_crm_reminders_pending_assignee_due", "%s plan lost the reminded-member arm:\n%s", mode, got)
 		require.Contains(t, got, "idx_crm_reminders_pending_responsible_due", "%s plan lost the stand-in arm:\n%s", mode, got)

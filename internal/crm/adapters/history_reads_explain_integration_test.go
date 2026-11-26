@@ -55,6 +55,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			st := pgtest.ShippedStatement(t, tc.file, tc.name)
 			args := st.Args([]any{tenantID, leadID}, map[string]any{"page_size": 51})
 			plans := map[string]func(pgx.Tx) (string, error){
@@ -66,7 +67,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 				require.NoError(t, err)
 				rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 				got, err := plan(tx)
-				_ = tx.Rollback(ctx)
+				require.NoError(t, tx.Rollback(ctx))
 				require.NoError(t, err)
 				require.Contains(t, got, tc.index, "%s plan does not use the tenant+lead index:\n%s", mode, got)
 				require.NotContains(t, got, "Seq Scan", "%s plan scans the whole table:\n%s", mode, got)

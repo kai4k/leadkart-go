@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -72,7 +73,7 @@ func (h *ReminderAssignmentHistoryPG) ListByLead(ctx context.Context, tenantID t
 	if err != nil {
 		return pagination.Page[reminder.Assignment]{}, fmt.Errorf("crm reminder history: %w", err)
 	}
-	return pg.KeysetPage(ctx, h.tx, tenantID.String(), pageSize,
+	return pg.KeysetPage(ctx, h.tx, tenancy.ID(tenantID), pageSize,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.ListReminderAssignmentsByLeadRow, error) {
 			return h.q.WithTx(tx).ListReminderAssignmentsByLead(ctx, db.ListReminderAssignmentsByLeadParams{
 				TenantID: tid, LeadID: lid,

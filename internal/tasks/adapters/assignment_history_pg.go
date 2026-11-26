@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -66,7 +67,7 @@ func (h *AssignmentHistoryPG) ListByWorkItem(ctx context.Context, tenantID tenan
 	if err != nil {
 		return pagination.Page[workitem.Assignment]{}, fmt.Errorf("tasks history: %w", err)
 	}
-	return pg.KeysetPage(ctx, h.tx, tenantID.String(), pageSize,
+	return pg.KeysetPage(ctx, h.tx, tenancy.ID(tenantID), pageSize,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.ListWorkItemAssignmentsRow, error) {
 			return h.q.WithTx(tx).ListWorkItemAssignments(ctx, db.ListWorkItemAssignmentsParams{
 				TenantID: tid, WorkItemID: wid,

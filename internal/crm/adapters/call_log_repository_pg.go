@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -118,7 +119,7 @@ func (r *CallLogRepository) ListPageByLead(ctx context.Context, tenantID tenant.
 	if err != nil {
 		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: %w", err)
 	}
-	return pg.KeysetPage(ctx, r.tx, tenantID.String(), pageSize,
+	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmCallLog, error) {
 			return r.q.WithTx(tx).ListCallLogsPageByLead(ctx, db.ListCallLogsPageByLeadParams{
 				TenantID: tid, LeadID: lid,

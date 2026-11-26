@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // KeysetPage is the one skeleton of a tenant-scoped keyset read (ADR 0038): clamp the page size,
@@ -17,7 +18,7 @@ import (
 func KeysetPage[Row, Item any]( // arch-test:bare-any-generic — pure container plumbing; neither type needs a constraint.
 	ctx context.Context,
 	t *Transactor,
-	tenantID string,
+	tenantID tenancy.ID,
 	pageSize int,
 	read func(ctx context.Context, tx pgx.Tx, limit int32) ([]Row, error),
 	toItem func(Row) Item,
@@ -25,7 +26,7 @@ func KeysetPage[Row, Item any]( // arch-test:bare-any-generic — pure container
 ) (pagination.Page[Item], error) {
 	clamped := pagination.ClampPageSize(pageSize)
 	var rows []Row
-	err := t.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+	err := t.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, err := read(ctx, tx, int32(clamped)+1) //nolint:gosec // clamped ≤ 200 by ClampPageSize
 		if err != nil {
 			return err

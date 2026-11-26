@@ -37,21 +37,21 @@ func NewMembershipCustodySubscriber(refresh jobs.CustodyRefresher, log *slog.Log
 
 // HandleDeactivated is the typed cqrs handler for `identity.membership_deactivated.v1`.
 func (s *MembershipCustodySubscriber) HandleDeactivated(ctx context.Context, evt *identityevents.MembershipDeactivatedV1) error {
-	return s.run(ctx, evt.TenantIDClaim.String(), evt.MembershipID.String())
+	return s.run(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.MembershipID.String())
 }
 
 // HandleReactivated is the typed cqrs handler for `identity.membership_reactivated.v1`.
 func (s *MembershipCustodySubscriber) HandleReactivated(ctx context.Context, evt *identityevents.MembershipReactivatedV1) error {
-	return s.run(ctx, evt.TenantIDClaim.String(), evt.MembershipID.String())
+	return s.run(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.MembershipID.String())
 }
 
-func (s *MembershipCustodySubscriber) run(ctx context.Context, tenantID, memberID string) error {
-	n, err := s.refresh.Refresh(ctx, tenant.ID(tenantID), memberID)
+func (s *MembershipCustodySubscriber) run(ctx context.Context, tenantID tenant.ID, memberID string) error {
+	n, err := s.refresh.Refresh(ctx, tenantID, memberID)
 	if err != nil {
 		return fmt.Errorf("crm subscribers: refresh reminder custody: %w", err) // retry
 	}
 	if n > 0 {
-		s.log.InfoContext(ctx, "crm: reminder custody refreshed", "member_id", memberID, "tenant_id", tenantID, "reminders", n)
+		s.log.InfoContext(ctx, "crm: reminder custody refreshed", "member_id", memberID, "tenant_id", tenantID.String(), "reminders", n)
 	}
 	return nil
 }

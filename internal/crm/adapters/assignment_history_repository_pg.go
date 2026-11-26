@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -120,7 +121,7 @@ func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenant
 	if err != nil {
 		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: %w", err)
 	}
-	return pg.KeysetPage(ctx, r.tx, tenantID.String(), pageSize,
+	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmAssignmentHistory, error) {
 			return r.q.WithTx(tx).ListAssignmentHistoryPageByLead(ctx, db.ListAssignmentHistoryPageByLeadParams{
 				TenantID: tid, LeadID: lid,
