@@ -73,10 +73,11 @@ SELECT (
     ORDER  BY rank, id
     LIMIT  1
 ) AS id,
-(EXISTS (SELECT 1 FROM up WHERE is_cycle)
- OR EXISTS (SELECT 1 FROM up u2
-            JOIN identity.tenant_memberships m2 ON m2.id = u2.id AND m2.tenant_id = $1
-            WHERE u2.hops >= $3::int AND m2.reports_to IS NOT NULL)) AS truncated
+EXISTS (SELECT 1 FROM up WHERE is_cycle) AS is_cycle,
+(NOT EXISTS (SELECT 1 FROM up WHERE is_cycle)
+ AND EXISTS (SELECT 1 FROM up u2
+             JOIN identity.tenant_memberships m2 ON m2.id = u2.id AND m2.tenant_id = $1
+             WHERE u2.hops >= $3::int AND m2.reports_to IS NOT NULL)) AS capped
 `
 
 // Reader implements [hierarchy.Reader] on Postgres.
@@ -210,10 +211,10 @@ func (r *Reader) EffectiveManager(ctx context.Context, tenantID tenancy.ID, memb
 		return "", err
 	}
 	var out string
-	var truncated bool
+	var isCycle, capped bool
 	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var id pgtype.UUID
-		qerr := tx.QueryRow(ctx, effectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id, &truncated)
+		qerr := tx.QueryRow(ctx, effectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id, &isCycle, &capped)
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return nil
 		}
@@ -228,10 +229,17 @@ func (r *Reader) EffectiveManager(ctx context.Context, tenantID tenancy.ID, memb
 	if err != nil {
 		return "", err
 	}
-	if truncated {
-		r.reportTruncated(ctx, tenantID, memberID, 1, 0)
+	if isCycle || capped {
+		r.reportTruncated(ctx, tenantID, memberID, boolToInt(isCycle), boolToInt(capped))
 	}
 	return out, nil
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func parseTenantAndMember(tenantID tenancy.ID, memberID string) (tid, mid pgtype.UUID, err error) {

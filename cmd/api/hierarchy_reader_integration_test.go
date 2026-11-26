@@ -355,6 +355,26 @@ func TestHierarchyReader_EffectiveManagerOverACycleExcludesTheMemberAndReports(t
 	if !strings.Contains(w.logs.String(), "walk truncated") {
 		t.Errorf("no ERROR log for the cycle: %q", w.logs.String())
 	}
+	if !strings.Contains(w.logs.String(), "cycle_rows=1 capped_nodes=0") {
+		t.Errorf("a cycle must be reported as a cycle, not as a depth cap: %q", w.logs.String())
+	}
+}
+
+// Review G4 final M-5: the upward walk over a chain deeper than the cap reports a CAP, not a cycle.
+func TestHierarchyReader_EffectiveManagerOverATooDeepChainReportsTheCap(t *testing.T) {
+	w := newHierarchyWorld(t)
+	tid := w.owner.TenantID
+	ids := w.seedChain(t, tid, hierarchy.MaxReportingDepth+6, w.owner.MembershipID)
+	before := w.truncations(t)
+	if _, err := w.reader.EffectiveManager(t.Context(), tenancy.ID(tid), ids[len(ids)-1]); err != nil {
+		t.Fatalf("EffectiveManager over a deep chain: %v", err)
+	}
+	if after := w.truncations(t); after <= before {
+		t.Errorf("walk_truncated counter = %d, want it raised past %d", after, before)
+	}
+	if !strings.Contains(w.logs.String(), "cycle_rows=0 capped_nodes=1") {
+		t.Errorf("a too-deep chain must be reported as the cap, not as a cycle: %q", w.logs.String())
+	}
 }
 
 // Review G4 scope M-4: the trigger takes the tenant authority lock, so two writes that bypass the
