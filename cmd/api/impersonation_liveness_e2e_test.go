@@ -46,7 +46,7 @@ func TestE2E_Impersonation_EndedSessionIsDeadOnEveryRoute(t *testing.T) {
 	// session today - its synthetic membership id violates created_by's FK; reported, not part of this fix).
 	member := f.createMember(t, tenantA, "liveness")
 	salesExec := f.roleIDByName(t, tenantA.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
-	if got := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+member.membershipID+"/roles", out.AccessToken, ports.AssignUserRoleRequest{RoleID: salesExec}); got.status != http.StatusNoContent {
+	if got := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+member.membershipID+"/roles", out.AccessToken, ports.AssignUserRoleRequest{RoleID: salesExec}); got.status != http.StatusOK {
 		t.Fatalf("authority write while live: %d %s", got.status, got.body)
 	}
 

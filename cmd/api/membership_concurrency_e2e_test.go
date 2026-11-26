@@ -89,7 +89,7 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 			wg.Wait()
 			wins := 0
 			for _, r := range res {
-				if r.status == http.StatusNoContent {
+				if r.status == http.StatusOK {
 					wins++
 				}
 			}
@@ -102,9 +102,9 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 			// Whoever's request returned 204 removed the OTHER owner, so that
 			// requester is the survivor and puts the loser back for the next round.
 			switch {
-			case res[0].status == http.StatusNoContent:
+			case res[0].status == http.StatusOK:
 				restore(actors[0].tok, actors[1].self)
-			case res[1].status == http.StatusNoContent:
+			case res[1].status == http.StatusOK:
 				restore(actors[1].tok, actors[0].self)
 			}
 		}
@@ -117,7 +117,7 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 				return f.authedJSON(t, http.MethodPost, "/api/v1/users/"+targetID+"/deactivate", tok, ports.DeactivateUserRequest{Reason: "owner race"})
 			},
 			func(winnerTok, loserID string) {
-				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+loserID+"/reactivate", winnerTok, nil); r.status != http.StatusNoContent {
+				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+loserID+"/reactivate", winnerTok, nil); r.status != http.StatusOK {
 					t.Fatalf("restore: reactivate %s: %d %s", loserID, r.status, r.body)
 				}
 			})
@@ -155,7 +155,7 @@ func TestE2E_PersonLevel_LastOwnerCannotBeSuspended(t *testing.T) {
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("a second active owner lifts the guard", func(t *testing.T) {
 		f.addSecondOwner(t, v, "owner-b")
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/persons/"+v.PersonID+"/global-suspend", op, ports.GlobalSuspendPersonRequest{Reason: "owner guard test"}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/persons/"+v.PersonID+"/global-suspend", op, ports.GlobalSuspendPersonRequest{Reason: "owner guard test"}); r.status != http.StatusOK {
 			t.Fatalf("suspend with a second owner: %d %s", r.status, r.body)
 		}
 	})

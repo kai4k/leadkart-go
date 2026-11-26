@@ -21,7 +21,6 @@ func TestWriteTenantMutationResult_MapsOutcomes(t *testing.T) {
 		status   int
 		wantCode string
 	}{
-		{"success", nil, http.StatusNoContent, ""},
 		{"not found", command.ErrTenantNotFound, http.StatusNotFound, ErrCodeTenantNotFound},
 		{"platform tenant", command.ErrPlatformTenantUndeletable, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable},
 		{"unexpected", errors.New("boom"), http.StatusInternalServerError, ErrCodeInternalError},
@@ -29,7 +28,7 @@ func TestWriteTenantMutationResult_MapsOutcomes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rec := httptest.NewRecorder()
-			writeTenantMutationResult(rec, log, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/x", nil), tc.err)
+			writeTenantMutationError(rec, log, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/x", nil), tc.err)
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
 			}

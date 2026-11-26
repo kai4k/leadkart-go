@@ -346,10 +346,13 @@ type CreateUserRequest struct {
 // CreateUserResponse — POST /api/v1/users 201 body. PersonExisted tells
 // the admin whether the email was attached to an existing global
 // identity vs a fresh Person.
+//
+// The body is the new user exactly as GET /users/{id} returns it (ADR 0038 web
+// contract: a mutation answers the updated resource); person_id, membership_id
+// and person_existed keep their earlier names and values.
 type CreateUserResponse struct {
-	PersonID      string `json:"person_id"`
-	MembershipID  string `json:"membership_id"`
-	PersonExisted bool   `json:"person_existed"`
+	UserDto
+	PersonExisted bool `json:"person_existed"`
 }
 
 // ----- Platform: cross-tenant Person + tenant ops ----------------------------
@@ -509,7 +512,12 @@ type CreateRoleRequest struct {
 }
 
 // CreateRoleResponse — POST /api/v1/roles 201 body.
+//
+// The body is the created role exactly as GET /roles/{id} returns it (ADR 0038
+// web contract: a mutation answers the updated resource); role_id repeats its
+// id for clients written before that, and is the same value.
 type CreateRoleResponse struct {
+	RoleDto
 	RoleID string `json:"role_id"`
 }
 

@@ -39,7 +39,7 @@ func TestE2E_Round6_AnUnchangedOverridesSaveRotatesNothing(t *testing.T) {
 	for i := range 3 {
 		r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+m.membershipID+"/permission-overrides", ownerTok,
 			ports.ReplaceUserPermissionOverridesRequest{Granted: atkRoutePerms(), Revoked: []string{}})
-		if r.status != http.StatusNoContent {
+		if r.status != http.StatusOK {
 			t.Fatalf("identical save %d: %d %s", i, r.status, r.body)
 		}
 		f.evictStamp(t, m.personID) // as the cascade would: the stored stamp is what the next request is checked against
@@ -62,8 +62,8 @@ func TestE2E_Round6_AnAdministratorApprovesTheUserLifecycleWithoutHoldingIt(t *t
 	// identity.users.create left this list with the owner ruling of 2026-11-21 (admin-tier-only: it is requested by, and approved for, the Administrator tier alone; see TestAttack_AddUsers_*).
 	for _, perm := range []string{p.Users.Update, p.Users.Deactivate, p.Users.Reactivate, p.Users.Unlock} {
 		id := w.submitFor(t, "exec2", perm)
-		if r := approve("adminRO", id); r.status != http.StatusNoContent {
-			t.Errorf("an Administrator approves %s without holding it: %d %s, want 204", perm, r.status, r.body)
+		if r := approve("adminRO", id); r.status != http.StatusOK {
+			t.Errorf("an Administrator approves %s without holding it: %d %s, want 200", perm, r.status, r.body)
 		}
 		if got := w.requestState(t, id); got != "approved" {
 			t.Errorf("%s: request is %s, want approved", perm, got)
@@ -94,14 +94,14 @@ func TestE2E_Round6_AnOwnerEditsACustomRoleTheyHold(t *testing.T) {
 	if r := w.f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+custom+"/permissions/grant", w.owner.AccessToken, ports.RolePermissionRequest{Permission: p.Crm.Leads.Read}); r.status != http.StatusForbidden || errCodeOf(r) != "admin_tier_required" {
 		t.Fatalf("grant on a role that still holds the stale permission: %d %s, want 403 admin_tier_required", r.status, r.body)
 	}
-	if r := w.f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+custom+"/permissions/revoke", w.owner.AccessToken, ports.RolePermissionRequest{Permission: p.Users.Create}); r.status != http.StatusNoContent {
-		t.Fatalf("remove the stale permission from the role: %d %s, want 204", r.status, r.body)
+	if r := w.f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+custom+"/permissions/revoke", w.owner.AccessToken, ports.RolePermissionRequest{Permission: p.Users.Create}); r.status != http.StatusOK {
+		t.Fatalf("remove the stale permission from the role: %d %s, want 200", r.status, r.body)
 	}
 	w.f.assignRole(t, w.owner.AccessToken, w.mid(t, "owner2"), custom)
 	w.relogin(t, "owner2")
 	// The platform operator is not a holder: it edits a role the second owner holds.
-	if r := w.f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+custom+"/permissions/grant", w.tok(t, "owner2"), ports.RolePermissionRequest{Permission: p.Crm.Leads.Read}); r.status != http.StatusNoContent {
-		t.Fatalf("the platform operator grants on a custom role an owner holds: %d %s, want 204", r.status, r.body)
+	if r := w.f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+custom+"/permissions/grant", w.tok(t, "owner2"), ports.RolePermissionRequest{Permission: p.Crm.Leads.Read}); r.status != http.StatusOK {
+		t.Fatalf("the platform operator grants on a custom role an owner holds: %d %s, want 200", r.status, r.body)
 	}
 	// The owner and an administrator who hold the role are the company caller: the gate refuses.
 	w.f.assignRole(t, w.owner.AccessToken, w.mid(t, "admin"), custom)

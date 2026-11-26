@@ -125,7 +125,7 @@ func TestTaskBodyIDs_CanonicalValueReachesTheCommand(t *testing.T) {
 	a := app.Application{Commands: app.Commands{
 		CreateWorkItem:   command.NewCreateWorkItemHandler(repo, members, now, func() workitem.ID { return workitem.ID(uuid.NewString()) }),
 		ReassignWorkItem: command.NewReassignWorkItemHandler(repo, everyoneVisible{ids: []string{newAssignee}}, members, now),
-	}}
+	}, Queries: app.Queries{GetWorkItem: query.NewGetWorkItemHandler(repo)}}
 	post := func(h http.Handler, body, pathID string) *httptest.ResponseRecorder {
 		r := canonicalTestCtx(t, claims)
 		r.Method = http.MethodPost
@@ -155,7 +155,7 @@ func TestTaskBodyIDs_CanonicalValueReachesTheCommand(t *testing.T) {
 	}
 
 	rec = post(handleReassignWorkItem(log, a), `{"new_assignee_membership_id":"`+strings.ToUpper(newAssignee)+`","reason":"cover"}`, created.ID().String())
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("reassign: %d %s", rec.Code, rec.Body.String())
 	}
 	if got := repo.ByID[created.ID()].AssignedToMembershipID(); got != newAssignee {

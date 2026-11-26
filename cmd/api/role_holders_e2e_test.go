@@ -42,7 +42,7 @@ func (f e2eFixture) grantRolePerm(t *testing.T, token, roleID, perm string) http
 
 func (f e2eFixture) setManager(t *testing.T, token, memberID, managerID string) {
 	t.Helper()
-	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+memberID+"/manager", token, ports.AssignUserManagerRequest{ManagerID: managerID}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+memberID+"/manager", token, ports.AssignUserManagerRequest{ManagerID: managerID}); r.status != http.StatusOK {
 		t.Fatalf("set manager of %s: %d %s", memberID, r.status, r.body)
 	}
 }
@@ -71,8 +71,8 @@ func TestE2E_RoleEdits_ReLevelCannotInvertAReportingLine(t *testing.T) {
 
 	// A re-level that keeps every reporting line strictly ordered still works.
 	ok := 30
-	if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+custom, owner.AccessToken, ports.UpdateRoleRequest{HierarchyLevel: &ok}); r.status != http.StatusNoContent {
-		t.Errorf("re-level 50 -> 30 (still junior to the manager at 20): %d %s, want 204", r.status, r.body)
+	if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+custom, owner.AccessToken, ports.UpdateRoleRequest{HierarchyLevel: &ok}); r.status != http.StatusOK {
+		t.Errorf("re-level 50 -> 30 (still junior to the manager at 20): %d %s, want 200", r.status, r.body)
 	}
 }
 
@@ -89,7 +89,7 @@ func TestE2E_RoleEdits_EndHoldersStaleTokens(t *testing.T) {
 	m := f.createMember(t, owner, "holder")
 	f.assignRole(t, owner.AccessToken, m.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
 	custom := f.customRole(t, owner.AccessToken, "Catalogue readers", 60)
-	if r := f.grantRolePerm(t, owner.AccessToken, custom, perm); r.status != http.StatusNoContent {
+	if r := f.grantRolePerm(t, owner.AccessToken, custom, perm); r.status != http.StatusOK {
 		t.Fatalf("grant %s to the custom role: %d %s", perm, r.status, r.body)
 	}
 	f.assignRole(t, owner.AccessToken, m.membershipID, custom)
@@ -102,7 +102,7 @@ func TestE2E_RoleEdits_EndHoldersStaleTokens(t *testing.T) {
 	}
 	f.warmStamp(t, pair.AccessToken)
 
-	if r := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+custom+"/permissions/revoke", owner.AccessToken, ports.RolePermissionRequest{Permission: perm}); r.status != http.StatusNoContent {
+	if r := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+custom+"/permissions/revoke", owner.AccessToken, ports.RolePermissionRequest{Permission: perm}); r.status != http.StatusOK {
 		t.Fatalf("owner revokes %s from the role: %d %s", perm, r.status, r.body)
 	}
 	if s := f.untilStale(t, pair.AccessToken); s.status != http.StatusUnauthorized || decodeError(t, s.body).Error != "stale_token" {
@@ -128,7 +128,7 @@ func TestE2E_RoleEdits_EndHoldersStaleTokens(t *testing.T) {
 	pair = f.loginPair(t, m.email, m.password)
 	f.warmStamp(t, pair.AccessToken)
 	lvl := 55
-	if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+custom, owner.AccessToken, ports.UpdateRoleRequest{HierarchyLevel: &lvl}); r.status != http.StatusNoContent {
+	if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+custom, owner.AccessToken, ports.UpdateRoleRequest{HierarchyLevel: &lvl}); r.status != http.StatusOK {
 		t.Fatalf("owner re-levels the role: %d %s", r.status, r.body)
 	}
 	if s := f.untilStale(t, pair.AccessToken); s.status != http.StatusUnauthorized {
@@ -139,7 +139,7 @@ func TestE2E_RoleEdits_EndHoldersStaleTokens(t *testing.T) {
 	f.evictStamp(t, m.personID)
 	pair = f.loginPair(t, m.email, m.password)
 	f.warmStamp(t, pair.AccessToken)
-	if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+custom, owner.AccessToken, ports.UpdateRoleRequest{Name: "Catalogue readers v2"}); r.status != http.StatusNoContent {
+	if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+custom, owner.AccessToken, ports.UpdateRoleRequest{Name: "Catalogue readers v2"}); r.status != http.StatusOK {
 		t.Fatalf("owner renames the role: %d %s", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", pair.AccessToken, nil); r.status != http.StatusOK {

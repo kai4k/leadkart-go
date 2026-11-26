@@ -42,7 +42,7 @@ func newChainWorld(t *testing.T, prefix string) chainWorld {
 	f.assignRole(t, owner.AccessToken, w.team.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.TeamLead))
 	f.assignRole(t, owner.AccessToken, w.exec.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+w.exec.membershipID+"/manager", owner.AccessToken,
-		ports.AssignUserManagerRequest{ManagerID: w.team.membershipID}); r.status != http.StatusNoContent {
+		ports.AssignUserManagerRequest{ManagerID: w.team.membershipID}); r.status != http.StatusOK {
 		t.Fatalf("set manager: %d %s", r.status, r.body)
 	}
 	w.tTok = f.loginToken(t, w.team.email, w.team.password)
@@ -86,7 +86,7 @@ func TestE2E_RoleAuthorityChain_ClosedAtBothEnds(t *testing.T) {
 		if ap.status != http.StatusForbidden || decodeError(t, ap.body).Error != "grant_exceeds_authority" {
 			t.Errorf("step 3 answered %d %s, want 403 grant_exceeds_authority", ap.status, ap.body)
 		}
-		if ap.status != http.StatusNoContent {
+		if ap.status != http.StatusOK {
 			return
 		}
 		// The chain continues only on a vulnerable build; report what it does.

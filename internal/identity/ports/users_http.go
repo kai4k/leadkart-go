@@ -35,39 +35,70 @@ func handleGetUser(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		view, err := a.Queries.GetUser.Handle(r.Context(), query.GetUserQuery{TenantID: tenant.ID(tid), MembershipID: id})
-		switch {
-		case errors.Is(err, membership.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
+		dto, ok := loadUserDto(w, log, r, a, tenant.ID(tid), id, "get user failed")
+		if !ok {
 			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "get user failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		dto := projectUserViewToDto(view)
-		// The overrides ride the single read for a caller who holds the permission
-		// that changes them AND may act on this member (rank, not self). Anyone else
-		// gets the user without the field: no error, nothing to learn from.
-		if authn.Satisfies(r.Context(), permission.IdentityPermissions.Users.UpdatePermissions) {
-			ov, oerr := a.Queries.GetUserOverrides.Handle(r.Context(), query.GetUserOverridesQuery{
-				TenantID: tenant.ID(tid), MembershipID: id, Actor: authn.AuthorityFrom(r.Context())})
-			switch {
-			case errors.Is(oerr, membership.ErrNotFound):
-				writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
-				return
-			case oerr != nil:
-				log.ErrorContext(r.Context(), "get user overrides failed", "err", oerr)
-				writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-				return
-			case ov.Visible:
-				dto.PermissionOverrides = projectOverridesToDto(ov)
-				// the version of exactly the overrides returned: the save sends it back
-				dto.OverridesVersion = ov.Version
-			}
 		}
 		writeJSON(w, http.StatusOK, dto)
 	})
+}
+
+// loadUserDto is the single-user read shared by GET /users/{id} and every user
+// write's answer, so both carry the same body under the same scoping. On failure it
+// writes the error and reports false.
+func loadUserDto(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id membership.ID, what string) (UserDto, bool) {
+	view, err := a.Queries.GetUser.Handle(r.Context(), query.GetUserQuery{TenantID: tid, MembershipID: id})
+	switch {
+	case errors.Is(err, membership.ErrNotFound):
+		writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
+		return UserDto{}, false
+	case err != nil:
+		log.ErrorContext(r.Context(), what, "err", err)
+		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		return UserDto{}, false
+	}
+	dto := projectUserViewToDto(view)
+	// The overrides ride the single read for a caller who holds the permission
+	// that changes them AND may act on this member (rank, not self). Anyone else
+	// gets the user without the field: no error, nothing to learn from.
+	if authn.Satisfies(r.Context(), permission.IdentityPermissions.Users.UpdatePermissions) {
+		ov, oerr := a.Queries.GetUserOverrides.Handle(r.Context(), query.GetUserOverridesQuery{
+			TenantID: tid, MembershipID: id, Actor: authn.AuthorityFrom(r.Context())})
+		switch {
+		case errors.Is(oerr, membership.ErrNotFound):
+			writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
+			return UserDto{}, false
+		case oerr != nil:
+			log.ErrorContext(r.Context(), "get user overrides failed", "err", oerr)
+			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return UserDto{}, false
+		case ov.Visible:
+			dto.PermissionOverrides = projectOverridesToDto(ov)
+			// the version of exactly the overrides returned: the save sends it back
+			dto.OverridesVersion = ov.Version
+		}
+	}
+	return dto, true
+}
+
+// writeUserResult answers a user write: on success 200 with the user as GET
+// /users/{id} returns it (the response IS the refetch, ADR 0038 web contract);
+// otherwise the mapped refusal.
+func writeUserResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id membership.ID, err error) {
+	if err != nil {
+		writeUserMutationError(w, log, r, err)
+		return
+	}
+	tid, ok := tenancy.FromContext(r.Context())
+	if !ok || tid == "" {
+		writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+		return
+	}
+	dto, ok := loadUserDto(w, log, r, a, tenant.ID(tid), id, "read user after write failed")
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, dto)
 }
 
 // ----- ListUsers ------------------------------------------------------------
@@ -167,7 +198,7 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 			StatusMessage: req.StatusMessage,
 			Actor:         authn.AuthorityFrom(r.Context()),
 		})
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, id, err)
 	})
 }
 
@@ -195,7 +226,7 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			Reason:       req.Reason,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, id, err)
 	})
 }
 
@@ -217,7 +248,7 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			MembershipID: id,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, id, err)
 	})
 }
 
@@ -250,7 +281,7 @@ func handleAssignUserRole(log *slog.Logger, a app.Application) http.Handler {
 			RoleID:       roleID,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, mid, err)
 	})
 }
 
@@ -277,7 +308,7 @@ func handleRevokeUserRole(log *slog.Logger, a app.Application) http.Handler {
 			RoleID:       rid,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, mid, err)
 	})
 }
 
@@ -335,7 +366,7 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 				map[string][]string{"revoked": {FieldCodeAlsoGranted}})
 			return
 		}
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, mid, err)
 	})
 }
 
@@ -368,7 +399,7 @@ func handleAssignUserManager(log *slog.Logger, a app.Application) http.Handler {
 			ManagerID:    managerID,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, mid, err)
 	})
 }
 
@@ -390,7 +421,7 @@ func handleRemoveUserManager(log *slog.Logger, a app.Application) http.Handler {
 			MembershipID: mid,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserMutationResult(w, log, r, err)
+		writeUserResult(w, log, r, a, mid, err)
 	})
 }
 
@@ -453,11 +484,11 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateUserResponse{
-			PersonID:      out.PersonID.String(),
-			MembershipID:  out.MembershipID.String(),
-			PersonExisted: out.PersonExisted,
-		})
+		dto, ok := loadUserDto(w, log, r, a, tenant.ID(tid), out.MembershipID, "read user after create failed")
+		if !ok {
+			return
+		}
+		writeJSON(w, http.StatusCreated, CreateUserResponse{UserDto: dto, PersonExisted: out.PersonExisted})
 	})
 }
 
@@ -476,16 +507,15 @@ func parseUserIDPath(w http.ResponseWriter, r *http.Request) (membership.ID, boo
 // writeUserMutationResult collapses the small set of expected outcomes
 // from a user-mutation command handler into HTTP responses.
 //
-//   - nil → 204
 //   - ADR 0069 authority refusals → [writeAuthorityError]
 //   - command.ErrRoleNotFound → 404 role_not_found
 //   - membership.ErrNotFound / command.ErrUserNotFound → 404
 //   - membership.ErrInvalid → 422
 //   - else → 500 + slog.ErrorContext
-func writeUserMutationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+//
+// err is never nil; success is [writeUserResult].
+func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case writeAuthorityError(w, err):
 		// ADR 0069 policy refusal, written by the shared translator.
 	case errors.Is(err, command.ErrRoleNotFound):

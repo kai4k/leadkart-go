@@ -162,8 +162,8 @@ func TestE2E_RoleWrites_AreLeadKartPlatformAuthority(t *testing.T) {
 		t.Fatalf("a refused role write changed the role: %+v", got)
 	}
 	member := f.createMember(t, owner, "assignee")
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+member.membershipID+"/roles", adminTok, ports.AssignUserRoleRequest{RoleID: role}, own); r.status != http.StatusNoContent {
-		t.Fatalf("a company administrator assigns an existing role: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+member.membershipID+"/roles", adminTok, ports.AssignUserRoleRequest{RoleID: role}, own); r.status != http.StatusOK {
+		t.Fatalf("a company administrator assigns an existing role: %d %s, want 200", r.status, r.body)
 	}
 	// effective_permissions no longer lists the three names for the owner, and keeps assign.
 	eff := f.effectivePermissions(t, tok)

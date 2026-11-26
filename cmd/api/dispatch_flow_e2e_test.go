@@ -78,12 +78,12 @@ func TestE2E_Dispatch_ConsignmentLifecycle(t *testing.T) {
 
 	// pending → dispatched (docket) → in_transit → delivered.
 	resp = f.authedJSON(t, http.MethodPost, base+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BD-12345"})
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("dispatch: status %d body %s", resp.status, resp.body)
 	}
 	for _, step := range []string{"/in-transit", "/delivered"} {
 		resp = f.authedJSON(t, http.MethodPost, base+step, tok, nil)
-		if resp.status != http.StatusNoContent {
+		if resp.status != http.StatusOK {
 			t.Fatalf("%s: status %d body %s", step, resp.status, resp.body)
 		}
 	}
@@ -232,7 +232,7 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 		r, _ := b["quantity_reserved"].(float64)
 		return r == 10
 	})
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {

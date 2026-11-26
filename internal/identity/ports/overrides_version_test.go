@@ -49,7 +49,7 @@ func TestUserPermissionOverrides_TheSaveNeedsTheVersionOfTheRead(t *testing.T) {
 		}
 		rec := azServeApp(t, a, admin, "PATCH", userPath+"/permission-overrides", string(body))
 		var er ports.ErrorResponse
-		if rec.Body.Len() > 0 {
+		if rec.Code >= http.StatusBadRequest && rec.Body.Len() > 0 { // a 200 body is the user, not an error
 			if err := json.Unmarshal(rec.Body.Bytes(), &er); err != nil {
 				t.Fatalf("decode %s: %v", rec.Body.String(), err)
 			}
@@ -67,8 +67,8 @@ func TestUserPermissionOverrides_TheSaveNeedsTheVersionOfTheRead(t *testing.T) {
 	if now, _ := get(); now.OverridesVersion != before.OverridesVersion || len(now.PermissionOverrides.Granted) != 0 {
 		t.Fatalf("the refused save changed the overrides: %+v (version %q, was %q)", now.PermissionOverrides, now.OverridesVersion, before.OverridesVersion)
 	}
-	if code, er := save(before.OverridesVersion); code != http.StatusNoContent {
-		t.Fatalf("a save with the version of the read: %d %q, want 204", code, er.Error)
+	if code, er := save(before.OverridesVersion); code != http.StatusOK {
+		t.Fatalf("a save with the version of the read: %d %q, want 200", code, er.Error)
 	}
 	after, _ := get()
 	if after.OverridesVersion == "" || after.OverridesVersion == before.OverridesVersion {

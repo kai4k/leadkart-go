@@ -29,17 +29,17 @@ func TestE2E_PathTenantRoutes_MatchingHeaderEqualsNoHeader(t *testing.T) {
 	manage := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsManage}, false)
 	profile := ports.UpdateTenantProfileRequest{LegalName: "Header Path Pvt Ltd", DisplayName: "Header Path"}
 	for name, hdr := range map[string]map[string]string{"without header": nil, "with matching header": scopeHdr(v.TenantID)} {
-		if r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/tenants/"+v.TenantID+"/profile", manage, profile, hdr); r.status != http.StatusNoContent {
-			t.Errorf("platform.tenants.manage PATCH profile %s: %d %s, want 204", name, r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/tenants/"+v.TenantID+"/profile", manage, profile, hdr); r.status != http.StatusOK {
+			t.Errorf("platform.tenants.manage PATCH profile %s: %d %s, want 200", name, r.status, r.body)
 		}
 	}
 
 	susp := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "path header test"}, scopeHdr(v.TenantID)); r.status != http.StatusNoContent {
-		t.Errorf("identity.tenants.suspend POST suspend with matching header: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "path header test"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
+		t.Errorf("identity.tenants.suspend POST suspend with matching header: %d %s, want 200", r.status, r.body)
 	}
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/activate", susp, nil, scopeHdr(v.TenantID)); r.status != http.StatusNoContent {
-		t.Errorf("identity.tenants.activate POST activate with matching header: %d %s, want 204", r.status, r.body)
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/activate", susp, nil, scopeHdr(v.TenantID)); r.status != http.StatusOK {
+		t.Errorf("identity.tenants.activate POST activate with matching header: %d %s, want 200", r.status, r.body)
 	}
 }
 

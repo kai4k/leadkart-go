@@ -112,7 +112,7 @@ func TestE2E_Authz_MemberCannotEscalateButCanSelfServe(t *testing.T) {
 		t.Errorf("self read: %d %s", resp.status, resp.body)
 	}
 	if resp := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+memberID+"/profile", memberTok,
-		ports.UpdateUserProfileRequest{Designation: "Rep"}); resp.status != http.StatusNoContent {
+		ports.UpdateUserProfileRequest{Designation: "Rep"}); resp.status != http.StatusOK {
 		t.Errorf("self profile: %d %s", resp.status, resp.body)
 	}
 }
@@ -128,7 +128,7 @@ func TestE2E_Authz_CompanyOwnerManagesViaTenantAdmin(t *testing.T) {
 	}
 	salesExec := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
 	if resp := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+memberID+"/roles", owner.AccessToken,
-		ports.AssignUserRoleRequest{RoleID: salesExec}); resp.status != http.StatusNoContent {
+		ports.AssignUserRoleRequest{RoleID: salesExec}); resp.status != http.StatusOK {
 		t.Errorf("owner assigns role: %d %s", resp.status, resp.body)
 	}
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+owner.MembershipID+"/deactivate", owner.AccessToken,
@@ -221,7 +221,7 @@ func TestE2E_Authz_BodyIDSpellingCannotBypassDomainRules(t *testing.T) {
 	rolesPath := "/api/v1/users/" + memberID + "/roles"
 	first := f.authedJSON(t, http.MethodPost, rolesPath, owner.AccessToken, ports.AssignUserRoleRequest{RoleID: salesExec})
 	repeat := f.authedJSON(t, http.MethodPost, rolesPath, owner.AccessToken, ports.AssignUserRoleRequest{RoleID: salesExec})
-	if first.status != http.StatusNoContent || repeat.status != first.status {
+	if first.status != http.StatusOK || repeat.status != first.status {
 		t.Fatalf("canonical assign/repeat: %d / %d", first.status, repeat.status)
 	}
 	for name, rid := range map[string]string{

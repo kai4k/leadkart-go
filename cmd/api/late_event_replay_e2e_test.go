@@ -150,13 +150,13 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 	}
 	pack := func(s scenario) {
 		t.Helper()
-		if r := f.authedJSON(t, http.MethodPost, s.orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, s.orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 			t.Fatalf("pack: %d %s", r.status, r.body)
 		}
 	}
 	cancel := func(s scenario) {
 		t.Helper()
-		if r := f.authedJSON(t, http.MethodPost, s.orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, s.orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); r.status != http.StatusOK {
 			t.Fatalf("cancel: %d %s", r.status, r.body)
 		}
 	}

@@ -218,32 +218,43 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 		if !ok {
 			return
 		}
-		// Visible to the requester and to anyone who may deny the request;
-		// everyone else (and a missing id) gets the same 404.
-		if err := a.Commands.AuthorizePermissionRequestView.Handle(r.Context(), command.AuthorizePermissionRequestViewCommand{
-			TenantID: tenant.ID(tid), RequestID: id, Actor: authn.AuthorityFrom(r.Context()),
-		}); err != nil {
-			if errors.Is(err, command.ErrPermissionRequestNotFound) {
-				writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
-				return
-			}
-			log.ErrorContext(r.Context(), "authorize permission request view failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		dto, ok := loadPermissionRequestDto(w, log, r, a, tenant.ID(tid), id, "get permission request failed")
+		if !ok {
 			return
 		}
-		view, err := a.Queries.GetPermissionRequest.Handle(r.Context(),
-			query.GetPermissionRequestQuery{TenantID: tenant.ID(tid), RequestID: id})
-		switch {
-		case errors.Is(err, permissionrequest.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "get permission request failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		writeJSON(w, http.StatusOK, projectPermissionRequestViewToDto(view))
+		writeJSON(w, http.StatusOK, dto)
 	})
+}
+
+// loadPermissionRequestDto is the single-request read shared by GET and the
+// approve / deny / cancel answers, so both carry the same body under the same
+// visibility rule. On failure it writes the error and reports false.
+func loadPermissionRequestDto(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id permissionrequest.ID, what string) (PermissionRequestDto, bool) {
+	// Visible to the requester and to anyone who may deny the request;
+	// everyone else (and a missing id) gets the same 404.
+	if err := a.Commands.AuthorizePermissionRequestView.Handle(r.Context(), command.AuthorizePermissionRequestViewCommand{
+		TenantID: tid, RequestID: id, Actor: authn.AuthorityFrom(r.Context()),
+	}); err != nil {
+		if errors.Is(err, command.ErrPermissionRequestNotFound) {
+			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
+			return PermissionRequestDto{}, false
+		}
+		log.ErrorContext(r.Context(), "authorize permission request view failed", "err", err)
+		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		return PermissionRequestDto{}, false
+	}
+	view, err := a.Queries.GetPermissionRequest.Handle(r.Context(),
+		query.GetPermissionRequestQuery{TenantID: tid, RequestID: id})
+	switch {
+	case errors.Is(err, permissionrequest.ErrNotFound):
+		writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
+		return PermissionRequestDto{}, false
+	case err != nil:
+		log.ErrorContext(r.Context(), what, "err", err)
+		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		return PermissionRequestDto{}, false
+	}
+	return projectPermissionRequestViewToDto(view), true
 }
 
 // ----- POST /api/v1/permission-requests/{requestId}/approve ---------------
@@ -300,7 +311,7 @@ func handleApprovePermissionRequest(log *slog.Logger, a app.Application) http.Ha
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
 	})
 }
 
@@ -351,7 +362,7 @@ func handleDenyPermissionRequest(log *slog.Logger, a app.Application) http.Handl
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
 	})
 }
 
@@ -391,8 +402,19 @@ func handleCancelPermissionRequest(log *slog.Logger, a app.Application) http.Han
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
 	})
+}
+
+// writePermissionRequestResult answers a successful decision or cancel: 200
+// with the request as GET /permission-requests/{requestId} returns it (the
+// response IS the refetch, ADR 0038 web contract).
+func writePermissionRequestResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id permissionrequest.ID) {
+	dto, ok := loadPermissionRequestDto(w, log, r, a, tid, id, "read permission request after write failed")
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, dto)
 }
 
 // ----- helpers --------------------------------------------------------------

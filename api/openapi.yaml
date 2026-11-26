@@ -734,7 +734,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateTenantProfileRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Profile updated }
+        '200':
+          description: The updated tenant, as `GET /tenants/{tenantId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -769,7 +773,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateTenantStatutoryRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Statutory updated }
+        '200':
+          description: The updated tenant, as `GET /tenants/{tenantId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -800,7 +808,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateTenantAdminContactRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Admin contact updated }
+        '200':
+          description: The updated tenant, as `GET /tenants/{tenantId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -827,7 +839,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateTenantSettingsRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Settings updated }
+        '200':
+          description: The updated tenant, as `GET /tenants/{tenantId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -852,7 +868,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateTenantDisplayPreferencesRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Display preferences updated }
+        '200':
+          description: The updated tenant, as `GET /tenants/{tenantId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -880,7 +900,11 @@ paths:
             schema: { $ref: '#/components/schemas/SuspendTenantRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Tenant suspended }
+        '200':
+          description: The tenant, now suspended, as `GET /tenants/{tenantId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDto' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -901,7 +925,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Tenant activated }
+        '200':
+          description: The tenant, now active, as `GET /tenants/{tenantId}` returns it (activating an active company changes nothing and answers the same)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDto' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -1112,7 +1140,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateUserProfileRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Profile updated }
+        '200':
+          description: The updated user, as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -1139,7 +1171,11 @@ paths:
             schema: { $ref: '#/components/schemas/DeactivateUserRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Deactivated }
+        '200':
+          description: The updated user (now inactive), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`last_owner_protected` — the change would leave the tenant without an active owner; `member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1159,7 +1195,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Reactivated }
+        '200':
+          description: The updated user (now active), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`person_active_elsewhere` — the person already has an active membership in another company (a person is active in at most one); nothing was changed; `member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1184,7 +1224,11 @@ paths:
             schema: { $ref: '#/components/schemas/AssignUserRoleRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Role assigned }
+        '200':
+          description: The updated user (`role_ids` now holds the role), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '400': { description: "Malformed id: `invalid_user_id` (path) or `invalid_role_id` (body `role_id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { description: "`role_not_found` — no live role with that id in the target tenant (or the user does not exist)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1204,7 +1248,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Role revoked }
+        '200':
+          description: The updated user (`role_ids` no longer holds the role), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`last_owner_protected` — the change would leave the tenant without an active owner; `member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1236,7 +1284,11 @@ paths:
             schema: { $ref: '#/components/schemas/ReplaceUserPermissionOverridesRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Overrides replaced }
+        '200':
+          description: The updated user as `GET /users/{userId}` returns it to this caller, with the live `permission_overrides` and the NEW `overrides_version` (the old one is spent)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1263,7 +1315,11 @@ paths:
             schema: { $ref: '#/components/schemas/AssignUserManagerRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Manager assigned }
+        '200':
+          description: The updated user (`reports_to` set), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1280,7 +1336,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Manager removed }
+        '200':
+          description: The updated user (`reports_to` cleared), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1402,7 +1462,11 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '204': { description: Role updated }
+        '200':
+          description: The updated role, as `GET /roles/{roleId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
@@ -1516,7 +1580,11 @@ paths:
             schema: { $ref: '#/components/schemas/SetRoleParentRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Parent set / cleared }
+        '200':
+          description: The updated role (`parent_role_id` set or cleared), as `GET /roles/{roleId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1566,7 +1634,11 @@ paths:
             schema: { $ref: '#/components/schemas/ReplaceRolePermissionsRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Permissions replaced }
+        '200':
+          description: The updated role, as `GET /roles/{roleId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1600,7 +1672,11 @@ paths:
             schema: { $ref: '#/components/schemas/RolePermissionRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Permission granted }
+        '200':
+          description: The updated role, as `GET /roles/{roleId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
@@ -1634,7 +1710,11 @@ paths:
             schema: { $ref: '#/components/schemas/RolePermissionRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Permission revoked }
+        '200':
+          description: The updated role, as `GET /roles/{roleId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
@@ -1720,7 +1800,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdatePersonProfileRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Profile updated }
+        '200':
+          description: The updated person, as `GET /platform/persons/{personId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1748,7 +1832,11 @@ paths:
             schema: { $ref: '#/components/schemas/GlobalSuspendPersonRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Person globally suspended }
+        '200':
+          description: The person, now globally suspended, as `GET /platform/persons/{personId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonDto' }
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`last_owner_protected` — the person is the only active owner of a tenant; nothing was changed. `person_memberships_changing` — the person's memberships kept changing while the change was checked (a reactivation raced it); nothing was changed, retry", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -1767,7 +1855,11 @@ paths:
         - { $ref: '#/components/parameters/PersonId' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Suspension lifted }
+        '200':
+          description: The person, suspension lifted, as `GET /platform/persons/{personId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonDto' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -2099,7 +2191,11 @@ paths:
             schema: { $ref: '#/components/schemas/ApprovePermissionRequestRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Approved + grant created }
+        '200':
+          description: The request (now approved, grant created), as `GET /permission-requests/{requestId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionRequestDto' }
         '403':
           description: |
             `grant_exceeds_authority` (the approver does not hold the permission, an Administrator lacks a
@@ -2142,7 +2238,11 @@ paths:
             schema: { $ref: '#/components/schemas/DenyPermissionRequestRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Denied }
+        '200':
+          description: The request (now denied), as `GET /permission-requests/{requestId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionRequestDto' }
         '403':
           description: |
             `self_modification_forbidden` (own request), `impersonation_not_allowed`, `forbidden`, or
@@ -2174,7 +2274,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Cancelled }
+        '200':
+          description: The request (now cancelled), as `GET /permission-requests/{requestId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionRequestDto' }
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
@@ -2569,7 +2673,11 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateProductRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Updated }
+        '200':
+          description: The updated product, as `GET /inventory/products/{productId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductDto' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -3007,7 +3115,11 @@ paths:
             schema: { $ref: '#/components/schemas/ChangeStageRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Stage updated }
+        '200':
+          description: The updated lead, as `GET /crm/leads/{leadId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3041,7 +3153,11 @@ paths:
             schema: { $ref: '#/components/schemas/ChangeTemperatureRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Temperature updated }
+        '200':
+          description: The updated lead, as `GET /crm/leads/{leadId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3108,7 +3224,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Converted }
+        '200':
+          description: The updated lead (now converted), as `GET /crm/leads/{leadId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3264,7 +3384,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Started }
+        '200':
+          description: The updated work item, as `GET /tasks/work-items/{workItemId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3286,7 +3410,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Completed }
+        '200':
+          description: The updated work item, as `GET /tasks/work-items/{workItemId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemDto' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3313,7 +3441,11 @@ paths:
             schema: { $ref: '#/components/schemas/CancelWorkItemRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Cancelled }
+        '200':
+          description: The updated work item, as `GET /tasks/work-items/{workItemId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3349,7 +3481,11 @@ paths:
             schema: { $ref: '#/components/schemas/ReassignWorkItemRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Reassigned }
+        '200':
+          description: The updated work item, as `GET /tasks/work-items/{workItemId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3459,7 +3595,11 @@ paths:
             schema: { $ref: '#/components/schemas/MarkDispatchedRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Dispatched }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3482,7 +3622,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: In transit }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3505,7 +3649,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Delivered }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3533,7 +3681,11 @@ paths:
             schema: { $ref: '#/components/schemas/MarkFailedRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Failed }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3615,7 +3767,11 @@ paths:
             schema: { $ref: '#/components/schemas/ReviseQuotationRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Revised }
+        '200':
+          description: The revised quotation, as `GET /orders/quotations/{quotationId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3670,7 +3826,11 @@ paths:
             schema: { $ref: '#/components/schemas/RejectQuotationRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Rejected }
+        '200':
+          description: The rejected quotation, as `GET /orders/quotations/{quotationId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3718,7 +3878,11 @@ paths:
             schema: { $ref: '#/components/schemas/RecordTokenPaymentRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Recorded }
+        '200':
+          description: The updated order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3741,7 +3905,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Confirmed }
+        '200':
+          description: The updated order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3769,7 +3937,11 @@ paths:
             schema: { $ref: '#/components/schemas/PackOrderRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Packed }
+        '200':
+          description: The updated order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3841,7 +4013,11 @@ paths:
             schema: { $ref: '#/components/schemas/CancelOrderRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Cancelled }
+        '200':
+          description: The updated order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3864,7 +4040,11 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Completed }
+        '200':
+          description: The updated order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -3996,7 +4176,11 @@ paths:
             schema: { $ref: '#/components/schemas/LoseLeadRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Lost }
+        '200':
+          description: The updated lead (now lost), as `GET /crm/leads/{leadId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -5705,12 +5889,15 @@ components:
         last_name:  { type: string, description: "Trimmed first, then measured (1 to 100 bytes of UTF-8, not characters) and stored trimmed." }
 
     CreateUserResponse:
-      type: object
-      required: [person_id, membership_id, person_existed]
-      properties:
-        person_id:       { type: string, format: uuid }
-        membership_id:   { type: string, format: uuid }
-        person_existed:  { type: boolean }
+      description: |
+        The new user exactly as `GET /users/{userId}` returns it to this caller (a mutation answers the
+        updated resource, ADR 0038 web contract), plus `person_existed`.
+      allOf:
+        - $ref: '#/components/schemas/UserDto'
+        - type: object
+          required: [person_existed]
+          properties:
+            person_existed:  { type: boolean }
 
     UpdateUserProfileRequest:
       type: object
@@ -5807,10 +5994,15 @@ components:
             the DB layer (composite FK + check + cycle trigger).
 
     CreateRoleResponse:
-      type: object
-      required: [role_id]
-      properties:
-        role_id: { type: string, format: uuid }
+      description: |
+        The new role exactly as `GET /roles/{roleId}` returns it (a mutation answers the updated
+        resource, ADR 0038 web contract). `role_id` repeats `id` for clients written before that.
+      allOf:
+        - $ref: '#/components/schemas/RoleDto'
+        - type: object
+          required: [role_id]
+          properties:
+            role_id: { type: string, format: uuid }
 
     UpdateRoleRequest:
       type: object

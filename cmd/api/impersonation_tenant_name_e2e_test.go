@@ -31,7 +31,7 @@ func (f e2eFixture) renameTenant(t *testing.T, tn registeredTenant, display stri
 	t.Helper()
 	r := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+tn.TenantID+"/profile", tn.AccessToken,
 		ports.UpdateTenantProfileRequest{LegalName: display + " Pvt Ltd", DisplayName: display})
-	if r.status != http.StatusNoContent {
+	if r.status != http.StatusOK {
 		t.Fatalf("rename tenant to %q: %d %s", display, r.status, r.body)
 	}
 }

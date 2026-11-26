@@ -102,7 +102,7 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
 		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
 	})
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("token-payment: status %d body %s", resp.status, resp.body)
 	}
 
@@ -113,7 +113,7 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 			body = ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}
 		}
 		resp = f.authedJSON(t, http.MethodPost, orderPath+step, tok, body)
-		if resp.status != http.StatusNoContent {
+		if resp.status != http.StatusOK {
 			t.Fatalf("%s: status %d body %s", step, resp.status, resp.body)
 		}
 	}
@@ -228,7 +228,7 @@ func TestE2E_Orders_CancelAndGuards(t *testing.T) {
 
 	// Cancel with reason → 204 + terminal state persisted.
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"})
-	if resp.status != http.StatusNoContent {
+	if resp.status != http.StatusOK {
 		t.Fatalf("cancel: status %d body %s", resp.status, resp.body)
 	}
 	resp = f.authedJSON(t, http.MethodGet, orderPath, tok, nil)

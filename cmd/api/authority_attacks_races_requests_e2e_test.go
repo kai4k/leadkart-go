@@ -42,7 +42,7 @@ func (w *attackWorld) resetGrants(t *testing.T, key string, extra ...string) {
 func (w *attackWorld) denyIfPending(t *testing.T, id string) {
 	t.Helper()
 	if w.requestState(t, id) == "pending" {
-		if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+id+"/deny", w.tok(t, "admin"), ports.DenyPermissionRequestRequest{DecisionReason: "round over"}); r.status != http.StatusNoContent {
+		if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+id+"/deny", w.tok(t, "admin"), ports.DenyPermissionRequestRequest{DecisionReason: "round over"}); r.status != http.StatusOK {
 			t.Fatalf("deny leftover: %d %s", r.status, r.body)
 		}
 	}
@@ -71,8 +71,8 @@ func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
 			res := w.raceOnce(t, w.call(http.MethodPost, path, w.tok(t, "admin"), body), w.call(http.MethodPost, path, w.tok(t, "office"), body))
 			wins := 0
 			for _, r := range res {
-				onlyStatuses(t, "approve", r, http.StatusNoContent, http.StatusConflict, http.StatusNotFound)
-				if r.status == http.StatusNoContent {
+				onlyStatuses(t, "approve", r, http.StatusOK, http.StatusConflict, http.StatusNotFound)
+				if r.status == http.StatusOK {
 					wins++
 				}
 			}
@@ -92,14 +92,14 @@ func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
 			res := w.raceOnce(t,
 				w.call(http.MethodPost, "/api/v1/permission-requests/"+id+"/approve", w.tok(t, "admin"), ports.ApprovePermissionRequestRequest{DecisionReason: "race"}),
 				w.call(http.MethodPost, "/api/v1/users/"+exec2+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "race"}))
-			onlyStatuses(t, "approve", res[0], http.StatusNoContent, http.StatusConflict)
-			onlyStatuses(t, "deactivate", res[1], http.StatusNoContent)
+			onlyStatuses(t, "approve", res[0], http.StatusOK, http.StatusConflict)
+			onlyStatuses(t, "deactivate", res[1], http.StatusOK)
 			approved := w.requestState(t, id) == "approved"
-			if approved != (res[0].status == http.StatusNoContent) || approved != (grantCount() == 1) {
+			if approved != (res[0].status == http.StatusOK) || approved != (grantCount() == 1) {
 				t.Fatalf("round %d: approve answered %d, request approved=%v, grant landed %d times: a grant must exist exactly when the approval did", round, res[0].status, approved, grantCount())
 			}
 			w.denyIfPending(t, id)
-			if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/users/"+exec2+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusNoContent {
+			if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/users/"+exec2+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusOK {
 				t.Fatalf("round %d: reactivate: %d %s", round, r.status, r.body)
 			}
 			w.resetGrants(t, "exec2")
@@ -117,10 +117,10 @@ func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
 			res := w.raceOnce(t,
 				w.call(http.MethodPost, "/api/v1/permission-requests/"+id+"/approve", w.tok(t, "lead"), ports.ApprovePermissionRequestRequest{DecisionReason: "race"}),
 				w.call(http.MethodPatch, "/api/v1/users/"+w.mid(t, "lead")+"/permission-overrides", w.owner.AccessToken, ports.ReplaceUserPermissionOverridesRequest{Granted: atkRoutePerms(), Revoked: []string{}}))
-			onlyStatuses(t, "approve", res[0], http.StatusNoContent, http.StatusForbidden, http.StatusUnauthorized, http.StatusNotFound)
-			onlyStatuses(t, "revoke", res[1], http.StatusNoContent)
+			onlyStatuses(t, "approve", res[0], http.StatusOK, http.StatusForbidden, http.StatusUnauthorized, http.StatusNotFound)
+			onlyStatuses(t, "revoke", res[1], http.StatusOK)
 			approved := w.requestState(t, id) == "approved"
-			if approved != (res[0].status == http.StatusNoContent) || approved != (grantCount() == 1) {
+			if approved != (res[0].status == http.StatusOK) || approved != (grantCount() == 1) {
 				t.Fatalf("round %d: approve answered %d, request approved=%v, grant landed %d times", round, res[0].status, approved, grantCount())
 			}
 			w.denyIfPending(t, id)
@@ -148,13 +148,13 @@ func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
 				w.callRoleWrite(t, http.MethodPost, "/api/v1/roles/"+id+"/deactivate", ownTok, nil),
 				w.call(http.MethodPost, "/api/v1/users/"+norole+"/roles", w.tok(t, "admin"), ports.AssignUserRoleRequest{RoleID: id}))
 			onlyStatuses(t, "deactivate", res[0], http.StatusOK, http.StatusConflict)
-			onlyStatuses(t, "assign", res[1], http.StatusNoContent, http.StatusNotFound, http.StatusConflict)
-			if res[0].status == http.StatusOK && res[1].status == http.StatusNoContent {
+			onlyStatuses(t, "assign", res[1], http.StatusOK, http.StatusNotFound, http.StatusConflict)
+			if res[0].status == http.StatusOK && res[1].status == http.StatusOK {
 				t.Errorf("round %d: the role was deactivated AND assigned", round)
 			}
 			w.checkInvariants(t, "deactivate vs assign") // no active member may hold an inactive role
 			if u := f.getUser(t, ownTok, norole); slices.Contains(u.RoleIDs, id) {
-				if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+norole+"/roles/"+id, ownTok, nil); r.status != http.StatusNoContent {
+				if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+norole+"/roles/"+id, ownTok, nil); r.status != http.StatusOK {
 					t.Fatalf("round %d: clean up the holder: %d %s", round, r.status, r.body)
 				}
 			}
@@ -164,7 +164,7 @@ func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
 	// arch-test:serial — see above.
 	t.Run("edit a role's permissions vs assign it", func(t *testing.T) {
 		id := f.customRole(t, ownTok, "Perm Race", 60)
-		if r := f.grantRolePerm(t, ownTok, id, p.Tasks.WorkItems.Reassign); r.status != http.StatusNoContent {
+		if r := f.grantRolePerm(t, ownTok, id, p.Tasks.WorkItems.Reassign); r.status != http.StatusOK {
 			t.Fatalf("seed role permission: %d %s", r.status, r.body)
 		}
 		extra := p.Inventory.Catalog.Manage // "sales" may confer the role as it stands, not with this
@@ -172,20 +172,20 @@ func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
 			res := w.raceOnce(t,
 				w.call(http.MethodPost, "/api/v1/users/"+norole+"/roles", w.tok(t, "sales"), ports.AssignUserRoleRequest{RoleID: id}),
 				w.callRoleWrite(t, http.MethodPost, "/api/v1/roles/"+id+"/permissions/grant", ownTok, ports.RolePermissionRequest{Permission: extra}))
-			onlyStatuses(t, "assign", res[0], http.StatusNoContent, http.StatusForbidden)
-			onlyStatuses(t, "grant", res[1], http.StatusNoContent, http.StatusForbidden)
+			onlyStatuses(t, "assign", res[0], http.StatusOK, http.StatusForbidden)
+			onlyStatuses(t, "grant", res[1], http.StatusOK, http.StatusForbidden)
 			u := f.getUser(t, ownTok, norole)
 			holds := slices.Contains(u.RoleIDs, id)
-			if holds != (res[0].status == http.StatusNoContent) {
+			if holds != (res[0].status == http.StatusOK) {
 				t.Fatalf("round %d: assign answered %d but the member holds the role=%v", round, res[0].status, holds)
 			}
 			w.checkInvariants(t, "perm edit vs assign")
 			if holds {
-				if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+norole+"/roles/"+id, ownTok, nil); r.status != http.StatusNoContent {
+				if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+norole+"/roles/"+id, ownTok, nil); r.status != http.StatusOK {
 					t.Fatalf("round %d: clean up the holder: %d %s", round, r.status, r.body)
 				}
 			}
-			if r := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+id+"/permissions/revoke", ownTok, ports.RolePermissionRequest{Permission: extra}); r.status != http.StatusNoContent {
+			if r := f.roleWrite(t, http.MethodPost, "/api/v1/roles/"+id+"/permissions/revoke", ownTok, ports.RolePermissionRequest{Permission: extra}); r.status != http.StatusOK {
 				t.Fatalf("round %d: take the permission off again: %d %s", round, r.status, r.body)
 			}
 		}
@@ -202,11 +202,11 @@ func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
 			res := w.raceOnce(t,
 				w.callRoleWrite(t, http.MethodPatch, "/api/v1/roles/"+lvl40, ownTok, ports.UpdateRoleRequest{HierarchyLevel: &to25}),
 				w.call(http.MethodPut, "/api/v1/users/"+h.membershipID+"/manager", ownTok, ports.AssignUserManagerRequest{ManagerID: w.mid(t, "sales")}))
-			onlyStatuses(t, "re-level", res[0], http.StatusNoContent, http.StatusUnprocessableEntity)
-			onlyStatuses(t, "manager", res[1], http.StatusNoContent)
+			onlyStatuses(t, "re-level", res[0], http.StatusOK, http.StatusUnprocessableEntity)
+			onlyStatuses(t, "manager", res[1], http.StatusOK)
 			w.checkInvariants(t, "re-level vs manager") // every manager strictly senior to the report
 			back := 40
-			if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+lvl40, ownTok, ports.UpdateRoleRequest{HierarchyLevel: &back}); r.status != http.StatusNoContent {
+			if r := f.roleWrite(t, http.MethodPatch, "/api/v1/roles/"+lvl40, ownTok, ports.UpdateRoleRequest{HierarchyLevel: &back}); r.status != http.StatusOK {
 				t.Fatalf("round %d: re-level back: %d %s", round, r.status, r.body)
 			}
 			f.setManager(t, ownTok, h.membershipID, w.mid(t, "lead"))
@@ -237,7 +237,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 	t.Run("two reactivations of one person in two tenants", func(t *testing.T) {
 		m := f.createMember(t, w.owner, "twotenants")
 		f.assignRole(t, w.owner.AccessToken, m.membershipID, execRole)
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate in T: %d %s", r.status, r.body)
 		}
 		vr := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.victim.AccessToken, ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Tenants"})
@@ -245,7 +245,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 		if vr.status != http.StatusCreated || json.Unmarshal(vr.body, &cu) != nil {
 			t.Fatalf("attach the person to V: %d %s", vr.status, vr.body)
 		}
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 		}
 		for round := range raceRounds {
@@ -256,11 +256,11 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 			for _, r := range res {
 				// the loser is a 409 person_active_elsewhere (the unique index uq_memberships_person_active
 				// holds the invariant); exactly one winner, one active membership.
-				onlyStatuses(t, "reactivate", r, http.StatusNoContent, http.StatusConflict)
+				onlyStatuses(t, "reactivate", r, http.StatusOK, http.StatusConflict)
 				if r.status == http.StatusConflict && errCodeOf(r) != "person_active_elsewhere" {
 					t.Errorf("the loser answered %s, want person_active_elsewhere", r.body)
 				}
-				if r.status == http.StatusNoContent {
+				if r.status == http.StatusOK {
 					wins++
 				}
 			}
@@ -295,7 +295,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 				zOwner = f.registerAndLogin(t, "pz"+string(rune('a'+round%26)))
 				q = f.createMember(t, zOwner, "pzq")
 				f.assignRole(t, zOwner.AccessToken, q.membershipID, ownerRoleOf(zOwner))
-				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusNoContent {
+				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
 					t.Fatalf("deactivate the second owner: %d %s", r.status, r.body)
 				}
 			}
@@ -306,8 +306,8 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 				res := w.raceOnce(t,
 					w.call(http.MethodPost, "/api/v1/platform/persons/"+zOwner.PersonID+verb, op, body),
 					w.call(http.MethodPost, "/api/v1/users/"+q.membershipID+"/reactivate", zOwner.AccessToken, nil))
-				onlyStatuses(t, kind, res[0], http.StatusNoContent, http.StatusConflict)
-				onlyStatuses(t, "reactivate", res[1], http.StatusNoContent, http.StatusForbidden, http.StatusUnauthorized, http.StatusConflict)
+				onlyStatuses(t, kind, res[0], http.StatusOK, http.StatusConflict)
+				onlyStatuses(t, "reactivate", res[1], http.StatusOK, http.StatusForbidden, http.StatusUnauthorized, http.StatusConflict)
 				// the tenant must keep an active owner whose person can still act
 				users := w.listUsersAs(t, op, zOwner.TenantID)
 				ownerRole := ownerRoleOf2(w, zOwner.TenantID, op, t)
@@ -323,12 +323,12 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 					t.Fatalf("round %d: after a %s racing a reactivation (statuses %d, %d) the tenant has no active owner who can act", round, kind, res[0].status, res[1].status)
 				}
 				if kind == "global suspension" {
-					if r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/persons/"+zOwner.PersonID+"/lift-global-suspension", op, nil); r.status != http.StatusNoContent {
+					if r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/persons/"+zOwner.PersonID+"/lift-global-suspension", op, nil); r.status != http.StatusOK {
 						t.Fatalf("round %d: lift the suspension: %d %s", round, r.status, r.body)
 					}
 					f.evictStamp(t, zOwner.PersonID)
 					zOwner.AccessToken = f.loginToken(t, zOwner.Email, zOwner.Password)
-					if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "round over"}); r.status != http.StatusNoContent && r.status != http.StatusConflict {
+					if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "round over"}); r.status != http.StatusOK && r.status != http.StatusConflict {
 						t.Fatalf("round %d: deactivate the second owner again: %d %s", round, r.status, r.body)
 					}
 				}
@@ -374,7 +374,7 @@ func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T
 	w := newAttackWorld(t)
 	f := w.f
 	m := f.createMember(t, w.owner, "twotenants")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate in T: %d %s", r.status, r.body)
 	}
 	vr := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.victim.AccessToken, ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Tenants"})
@@ -382,10 +382,10 @@ func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T
 	if vr.status != http.StatusCreated || json.Unmarshal(vr.body, &cu) != nil {
 		t.Fatalf("attach the person to V: %d %s", vr.status, vr.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusOK {
 		t.Fatalf("reactivate in T: %d %s", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/reactivate", w.victim.AccessToken, nil); r.status != http.StatusConflict || errCodeOf(r) != "person_active_elsewhere" {

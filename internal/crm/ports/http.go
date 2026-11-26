@@ -192,22 +192,47 @@ func handleGetLead(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		v, err := a.Queries.GetLead.Handle(r.Context(), query.GetLeadQuery{TenantID: tid, LeadID: id})
-		switch {
-		case errors.Is(err, query.ErrLeadNotFound):
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "crm: get lead", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		dto, ok := loadLeadDto(w, log, r, a, tid, id, "crm: get lead")
+		if !ok {
 			return
 		}
-		if scope := assigneeScope(r); scope != "" && v.AssigneeMembershipID != scope {
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
-			return
-		}
-		writeJSON(w, http.StatusOK, leadViewToDto(v))
+		writeJSON(w, http.StatusOK, dto)
 	})
+}
+
+// loadLeadDto is the single-lead read shared by GET and every lead write's answer,
+// under the same assignee scoping. On failure it writes the error and reports false.
+func loadLeadDto(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id crmlead.ID, what string) (LeadDto, bool) {
+	v, err := a.Queries.GetLead.Handle(r.Context(), query.GetLeadQuery{TenantID: tid, LeadID: id})
+	switch {
+	case errors.Is(err, query.ErrLeadNotFound):
+		writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+		return LeadDto{}, false
+	case err != nil:
+		log.ErrorContext(r.Context(), what, "err", err)
+		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		return LeadDto{}, false
+	}
+	if scope := assigneeScope(r); scope != "" && v.AssigneeMembershipID != scope {
+		writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+		return LeadDto{}, false
+	}
+	return leadViewToDto(v), true
+}
+
+// writeLeadResult answers a lead write: on success 200 with the lead as GET
+// /crm/leads/{leadId} returns it (the response IS the refetch, ADR 0038 web
+// contract); otherwise the mapped refusal.
+func writeLeadResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id crmlead.ID, err error, op string) {
+	if err != nil {
+		mapMutationErr(w, log, r, err, op)
+		return
+	}
+	dto, ok := loadLeadDto(w, log, r, a, tid, id, "crm: read lead after "+op)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, dto)
 }
 
 func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
@@ -295,7 +320,7 @@ func handleChangeStage(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, LeadID: id, NewStage: stage, ChangedByMembershipID: c.MembershipID, Reason: req.Reason,
 			OnlyAssignedTo: assigneeScope(r),
 		})
-		mapMutationErr(w, log, r, err, "change stage")
+		writeLeadResult(w, log, r, a, tid, id, err, "change stage")
 	})
 }
 
@@ -330,7 +355,7 @@ func handleChangeTemperature(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, LeadID: id, NewTemperature: temp, ChangedByMembershipID: c.MembershipID,
 			OnlyAssignedTo: assigneeScope(r),
 		})
-		mapMutationErr(w, log, r, err, "change temperature")
+		writeLeadResult(w, log, r, a, tid, id, err, "change temperature")
 	})
 }
 
@@ -405,7 +430,7 @@ func handleConvertLead(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, LeadID: id, ConvertedByMembershipID: c.MembershipID,
 			OnlyAssignedTo: assigneeScope(r),
 		})
-		mapMutationErr(w, log, r, err, "convert lead")
+		writeLeadResult(w, log, r, a, tid, id, err, "convert lead")
 	})
 }
 
@@ -439,7 +464,7 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, LeadID: id, LostByMembershipID: c.MembershipID, Reason: req.Reason,
 			OnlyAssignedTo: assigneeScope(r),
 		})
-		mapMutationErr(w, log, r, err, "lose lead")
+		writeLeadResult(w, log, r, a, tid, id, err, "lose lead")
 	})
 }
 
@@ -516,10 +541,9 @@ func writeTooLong(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 }
 
+// mapMutationErr maps a failed lead write (err is never nil); success is [writeLeadResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, command.ErrLeadNotFound):
 		writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
 	case errors.Is(err, command.ErrLeadTerminal):

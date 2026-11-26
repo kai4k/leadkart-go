@@ -52,7 +52,7 @@ func (f e2eFixture) grantOverrides(t *testing.T, ownerTok, membershipID string, 
 		revoked = []string{}
 	}
 	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+membershipID+"/permission-overrides", ownerTok,
-		ports.ReplaceUserPermissionOverridesRequest{Granted: granted, Revoked: revoked}); r.status != http.StatusNoContent {
+		ports.ReplaceUserPermissionOverridesRequest{Granted: granted, Revoked: revoked}); r.status != http.StatusOK {
 		t.Fatalf("overrides for %s: %d %s", membershipID, r.status, r.body)
 	}
 }
@@ -140,7 +140,7 @@ func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
 			t.Fatalf("create %s: %d %s", name, r.status, r.body)
 		}
 		if len(perms) > 0 {
-			if r := f.roleWrite(t, http.MethodPut, rolePath(id, "/permissions"), adminTok, ports.ReplaceRolePermissionsRequest{Permissions: perms}); r.status != http.StatusNoContent {
+			if r := f.roleWrite(t, http.MethodPut, rolePath(id, "/permissions"), adminTok, ports.ReplaceRolePermissionsRequest{Permissions: perms}); r.status != http.StatusOK {
 				t.Fatalf("seed permissions of %s: %d %s", name, r.status, r.body)
 			}
 		}
@@ -151,7 +151,7 @@ func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
 	t.Run("deactivate: a role with an active holder is 409 role_in_use; an inactive role confers nothing (ADR 0073)", func(t *testing.T) {
 		id := custom(t, "Held Role", 60)
 		// The role carries a permission the holder can only get through it.
-		if r := f.roleWrite(t, http.MethodPost, rolePath(id, "/permissions/grant"), owner.AccessToken, ports.RolePermissionRequest{Permission: p.Tasks.WorkItems.Read}); r.status != http.StatusNoContent {
+		if r := f.roleWrite(t, http.MethodPost, rolePath(id, "/permissions/grant"), owner.AccessToken, ports.RolePermissionRequest{Permission: p.Tasks.WorkItems.Read}); r.status != http.StatusOK {
 			t.Fatalf("grant the role a permission: %d %s", r.status, r.body)
 		}
 		holder := f.createMember(t, owner, "holder")
@@ -164,7 +164,7 @@ func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
 		if got := f.roleDto(t, owner.AccessToken, id); !got.IsActive {
 			t.Fatal("a refused deactivation made the role inactive")
 		}
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+holder.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "role in use test"}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+holder.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "role in use test"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate holder: %d %s", r.status, r.body)
 		}
 		// An INACTIVE holder still holds the role: it is refused too (owner ruling 2026-11-25), and the
@@ -182,7 +182,7 @@ func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
 			t.Errorf("active holder count = %v, want 0", e.Errors)
 		}
 		// Taken off the last holder, the role goes inactive, answers the updated role, and repeating is a no-op.
-		if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+holder.membershipID+"/roles/"+id, owner.AccessToken, nil); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+holder.membershipID+"/roles/"+id, owner.AccessToken, nil); r.status != http.StatusOK {
 			t.Fatalf("revoke the role from the inactive holder: %d %s", r.status, r.body)
 		}
 		for range 2 {
@@ -223,7 +223,7 @@ func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
 		r = f.roleWrite(t, http.MethodPatch, rolePath(child, "/parent"), adminTok, map[string]any{"parent_role_id": "01a1f625-2aff-792d-ba5e-4ecb47aeda99"})
 		f.wantForbidden(t, "unknown parent", r, http.StatusUnprocessableEntity, "role_parent_not_eligible")
 		r = f.roleWrite(t, http.MethodPatch, rolePath(child, "/parent"), adminTok, map[string]any{"parent_role_id": senior})
-		if r.status != http.StatusNoContent {
+		if r.status != http.StatusOK {
 			t.Fatalf("senior parent: %d %s", r.status, r.body)
 		}
 		r = f.roleWrite(t, http.MethodPatch, rolePath(child, "/parent"), adminTok, map[string]any{})
@@ -232,7 +232,7 @@ func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
 			t.Errorf("parent = %q after a refused {}, want %s", got, senior)
 		}
 		r = f.roleWrite(t, http.MethodPatch, rolePath(child, "/parent"), adminTok, map[string]any{"parent_role_id": nil})
-		if r.status != http.StatusNoContent {
+		if r.status != http.StatusOK {
 			t.Fatalf("explicit null clears: %d %s", r.status, r.body)
 		}
 		if got := f.roleDto(t, owner.AccessToken, child).ParentRoleID; got != "" {

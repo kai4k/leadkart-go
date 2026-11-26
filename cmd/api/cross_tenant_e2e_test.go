@@ -727,16 +727,16 @@ func TestE2E_PlatformOperator_BypassesTenantGate(t *testing.T) {
 		"/api/v1/tenants/"+tenantA.TenantID+"/suspend",
 		platformTok,
 		ports.SuspendTenantRequest{Reason: "compliance hold 2026-05-07"})
-	if suspend.status != http.StatusNoContent {
-		t.Errorf("Platform suspend: status %d, want 204; body=%s", suspend.status, suspend.body)
+	if suspend.status != http.StatusOK {
+		t.Errorf("Platform suspend: status %d, want 200; body=%s", suspend.status, suspend.body)
 	}
 
 	// Activate again — round-trip lifecycle.
 	activate := f.authedJSON(t, http.MethodPost,
 		"/api/v1/tenants/"+tenantA.TenantID+"/activate",
 		platformTok, nil)
-	if activate.status != http.StatusNoContent {
-		t.Errorf("Platform activate: status %d, want 204; body=%s", activate.status, activate.body)
+	if activate.status != http.StatusOK {
+		t.Errorf("Platform activate: status %d, want 200; body=%s", activate.status, activate.body)
 	}
 }
 
@@ -869,7 +869,7 @@ func TestE2E_TenantAdmin_SelfServicePath(t *testing.T) {
 		ports.UpdateTenantProfileRequest{
 			LegalName: "Acme Renamed Pvt Ltd", DisplayName: "Acme R",
 		})
-	if patch.status != http.StatusNoContent {
+	if patch.status != http.StatusOK {
 		t.Errorf("PATCH profile: %d body %s", patch.status, patch.body)
 	}
 
@@ -887,7 +887,7 @@ func TestE2E_TenantAdmin_SelfServicePath(t *testing.T) {
 		ports.UpdateUserProfileRequest{
 			Designation: "Founder", Department: "Executive",
 		})
-	if patchU.status != http.StatusNoContent {
+	if patchU.status != http.StatusOK {
 		t.Errorf("PATCH own profile: %d body %s", patchU.status, patchU.body)
 	}
 

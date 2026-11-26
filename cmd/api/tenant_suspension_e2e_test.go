@@ -48,7 +48,7 @@ func (f e2eFixture) activeFamiliesOfTenant(t *testing.T, tenantID string) int {
 func (f e2eFixture) suspendTenantHTTP(t *testing.T, tenantID string) {
 	t.Helper()
 	su := f.mintPlatformTokenWith(t, nil, true)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+tenantID+"/suspend", su, ports.SuspendTenantRequest{Reason: "payment overdue 2026-11"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+tenantID+"/suspend", su, ports.SuspendTenantRequest{Reason: "payment overdue 2026-11"}); r.status != http.StatusOK {
 		t.Fatalf("suspend: %d %s", r.status, r.body)
 	}
 }
@@ -56,7 +56,7 @@ func (f e2eFixture) suspendTenantHTTP(t *testing.T, tenantID string) {
 func (f e2eFixture) activateTenantHTTP(t *testing.T, tenantID string) {
 	t.Helper()
 	su := f.mintPlatformTokenWith(t, nil, true)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+tenantID+"/activate", su, nil); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+tenantID+"/activate", su, nil); r.status != http.StatusOK {
 		t.Fatalf("activate: %d %s", r.status, r.body)
 	}
 }
@@ -328,7 +328,7 @@ func TestE2E_Impersonation_ASessionOpenedBeforeTheSuspensionCannotWrite(t *testi
 	}
 
 	f.activateTenantHTTP(t, owner.TenantID)
-	if r := assign(); r.status != http.StatusNoContent {
-		t.Fatalf("write after the company is reactivated: %d %s, want 204", r.status, r.body)
+	if r := assign(); r.status != http.StatusOK {
+		t.Fatalf("write after the company is reactivated: %d %s, want 200", r.status, r.body)
 	}
 }

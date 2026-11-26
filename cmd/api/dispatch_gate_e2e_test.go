@@ -62,7 +62,7 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 			r, _ := b["quantity_reserved"].(float64)
 			return r == 10
 		})
-		if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 			t.Fatalf("pack: %d %s", r.status, r.body)
 		}
 		orderState := func() string {
@@ -105,17 +105,17 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 		if onHand, reserved := stock(); onHand != 20 || reserved != 10 {
 			t.Fatalf("before the dispatch: on hand %v reserved %v; want 20 and 10 (the pack deducts nothing)", onHand, reserved)
 		}
-		if r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-1"}); r.status != http.StatusNoContent {
-			t.Fatalf("dispatch: %d %s; want 204", r.status, r.body)
+		if r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-1"}); r.status != http.StatusOK {
+			t.Fatalf("dispatch: %d %s; want 200", r.status, r.body)
 		}
 		if onHand, reserved := stock(); onHand != 10 || reserved != 0 {
 			t.Fatalf("after the dispatch: on hand %v reserved %v; want 10 and 0", onHand, reserved)
 		}
-		if r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/in-transit", tok, nil); r.status != http.StatusNoContent {
-			t.Fatalf("in transit: %d %s; want 204", r.status, r.body)
+		if r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/in-transit", tok, nil); r.status != http.StatusOK {
+			t.Fatalf("in transit: %d %s; want 200", r.status, r.body)
 		}
-		if r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/delivered", tok, nil); r.status != http.StatusNoContent {
-			t.Fatalf("delivered: %d %s; want 204", r.status, r.body)
+		if r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/delivered", tok, nil); r.status != http.StatusOK {
+			t.Fatalf("delivered: %d %s; want 200", r.status, r.body)
 		}
 	})
 
@@ -145,7 +145,7 @@ func TestE2E_Dispatch_ACancelledOrderKeepsItsInvoiceButIsNeverShipped(t *testing
 	tok := f.registerAndLogin(t, "dispcancel").AccessToken
 	orderID := invoicedOrderID(t, f, tok, "GATE-CANCEL")
 	orderPath := "/api/v1/orders/orders/" + orderID
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 	mk := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes", tok, dispatchports.CreateConsignmentNoteRequest{

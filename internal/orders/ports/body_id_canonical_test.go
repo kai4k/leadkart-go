@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
@@ -40,6 +41,8 @@ func newBodyIDWorld() *bodyIDWorld {
 		app: app.Application{Commands: app.Commands{
 			CreateQuotation: command.NewCreateQuotationHandler(repo, now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
 			ReviseQuotation: command.NewReviseQuotationHandler(repo, now),
+		}, Queries: app.Queries{
+			GetQuotation: query.NewGetQuotationHandler(repo),
 		}},
 	}
 }
@@ -113,7 +116,7 @@ func TestQuotationBodyIDs_CanonicalValueReachesTheCommand(t *testing.T) {
 	}
 	other := uuid.NewString()
 	rec = w.post(t, handleReviseQuotation(log, w.app), `{"items":[{"product_id":"`+strings.ToUpper(other)+`","sku":"SKU-2","quantity":1,"unit_sale_paise":5,"gst_rate_bps":0}]}`, q.ID().String())
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("revise: %d %s", rec.Code, rec.Body.String())
 	}
 	if got := w.repo.Store[q.ID()].CurrentRevision().Items[0].ProductID; got != other {

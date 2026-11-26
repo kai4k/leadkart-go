@@ -130,10 +130,10 @@ func (r txRig) readyOrder(t *testing.T, items []ordersports.LineItemDto, batches
 	o := readyOrder{batches: batches}
 	o.orderID, _ = invObj(t, ap.body)["order_id"].(string)
 	o.orderPath = "/api/v1/orders/orders/" + o.orderID
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/token-payment", r.tok, ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString()}); x.status != http.StatusNoContent {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/token-payment", r.tok, ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString()}); x.status != http.StatusOK {
 		t.Fatalf("token payment: %d %s", x.status, x.body)
 	}
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/confirm", r.tok, nil); x.status != http.StatusNoContent {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/confirm", r.tok, nil); x.status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", x.status, x.body)
 	}
 	waitFor(t, "the confirmed order reserves its stock", func() bool {
@@ -143,7 +143,7 @@ func (r txRig) readyOrder(t *testing.T, items []ordersports.LineItemDto, batches
 		})
 		return n == len(batches)
 	})
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/pack", r.tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusNoContent {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/pack", r.tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", x.status, x.body)
 	}
 	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/invoice", r.tok, nil); x.status != http.StatusOK {
@@ -388,7 +388,7 @@ func TestE2E_Dispatch_OneTransaction_SuccessRetryAndRefusals(t *testing.T) {
 		o, _, batchID := r.oneLine(t, "TX-OK", 20)
 		before := r.world(t, o)
 
-		if x := r.dispatch(t, o.noteID, "BDX-1"); x.status != http.StatusNoContent {
+		if x := r.dispatch(t, o.noteID, "BDX-1"); x.status != http.StatusOK {
 			t.Fatalf("dispatch: %d %s", x.status, x.body)
 		}
 
@@ -425,18 +425,18 @@ func TestE2E_Dispatch_OneTransaction_SuccessRetryAndRefusals(t *testing.T) {
 	t.Run("3: the same docket again is a success that deducts nothing a second time", func(t *testing.T) {
 		// arch-test:serial — the scenarios share one stack and one company; each runs to completion first.
 		o, _, batchID := r.oneLine(t, "TX-RETRY", 20)
-		if x := r.dispatch(t, o.noteID, "BDX-2"); x.status != http.StatusNoContent {
+		if x := r.dispatch(t, o.noteID, "BDX-2"); x.status != http.StatusOK {
 			t.Fatalf("dispatch: %d %s", x.status, x.body)
 		}
 		first := r.world(t, o)
 
-		if x := r.dispatch(t, o.noteID, "BDX-2"); x.status != http.StatusNoContent {
-			t.Fatalf("same-docket retry: %d %s; want 204", x.status, x.body)
+		if x := r.dispatch(t, o.noteID, "BDX-2"); x.status != http.StatusOK {
+			t.Fatalf("same-docket retry: %d %s; want 200", x.status, x.body)
 		}
 		if second := r.world(t, o); second != first {
 			t.Fatalf("a retry changed the world:\n first: %s\nsecond: %s", first, second)
 		}
-		if x := r.dispatch(t, o.noteID, "OTHER-DOCKET"); x.status == http.StatusNoContent {
+		if x := r.dispatch(t, o.noteID, "OTHER-DOCKET"); x.status == http.StatusOK {
 			t.Fatalf("another docket on a dispatched note was accepted: %d %s", x.status, x.body)
 		}
 		if again := r.world(t, o); again != first {
@@ -607,8 +607,8 @@ func TestE2E_Dispatch_OneTransaction_TwoConcurrentDispatchesOfOneNoteDeductOnce(
 			}
 		}
 		for s := range statuses {
-			if s != http.StatusNoContent {
-				t.Fatalf("round %d: status %d; want 204 for every caller of the same docket", round, s)
+			if s != http.StatusOK {
+				t.Fatalf("round %d: status %d; want 200 for every caller of the same docket", round, s)
 			}
 		}
 		if onHand, reserved := r.stockOf(t, batchID); onHand != 10 || reserved != 0 {
@@ -649,8 +649,8 @@ func TestE2E_Dispatch_OneTransaction_DispatchRacingCancelIsShippedOrReleasedNeve
 		if dErr != nil || cErr != nil {
 			t.Fatalf("round %d: requests: %v %v", round, dErr, cErr)
 		}
-		if cStatus != http.StatusNoContent {
-			t.Fatalf("round %d: cancel %d; want 204", round, cStatus)
+		if cStatus != http.StatusOK {
+			t.Fatalf("round %d: cancel %d; want 200", round, cStatus)
 		}
 		// The release of a cancelled order is an event: wait for the hold to settle.
 		waitFor(t, "the hold is drained", func() bool { _, reserved := r.stockOf(t, batchID); return reserved == 0 })
@@ -658,7 +658,7 @@ func TestE2E_Dispatch_OneTransaction_DispatchRacingCancelIsShippedOrReleasedNeve
 		relRows, relSum := r.movementsOf(t, o.orderID, "release")
 		outRows, _ := r.movementsOf(t, o.orderID, "outbound")
 		switch dStatus {
-		case http.StatusNoContent: // shipped (a cancel after it keeps the deduction until returns, G8)
+		case http.StatusOK: // shipped (a cancel after it keeps the deduction until returns, G8)
 			shipped++
 			// Never both: the order left `invoiced` BEFORE it was cancelled. A cancelled order
 			// that shipped has no dispatched_at, or one later than its cancelled_at.
@@ -678,7 +678,7 @@ func TestE2E_Dispatch_OneTransaction_DispatchRacingCancelIsShippedOrReleasedNeve
 				t.Fatalf("round %d: released, but on hand %d outbound rows %d release rows %d (sum %d); want 20, 0, 1 (10)", round, onHand, outRows, relRows, relSum)
 			}
 		default:
-			t.Fatalf("round %d: dispatch %d; want 204 or 409", round, dStatus)
+			t.Fatalf("round %d: dispatch %d; want 200 or 409", round, dStatus)
 		}
 	}
 	t.Logf("8 rounds: %d shipped, %d released", shipped, released)
@@ -687,10 +687,10 @@ func TestE2E_Dispatch_OneTransaction_DispatchRacingCancelIsShippedOrReleasedNeve
 		// arch-test:serial — the scenarios share one stack and one company; each runs to completion first.
 		// Dispatch, then cancel: shipped; the cancel releases nothing (stock stays out until returns, G8).
 		a, _, aBatch := r.oneLine(t, "TX-AFTER", 20)
-		if x := r.dispatch(t, a.noteID, "BDX-A"); x.status != http.StatusNoContent {
+		if x := r.dispatch(t, a.noteID, "BDX-A"); x.status != http.StatusOK {
 			t.Fatalf("dispatch: %d %s", x.status, x.body)
 		}
-		if x := r.f.authedJSON(t, http.MethodPost, a.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "returned"}); x.status != http.StatusNoContent {
+		if x := r.f.authedJSON(t, http.MethodPost, a.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "returned"}); x.status != http.StatusOK {
 			t.Fatalf("cancel after dispatch: %d %s", x.status, x.body)
 		}
 		time.Sleep(1500 * time.Millisecond) // arch-test:wait-justified — negative proof: the release of a drained hold changes nothing, so there is no event to wait for
@@ -699,7 +699,7 @@ func TestE2E_Dispatch_OneTransaction_DispatchRacingCancelIsShippedOrReleasedNeve
 		}
 		// Cancel, then dispatch: refused, the hold released.
 		c, _, cBatch := r.oneLine(t, "TX-BEFORE", 20)
-		if x := r.f.authedJSON(t, http.MethodPost, c.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusNoContent {
+		if x := r.f.authedJSON(t, http.MethodPost, c.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
 			t.Fatalf("cancel: %d %s", x.status, x.body)
 		}
 		waitFor(t, "the cancel releases the hold", func() bool { _, reserved := r.stockOf(t, cBatch); return reserved == 0 })
@@ -885,7 +885,7 @@ func TestE2E_Dispatch_OneTransaction_ALateOrReplayedOrderPackedChangesNoStock(t 
 
 	// The pack's events are delivered late.
 	stack.pause()
-	if x := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusNoContent {
+	if x := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", x.status, x.body)
 	}
 	if onHand, reserved := stock(); onHand != 20 || reserved != 10 {
@@ -972,8 +972,8 @@ func TestE2E_Dispatch_OneTransaction_AHoldThatDoesNotEqualTheConfirmedQuantityIs
 	t.Run("exact: the hold equals the confirmed quantity", func(t *testing.T) {
 		// arch-test:serial — the scenarios share one stack and one company; each runs to completion first.
 		o, _, _ := r.oneLine(t, "TX-EQ-EXACT", 20)
-		if x := r.dispatch(t, o.noteID, "BDX-EQ"); x.status != http.StatusNoContent {
-			t.Fatalf("dispatch: %d %s; want 204", x.status, x.body)
+		if x := r.dispatch(t, o.noteID, "BDX-EQ"); x.status != http.StatusOK {
+			t.Fatalf("dispatch: %d %s; want 200", x.status, x.body)
 		}
 	})
 }

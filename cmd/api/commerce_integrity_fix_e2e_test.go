@@ -185,12 +185,12 @@ func TestE2E_Idempotency_A204CommandIsReplayed(t *testing.T) {
 		t.Helper()
 		id := uuid.NewString()
 		first := send(path, body, id)
-		if first.status != http.StatusNoContent || first.header.Get("X-Idempotent-Replay") != "" {
-			t.Fatalf("%s: first call status %d replay=%q body %s; want a fresh 204", stage, first.status, first.header.Get("X-Idempotent-Replay"), first.body)
+		if first.status != http.StatusOK || first.header.Get("X-Idempotent-Replay") != "" || len(first.body) == 0 {
+			t.Fatalf("%s: first call status %d replay=%q body %s; want a fresh 200 with the updated resource", stage, first.status, first.header.Get("X-Idempotent-Replay"), first.body)
 		}
 		again := send(path, body, id)
-		if again.status != http.StatusNoContent || again.header.Get("X-Idempotent-Replay") != "true" || len(again.body) != 0 {
-			t.Fatalf("%s: retry with the same X-Command-Id: status %d replay=%q body %s; want 204 with X-Idempotent-Replay: true",
+		if again.status != http.StatusOK || again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
+			t.Fatalf("%s: retry with the same X-Command-Id: status %d replay=%q body %s; want 200 with the first answer's body and X-Idempotent-Replay: true",
 				stage, again.status, again.header.Get("X-Idempotent-Replay"), again.body)
 		}
 	}

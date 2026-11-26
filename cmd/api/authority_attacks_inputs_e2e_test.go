@@ -314,8 +314,8 @@ func TestAttack_Inputs_ExtraFieldsConferNothing(t *testing.T) {
 	// assign role with a foreign tenant and super-user flags in the body
 	norole := w.mid(t, "norole")
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+norole+"/roles", adm, rawBody(fmt.Sprintf(
-		`{"role_id":%q,"tenant_id":%q,"is_super_user":true,"hierarchy_level":0,"expires_at":"2099-01-01T00:00:00Z"}`, w.roles[role.SystemRoles.Tenant.SalesExecutive], w.victim.TenantID))); r.status != http.StatusNoContent {
-		t.Fatalf("assign with extra fields: %d %s, want 204", r.status, r.body)
+		`{"role_id":%q,"tenant_id":%q,"is_super_user":true,"hierarchy_level":0,"expires_at":"2099-01-01T00:00:00Z"}`, w.roles[role.SystemRoles.Tenant.SalesExecutive], w.victim.TenantID))); r.status != http.StatusOK {
+		t.Fatalf("assign with extra fields: %d %s, want 200", r.status, r.body)
 	}
 	if u := f.getUser(t, w.owner.AccessToken, norole); len(u.RoleIDs) != 1 || u.RoleIDs[0] != w.roles[role.SystemRoles.Tenant.SalesExecutive] {
 		t.Errorf("the assignment with extra fields produced roles %v", u.RoleIDs)
@@ -323,8 +323,8 @@ func TestAttack_Inputs_ExtraFieldsConferNothing(t *testing.T) {
 
 	// override with an expiry the route does not have: the grant must be permanent, nothing else changes
 	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+norole+"/permission-overrides", adm, rawBody(fmt.Sprintf(
-		`{"granted":[%q],"revoked":[],"overrides_version":%q,"expires_at":"2000-01-01T00:00:00Z","tenant_id":%q}`, p.Tasks.WorkItems.Read, f.overridesVersion(t, adm, norole), w.victim.TenantID))); r.status != http.StatusNoContent {
-		t.Fatalf("overrides with extra fields: %d %s, want 204", r.status, r.body)
+		`{"granted":[%q],"revoked":[],"overrides_version":%q,"expires_at":"2000-01-01T00:00:00Z","tenant_id":%q}`, p.Tasks.WorkItems.Read, f.overridesVersion(t, adm, norole), w.victim.TenantID))); r.status != http.StatusOK {
+		t.Fatalf("overrides with extra fields: %d %s, want 200", r.status, r.body)
 	}
 	if ov := w.overridesOf(t, w.owner.TenantID, norole); !strings.Contains(ov, "granted=["+p.Tasks.WorkItems.Read+"@0001-01-01T00:00:00Z]") {
 		t.Errorf("override state = %s, want one permanent grant (zero expiry)", ov)
@@ -365,12 +365,12 @@ func TestAttack_Inputs_DuplicateGrantedNamesStillRemove(t *testing.T) {
 	path := "/api/v1/users/" + target + "/permission-overrides"
 
 	if r := f.authedJSON(t, http.MethodPatch, path, adm, ports.ReplaceUserPermissionOverridesRequest{
-		Granted: []string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage}, Revoked: []string{}}); r.status != http.StatusNoContent {
+		Granted: []string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage}, Revoked: []string{}}); r.status != http.StatusOK {
 		t.Fatalf("setup grant: %d %s", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodPatch, path, adm, rawBody(fmt.Sprintf(`{"granted":[%q,%q],"revoked":[],"overrides_version":%q}`,
-		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Read, f.overridesVersion(t, adm, target)))); r.status != http.StatusNoContent {
-		t.Fatalf("duplicate-name save: %d %s, want 204", r.status, r.body)
+		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Read, f.overridesVersion(t, adm, target)))); r.status != http.StatusOK {
+		t.Fatalf("duplicate-name save: %d %s, want 200", r.status, r.body)
 	}
 	ov := w.overridesOf(t, w.owner.TenantID, target)
 	if strings.Contains(ov, p.Tasks.WorkItems.Manage) || !strings.Contains(ov, p.Tasks.WorkItems.Read) {

@@ -123,7 +123,7 @@ func TestE2E_FreshTenant_SecuritySettingsSaveRoundTrips(t *testing.T) {
 	before := f.getTenantDto(t, fresh.AccessToken, path)
 	r := f.authedJSON(t, http.MethodPatch, path+"/settings", fresh.AccessToken,
 		ports.UpdateTenantSettingsRequest{PasswordPolicy: before.PasswordPolicy})
-	if r.status != http.StatusNoContent {
+	if r.status != http.StatusOK {
 		t.Fatalf("saving the read-back default: %d %s", r.status, r.body)
 	}
 	after := f.getTenantDto(t, fresh.AccessToken, path)

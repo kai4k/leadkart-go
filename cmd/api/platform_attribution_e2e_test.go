@@ -58,7 +58,7 @@ func TestE2E_PlatformRoutes_DestructiveWritesCarryOperatorAttribution(t *testing
 		v := f.registerAndLogin(t, "attrsusp")
 		opID := "0197c4a0-7000-7000-8000-00000000a001"
 		op := mintOperatorJWTExact(t, f.Issuer, f.persons, opID, []string{p.Tenants.Suspend}, false)
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", op, ports.SuspendTenantRequest{Reason: "attribution test"}); r.status != http.StatusNoContent {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", op, ports.SuspendTenantRequest{Reason: "attribution test"}); r.status != http.StatusOK {
 			t.Fatalf("suspend: %d %s", r.status, r.body)
 		}
 		assertAttributed(t, outboxActFor(t, f, "tenant_suspended"), opID, "suspend")
@@ -70,7 +70,7 @@ func TestE2E_PlatformRoutes_DestructiveWritesCarryOperatorAttribution(t *testing
 		m := f.createMember(t, v, "attrkeepm") // a plain member: deactivating an owner needs platform.tenants.ownership
 		opID := "0197c4a0-7000-7000-8000-00000000a004"
 		op := mintOperatorJWTExact(t, f.Issuer, f.persons, opID, []string{p.Platform.UsersManage, p.Platform.TenantsView}, false)
-		if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", op, ports.DeactivateUserRequest{Reason: "attribution test"}, scopeHdr(v.TenantID)); r.status != http.StatusNoContent {
+		if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", op, ports.DeactivateUserRequest{Reason: "attribution test"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
 			t.Fatalf("deactivate via header: %d %s", r.status, r.body)
 		}
 		rows := outboxActFor(t, f, "membership_deactivated")
