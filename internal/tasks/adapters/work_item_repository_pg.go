@@ -174,6 +174,8 @@ func (r *WorkItemRepository) ListPage(
 		SelfAssignees:  uuidArrayOpt(filter.SelfFilter),
 		AlsoAssignedBy: pgUUIDOpt(filter.AlsoAssignedBy),
 		BatchID:        pgUUIDOpt(filter.BatchID),
+		LeadID:         pgUUIDOpt(filter.LeadID),
+		OpenOnly:       filter.OpenOnly,
 		DueBefore:      pgconv.PgTimestamp(filter.DueBefore),
 		DueAfter:       pgconv.PgTimestamp(filter.DueAfter),
 		CursorDueAt:    pgconv.PgTimestamp(cursor.SortValue),
@@ -349,6 +351,7 @@ func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem)
 		SourceModule:           src.Module,
 		SourceEntityType:       pgconv.ZeroToNil(src.EntityType),
 		SourceEntityID:         pgconv.ZeroToNil(src.EntityID),
+		LeadID:                 pgUUIDOpt(w.LeadID()),
 		CreatedAt:              pgconv.PgRequiredTimestamp(w.CreatedAt()),
 		CreatedByMembershipID:  pgUUIDOpt(w.CreatedByMembershipID()),
 	})

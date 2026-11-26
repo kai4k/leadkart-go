@@ -27,6 +27,7 @@ type WorkItemDto struct {
 	CancelledAt            time.Time `json:"cancelled_at,omitzero"`
 	CancellationReason     string    `json:"cancellation_reason,omitzero"`
 	BatchID                string    `json:"batch_id,omitzero"`
+	LeadID                 string    `json:"lead_id,omitzero"`
 	SourceModule           string    `json:"source_module,omitzero"`
 	SourceEntityType       string    `json:"source_entity_type,omitzero"`
 	SourceEntityID         string    `json:"source_entity_id,omitzero"`

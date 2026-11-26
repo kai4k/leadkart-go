@@ -85,7 +85,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  source_entity_type = $1
@@ -118,6 +118,7 @@ type GetOpenWorkItemBySourceRow struct {
 	SourceModule           string
 	SourceEntityType       *string
 	SourceEntityID         *string
+	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 }
@@ -143,6 +144,7 @@ func (q *Queries) GetOpenWorkItemBySource(ctx context.Context, arg GetOpenWorkIt
 		&i.SourceModule,
 		&i.SourceEntityType,
 		&i.SourceEntityID,
+		&i.LeadID,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 	)
@@ -154,7 +156,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  id = $1
@@ -179,6 +181,7 @@ type GetWorkItemByIDRow struct {
 	SourceModule           string
 	SourceEntityType       *string
 	SourceEntityID         *string
+	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 }
@@ -204,6 +207,7 @@ func (q *Queries) GetWorkItemByID(ctx context.Context, id pgtype.UUID) (GetWorkI
 		&i.SourceModule,
 		&i.SourceEntityType,
 		&i.SourceEntityID,
+		&i.LeadID,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 	)
@@ -217,15 +221,15 @@ INSERT INTO tasks.work_items (
     title, description,
     assigned_to_membership_id, assigned_by_membership_id,
     due_at, completed_at, cancelled_at, cancellation_reason,
-    batch_id, source_module, source_entity_type, source_entity_id,
+    batch_id, source_module, source_entity_type, source_entity_id, lead_id,
     created_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
     $8, $9,
     $10, $11, $12, $13,
-    $14, $15, $16, $17,
-    $18, $19
+    $14, $15, $16, $17, $18,
+    $19, $20
 )
 `
 
@@ -247,6 +251,7 @@ type InsertWorkItemParams struct {
 	SourceModule           string
 	SourceEntityType       *string
 	SourceEntityID         *string
+	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 }
@@ -283,6 +288,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 		arg.SourceModule,
 		arg.SourceEntityType,
 		arg.SourceEntityID,
+		arg.LeadID,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
 	)
@@ -294,7 +300,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  NOT is_deleted
@@ -329,6 +335,7 @@ type ListOverdueCandidatesRow struct {
 	SourceModule           string
 	SourceEntityType       *string
 	SourceEntityID         *string
+	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 }
@@ -363,6 +370,7 @@ func (q *Queries) ListOverdueCandidates(ctx context.Context, arg ListOverdueCand
 			&i.SourceModule,
 			&i.SourceEntityType,
 			&i.SourceEntityID,
+			&i.LeadID,
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 		); err != nil {
@@ -381,7 +389,7 @@ SELECT id, tenant_id, type, priority, state,
        title, description,
        assigned_to_membership_id, assigned_by_membership_id,
        due_at, completed_at, cancelled_at, cancellation_reason,
-       batch_id, source_module, source_entity_type, source_entity_id,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
 WHERE  tenant_id = $1
@@ -394,12 +402,14 @@ WHERE  tenant_id = $1
         OR assigned_to_membership_id = ANY($6::uuid[])
         OR assigned_by_membership_id = $7::uuid)
   AND  ($8::uuid IS NULL OR batch_id = $8::uuid)
-  AND  ($9::timestamptz IS NULL OR due_at <  $9::timestamptz)
-  AND  ($10::timestamptz  IS NULL OR due_at >  $10::timestamptz)
-  AND  ($11::timestamptz IS NULL OR
-        (due_at, id) < ($11::timestamptz, $12::uuid))
+  AND  ($9::uuid IS NULL OR lead_id = $9::uuid)
+  AND  (NOT $10::bool OR state IN ('pending', 'in_progress', 'overdue'))
+  AND  ($11::timestamptz IS NULL OR due_at <  $11::timestamptz)
+  AND  ($12::timestamptz  IS NULL OR due_at >  $12::timestamptz)
+  AND  ($13::timestamptz IS NULL OR
+        (due_at, id) < ($13::timestamptz, $14::uuid))
 ORDER  BY due_at DESC, id DESC
-LIMIT  $13::int
+LIMIT  $15::int
 `
 
 type ListWorkItemsPageParams struct {
@@ -411,6 +421,8 @@ type ListWorkItemsPageParams struct {
 	SelfAssignees  []pgtype.UUID
 	AlsoAssignedBy pgtype.UUID
 	BatchID        pgtype.UUID
+	LeadID         pgtype.UUID
+	OpenOnly       bool
 	DueBefore      pgtype.Timestamptz
 	DueAfter       pgtype.Timestamptz
 	CursorDueAt    pgtype.Timestamptz
@@ -436,6 +448,7 @@ type ListWorkItemsPageRow struct {
 	SourceModule           string
 	SourceEntityType       *string
 	SourceEntityID         *string
+	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 }
@@ -452,6 +465,8 @@ func (q *Queries) ListWorkItemsPage(ctx context.Context, arg ListWorkItemsPagePa
 		arg.SelfAssignees,
 		arg.AlsoAssignedBy,
 		arg.BatchID,
+		arg.LeadID,
+		arg.OpenOnly,
 		arg.DueBefore,
 		arg.DueAfter,
 		arg.CursorDueAt,
@@ -483,6 +498,7 @@ func (q *Queries) ListWorkItemsPage(ctx context.Context, arg ListWorkItemsPagePa
 			&i.SourceModule,
 			&i.SourceEntityType,
 			&i.SourceEntityID,
+			&i.LeadID,
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 		); err != nil {

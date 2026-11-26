@@ -40,6 +40,7 @@ type CrmLeadAssignedV1 struct {
 	PreviousAssignee       uuid.UUID `json:"previous_assignee,omitzero"` // zero on first assignment
 	AssigneeMembershipID   uuid.UUID `json:"assignee_membership_id"`
 	AssignedByMembershipID uuid.UUID `json:"assigned_by_membership_id"`
+	Reason                 string    `json:"reason,omitzero"` // the actor's reason; consumers that move work with the lead record it
 	OccurredAtUTC          time.Time `json:"occurred_at_utc"`
 }
 

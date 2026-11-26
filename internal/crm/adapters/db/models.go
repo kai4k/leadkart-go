@@ -783,4 +783,6 @@ type TasksWorkItem struct {
 	CreatedByMembershipID  pgtype.UUID
 	IsDeleted              bool
 	DeletedAt              pgtype.Timestamptz
+	// The CRM lead this task is about (crm.crm_leads.id; soft reference). Set by the auto-create paths; the open tasks of a reassigned lead follow it (ADR 0076 W7). NULL = no lead.
+	LeadID pgtype.UUID
 }

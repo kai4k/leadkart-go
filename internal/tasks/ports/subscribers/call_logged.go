@@ -80,6 +80,7 @@ func (h *CallLoggedSubscriber) Handle(ctx context.Context, evt *integrationevent
 		CallLogID:            callID,
 		LoggedByMembershipID: evt.LoggedByMembershipID.String(),
 		CallbackAt:           evt.CallbackWindowStartAt,
+		LeadID:               evt.LeadID.String(),
 	})
 	if err != nil {
 		// retry — source-uniqueness partial index makes the replay safe.

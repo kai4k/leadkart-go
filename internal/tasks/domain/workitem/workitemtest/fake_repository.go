@@ -278,6 +278,12 @@ func matchesFilter(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if f.BatchID != "" && w.BatchID() != f.BatchID {
 		return false
 	}
+	if f.LeadID != "" && w.LeadID() != f.LeadID {
+		return false
+	}
+	if f.OpenOnly && w.State().IsTerminal() {
+		return false
+	}
 	if !f.DueBefore.IsZero() && !w.DueAt().Before(f.DueBefore) {
 		return false
 	}

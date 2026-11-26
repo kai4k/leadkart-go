@@ -559,6 +559,7 @@ func workItemToDto(v query.WorkItemView) WorkItemDto {
 		CancelledAt:            v.CancelledAt,
 		CancellationReason:     v.CancellationReason,
 		BatchID:                v.BatchID,
+		LeadID:                 v.LeadID,
 		SourceModule:           v.SourceModule,
 		SourceEntityType:       v.SourceEntityType,
 		SourceEntityID:         v.SourceEntityID,

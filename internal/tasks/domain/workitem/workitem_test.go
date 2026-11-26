@@ -153,6 +153,32 @@ func TestNewAutoCreated_Valid(t *testing.T) {
 	require.False(t, w.Source().IsZero())
 }
 
+// ADR 0076 W7: a task raised for a lead keeps a link to it, so the task follows the lead when it is
+// reassigned. The link is a UUID or absent.
+func TestNewAutoCreated_CarriesTheLeadLink(t *testing.T) {
+	t.Parallel()
+	lead := newID(t)
+	p := workitem.AutoCreateParams{
+		ID: workitem.ID(newID(t)), TenantID: tenant.ID(newID(t)), Type: workitem.TypeCallbackReminder,
+		Title: "Callback", AssignedToMembershipID: newID(t), AssignedByMembershipID: newID(t),
+		CreatedByMembershipID: newID(t), DueAt: fixedNow.Add(time.Hour), Now: fixedNow,
+		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: newID(t)},
+		LeadID: lead,
+	}
+	w, err := workitem.NewAutoCreated(p)
+	require.NoError(t, err)
+	require.Equal(t, lead, w.LeadID())
+
+	p.LeadID = "not-a-uuid"
+	_, err = workitem.NewAutoCreated(p)
+	require.ErrorIs(t, err, workitem.ErrInvalid)
+
+	p.LeadID = ""
+	w, err = workitem.NewAutoCreated(p)
+	require.NoError(t, err)
+	require.Empty(t, w.LeadID())
+}
+
 func TestStart_Transitions(t *testing.T) {
 	t.Parallel()
 	now := fixedNow

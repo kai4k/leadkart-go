@@ -16,7 +16,7 @@ import (
 // passes its own pgtype values; this helper centralises the enum
 // parsing + UUID/timestamp conversion.
 func snapshotFromColumns(
-	idCol, tenantIDCol, assignedToCol, assignedByCol, batchIDCol, createdByCol pgtype.UUID,
+	idCol, tenantIDCol, assignedToCol, assignedByCol, batchIDCol, leadIDCol, createdByCol pgtype.UUID,
 	dueAtCol, completedAtCol, cancelledAtCol, createdAtCol pgtype.Timestamptz,
 	typeCol, priorityCol, stateCol, title, description, cancellationReason, sourceModule string,
 	sourceEntityType, sourceEntityID *string,
@@ -56,6 +56,7 @@ func snapshotFromColumns(
 		CancellationReason:     cancellationReason,
 		BatchID:                uuidStringOrEmpty(batchIDCol),
 		Source:                 src,
+		LeadID:                 uuidStringOrEmpty(leadIDCol),
 		CreatedAt:              pgconv.TimeFromPg(createdAtCol),
 		CreatedByMembershipID:  uuidStringOrEmpty(createdByCol),
 	}
@@ -64,7 +65,7 @@ func snapshotFromColumns(
 
 func getByIDRowToWorkItem(row db.GetWorkItemByIDRow) (*workitem.WorkItem, error) {
 	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.CreatedByMembershipID,
+		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
 		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
 		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
 		row.SourceEntityType, row.SourceEntityID,
@@ -73,7 +74,7 @@ func getByIDRowToWorkItem(row db.GetWorkItemByIDRow) (*workitem.WorkItem, error)
 
 func openBySourceRowToWorkItem(row db.GetOpenWorkItemBySourceRow) (*workitem.WorkItem, error) {
 	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.CreatedByMembershipID,
+		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
 		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
 		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
 		row.SourceEntityType, row.SourceEntityID,
@@ -82,7 +83,7 @@ func openBySourceRowToWorkItem(row db.GetOpenWorkItemBySourceRow) (*workitem.Wor
 
 func listRowToWorkItem(row db.ListWorkItemsPageRow) (*workitem.WorkItem, error) {
 	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.CreatedByMembershipID,
+		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
 		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
 		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
 		row.SourceEntityType, row.SourceEntityID,
@@ -91,7 +92,7 @@ func listRowToWorkItem(row db.ListWorkItemsPageRow) (*workitem.WorkItem, error) 
 
 func overdueCandidateRowToWorkItem(row db.ListOverdueCandidatesRow) (*workitem.WorkItem, error) {
 	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.CreatedByMembershipID,
+		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
 		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
 		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
 		row.SourceEntityType, row.SourceEntityID,

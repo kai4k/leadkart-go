@@ -1,0 +1,98 @@
+package command_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
+)
+
+// ADR 0076 W7 (second half): when a lead is reassigned, the lead's OPEN tasks held by the previous
+// assignee move to the new one. Tasks of other leads, of other holders, and finished tasks stay put.
+
+func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
+	t.Parallel()
+	now := func() time.Time { return fixedNow }
+	tid := tenant.ID(uuid.NewString())
+	from, to, by, other := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	lead, otherLead := uuid.NewString(), uuid.NewString()
+	repo := workitemtest.NewFakeRepository()
+	add := func(assignee, leadID string, mutate func(*workitem.WorkItem)) workitem.ID {
+		id := workitem.ID(uuid.NewString())
+		w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
+			ID: id, TenantID: tid, Type: workitem.TypeCallbackReminder, Title: "Callback",
+			AssignedToMembershipID: assignee, AssignedByMembershipID: assignee, CreatedByMembershipID: assignee,
+			DueAt: fixedNow.Add(time.Hour), Now: fixedNow, LeadID: leadID,
+			Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
+		})
+		require.NoError(t, err)
+		if mutate != nil {
+			mutate(w)
+		}
+		require.NoError(t, repo.Add(t.Context(), w))
+		return id
+	}
+	pending := add(from, lead, nil)
+	started := add(from, lead, func(w *workitem.WorkItem) { require.NoError(t, w.Start(from, fixedNow)) })
+	done := add(from, lead, func(w *workitem.WorkItem) {
+		require.NoError(t, w.Start(from, fixedNow))
+		require.NoError(t, w.Complete(from, fixedNow))
+	})
+	elsewhere := add(from, otherLead, nil)
+	someoneElses := add(other, lead, nil)
+
+	out, err := command.NewMoveLeadWorkItemsHandler(repo, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
+		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver",
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, out.Moved)
+	require.Equal(t, to, repo.ByID[pending].AssignedToMembershipID())
+	require.Equal(t, to, repo.ByID[started].AssignedToMembershipID())
+	require.Equal(t, from, repo.ByID[done].AssignedToMembershipID(), "a finished task is history")
+	require.Equal(t, from, repo.ByID[elsewhere].AssignedToMembershipID(), "another lead's task stays")
+	require.Equal(t, other, repo.ByID[someoneElses].AssignedToMembershipID(), "another holder's task stays")
+
+	// replay: nothing left to move
+	again, err := command.NewMoveLeadWorkItemsHandler(repo, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
+		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver",
+	})
+	require.NoError(t, err)
+	require.Zero(t, again.Moved)
+}
+
+func TestMoveLeadWorkItems_FirstAssignmentMovesNothing(t *testing.T) {
+	t.Parallel()
+	repo := workitemtest.NewFakeRepository()
+	out, err := command.NewMoveLeadWorkItemsHandler(repo, func() time.Time { return fixedNow }).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
+		TenantID: tenant.ID(uuid.NewString()), LeadID: uuid.NewString(), To: uuid.NewString(), By: uuid.NewString(),
+	})
+	require.NoError(t, err)
+	require.Zero(t, out.Moved)
+}
+
+func TestAutoCreate_RecordsTheLeadOnTheTask(t *testing.T) {
+	t.Parallel()
+	repo := workitemtest.NewFakeRepository()
+	tid, lead, by := tenant.ID(uuid.NewString()), uuid.NewString(), uuid.NewString()
+	wid := workitem.ID(uuid.NewString())
+	_, err := command.NewAutoCreateFromCallLogHandler(repo, func() time.Time { return fixedNow }, func() workitem.ID { return wid }).
+		Handle(t.Context(), command.AutoCreateFromCallLogCommand{
+			TenantID: tid, CallLogID: uuid.NewString(), LoggedByMembershipID: by, CallbackAt: fixedNow.Add(time.Hour), LeadID: lead,
+		})
+	require.NoError(t, err)
+	require.Equal(t, lead, repo.ByID[wid].LeadID())
+
+	wid2 := workitem.ID(uuid.NewString())
+	_, err = command.NewAutoCreateFollowUpHandler(repo, func() time.Time { return fixedNow }, func() workitem.ID { return wid2 }).
+		Handle(t.Context(), command.AutoCreateFollowUpCommand{
+			TenantID: tid, LeadID: lead, ConvertedByMembershipID: by, DueAt: fixedNow.Add(time.Hour),
+		})
+	require.NoError(t, err)
+	require.Equal(t, lead, repo.ByID[wid2].LeadID())
+}

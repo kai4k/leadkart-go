@@ -99,8 +99,12 @@ type ListFilter struct {
 	Priority               Priority
 	AssignedToMembershipID string
 	BatchID                string
-	DueBefore              time.Time
-	DueAfter               time.Time
+	// LeadID keeps the tasks raised for this CRM lead (ADR 0076 W7).
+	LeadID string
+	// OpenOnly keeps tasks that are not terminal: pending, in progress or overdue.
+	OpenOnly  bool
+	DueBefore time.Time
+	DueAfter  time.Time
 
 	// SelfFilter constrains the result set to work items assigned to one of these
 	// members: the caller's scope (ADR 0076 section 2.3: themselves, or their
