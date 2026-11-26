@@ -106,6 +106,51 @@ func TestPublicChain_RouteLimitsAlsoCountPerIPv6Block(t *testing.T) {
 	}
 }
 
+// Review G4 M-6: the member bucket must not remove every per-address ceiling. One address that
+// holds many member tokens still hits a generous outer bucket (SignedInAddressMultiplier times the
+// address rate), and it counts signed-in traffic only, so anonymous callers keep their own bucket.
+func TestPublicChain_SignedInTrafficStillHasAnOuterAddressCeiling(t *testing.T) {
+	t.Parallel()
+	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := httpmw.PublicChain(httpmw.PublicChainConfig{
+		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		Now:              time.Now,
+		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
+		TrustedProxies:   trusted,
+		MemberKey:        func(r *http.Request) string { return r.Header.Get("X-Test-Member") },
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	as := func(member, client string) int {
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/x", nil)
+		r.RemoteAddr = "127.0.0.1:9"
+		r.Header.Set("X-Forwarded-For", client)
+		if member != "" {
+			r.Header.Set("X-Test-Member", member)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	ceiling := 3 * httpmw.SignedInAddressMultiplier
+	for i := range ceiling {
+		if code := as("flood-"+strconv.Itoa(i), "203.0.113.7"); code != http.StatusOK {
+			t.Fatalf("request %d of %d from one address with its own member: %d, want 200", i+1, ceiling, code)
+		}
+	}
+	if code := as("flood-new", "203.0.113.7"); code != http.StatusTooManyRequests {
+		t.Errorf("one address past the signed-in ceiling with a fresh member: %d, want 429", code)
+	}
+	if code := as("", "203.0.113.7"); code != http.StatusOK {
+		t.Errorf("an anonymous request from that address: %d, want 200 (the ceiling counts signed-in traffic only)", code)
+	}
+	if code := as("flood-new", "203.0.113.8"); code != http.StatusOK {
+		t.Errorf("another address: %d, want 200", code)
+	}
+}
+
 // Final review N-7(b): a whole office behind one NAT address must not share the general bucket
 // once signed in. The global limiter keys a signed-in request by the member (what MemberKey
 // names from the verified token), and keeps the client address for everyone else.

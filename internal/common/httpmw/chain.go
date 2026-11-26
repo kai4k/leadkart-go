@@ -97,6 +97,11 @@ type PublicChainConfig struct {
 	MemberKey func(r *http.Request) string
 }
 
+// SignedInAddressMultiplier is how many times the per-address general rate one client address may
+// spend on signed-in requests, over all the members behind it (review G4 M-6). The member bucket
+// is the everyday limit; this is the ceiling that keeps one address with many tokens finite.
+const SignedInAddressMultiplier = 10
+
 func (c PublicChainConfig) limiterClock() func() time.Time {
 	if c.LimiterNow != nil {
 		return c.LimiterNow
@@ -150,6 +155,22 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		}
 	}
 	ipLimiter := newRateLimiter(cfg.IPRateLimit, globalKeyer, cfg.limiterClock())
+	// The member bucket alone would remove every per-address ceiling for signed-in traffic (one
+	// address holding N member tokens gets N buckets): a second, generous bucket per client address
+	// counts signed-in requests only (review G4 M-6). Anonymous requests have no member key, so the
+	// keyer returns "" and the limiter skips them: their address bucket is the one above.
+	var addrCeiling *RateLimiter
+	if cfg.MemberKey != nil {
+		ceiling := cfg.IPRateLimit
+		ceiling.RatePerSecond *= SignedInAddressMultiplier
+		ceiling.Burst *= SignedInAddressMultiplier
+		addrCeiling = newRateLimiter(ceiling, func(r *http.Request) LimiterKey {
+			if cfg.MemberKey(r) == "" {
+				return ""
+			}
+			return keyer(r)
+		}, cfg.limiterClock())
+	}
 
 	idemKeyer := cfg.IdempotencyKeyer
 	if idemKeyer == nil {
@@ -167,6 +188,9 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		BodyLimit(DefaultMaxBodyBytes),
 		ClientAddress(cfg.Logger, cfg.TrustedProxies),
 		ipLimiter.Middleware(),
+	}
+	if addrCeiling != nil {
+		mws = append(mws, addrCeiling.Middleware())
 	}
 	if len(cfg.RouteRateLimits) > 0 {
 		mws = append(mws, routeRateLimit(cfg.RouteRateLimits, keyer, cfg.limiterClock()))
