@@ -680,6 +680,25 @@ Decisions taken while building, where the draft left room:
 * W1 to W9, W11 (every Orders, Tasks and Dispatch write follows the read scope; assignment targets; terminal-stage reassignment; reminders and tasks that move with a lead), the unassigned pool in the CRM data path, the bulk lead and task transfers, the handover queue and summaries (G4b, G4c). The resolver they need is above.
 * The owner-column plan of F3 (N-8) stays a measured trigger, not a build.
 
+### Phase B, G4b: built (branch `feat/g4b-crm-tasks`: CRM leads, reminders, Tasks)
+
+| Rule | Where it lives |
+|---|---|
+| V5 the unassigned pool in the CRM data path | `crm.leads.read_unassigned` rides the lead scope (`resolveScope` in `internal/crm/ports/http.go`); the scope list carries `crmlead.UnassignedPool` (""), and the list SQL has `self_unassigned` (`crm_leads.sql`) |
+| V6 reminders follow the lead | the list joins `crm.crm_leads` (`reminders.sql`, `PendingFilter.LeadAssigneeIn`); mark-sent and cancel check the reminder's lead (`reminderInLeadScope`); the `?assignee=` 403 probe on reminders is gone (it names the member a reminder reminds, the scope already narrows) |
+| W4, W5 managers act downward; assignment targets | `command.AssigneeEligibility` runs after the lead's own scope check inside the command's transaction (404 before 422): a restricted caller's target must be `Scope.MayAssignTo`, an all-scope caller's an active member (the hierarchy reader answers nothing for a non-member); one answer `422 assignee_not_eligible` |
+| W6 terminal-stage reassignment | `CrmLead.Assign` no longer refuses converted and lost leads; stage and temperature changes on them stay refused |
+| W7 what moves with a lead | pending reminders of the previous assignee follow the lead in the assignment's transaction (`AssignLeadHandler.moveReminders`, `Reminder.Reassign`). **Not built:** the `crm.lead_assigned.v1` subscriber that reassigns open Tasks whose source is that lead (Tasks work items carry no lead source today) |
+| L4 who is responsible meanwhile | `GET /crm/reminders?responsible=me` lists the reminders of the caller and of every leaver in scope whose effective manager is the caller (`responsibleFor`, `hierarchy.EffectiveManager`); the mature-lead scan in `cmd/worker` still assigns to the lead's assignee, so a leaver's scan reminders reach the manager through this filter, not by being written to them |
+| L6 bulk reassignment (leads) | `POST /crm/leads/bulk-assign` (`BulkAssignLeadsHandler`, one transaction of at most 500, `assignment_history.batch_id`, migration `20261126000020`). **Not built:** the Tasks twin `POST /tasks/work-items/bulk-reassign` and `GET /tasks/work-items/handover-summary` (a leaver's tasks are reassigned one by one through `/reassign`) |
+| Handover queue and summary | `GET /crm/leads?assignee_status=inactive`; `GET /crm/leads/handover-summary` (`crmlead.HoldingsReader`, two counts) |
+| 2.3, W1 Tasks | `internal/tasks/ports/scope.go`: own (assigned to me plus assigned by me), team (`tasks.work_items.read_team`, the subtree), all; the detail and start, complete, cancel, reassign answer `404 work_item_not_found` outside the scope before the command runs; the reassign target follows W5; the dashboard's `include_team` counts the caller's scope |
+| N-5 for Tasks | an unresolved scope is a 500 with an ERROR log, never an empty list |
+
+Tests: `crm/ports` (`lead_team_scope_test.go`, `single_lead_access_test.go`, `bulk_assign_http_test.go`, `handover_http_test.go`), `crm/app/command` (`assign_lead_test.go`, `bulk_assign_leads_test.go`), `crm/domain` (`crmlead`, `reminder`, `assignmenthistory`), `tasks/ports/scope_test.go`, and the end-to-end `cmd/api/crm_handover_e2e_test.go` (the pool, the target rule, a leaver's handover, the bulk transfer, work items by scope).
+
+Still deferred after G4b: A1 to A4 history reads (`GET /crm/leads/{id}/assignments` and `/calls`; the data is written, the reads are not built), L12 `reporting_line_history`, `GET /users/search` narrowed to eligible targets, `GET /users/names`, the Tasks bulk transfer above, and the open-task move on `crm.lead_assigned.v1`.
+
 ## Fitness function
 
 `TestArch_NoCrossModuleImports` keeps the tree and the lead assignments behind the interfaces bound in `cmd/api` (a module reaches them only through `common/hierarchy` and `common/leadscope`). `TestArch_AuthorityWritesGoThroughTheAuthorityWriter` holds that the reports transfer writes only inside the authority writer, under the tenant lock. `TestArch_EveryRouteIsScopeClassified`, `TestArch_RouteHasSpecOperation` and `TestArch_BFFRouteGateTable` hold that each new route is scope-classified, in the OpenAPI spec and in the gate table. The rules themselves are held by the tests named in section 10: `leadscope_test.go`, `authorize_test.go`, `role_catalog_test.go`, `hierarchy_reader_integration_test.go` and the e2e suites `people_lifecycle_e2e_test.go`, `platform_access_e2e_test.go`, `crm_team_scope_e2e_test.go`, `orders_scope_e2e_test.go`.
