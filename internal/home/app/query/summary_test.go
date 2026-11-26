@@ -1,0 +1,225 @@
+package query_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/home/app/query"
+)
+
+// ----- fakes (one per facts interface, recording what the handler asked) -----
+
+type fakeOrders struct {
+	mu        sync.Mutex // the handler reads the widgets concurrently
+	offset    int
+	counts    []homefacts.StateCount
+	packed    homefacts.WaitingOrders
+	recent    []homefacts.OrderRow
+	err       error
+	gotR      []homefacts.LeadRestriction
+	gotFrom   time.Time
+	gotTo     time.Time
+	gotCutoff time.Time
+	calls     atomic.Int32
+}
+
+func (f *fakeOrders) BusinessOffsetMinutes(context.Context, tenancy.ID) (int, error) {
+	return f.offset, nil
+}
+func (f *fakeOrders) StateCounts(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, from, to time.Time) ([]homefacts.StateCount, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gotR, f.gotFrom, f.gotTo = append(f.gotR, r), from, to
+	return f.counts, f.err
+}
+func (f *fakeOrders) PackedWaitingForInvoice(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, cutoff time.Time, _ int) (homefacts.WaitingOrders, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gotR, f.gotCutoff = append(f.gotR, r), cutoff
+	return f.packed, f.err
+}
+func (f *fakeOrders) Recent(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ int) ([]homefacts.OrderRow, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gotR = append(f.gotR, r)
+	return f.recent, f.err
+}
+
+type fakeLeads struct {
+	names map[string]homefacts.LeadName
+	calls atomic.Int32
+	asked []string
+}
+
+func (f *fakeLeads) Names(_ context.Context, _ tenancy.ID, ids []string) (map[string]homefacts.LeadName, error) {
+	f.calls.Add(1)
+	f.asked = ids
+	return f.names, nil
+}
+
+type fakeCompanies struct{}
+
+func (fakeCompanies) Name(context.Context, tenancy.ID) (string, error) { return "Shree Lifecare", nil }
+
+// fakeAssigned answers the leads the scope's members hold.
+type fakeAssigned struct {
+	ids   []string
+	calls atomic.Int32
+}
+
+func (f *fakeAssigned) LeadIDsAssignedTo(context.Context, tenancy.ID, []string) ([]string, error) {
+	f.calls.Add(1)
+	return f.ids, nil
+}
+func (f *fakeAssigned) AssigneeOf(context.Context, tenancy.ID, string) (string, bool, error) {
+	return "", false, errors.New("not used")
+}
+
+var now = time.Date(2026, 11, 24, 5, 12, 0, 0, time.UTC) // 10:42 at +05:30
+
+func has(perms ...string) func(string) bool {
+	return func(p string) bool {
+		for _, h := range perms {
+			if h == p {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func handler(o *fakeOrders, l *fakeLeads, a *fakeAssigned) query.SummaryHandler {
+	return query.NewSummaryHandler(o, l, fakeCompanies{}, a, func() time.Time { return now })
+}
+
+const tenantID tenancy.ID = "11111111-1111-1111-1111-111111111111"
+
+func TestParseKind(t *testing.T) {
+	t.Parallel()
+	for _, k := range []string{"owner", "office", "rep", "accounts"} {
+		got, err := query.ParseKind(k)
+		require.NoError(t, err)
+		require.Equal(t, query.Kind(k), got)
+	}
+	for _, bad := range []string{"", "Owner", "admin", "owner "} {
+		_, err := query.ParseKind(bad)
+		require.ErrorIs(t, err, query.ErrInvalidKind)
+	}
+}
+
+func TestOwnerHome_OrdersMonth_IsGroupedInLifecycleOrder_WithoutCancelled(t *testing.T) {
+	t.Parallel()
+	o := &fakeOrders{offset: 330,
+		counts: []homefacts.StateCount{{State: "complete", Count: 46}, {State: "cancelled", Count: 9}, {State: "confirmed", Count: 7}, {State: "quotation_approved", Count: 18}, {State: "packed", Count: 11}, {State: "invoiced", Count: 5}},
+		packed: homefacts.WaitingOrders{Total: 11, OverCutoff: 3},
+	}
+	s, err := handler(o, &fakeLeads{}, &fakeAssigned{}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindOwner, Has: has("orders.orders.read_all"), Scope: leadscope.All(), Tier: "all",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Shree Lifecare", s.CompanyName)
+	require.Equal(t, "all", s.Scope)
+	require.Equal(t, "2026-11-24T10:42:00+05:30", s.AsOf.Format(time.RFC3339), "the company's own offset")
+
+	m := s.Widgets.OrdersMonth
+	require.NotNil(t, m)
+	require.Equal(t, "2026-11", m.Period)
+	require.EqualValues(t, 87, m.Total, "cancelled is left out")
+	require.EqualValues(t, 41, m.Open, "everything not complete")
+	require.EqualValues(t, 3, m.WaitingOver24hForInvoice)
+	var order []string
+	for _, c := range m.ByState {
+		order = append(order, c.State)
+	}
+	require.Equal(t, []string{"quotation_approved", "confirmed", "packed", "invoiced", "complete"}, order)
+
+	// The month is the company's: [Nov 1 00:00 +05:30, Dec 1 00:00 +05:30) in UTC.
+	require.Equal(t, time.Date(2026, 10, 31, 18, 30, 0, 0, time.UTC), o.gotFrom)
+	require.Equal(t, time.Date(2026, 11, 30, 18, 30, 0, 0, time.UTC), o.gotTo)
+	require.Equal(t, now.Add(-24*time.Hour), o.gotCutoff)
+	require.Nil(t, s.Widgets.MyOrders, "another Home's widget is absent")
+	require.Nil(t, s.Widgets.InvoicesToRaise)
+}
+
+func TestAWidgetTheCallerMayNotSeeIsAbsent_AndItsFactsAreNeverRead(t *testing.T) {
+	t.Parallel()
+	for name, kind := range map[string]query.Kind{"owner": query.KindOwner, "rep": query.KindRep, "accounts": query.KindAccounts} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o, l := &fakeOrders{}, &fakeLeads{}
+			s, err := handler(o, l, &fakeAssigned{}).Handle(t.Context(), query.Query{TenantID: tenantID, Kind: kind, Has: has(), Scope: leadscope.All(), Tier: "all"})
+			require.NoError(t, err)
+			require.Equal(t, query.Widgets{}, s.Widgets)
+			require.Zero(t, o.calls.Load(), "no permission, no read")
+		})
+	}
+}
+
+func TestScopeIsResolvedOnce_AndEveryWidgetReadsInsideIt(t *testing.T) {
+	t.Parallel()
+	team, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
+	require.NoError(t, err)
+	o := &fakeOrders{recent: []homefacts.OrderRow{{ID: "o1", CustomerLeadID: "l1", State: "packing", TotalPaise: 1290000}}}
+	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Dr. Kulkarni Clinic", City: "Pune"}}}
+	a := &fakeAssigned{ids: []string{"l1", "l2"}}
+	s, err := handler(o, l, a).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindRep, Has: has("orders.orders.read"), Scope: team, Tier: "own",
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, a.calls.Load(), "the lead ids are read once per request")
+	require.Equal(t, []homefacts.LeadRestriction{{Restricted: true, LeadIDs: []string{"l1", "l2"}}}, o.gotR)
+	require.Equal(t, "own", s.Scope)
+	require.Equal(t, []query.OrderLine{{ID: "o1", Name: "Dr. Kulkarni Clinic", TotalPaise: 1290000, State: "packing"}}, s.Widgets.MyOrders.Items)
+}
+
+func TestTheZeroScopeSeesNothing_NotEverything(t *testing.T) {
+	t.Parallel()
+	o := &fakeOrders{}
+	_, err := handler(o, &fakeLeads{}, &fakeAssigned{ids: []string{"leak"}}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindRep, Has: has("orders.orders.read"), Scope: leadscope.Scope{}, Tier: "own",
+	})
+	require.NoError(t, err)
+	require.Equal(t, []homefacts.LeadRestriction{{Restricted: true}}, o.gotR, "restricted, with no lead")
+}
+
+func TestAccountsHome_InvoiceQueue_FlagsTheOnesPastTheCutoff_AndNamesThemInOneCall(t *testing.T) {
+	t.Parallel()
+	o := &fakeOrders{packed: homefacts.WaitingOrders{Total: 11, OverCutoff: 1, Oldest: []homefacts.OrderRow{
+		{ID: "o1", CustomerLeadID: "l1", Items: 6, TotalPaise: 4230000, At: now.Add(-30 * time.Hour)},
+		{ID: "o2", CustomerLeadID: "l1", Items: 2, TotalPaise: 100, At: now.Add(-2 * time.Hour)},
+	}}}
+	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Sai Medicals", City: "Pune"}}}
+	s, err := handler(o, l, &fakeAssigned{}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindAccounts, Has: has("orders.invoices.read"), Scope: leadscope.All(), Tier: "all",
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, l.calls.Load(), "one names call for the whole answer")
+	require.Equal(t, []string{"l1"}, l.asked, "each lead once")
+	w := s.Widgets.InvoicesToRaise
+	require.EqualValues(t, 11, w.Count)
+	require.Equal(t, []query.InvoiceToRaise{
+		{ID: "o1", Name: "Sai Medicals", Place: "Pune", Items: 6, Flag: "over_24h", AmountPaise: 4230000},
+		{ID: "o2", Name: "Sai Medicals", Place: "Pune", Items: 2, AmountPaise: 100},
+	}, w.Items)
+}
+
+func TestAFailingFactFailsTheAnswer_NeverAHalfAnswer(t *testing.T) {
+	t.Parallel()
+	o := &fakeOrders{err: errors.New("db down")}
+	_, err := handler(o, &fakeLeads{}, &fakeAssigned{}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindOwner, Has: has("orders.orders.read_all"), Scope: leadscope.All(), Tier: "all",
+	})
+	require.ErrorContains(t, err, "db down")
+}

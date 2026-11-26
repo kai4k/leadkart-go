@@ -4557,6 +4557,47 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: "`reason_invalid_characters` — the reason holds the NUL character (U+0000; it used to be a 500); otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/home/summary:
+    get:
+      tags: [orders]
+      summary: The Home screen's widgets, one call per Home (web contract A-1)
+      description: |
+        One call per Home. `kind` is the Home the web renders (`owner`, `office`, `rep` or
+        `accounts`); an unknown kind is `400 invalid_kind`. Go answers only that kind's widgets, and
+        only the ones the caller may see: a widget the caller lacks the permission for is ABSENT from
+        `widgets` (never `null`, never a locked placeholder). The route itself needs any one of the
+        permissions a widget needs (today `orders.orders.read_all`, `orders.orders.read`,
+        `orders.invoices.read`), else 403.
+
+        `scope` is the widest of `own`, `team`, `all` the caller's orders permissions grant
+        (`orders.orders.read_all` is `all`, `read_team` is `team`), resolved ONCE per request; every
+        widget is computed inside it (ADR 0075/0076). `as_of` is the instant the request began, with the
+        company's own offset (its commerce policy's business-day offset). Widgets are read concurrently,
+        each in its own short tenant transaction: they can differ by the milliseconds the request took.
+
+        Widgets answered so far:
+        `orders_month` (owner, `orders.orders.read_all`): the month's orders by state (`cancelled` and
+        empty states left out, in lifecycle order), `open` = everything not `complete`,
+        `waiting_over_24h_for_invoice` = packed orders waiting longer than a day.
+        `my_orders` (rep, `orders.orders.read`): the caller's four newest orders in their scope; `name`
+        is the customer's name, `state` Go's order state.
+        `invoices_to_raise` (accounts, `orders.invoices.read`): packed orders waiting for an invoice,
+        oldest first, at most four, `flag` `over_24h` when waiting longer than a day; `id` is the order id.
+      x-required-permissions: [orders.orders.read_all, orders.orders.read, orders.invoices.read]
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
+      responses:
+        '200':
+          description: The Home's widgets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HomeSummary' }
+        '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders:
     get:
       tags: [orders]
@@ -8147,6 +8188,68 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         rejection_reason: { type: string }
         created_at:       { type: string, format: date-time }
+
+    HomeSummary:
+      type: object
+      description: The Home summary (web contract A-1). A widget the caller may not see is absent from `widgets`.
+      required: [kind, as_of, company_name, scope, widgets]
+      properties:
+        kind: { type: string, enum: [owner, office, rep, accounts] }
+        as_of: { type: string, format: date-time, description: 'When the request began, with the company''s own offset.' }
+        company_name: { type: string }
+        scope: { type: string, enum: [own, team, all], description: 'The widest scope the caller''s orders permissions grant; every widget is computed inside it.' }
+        widgets:
+          type: object
+          properties:
+            orders_month:
+              type: object
+              required: [period, total, by_state, open, waiting_over_24h_for_invoice]
+              properties:
+                period: { type: string, example: '2026-11' }
+                total: { type: integer, format: int64, description: 'Orders placed this month, cancelled left out.' }
+                by_state:
+                  type: array
+                  items:
+                    type: object
+                    required: [state, count]
+                    properties:
+                      state: { type: string }
+                      count: { type: integer, format: int64, minimum: 1 }
+                open: { type: integer, format: int64 }
+                waiting_over_24h_for_invoice: { type: integer, format: int64 }
+            my_orders:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [id, name, total_paise, state]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      total_paise: { type: integer, format: int64 }
+                      state: { type: string }
+            invoices_to_raise:
+              type: object
+              required: [count, items]
+              properties:
+                count: { type: integer, format: int64 }
+                items:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [id, name, place, items, flag, amount_paise]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      place: { type: string }
+                      items: { type: integer, format: int64 }
+                      flag: { type: [string, 'null'], enum: [over_24h, null] }
+                      amount_paise: { type: integer, format: int64 }
 
     OrderDto:
       type: object
