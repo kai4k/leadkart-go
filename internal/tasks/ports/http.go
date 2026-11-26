@@ -271,11 +271,12 @@ func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		if !requireInScope(w, r, log, a, tid, id) {
+		vis, ok := visibilityOr500(w, r, log, a, c.MembershipID)
+		if !ok {
 			return
 		}
 		err := a.Commands.StartWorkItem.Handle(r.Context(), command.StartWorkItemCommand{
-			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID,
+			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID, OnlyVisibleTo: vis,
 		})
 		writeWorkItemResult(w, log, r, a, tid, id, "start work item", err)
 	})
@@ -298,11 +299,12 @@ func handleCompleteWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		if !requireInScope(w, r, log, a, tid, id) {
+		vis, ok := visibilityOr500(w, r, log, a, c.MembershipID)
+		if !ok {
 			return
 		}
 		err := a.Commands.CompleteWorkItem.Handle(r.Context(), command.CompleteWorkItemCommand{
-			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID,
+			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID, OnlyVisibleTo: vis,
 		})
 		writeWorkItemResult(w, log, r, a, tid, id, "complete work item", err)
 	})
@@ -330,17 +332,19 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		// 400 body, then 404 scope, then 422 input (ADR 0076 W2)
-		if !requireInScope(w, r, log, a, tid, id) {
-			return
-		}
-		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for cancel")
+		// 400 body, then 404 scope, then 422 input (ADR 0076 W2): the command answers the last two in
+		// that order, inside its transaction (W8)
+		vis, ok := visibilityOr500(w, r, log, a, c.MembershipID)
+		if !ok {
 			return
 		}
 		err := a.Commands.CancelWorkItem.Handle(r.Context(), command.CancelWorkItemCommand{
-			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID, Reason: req.Reason,
+			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID, Reason: req.Reason, OnlyVisibleTo: vis,
 		})
+		if errors.Is(err, command.ErrReasonRequired) {
+			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for cancel")
+			return
+		}
 		writeWorkItemResult(w, log, r, a, tid, id, "cancel work item", err)
 	})
 }
@@ -372,9 +376,6 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "new_assignee_membership_id must be a UUID")
 			return
 		}
-		if !requireInScope(w, r, log, a, tid, id) {
-			return
-		}
 		scope, ok := scopeOr500(w, r, log, a)
 		if !ok {
 			return
@@ -385,6 +386,7 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			ReassignedByMembershipID: c.MembershipID,
 			Reason:                   req.Reason,
 			AnyActiveMember:          scope.Unrestricted(),
+			OnlyVisibleTo:            visibilityOf(scope, c.MembershipID),
 		})
 		switch {
 		// ADR 0076 W5: unknown, inactive and outside-the-scope targets are one answer
