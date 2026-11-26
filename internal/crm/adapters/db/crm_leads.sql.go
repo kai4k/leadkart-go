@@ -309,18 +309,21 @@ WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
   AND  ($3::text IS NULL OR temperature = $3::text)
   AND  ($4::uuid IS NULL OR assignee_membership_id = $4::uuid)
-  AND  ($5::uuid[] IS NULL OR assignee_membership_id = ANY($5::uuid[]))
-  AND  ($6::text IS NULL OR city = $6::text)
-  AND  ($7::text IS NULL OR pincode = $7::text)
-  AND  ($8::text IS NULL OR business_type = $8::text)
-  AND  ($9::text IS NULL OR medicine_system = $9::text)
-  AND  ($10::text[] IS NULL OR product_ranges @> $10::text[])
-  AND  ($11::text[] IS NULL OR dosage_forms @> $11::text[])
-  AND  ($12::text IS NULL OR contact_name ILIKE $12::text)
-  AND  ($13::timestamptz IS NULL OR
-        (created_at, id) < ($13::timestamptz, $14::uuid))
+  AND  ($5::uuid[] IS NULL
+        OR assignee_membership_id = ANY($5::uuid[])
+        OR ($6::bool AND assignee_membership_id IS NULL))
+  AND  ($7::uuid[] IS NULL OR assignee_membership_id = ANY($7::uuid[]))
+  AND  ($8::text IS NULL OR city = $8::text)
+  AND  ($9::text IS NULL OR pincode = $9::text)
+  AND  ($10::text IS NULL OR business_type = $10::text)
+  AND  ($11::text IS NULL OR medicine_system = $11::text)
+  AND  ($12::text[] IS NULL OR product_ranges @> $12::text[])
+  AND  ($13::text[] IS NULL OR dosage_forms @> $13::text[])
+  AND  ($14::text IS NULL OR contact_name ILIKE $14::text)
+  AND  ($15::timestamptz IS NULL OR
+        (created_at, id) < ($15::timestamptz, $16::uuid))
 ORDER  BY created_at DESC, id DESC
-LIMIT  $15::int
+LIMIT  $17::int
 `
 
 type ListCrmLeadsPageParams struct {
@@ -329,6 +332,8 @@ type ListCrmLeadsPageParams struct {
 	Temperature     *string
 	Assignee        pgtype.UUID
 	SelfAssignees   []pgtype.UUID
+	SelfUnassigned  bool
+	AssigneeIn      []pgtype.UUID
 	City            *string
 	Pincode         *string
 	BusinessType    *string
@@ -357,6 +362,8 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 		arg.Temperature,
 		arg.Assignee,
 		arg.SelfAssignees,
+		arg.SelfUnassigned,
+		arg.AssigneeIn,
 		arg.City,
 		arg.Pincode,
 		arg.BusinessType,

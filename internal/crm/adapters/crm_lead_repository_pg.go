@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -195,6 +196,8 @@ func (r *CrmLeadRepository) ListPage(
 		NameQuery:       nameQueryPattern(filter.NameQuery),
 		Assignee:        uuidParamOpt(filter.AssigneeMembershipID),
 		SelfAssignees:   uuidArrayOpt(filter.SelfFilter),
+		SelfUnassigned:  slices.Contains(filter.SelfFilter, crmlead.UnassignedPool),
+		AssigneeIn:      uuidArrayOpt(filter.AssigneeIn),
 		CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
 		CursorID:        uuidParamOpt(cursor.ID),
 	}

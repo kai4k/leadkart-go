@@ -144,7 +144,10 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
   AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
   AND  (sqlc.narg('assignee')::uuid IS NULL OR assignee_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL OR assignee_membership_id = ANY(sqlc.narg('self_assignees')::uuid[]))
+  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
+        OR assignee_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
+        OR (sqlc.arg('self_unassigned')::bool AND assignee_membership_id IS NULL))
+  AND  (sqlc.narg('assignee_in')::uuid[] IS NULL OR assignee_membership_id = ANY(sqlc.narg('assignee_in')::uuid[]))
   AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
   AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
   AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)

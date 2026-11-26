@@ -110,18 +110,40 @@ const noAssignee = "00000000-0000-0000-0000-000000000000"
 // (final review N-5, ADR 0076 section 2.8). Pretending the caller sees nobody
 // would show a Team Lead an empty list and a 404 on every lead with no trace.
 func assigneeScope(ctx context.Context, a app.Application) ([]string, error) {
-	p := permission.IdentityPermissions.Crm.Leads
-	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
+	scope, err := resolveScope(ctx, a)
 	if err != nil {
-		return nil, fmt.Errorf("crm: resolve lead scope: %w", err)
+		return nil, err
 	}
+	return scopeAssignees(scope), nil
+}
+
+// resolveScope is the one place CRM turns the caller's permissions into a
+// leadscope.Scope (all, team, unassigned pool).
+func resolveScope(ctx context.Context, a app.Application) (leadscope.Scope, error) {
+	p := permission.IdentityPermissions.Crm.Leads
+	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam, ReadUnassigned: p.ReadUnassigned})
+	if err != nil {
+		return leadscope.Scope{}, fmt.Errorf("crm: resolve lead scope: %w", err)
+	}
+	return scope, nil
+}
+
+// scopeAssignees renders a scope as the assignee list the commands and the
+// repositories take: nil is the whole company; otherwise the members whose
+// leads are visible, plus the unassigned-pool marker (crmlead.UnassignedPool)
+// when the caller sees the pool (ADR 0076 V5).
+func scopeAssignees(scope leadscope.Scope) []string {
 	if scope.Unrestricted() {
-		return nil, nil
+		return nil
 	}
-	if members := scope.Members(); len(members) > 0 {
-		return members, nil
+	members := scope.Members()
+	if scope.SeesUnassigned() {
+		members = append(members, crmlead.UnassignedPool)
 	}
-	return []string{noAssignee}, nil
+	if len(members) == 0 {
+		return []string{noAssignee}
+	}
+	return members
 }
 
 // scopeOr500 resolves the caller's lead scope for a handler; when it cannot, it logs

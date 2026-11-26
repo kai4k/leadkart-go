@@ -92,7 +92,17 @@ type ListFilter struct {
 	// scope (ADR 0075): themselves, or themselves plus their team, for callers
 	// without [crm.leads.read_all]. nil = unrestricted.
 	SelfFilter []string
+
+	// AssigneeIn narrows to leads assigned to one of these members (ANDed with
+	// the rest): the handover queue passes the company's inactive members. nil
+	// = no narrowing; an empty non-nil list matches nothing.
+	AssigneeIn []string
 }
+
+// UnassignedPool is the entry of an assignee list (ListFilter.SelfFilter, a
+// command's OnlyAssignedTo) that stands for leads with no assignee yet
+// (ADR 0076 V5). A real assignee is always a membership UUID, never "".
+const UnassignedPool = ""
 
 // Compile-time guarantee that the sentinel errors are wrapped-comparable.
 var _ = errors.Is
