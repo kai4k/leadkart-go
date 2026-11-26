@@ -7123,6 +7123,7 @@ components:
         tenant_id:                     { type: string, format: uuid }
         lead_id:                       { type: string, format: uuid }
         assigned_to_membership_id:     { type: string, format: uuid }
+        responsible_membership_id:     { type: string, format: uuid, description: "While the assignee has left: the assignee's nearest active manager, who is accountable for the reminder until its lead is reassigned (ADR 0076 L4). The assignee never changes; absent while the assignee is active. Written by the mature-lead scan at creation and kept current by the hourly custody sweep." }
         created_by_membership_id:      { type: string, format: uuid }
         source_call_log_id:            { type: string, format: uuid, description: 'populated only for type=callback' }
         type:                          { type: string, enum: [callback, mature_lead, manual] }

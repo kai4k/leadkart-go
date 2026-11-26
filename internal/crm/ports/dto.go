@@ -181,6 +181,7 @@ type ReminderDto struct {
 	TenantID                 string    `json:"tenant_id"`
 	LeadID                   string    `json:"lead_id"`
 	AssignedToMembershipID   string    `json:"assigned_to_membership_id"`
+	ResponsibleMembershipID  string    `json:"responsible_membership_id,omitzero"` // the leaver's nearest active manager until the lead is reassigned (ADR 0076 L4)
 	CreatedByMembershipID    string    `json:"created_by_membership_id,omitzero"`
 	SourceCallLogID          string    `json:"source_call_log_id,omitzero"`
 	Type                     string    `json:"type"`

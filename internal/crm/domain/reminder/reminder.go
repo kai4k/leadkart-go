@@ -102,8 +102,11 @@ type Reminder struct {
 	tenantID               tenant.ID
 	leadID                 crmlead.ID
 	assignedToMembershipID string
-	createdByMembershipID  string // empty for subscriber / cron-created reminders
-	sourceCallLogID        string // populated only for TypeCallback
+	// responsibleMembershipID is the assignee's nearest active manager while the assignee has left
+	// (ADR 0076 L4); empty when the assignee is active.
+	responsibleMembershipID string
+	createdByMembershipID   string // empty for subscriber / cron-created reminders
+	sourceCallLogID         string // populated only for TypeCallback
 
 	rtype Type
 	state State
@@ -270,6 +273,7 @@ type Snapshot struct {
 	TenantID                 tenant.ID
 	LeadID                   crmlead.ID
 	AssignedToMembershipID   string
+	ResponsibleMembershipID  string
 	CreatedByMembershipID    string
 	SourceCallLogID          string
 	Type                     Type
@@ -293,6 +297,7 @@ func UnmarshalFromDB(s Snapshot) *Reminder {
 		tenantID:                 s.TenantID,
 		leadID:                   s.LeadID,
 		assignedToMembershipID:   s.AssignedToMembershipID,
+		responsibleMembershipID:  s.ResponsibleMembershipID,
 		createdByMembershipID:    s.CreatedByMembershipID,
 		sourceCallLogID:          s.SourceCallLogID,
 		rtype:                    s.Type,
@@ -321,6 +326,10 @@ func (r *Reminder) LeadID() crmlead.ID { return r.leadID }
 
 // AssignedToMembershipID returns the membership the reminder is for.
 func (r *Reminder) AssignedToMembershipID() string { return r.assignedToMembershipID }
+
+// ResponsibleMembershipID returns the member standing in for a departed assignee (ADR 0076 L4), or
+// empty when the assignee is active.
+func (r *Reminder) ResponsibleMembershipID() string { return r.responsibleMembershipID }
 
 // CreatedByMembershipID returns the actor who created the reminder, or
 // empty for subscriber / cron-created paths.
@@ -404,10 +413,33 @@ func (r *Reminder) Reassign(to string) error {
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(to)); err != nil {
 		return err
 	}
-	if r.state.IsTerminal() {
-		return fmt.Errorf("%w: state=%s; reassign not allowed", ErrConflict, r.state)
+	if err := r.requirePending("reassign"); err != nil {
+		return err
 	}
-	r.assignedToMembershipID = to
+	r.assignedToMembershipID, r.responsibleMembershipID = to, "" // the new assignee is accountable: the stand-in is over
+	return nil
+}
+
+// requirePending refuses a change to a sent or cancelled reminder: history stays as it was.
+func (r *Reminder) requirePending(op string) error {
+	if r.state.IsTerminal() {
+		return fmt.Errorf("%w: state=%s; %s not allowed", ErrConflict, r.state, op)
+	}
+	return nil
+}
+
+// StandInFor records who is responsible for a PENDING reminder while its assignee has left (ADR 0076
+// L4): the assignee's nearest active manager, "" to clear it (the assignee is active again, or the
+// reminder was reassigned). The assignee never changes, so the trail still reads "X's reminder".
+// A sent or cancelled reminder is history and returns [ErrConflict].
+func (r *Reminder) StandInFor(manager string) error {
+	if err := validateOptionalUUID("responsible membership id", strings.TrimSpace(manager)); err != nil {
+		return err
+	}
+	if err := r.requirePending("stand-in"); err != nil {
+		return err
+	}
+	r.responsibleMembershipID = strings.TrimSpace(manager)
 	return nil
 }
 

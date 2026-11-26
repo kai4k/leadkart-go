@@ -18,7 +18,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at
+       created_at, responsible_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id   = $2
@@ -54,6 +54,7 @@ func (q *Queries) FindPendingMatureForLead(ctx context.Context, arg FindPendingM
 		&i.CancelledByMembershipID,
 		&i.CancelReason,
 		&i.CreatedAt,
+		&i.ResponsibleMembershipID,
 	)
 	return i, err
 }
@@ -65,7 +66,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at
+       created_at, responsible_membership_id
 FROM   crm.reminders
 WHERE  id = $1
 `
@@ -90,6 +91,7 @@ func (q *Queries) GetReminderByID(ctx context.Context, id pgtype.UUID) (CrmRemin
 		&i.CancelledByMembershipID,
 		&i.CancelReason,
 		&i.CreatedAt,
+		&i.ResponsibleMembershipID,
 	)
 	return i, err
 }
@@ -103,7 +105,7 @@ INSERT INTO crm.reminders (
     due_at, notes,
     sent_at, marked_sent_by_membership_id,
     cancelled_at, cancelled_by_membership_id, cancel_reason,
-    created_at
+    created_at, responsible_membership_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -111,7 +113,7 @@ INSERT INTO crm.reminders (
     $9, $10,
     $11, $12,
     $13, $14, $15,
-    $16
+    $16, $17
 )
 `
 
@@ -132,6 +134,7 @@ type InsertReminderParams struct {
 	CancelledByMembershipID  pgtype.UUID
 	CancelReason             string
 	CreatedAt                pgtype.Timestamptz
+	ResponsibleMembershipID  pgtype.UUID
 }
 
 // Reminder queries — crm.reminders is RLS+FORCE per slice A.2
@@ -170,6 +173,7 @@ func (q *Queries) InsertReminder(ctx context.Context, arg InsertReminderParams) 
 		arg.CancelledByMembershipID,
 		arg.CancelReason,
 		arg.CreatedAt,
+		arg.ResponsibleMembershipID,
 	)
 	return err
 }
@@ -230,6 +234,40 @@ func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context,
 	return items, nil
 }
 
+const listPendingReminderHolders = `-- name: ListPendingReminderHolders :many
+SELECT DISTINCT tenant_id, assigned_to_membership_id, responsible_membership_id
+FROM   crm.reminders
+WHERE  state = 'pending'
+`
+
+type ListPendingReminderHoldersRow struct {
+	TenantID                pgtype.UUID
+	AssignedToMembershipID  pgtype.UUID
+	ResponsibleMembershipID pgtype.UUID
+}
+
+// Cross-tenant, for the custody sweep (ADR 0076 L4) under TxScopePlatform: every distinct
+// (company, assignee, current stand-in) of the pending reminders.
+func (q *Queries) ListPendingReminderHolders(ctx context.Context) ([]ListPendingReminderHoldersRow, error) {
+	rows, err := q.db.Query(ctx, listPendingReminderHolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingReminderHoldersRow
+	for rows.Next() {
+		var i ListPendingReminderHoldersRow
+		if err := rows.Scan(&i.TenantID, &i.AssignedToMembershipID, &i.ResponsibleMembershipID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingRemindersPage = `-- name: ListPendingRemindersPage :many
 SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        created_by_membership_id, source_call_log_id,
@@ -237,7 +275,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at
+       created_at, responsible_membership_id
 FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
@@ -314,6 +352,7 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 			&i.CancelledByMembershipID,
 			&i.CancelReason,
 			&i.CreatedAt,
+			&i.ResponsibleMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -325,6 +364,30 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 	return items, nil
 }
 
+const setPendingRemindersResponsible = `-- name: SetPendingRemindersResponsible :execrows
+UPDATE crm.reminders
+SET    responsible_membership_id = $1::uuid
+WHERE  tenant_id = $2::uuid
+  AND  assigned_to_membership_id = $3::uuid
+  AND  state = 'pending'
+`
+
+type SetPendingRemindersResponsibleParams struct {
+	Responsible pgtype.UUID
+	TenantID    pgtype.UUID
+	Assignee    pgtype.UUID
+}
+
+// The custody sweep's one write: the stand-in of every pending reminder an assignee holds in one
+// company. Never the assignee, never a finished reminder.
+func (q *Queries) SetPendingRemindersResponsible(ctx context.Context, arg SetPendingRemindersResponsibleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPendingRemindersResponsible, arg.Responsible, arg.TenantID, arg.Assignee)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateReminderState = `-- name: UpdateReminderState :exec
 UPDATE crm.reminders
 SET    state                       = $2,
@@ -333,7 +396,8 @@ SET    state                       = $2,
        cancelled_at                = $5,
        cancelled_by_membership_id  = $6,
        cancel_reason               = $7,
-       assigned_to_membership_id   = $8
+       assigned_to_membership_id   = $8,
+       responsible_membership_id   = $9
 WHERE  id = $1
 `
 
@@ -346,6 +410,7 @@ type UpdateReminderStateParams struct {
 	CancelledByMembershipID  pgtype.UUID
 	CancelReason             string
 	AssignedToMembershipID   pgtype.UUID
+	ResponsibleMembershipID  pgtype.UUID
 }
 
 // Rewrites the mutable columns: the lifecycle and the assignee (a pending
@@ -363,6 +428,7 @@ func (q *Queries) UpdateReminderState(ctx context.Context, arg UpdateReminderSta
 		arg.CancelledByMembershipID,
 		arg.CancelReason,
 		arg.AssignedToMembershipID,
+		arg.ResponsibleMembershipID,
 	)
 	return err
 }

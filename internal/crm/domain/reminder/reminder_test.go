@@ -133,6 +133,44 @@ func TestNewManualReminder_HappyPath(t *testing.T) {
 	}
 }
 
+// ADR 0076 L4: while the assignee has left, the nearest active manager is responsible for a pending
+// reminder, recorded on the reminder itself. The assignee stays as it was (the trail still reads
+// "X's reminder"); reassignment hands it to the new assignee and ends the stand-in; a finished
+// reminder is history and takes no stand-in.
+func TestReminder_ResponsibleStandsInForALeaver(t *testing.T) {
+	t.Parallel()
+	const manager = "01923400-0000-7000-8000-aaaaaaaa0008"
+	const newOwner = "01923400-0000-7000-8000-aaaaaaaa0009"
+	r, err := reminder.NewManualReminder(testReminderID, testTenantID, testLeadID, testAssignee, testCreator, pinnedDueAt(), "follow up", pinnedNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ResponsibleMembershipID() != "" {
+		t.Fatalf("a fresh reminder has no stand-in, got %q", r.ResponsibleMembershipID())
+	}
+	if err := r.StandInFor(manager); err != nil || r.ResponsibleMembershipID() != manager || r.AssignedToMembershipID() != testAssignee {
+		t.Fatalf("StandInFor: %v, responsible %q, assignee %q", err, r.ResponsibleMembershipID(), r.AssignedToMembershipID())
+	}
+	if err := r.StandInFor("nope"); !errors.Is(err, reminder.ErrInvalid) {
+		t.Fatalf("a malformed manager: %v, want ErrInvalid", err)
+	}
+	if err := r.StandInFor(""); err != nil || r.ResponsibleMembershipID() != "" {
+		t.Fatalf("clearing the stand-in: %v, responsible %q", err, r.ResponsibleMembershipID())
+	}
+	if err := r.StandInFor(manager); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reassign(newOwner); err != nil || r.ResponsibleMembershipID() != "" {
+		t.Fatalf("reassignment ends the stand-in: %v, responsible %q", err, r.ResponsibleMembershipID())
+	}
+	if err := r.Cancel(testCreator, "done", pinnedNow()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StandInFor(manager); !errors.Is(err, reminder.ErrConflict) {
+		t.Fatalf("a cancelled reminder: %v, want ErrConflict", err)
+	}
+}
+
 // ADR 0076 W7: a pending reminder follows its lead to the new assignee; a finished one stays as it was.
 func TestReminder_ReassignOnlyWhilePending(t *testing.T) {
 	t.Parallel()

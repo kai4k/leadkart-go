@@ -24,7 +24,7 @@ INSERT INTO crm.reminders (
     due_at, notes,
     sent_at, marked_sent_by_membership_id,
     cancelled_at, cancelled_by_membership_id, cancel_reason,
-    created_at
+    created_at, responsible_membership_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -32,7 +32,7 @@ INSERT INTO crm.reminders (
     $9, $10,
     $11, $12,
     $13, $14, $15,
-    $16
+    $16, $17
 );
 
 -- name: GetReminderByID :one
@@ -42,7 +42,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at
+       created_at, responsible_membership_id
 FROM   crm.reminders
 WHERE  id = $1;
 
@@ -59,8 +59,25 @@ SET    state                       = $2,
        cancelled_at                = $5,
        cancelled_by_membership_id  = $6,
        cancel_reason               = $7,
-       assigned_to_membership_id   = $8
+       assigned_to_membership_id   = $8,
+       responsible_membership_id   = $9
 WHERE  id = $1;
+
+-- name: ListPendingReminderHolders :many
+-- Cross-tenant, for the custody sweep (ADR 0076 L4) under TxScopePlatform: every distinct
+-- (company, assignee, current stand-in) of the pending reminders.
+SELECT DISTINCT tenant_id, assigned_to_membership_id, responsible_membership_id
+FROM   crm.reminders
+WHERE  state = 'pending';
+
+-- name: SetPendingRemindersResponsible :execrows
+-- The custody sweep's one write: the stand-in of every pending reminder an assignee holds in one
+-- company. Never the assignee, never a finished reminder.
+UPDATE crm.reminders
+SET    responsible_membership_id = sqlc.narg('responsible')::uuid
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  assigned_to_membership_id = sqlc.arg('assignee')::uuid
+  AND  state = 'pending';
 
 -- name: ListPendingRemindersPage :many
 -- Cursor (keyset) pagination on (due_at ASC, id ASC) per ADR 0038. Hot
@@ -76,7 +93,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at
+       created_at, responsible_membership_id
 FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
@@ -105,7 +122,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at
+       created_at, responsible_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id   = $2
