@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
@@ -77,6 +78,17 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 		orderID, ok := authn.CanonicalID(req.OrderID)
 		if !ok {
 			writeError(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")
+			return
+		}
+		// the order must exist for every caller, the all scope included (404 order_not_found)
+		_, exists, err := a.OrderLeads.LeadOfOrder(r.Context(), tenancy.ID(tid), orderID)
+		if err != nil {
+			log.ErrorContext(r.Context(), "dispatch: create consignment note: order lookup", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		if !exists {
+			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
 		}
 		visible, err := orderInScope(r.Context(), a, tid, orderID)

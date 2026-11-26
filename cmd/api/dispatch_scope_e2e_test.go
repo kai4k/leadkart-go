@@ -88,6 +88,14 @@ func TestE2E_ConsignmentNotes_FollowTheOrderLeadScope(t *testing.T) {
 		t.Errorf("create under an out-of-scope order: %d %s, want 404 order_not_found", r.status, r.body)
 	}
 
+	// an unknown order is 404 order_not_found for every caller, the all scope included
+	for name, tok := range map[string]string{"owner": owner.AccessToken, "rep": repTok} {
+		if r := f.authedJSON(t, http.MethodPost, base, tok,
+			dispatchports.CreateConsignmentNoteRequest{OrderID: uuid.NewString(), CarrierName: "c", BoxCount: 1, WeightGrams: 1}); r.status != http.StatusNotFound || errorCode(t, r.body) != "order_not_found" {
+			t.Errorf("%s: create for an unknown order: %d %s, want 404 order_not_found", name, r.status, r.body)
+		}
+	}
+
 	// functional all: a dispatch executive reads and works every note, whatever the lead
 	dx := f.createMember(t, owner, "dx")
 	f.assignRole(t, owner.AccessToken, dx.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.DispatchExecutive))
