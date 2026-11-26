@@ -74,6 +74,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	assign := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Crm.Leads.Assign)
 
 	mux.Handle("GET /api/v1/crm/leads", read(handleListLeads(log, a)))
+	mux.Handle("POST /api/v1/crm/leads", manage(handleCreateLead(log, a)))
+	mux.Handle("PATCH /api/v1/crm/leads/{leadId}", manage(handleUpdateLead(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}", read(handleGetLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/assign", assign(handleAssignLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/bulk-assign", assign(handleBulkAssignLeads(log, a)))
@@ -789,6 +791,9 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		LostReason:              v.LostReason,
 		CreatedAt:               v.CreatedAt,
 		CreatedByMembershipID:   v.CreatedByMembershipID,
+
+		ProfileUpdatedAt:             v.ProfileUpdatedAt,
+		ProfileUpdatedByMembershipID: v.ProfileUpdatedByMembershipID,
 	}
 }
 

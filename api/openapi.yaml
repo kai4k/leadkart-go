@@ -3224,6 +3224,41 @@ paths:
   # ===== CRM ============================================================
         '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/crm/leads:
+    post:
+      tags: [crm]
+      summary: Create a lead by hand (LB-3)
+      description: |
+        The lead starts in `new`, `source: manual`, assigned to its creator unless
+        `assignee_membership_id` names someone else; then the `assignee_not_eligible` rule of `/assign`
+        applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
+        already held by another lead of the company is 409 `duplicate_phone`; the body carries
+        `existing_lead_id` only when the caller may read that lead (holds `crm.leads.read` and has it in
+        scope), otherwise only the code. Gate `crm.leads.manage`. Retried with the same `X-Command-Id` it
+        replays the first `201`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateLeadRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The new lead's id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateLeadResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '409':
+          description: "`duplicate_phone`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`phone_invalid`, `pincode_invalid`, `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: List CRM leads (cursor-paginated, filterable)
@@ -3331,6 +3366,45 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}:
+    patch:
+      tags: [crm]
+      summary: Edit a lead's contact and profile (LB-4)
+      description: |
+        A partial edit: any of `contact_name`, `phone_e164`, `city`, `district`, `state`, `pincode`,
+        `business_type`, `medicine_system`; a field that is absent stays, an optional text field is
+        cleared by sending `""`. Stage, temperature and owner keep their own routes; a body that names any
+        other field is 400 `invalid_body`, and so is an empty one. Allowed in every stage (a converted lead
+        is a customer whose phone still needs correcting). The edit is stamped with who and when
+        (`profile_updated_at`, `profile_updated_by_membership_id` on the lead). Single-lead access follows
+        the list rule: a lead outside the caller's scope is 404 `lead_not_found` before any 409 or 422.
+        A phone already held by another lead of the company is 409 `duplicate_phone`.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateLeadRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated lead, as `GET /crm/leads/{leadId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
+        '204': { description: "The write committed but the caller may not read the lead (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`duplicate_phone`: another lead of the company holds this phone; `existing_lead_id` names it only when the caller may read that lead"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`phone_invalid`, `pincode_invalid`, `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: Get one CRM lead by ID
@@ -5979,6 +6053,7 @@ components:
         detail: { type: string, description: 'RFC 9457 §3.1.4 — human-readable detail' }
         error:  { type: string, description: 'machine-parseable code (LeadKart legacy)' }
         message: { type: string, description: 'human-readable message (LeadKart legacy)' }
+        existing_lead_id: { type: string, format: uuid, description: 'Only on 409 `duplicate_phone`, and only to a caller who may read that lead: the lead that already holds the phone.' }
         holders: { type: integer, minimum: 0, description: 'Only on 409 `role_in_use`: how many members, active or inactive, still hold the role.' }
         holder_names: { type: array, maxItems: 5, items: { type: string }, description: 'Only on 409 `role_in_use`: display names of up to 5 of the holders.' }
         reason:
@@ -7327,6 +7402,42 @@ components:
         lost_reason:                 { type: string }
         created_at:                  { type: string, format: date-time }
         created_by_membership_id:    { type: string, format: uuid }
+        profile_updated_at:          { type: string, format: date-time, description: 'when the contact or profile was last edited by hand (LB-4); absent when never' }
+        profile_updated_by_membership_id: { type: string, format: uuid }
+
+    CreateLeadRequest:
+      type: object
+      required: [contact_name, phone_e164, pincode]
+      properties:
+        contact_name:           { type: string, maxLength: 200 }
+        phone_e164:             { type: string, description: '+91 followed by 10 digits' }
+        city:                   { type: string }
+        district:               { type: string }
+        state:                  { type: string }
+        pincode:                { type: string, description: 'India-Post, 6 digits, first digit 1-9' }
+        business_type:          { type: string, enum: [PCD, ThirdParty] }
+        medicine_system:        { type: string, enum: [Allopathic, Ayurvedic] }
+        assignee_membership_id: { type: string, format: uuid, description: 'defaults to the creator' }
+
+    CreateLeadResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    UpdateLeadRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        contact_name:    { type: string, maxLength: 200 }
+        phone_e164:      { type: string }
+        city:            { type: string }
+        district:        { type: string }
+        state:           { type: string }
+        pincode:         { type: string }
+        business_type:   { type: string, enum: ['', PCD, ThirdParty] }
+        medicine_system: { type: string, enum: ['', Allopathic, Ayurvedic] }
 
     ListLeadsResponse:
       type: object

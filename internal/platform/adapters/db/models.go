@@ -184,7 +184,9 @@ type CrmCrmLead struct {
 	CreatedAt               pgtype.Timestamptz
 	CreatedByMembershipID   pgtype.UUID
 	// ADR 0076 W7 fencing token: +1 on every real assignment, under the lead row lock. Consumers order lead-assigned events by it.
-	AssignmentVersion int64
+	AssignmentVersion            int64
+	ProfileUpdatedAt             pgtype.Timestamptz
+	ProfileUpdatedByMembershipID pgtype.UUID
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.

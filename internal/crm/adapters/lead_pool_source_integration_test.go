@@ -38,6 +38,7 @@ func TestLeadRepository_ListPoolAndSource(t *testing.T) {
 	actor := uuid.NewString()
 
 	// five leads, oldest first: p1 purchased+assigned, m1 manual, p2 purchased, m2 manual, p3 purchased
+	phones := []string{"", "+919876500001", "+919876500002", "+919876500003", "+919876500004", "+919876500005"}
 	mk := func(i int, purchased bool) *crmlead.CrmLead {
 		at := base.Add(time.Duration(i) * time.Minute)
 		var l *crmlead.CrmLead
@@ -45,7 +46,7 @@ func TestLeadRepository_ListPoolAndSource(t *testing.T) {
 		if purchased {
 			l, err = crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tid, newSnapshot(t, ids.NewV7().String(), ids.NewV7().String(), actor), at)
 		} else {
-			l, err = crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Hand Entered", PhoneE164: "+919876543210", Pincode: "452001"}, actor, at)
+			l, err = crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Hand Entered", PhoneE164: phones[i], Pincode: "452001"}, actor, at)
 		}
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(tctx, l))
@@ -96,7 +97,7 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 	// 6 companies x 10,000 leads; 1 in 5 has no assignee (the pool: a few thousand leads, more than a
 	// page is worth sorting)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
-		SELECT gen_random_uuid(), md5('pt' || (g % 6))::uuid, 'new', 'warm', 'Pool Lead ' || g, '+919876543210',
+		SELECT gen_random_uuid(), md5('pt' || (g % 6))::uuid, 'new', 'warm', 'Pool Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
 		       CASE WHEN g % 5 = 0 THEN NULL ELSE md5('pa' || (g % 40))::uuid END,
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)

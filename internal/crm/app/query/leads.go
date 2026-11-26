@@ -62,6 +62,9 @@ type LeadView struct {
 	LostReason              string
 	CreatedAt               time.Time
 	CreatedByMembershipID   string
+
+	ProfileUpdatedAt             time.Time
+	ProfileUpdatedByMembershipID string
 }
 
 // projectLead maps the write aggregate to the flat read View. This is
@@ -124,6 +127,9 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		LostReason:              l.LostReason(),
 		CreatedAt:               l.CreatedAt(),
 		CreatedByMembershipID:   l.CreatedByMembershipID(),
+
+		ProfileUpdatedAt:             l.ProfileUpdatedAt(),
+		ProfileUpdatedByMembershipID: l.ProfileUpdatedByMembershipID(),
 	}
 }
 

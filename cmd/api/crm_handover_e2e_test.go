@@ -14,9 +14,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,14 +49,21 @@ func (f e2eFixture) seedCrmLead(t *testing.T, tenantID, assignee, stage string) 
 		_, err := tx.Exec(ctx, `
 INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at,
                            converted_at, converted_by_membership_id)
-VALUES ($1, $2, $3, 'warm', 'Handover Lead', '+919876543210', $4::uuid, CASE WHEN $4::uuid IS NULL THEN NULL ELSE now() END, now(),
-        CASE WHEN $3 = 'converted' THEN now() END, CASE WHEN $3 = 'converted' THEN $4::uuid END)`, id, tenantID, stage, as)
+VALUES ($1, $2, $3, 'warm', 'Handover Lead', $5, $4::uuid, CASE WHEN $4::uuid IS NULL THEN NULL ELSE now() END, now(),
+        CASE WHEN $3 = 'converted' THEN now() END, CASE WHEN $3 = 'converted' THEN $4::uuid END)`, id, tenantID, stage, as, uniquePhone())
 		return err
 	})
 	if err != nil {
 		t.Fatalf("seed lead: %v", err)
 	}
 	return id
+}
+
+// phoneSeq makes every seeded lead's phone its own: a company's hand-entered leads may not share one.
+var phoneSeq atomic.Int64
+
+func uniquePhone() string {
+	return fmt.Sprintf("+9198%08d", phoneSeq.Add(1))
 }
 
 func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {

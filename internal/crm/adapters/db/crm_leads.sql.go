@@ -72,6 +72,36 @@ func (q *Queries) CountPendingRemindersOnLeadsOf(ctx context.Context, arg CountP
 	return column_1, err
 }
 
+const findLeadHoldingPhone = `-- name: FindLeadHoldingPhone :one
+SELECT id, assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_e164 = $2
+  AND  ($3::uuid IS NULL OR id <> $3::uuid)
+ORDER  BY created_at, id
+LIMIT  1
+`
+
+type FindLeadHoldingPhoneParams struct {
+	TenantID  pgtype.UUID
+	PhoneE164 string
+	Except    pgtype.UUID
+}
+
+type FindLeadHoldingPhoneRow struct {
+	ID                   pgtype.UUID
+	AssigneeMembershipID pgtype.UUID
+}
+
+// The company's lead that already holds a phone, the oldest first, other than `except` (the lead being
+// edited; NULL when creating). Served by idx_crm_leads_tenant_phone.
+func (q *Queries) FindLeadHoldingPhone(ctx context.Context, arg FindLeadHoldingPhoneParams) (FindLeadHoldingPhoneRow, error) {
+	row := q.db.QueryRow(ctx, findLeadHoldingPhone, arg.TenantID, arg.PhoneE164, arg.Except)
+	var i FindLeadHoldingPhoneRow
+	err := row.Scan(&i.ID, &i.AssigneeMembershipID)
+	return i, err
+}
+
 const getCrmLeadByID = `-- name: GetCrmLeadByID :one
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
@@ -82,7 +112,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -123,6 +154,8 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.AssignmentVersion,
+		&i.ProfileUpdatedAt,
+		&i.ProfileUpdatedByMembershipID,
 	)
 	return i, err
 }
@@ -137,7 +170,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -181,6 +215,8 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.AssignmentVersion,
+		&i.ProfileUpdatedAt,
+		&i.ProfileUpdatedByMembershipID,
 	)
 	return i, err
 }
@@ -195,7 +231,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -239,6 +276,8 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.AssignmentVersion,
+		&i.ProfileUpdatedAt,
+		&i.ProfileUpdatedByMembershipID,
 	)
 	return i, err
 }
@@ -255,7 +294,8 @@ INSERT INTO crm.crm_leads (
     assignee_membership_id, assigned_at,
     converted_at, converted_by_membership_id,
     lost_at, lost_by_membership_id, lost_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id,
+    assignment_version
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -266,7 +306,8 @@ INSERT INTO crm.crm_leads (
     $23, $24,
     $25, $26,
     $27, $28, $29,
-    $30, $31
+    $30, $31,
+    $32
 )
 `
 
@@ -302,6 +343,7 @@ type InsertCrmLeadParams struct {
 	LostReason              string
 	CreatedAt               pgtype.Timestamptz
 	CreatedByMembershipID   pgtype.UUID
+	AssignmentVersion       int64
 }
 
 // CrmLead queries — crm.crm_leads is RLS+FORCE per ADR 0006 +
@@ -353,6 +395,7 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 		arg.LostReason,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
+		arg.AssignmentVersion,
 	)
 	return err
 }
@@ -367,7 +410,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
@@ -485,6 +529,8 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -506,7 +552,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -608,6 +655,8 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -646,38 +695,42 @@ SET    stage                      = $2,
        gst_verified               = $24,
        product_ranges             = $25,
        dosage_forms               = $26,
-       assignment_version         = $27
+       assignment_version         = $27,
+       profile_updated_at         = $28,
+       profile_updated_by_membership_id = $29
 WHERE  id = $1
 `
 
 type UpdateCrmLeadParams struct {
-	ID                      pgtype.UUID
-	Stage                   string
-	Temperature             string
-	AssigneeMembershipID    pgtype.UUID
-	AssignedAt              pgtype.Timestamptz
-	ConvertedAt             pgtype.Timestamptz
-	ConvertedByMembershipID pgtype.UUID
-	LostAt                  pgtype.Timestamptz
-	LostByMembershipID      pgtype.UUID
-	LostReason              string
-	ExtraProfile            []byte
-	ContactName             string
-	PhoneE164               string
-	City                    string
-	District                string
-	State                   string
-	Pincode                 string
-	BusinessType            string
-	MedicineSystem          string
-	OrderValue              string
-	BuyTimeline             string
-	HasDrugLicence          bool
-	HasGst                  bool
-	GstVerified             bool
-	ProductRanges           []string
-	DosageForms             []string
-	AssignmentVersion       int64
+	ID                           pgtype.UUID
+	Stage                        string
+	Temperature                  string
+	AssigneeMembershipID         pgtype.UUID
+	AssignedAt                   pgtype.Timestamptz
+	ConvertedAt                  pgtype.Timestamptz
+	ConvertedByMembershipID      pgtype.UUID
+	LostAt                       pgtype.Timestamptz
+	LostByMembershipID           pgtype.UUID
+	LostReason                   string
+	ExtraProfile                 []byte
+	ContactName                  string
+	PhoneE164                    string
+	City                         string
+	District                     string
+	State                        string
+	Pincode                      string
+	BusinessType                 string
+	MedicineSystem               string
+	OrderValue                   string
+	BuyTimeline                  string
+	HasDrugLicence               bool
+	HasGst                       bool
+	GstVerified                  bool
+	ProductRanges                []string
+	DosageForms                  []string
+	AssignmentVersion            int64
+	ProfileUpdatedAt             pgtype.Timestamptz
+	ProfileUpdatedByMembershipID pgtype.UUID
 }
 
 // Persists the mutable CrmLead state. tenant_id + source_* + created_at
@@ -712,6 +765,8 @@ func (q *Queries) UpdateCrmLead(ctx context.Context, arg UpdateCrmLeadParams) er
 		arg.ProductRanges,
 		arg.DosageForms,
 		arg.AssignmentVersion,
+		arg.ProfileUpdatedAt,
+		arg.ProfileUpdatedByMembershipID,
 	)
 	return err
 }

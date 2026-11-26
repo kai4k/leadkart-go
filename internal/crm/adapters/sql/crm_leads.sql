@@ -25,7 +25,8 @@ INSERT INTO crm.crm_leads (
     assignee_membership_id, assigned_at,
     converted_at, converted_by_membership_id,
     lost_at, lost_by_membership_id, lost_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id,
+    assignment_version
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -36,7 +37,8 @@ INSERT INTO crm.crm_leads (
     $23, $24,
     $25, $26,
     $27, $28, $29,
-    $30, $31
+    $30, $31,
+    $32
 );
 
 -- name: GetCrmLeadByID :one
@@ -49,7 +51,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -65,7 +68,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -83,7 +87,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -117,8 +122,21 @@ SET    stage                      = $2,
        gst_verified               = $24,
        product_ranges             = $25,
        dosage_forms               = $26,
-       assignment_version         = $27
+       assignment_version         = $27,
+       profile_updated_at         = $28,
+       profile_updated_by_membership_id = $29
 WHERE  id = $1;
+
+-- name: FindLeadHoldingPhone :one
+-- The company's lead that already holds a phone, the oldest first, other than `except` (the lead being
+-- edited; NULL when creating). Served by idx_crm_leads_tenant_phone.
+SELECT id, assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_e164 = $2
+  AND  (sqlc.narg('except')::uuid IS NULL OR id <> sqlc.narg('except')::uuid)
+ORDER  BY created_at, id
+LIMIT  1;
 
 -- name: CountCrmLeadsByStageForAssignee :many
 -- The handover summary (ADR 0076 section 5.2): what one member holds, by stage.
@@ -156,7 +174,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
@@ -195,7 +214,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL

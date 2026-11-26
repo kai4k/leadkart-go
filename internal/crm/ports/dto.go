@@ -46,6 +46,9 @@ type LeadDto struct {
 	LostReason              string         `json:"lost_reason,omitzero"`
 	CreatedAt               time.Time      `json:"created_at"`
 	CreatedByMembershipID   string         `json:"created_by_membership_id,omitzero"`
+
+	ProfileUpdatedAt             time.Time `json:"profile_updated_at,omitzero"`
+	ProfileUpdatedByMembershipID string    `json:"profile_updated_by_membership_id,omitzero"`
 }
 
 // ListLeadsResponse is the wire shape returned by GET /api/v1/crm/leads.
@@ -57,6 +60,37 @@ type ListLeadsResponse struct {
 }
 
 // ----- Mutation requests + responses ----------------------------------------
+
+// CreateLeadRequest is the body for POST /api/v1/crm/leads (LB-3): a lead typed in by hand.
+type CreateLeadRequest struct {
+	ContactName          string `json:"contact_name"`
+	PhoneE164            string `json:"phone_e164"`
+	City                 string `json:"city,omitzero"`
+	District             string `json:"district,omitzero"`
+	State                string `json:"state,omitzero"`
+	Pincode              string `json:"pincode"`
+	BusinessType         string `json:"business_type,omitzero"`
+	MedicineSystem       string `json:"medicine_system,omitzero"`
+	AssigneeMembershipID string `json:"assignee_membership_id,omitzero"`
+}
+
+// CreateLeadResponse is the 201 body of POST /api/v1/crm/leads.
+type CreateLeadResponse struct {
+	ID string `json:"id"`
+}
+
+// UpdateLeadRequest is the body for PATCH /api/v1/crm/leads/{leadId} (LB-4): any of the contact and
+// profile fields; a field that is absent is left as it is. Unknown fields are refused.
+type UpdateLeadRequest struct {
+	ContactName    *string `json:"contact_name"`
+	PhoneE164      *string `json:"phone_e164"`
+	City           *string `json:"city"`
+	District       *string `json:"district"`
+	State          *string `json:"state"`
+	Pincode        *string `json:"pincode"`
+	BusinessType   *string `json:"business_type"`
+	MedicineSystem *string `json:"medicine_system"`
+}
 
 // AssignLeadRequest is the body for POST /api/v1/crm/leads/{leadId}/assign.
 type AssignLeadRequest struct {
@@ -264,6 +298,12 @@ const (
 	errCodeTooManyLeads          = "too_many_leads"
 	errCodeInvalidAssigneeStatus = "invalid_assignee_status"
 	errCodeInvalidFilter         = "invalid_filter"
+	errCodeDuplicatePhone        = "duplicate_phone"
+	errCodePhoneInvalid          = "phone_invalid"
+	errCodePincodeInvalid        = "pincode_invalid"
+	errCodeContactNameRequired   = "contact_name_required"
+	errCodeBusinessTypeInvalid   = "business_type_invalid"
+	errCodeMedicineSystemInvalid = "medicine_system_invalid"
 	errCodeInvalidSource         = "invalid_source"
 	errCodeInvalidSelection      = "invalid_selection"
 	errCodeLeadTerminal          = "lead_terminal"
@@ -288,4 +328,7 @@ type errorResponse struct {
 	Error   string              `json:"error"`
 	Message string              `json:"message,omitzero"`
 	Errors  map[string][]string `json:"errors,omitzero"`
+	// ExistingLeadID names the lead that already holds a phone (409 duplicate_phone), only to a
+	// caller whose scope covers that lead.
+	ExistingLeadID string `json:"existing_lead_id,omitzero"`
 }

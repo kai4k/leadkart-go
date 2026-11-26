@@ -173,6 +173,10 @@ type CrmLead struct {
 	createdAt             time.Time
 	createdByMembershipID string // empty for subscriber-created leads
 
+	// Last hand edit of the contact / profile (LB-4); zero / empty when never edited.
+	profileUpdatedAt             time.Time
+	profileUpdatedByMembershipID string
+
 	events []Event
 }
 
@@ -373,6 +377,9 @@ type Snapshot struct {
 	LostReason              string
 	CreatedAt               time.Time
 	CreatedByMembershipID   string
+
+	ProfileUpdatedAt             time.Time
+	ProfileUpdatedByMembershipID string
 }
 
 // UnmarshalFromDB re-hydrates a CrmLead from persistence. Used ONLY by
@@ -397,6 +404,9 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 		lostReason:              s.LostReason,
 		createdAt:               s.CreatedAt,
 		createdByMembershipID:   s.CreatedByMembershipID,
+
+		profileUpdatedAt:             s.ProfileUpdatedAt,
+		profileUpdatedByMembershipID: s.ProfileUpdatedByMembershipID,
 	}
 }
 
@@ -688,10 +698,10 @@ func validateProfile(p Profile) error {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if n := utf8.RuneCountInString(name); n < contactNameMin {
-		return fmt.Errorf("%w: contact_name length %d below the minimum %d", ErrInvalid, n, contactNameMin)
+		return fmt.Errorf("%w: %w: contact_name length %d below the minimum %d", ErrInvalid, ErrContactNameRequired, n, contactNameMin)
 	}
 	if !isValidIndianMobile(p.PhoneE164) {
-		return fmt.Errorf("%w: phone_e164 must match %s, got %q", ErrInvalid, mobileE164Regex, p.PhoneE164)
+		return fmt.Errorf("%w: %w: phone_e164 must match %s, got %q", ErrInvalid, ErrPhoneInvalid, mobileE164Regex, p.PhoneE164)
 	}
 	if p.Pincode != "" && !pincodePattern.MatchString(p.Pincode) {
 		// Canonical India-Post rule (^[1-9][0-9]{5}$) — rejects "000000",
@@ -701,13 +711,13 @@ func validateProfile(p Profile) error {
 		// packages outside the pure-VO allow-list (refdata carries a
 		// DB-backed Reader interface). So the exact regex is replicated
 		// crmlead-locally; both must stay in lockstep with BRD §A-B.1.
-		return fmt.Errorf("%w: pincode %q must match %s", ErrInvalid, p.Pincode, pincodeRegex)
+		return fmt.Errorf("%w: %w: pincode %q must match %s", ErrInvalid, ErrPincodeInvalid, p.Pincode, pincodeRegex)
 	}
 	if !p.BusinessType.IsValid() {
-		return fmt.Errorf("%w: business_type %q not in {PCD, ThirdParty}", ErrInvalid, p.BusinessType)
+		return fmt.Errorf("%w: %w: business_type %q not in {PCD, ThirdParty}", ErrInvalid, ErrBusinessTypeInvalid, p.BusinessType)
 	}
 	if !p.MedicineSystem.IsValid() {
-		return fmt.Errorf("%w: medicine_system %q not in {Allopathic, Ayurvedic}", ErrInvalid, p.MedicineSystem)
+		return fmt.Errorf("%w: %w: medicine_system %q not in {Allopathic, Ayurvedic}", ErrInvalid, ErrMedicineSystemInvalid, p.MedicineSystem)
 	}
 	if !p.OrderValue.IsValid() {
 		return fmt.Errorf("%w: order_value %q not in {Below5000, Upto25000, Upto50000, Above50000}", ErrInvalid, p.OrderValue)

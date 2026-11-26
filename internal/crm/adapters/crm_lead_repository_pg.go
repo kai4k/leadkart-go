@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -65,9 +66,50 @@ func (r *CrmLeadRepository) Add(ctx context.Context, l *crmlead.CrmLead) error {
 func (r *CrmLeadRepository) addOnTx(ctx context.Context, tx pgx.Tx, l *crmlead.CrmLead) error {
 	q := r.q.WithTx(tx)
 	if err := insertLeadRow(ctx, q, l); err != nil {
-		return err
+		return mapPhoneTaken(err)
 	}
 	return drainLeadEvents(ctx, tx, l)
+}
+
+// phoneGuardIndex is the unique index that stops two hand-entered leads of a company sharing a phone.
+const phoneGuardIndex = "uq_crm_leads_tenant_manual_phone"
+
+// mapPhoneTaken turns the phone guard's unique violation into the domain refusal; any other error
+// passes through.
+func mapPhoneTaken(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == pg.SQLStateUniqueViolation && pgErr.ConstraintName == phoneGuardIndex {
+		return crmlead.ErrPhoneTaken
+	}
+	return err
+}
+
+var _ crmlead.PhoneFinder = (*CrmLeadRepository)(nil)
+
+// FindByPhone satisfies [crmlead.PhoneFinder]: the oldest lead of the company holding phone, other
+// than except (the lead being edited; "" when creating), or [crmlead.ErrNotFound].
+func (r *CrmLeadRepository) FindByPhone(ctx context.Context, tenantID tenant.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return crmlead.PhoneHolder{}, fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
+	}
+	var holder crmlead.PhoneHolder
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		row, err := r.q.WithTx(tx).FindLeadHoldingPhone(ctx, db.FindLeadHoldingPhoneParams{
+			TenantID: pgconv.PgUUID(tid), PhoneE164: phone, Except: uuidParamOpt(except.String()),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return crmlead.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("crm lead repo: find by phone: %w", err)
+		}
+		holder = crmlead.PhoneHolder{LeadID: crmlead.ID(pgconv.UUIDFromPg(row.ID).String()), AssigneeMembershipID: uuidStringOrEmpty(row.AssigneeMembershipID)}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return holder, run(ctx, tx)
+	}
+	return holder, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
 }
 
 // GetByID satisfies [crmlead.Repository]. Tenant-scoped read — GUC
@@ -160,7 +202,7 @@ func (r *CrmLeadRepository) updateOnTx(
 		return nil
 	}
 	if err := persistLeadState(ctx, q, l); err != nil {
-		return err
+		return mapPhoneTaken(err)
 	}
 	return drainLeadEvents(ctx, tx, l)
 }
@@ -338,6 +380,7 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		LostReason:              l.LostReason(),
 		CreatedAt:               pgconv.PgRequiredTimestamp(l.CreatedAt()),
 		CreatedByMembershipID:   uuidParamOpt(l.CreatedByMembershipID()),
+		AssignmentVersion:       l.AssignmentVersion(),
 	})
 }
 
@@ -352,33 +395,35 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 	}
 	p := l.Profile()
 	return q.UpdateCrmLead(ctx, db.UpdateCrmLeadParams{
-		ID:                      pgconv.PgUUID(lid),
-		Stage:                   l.Stage().String(),
-		Temperature:             l.Temperature().String(),
-		AssigneeMembershipID:    uuidParamOpt(l.AssigneeMembershipID()),
-		AssignedAt:              pgconv.PgTimestamp(l.AssignedAt()),
-		AssignmentVersion:       l.AssignmentVersion(),
-		ConvertedAt:             pgconv.PgTimestamp(l.ConvertedAt()),
-		ConvertedByMembershipID: uuidParamOpt(l.ConvertedByMembershipID()),
-		LostAt:                  pgconv.PgTimestamp(l.LostAt()),
-		LostByMembershipID:      uuidParamOpt(l.LostByMembershipID()),
-		LostReason:              l.LostReason(),
-		ExtraProfile:            extra,
-		ContactName:             p.ContactName,
-		PhoneE164:               p.PhoneE164,
-		City:                    p.City,
-		District:                p.District,
-		State:                   p.State,
-		Pincode:                 p.Pincode,
-		BusinessType:            p.BusinessType.String(),
-		MedicineSystem:          p.MedicineSystem.String(),
-		OrderValue:              p.OrderValue.String(),
-		BuyTimeline:             p.BuyTimeline.String(),
-		HasDrugLicence:          p.HasDrugLicence,
-		HasGst:                  p.HasGst,
-		GstVerified:             p.GstVerified,
-		ProductRanges:           notNilStrings(p.ProductRanges),
-		DosageForms:             notNilStrings(p.DosageForms),
+		ID:                           pgconv.PgUUID(lid),
+		Stage:                        l.Stage().String(),
+		Temperature:                  l.Temperature().String(),
+		AssigneeMembershipID:         uuidParamOpt(l.AssigneeMembershipID()),
+		AssignedAt:                   pgconv.PgTimestamp(l.AssignedAt()),
+		AssignmentVersion:            l.AssignmentVersion(),
+		ConvertedAt:                  pgconv.PgTimestamp(l.ConvertedAt()),
+		ConvertedByMembershipID:      uuidParamOpt(l.ConvertedByMembershipID()),
+		LostAt:                       pgconv.PgTimestamp(l.LostAt()),
+		LostByMembershipID:           uuidParamOpt(l.LostByMembershipID()),
+		LostReason:                   l.LostReason(),
+		ExtraProfile:                 extra,
+		ContactName:                  p.ContactName,
+		PhoneE164:                    p.PhoneE164,
+		City:                         p.City,
+		District:                     p.District,
+		State:                        p.State,
+		Pincode:                      p.Pincode,
+		BusinessType:                 p.BusinessType.String(),
+		MedicineSystem:               p.MedicineSystem.String(),
+		OrderValue:                   p.OrderValue.String(),
+		BuyTimeline:                  p.BuyTimeline.String(),
+		HasDrugLicence:               p.HasDrugLicence,
+		HasGst:                       p.HasGst,
+		GstVerified:                  p.GstVerified,
+		ProductRanges:                notNilStrings(p.ProductRanges),
+		DosageForms:                  notNilStrings(p.DosageForms),
+		ProfileUpdatedAt:             pgconv.PgTimestamp(l.ProfileUpdatedAt()),
+		ProfileUpdatedByMembershipID: uuidParamOpt(l.ProfileUpdatedByMembershipID()),
 	})
 }
 
@@ -453,6 +498,9 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 		LostReason:              row.LostReason,
 		CreatedAt:               pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID:   uuidStringOrEmpty(row.CreatedByMembershipID),
+
+		ProfileUpdatedAt:             pgconv.TimeFromPg(row.ProfileUpdatedAt),
+		ProfileUpdatedByMembershipID: uuidStringOrEmpty(row.ProfileUpdatedByMembershipID),
 	}), nil
 }
 

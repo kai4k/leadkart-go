@@ -57,6 +57,8 @@ type MemberDirectory interface {
 // abstraction.
 type Commands struct {
 	IngestPurchasedLead   command.IngestPurchasedLeadHandler
+	CreateLead            command.CreateLeadHandler
+	UpdateLeadProfile     command.UpdateLeadProfileHandler
 	AssignLead            command.AssignLeadHandler
 	BulkAssignLeads       command.BulkAssignLeadsHandler
 	ChangeLeadStage       command.ChangeLeadStageHandler

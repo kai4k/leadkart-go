@@ -180,6 +180,26 @@ func (r *FakeRepository) GetBySourcePurchaseID(_ context.Context, tenantID tenan
 	return l, nil
 }
 
+var _ crmlead.PhoneFinder = (*FakeRepository)(nil)
+
+// FindByPhone mirrors the adapter: the oldest lead of the tenant holding phone, other than except,
+// or [crmlead.ErrNotFound].
+func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenant.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
+	var oldest *crmlead.CrmLead
+	for _, l := range r.ByID {
+		if l.TenantID() != tenantID || l.ID() == except || l.Profile().PhoneE164 != phone {
+			continue
+		}
+		if oldest == nil || l.CreatedAt().Before(oldest.CreatedAt()) {
+			oldest = l
+		}
+	}
+	if oldest == nil {
+		return crmlead.PhoneHolder{}, crmlead.ErrNotFound
+	}
+	return crmlead.PhoneHolder{LeadID: oldest.ID(), AssigneeMembershipID: oldest.AssigneeMembershipID()}, nil
+}
+
 // ListPage mirrors the adapter's list: the stage, temperature, assignee, SelfFilter (with the
 // unassigned-pool marker) and AssigneeIn filters, sorted (created_at DESC, id DESC) with the
 // keyset cursor and the peek-one-extra HasMore. The other filters (city, pincode, name, ...) are
