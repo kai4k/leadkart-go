@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
+// package's shared testcontainer, whose startup is bounded in TestMain.
+
 package adapters_test
 
 import (
@@ -20,7 +23,6 @@ import (
 // holds pending reminders across companies and rewrites the stand-in of one assignee's PENDING
 // reminders only, in that company only; the assignee never changes.
 func TestReminderCustody_StandInIsWrittenOnPendingRowsOfOneAssigneeInOneCompany(t *testing.T) {
-	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
