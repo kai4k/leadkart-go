@@ -23,7 +23,7 @@ import (
 func invMove(t *testing.T, f e2eFixture, tok, batchID, kind string, qty int) httpResp {
 	t.Helper()
 	return f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", tok,
-		map[string]any{"type": kind, "quantity": qty, "reason": "e2e " + kind})
+		invMovementBody(kind, qty, "e2e "+kind))
 }
 
 // The expiry month, the stock buckets and the quarantine flow through the API:

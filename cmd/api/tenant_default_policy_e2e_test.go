@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -127,7 +128,12 @@ func TestE2E_FreshTenant_SecuritySettingsSaveRoundTrips(t *testing.T) {
 		t.Fatalf("saving the read-back default: %d %s", r.status, r.body)
 	}
 	after := f.getTenantDto(t, fresh.AccessToken, path)
-	if diff := cmp.Diff(before, after); diff != "" {
+	// Saving the default makes it explicit (a real change), so the version moves by one (C5-1);
+	// every other field reads back identical.
+	if after.Version != before.Version+1 {
+		t.Errorf("version after the save = %d, want %d", after.Version, before.Version+1)
+	}
+	if diff := cmp.Diff(before, after, cmpopts.IgnoreFields(ports.TenantDto{}, "Version")); diff != "" {
 		t.Errorf("tenant after saving its own default (-before +after):\n%s", diff)
 	}
 	requireInContractPolicy(t, "after save", after.PasswordPolicy)

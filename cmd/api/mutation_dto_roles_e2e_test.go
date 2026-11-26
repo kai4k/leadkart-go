@@ -31,6 +31,9 @@ func (f e2eFixture) wantRoleBody(t *testing.T, label string, r httpResp, wantSta
 		t.Fatalf("%s: body %s is not the role %s (%v)", label, r.body, id, err)
 	}
 	want := f.roleDto(t, token, id)
+	// member_count follows the CALLER's roster right (C4-1): the write is made by the platform operator,
+	// the GET by the company's owner, so the count may differ in presence; every other field is the same.
+	want.MemberCount, got.MemberCount = nil, nil
 	if gb, _ := json.Marshal(got); string(gb) != mustJSON(t, want) {
 		t.Errorf("%s: body differs from GET\n got  %s\n want %s", label, gb, mustJSON(t, want))
 	}

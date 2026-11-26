@@ -237,7 +237,7 @@ func TestE2E_Inventory_PublicMovementRouteRefusesReservationAndRelease(t *testin
 	}
 	// The three public types still work.
 	for _, typ := range []string{"inbound", "adjustment", "outbound"} {
-		resp := f.authedJSON(t, http.MethodPost, path, tok, invports.LogMovementRequest{Type: typ, Quantity: 1, Reason: "ok"})
+		resp := f.authedJSON(t, http.MethodPost, path, tok, invMovementBody(typ, 1, "ok"))
 		if resp.status != http.StatusCreated {
 			t.Fatalf("type %q: status %d body %s; want 201", typ, resp.status, resp.body)
 		}
