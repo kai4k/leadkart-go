@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -99,8 +100,12 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		inv, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: orderID})
+		// A write is not narrowed by scope (only its answer is): the invoice lookup sees every order.
+		inv, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: orderID, Scope: leadscope.All()})
 		switch {
+		case errors.Is(err, query.ErrOrderNotFound):
+			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			return
 		case errors.Is(err, query.ErrInvoiceNotFound):
 			writeError(w, http.StatusNotFound, errCodeInvoiceNotFound, "order has no invoice to credit")
 			return
@@ -129,7 +134,7 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 		case err != nil:
 			internal(w, log, r, "mint credit note", err)
 		default:
-			writeJSON(w, http.StatusCreated, MintCreditNoteResponse{
+			answerOrderChildWrite(w, log, r, a, tid, orderID, "mint credit note", http.StatusCreated, MintCreditNoteResponse{
 				CreditNoteID:  res.CreditNoteID.String(),
 				NumberDisplay: res.NumberDisplay,
 			})
@@ -351,7 +356,8 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case err == nil:
-			writeJSON(w, http.StatusOK, InvoiceOrderResponse{InvoiceID: res.InvoiceID.String(), NumberDisplay: res.NumberDisplay})
+			answerOrderChildWrite(w, log, r, a, tid, id, "invoice order", http.StatusOK,
+				InvoiceOrderResponse{InvoiceID: res.InvoiceID.String(), NumberDisplay: res.NumberDisplay})
 		case errors.Is(err, order.ErrNotFound):
 			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, invoice.ErrAlreadyExistsForOrder):
@@ -412,8 +418,15 @@ func handleGetInvoice(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		v, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: id})
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "get invoice: scope", err)
+			return
+		}
+		v, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: id, Scope: scope})
 		switch {
+		case errors.Is(err, query.ErrOrderNotFound):
+			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, query.ErrInvoiceNotFound):
 			writeError(w, http.StatusNotFound, errCodeInvoiceNotFound, "")
 		case err != nil:
@@ -436,7 +449,16 @@ func handleListPayments(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		vs, err := a.Queries.ListPaymentsByOrder.Handle(r.Context(), query.ListPaymentsByOrderQuery{TenantID: tid, OrderID: id})
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "list payments: scope", err)
+			return
+		}
+		vs, err := a.Queries.ListPaymentsByOrder.Handle(r.Context(), query.ListPaymentsByOrderQuery{TenantID: tid, OrderID: id, Scope: scope})
+		if errors.Is(err, query.ErrOrderNotFound) {
+			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			return
+		}
 		if err != nil {
 			internal(w, log, r, "list payments", err)
 			return
@@ -465,7 +487,8 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case err == nil:
-			writeJSON(w, http.StatusCreated, RecordPaymentResponse{PaymentID: res.PaymentID.String()})
+			answerOrderChildWrite(w, log, r, a, tid, id, "record payment", http.StatusCreated,
+				RecordPaymentResponse{PaymentID: res.PaymentID.String()})
 		case errors.Is(err, order.ErrNotFound):
 			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):

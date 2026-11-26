@@ -157,6 +157,75 @@ func TestE2E_OrdersAndQuotations_ScopeFollowsPermissions(t *testing.T) {
 	}
 }
 
+// TestE2E_OrderSubResources_FollowTheOrderLeadScope: an order's payments and invoice read
+// like the order (out of scope = 404 order_not_found, the answer of an order that does not
+// exist), and a write on a sub-resource whose order the caller cannot see commits and
+// answers 204 (ADR 0074 + 0075).
+func TestE2E_OrderSubResources_FollowTheOrderLeadScope(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "scopesub")
+	p := permission.IdentityPermissions.Orders
+	exec := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
+	mine, other := f.createMember(t, owner, "mine"), f.createMember(t, owner, "other")
+	for _, m := range []createdMember{mine, other} {
+		f.assignRole(t, owner.AccessToken, m.membershipID, exec)
+		f.grantOverrides(t, owner.AccessToken, m.membershipID, []string{p.Invoices.Read, p.Payments.Record}, nil)
+	}
+	mineTok := f.loginToken(t, mine.email, mine.password)
+	mineLead := f.seedLeadAssignedTo(t, owner.TenantID, mine.membershipID)
+	otherLead := f.seedLeadAssignedTo(t, owner.TenantID, other.membershipID)
+	_, mineOrder := f.quoteAndOrder(t, owner.AccessToken, mineLead)
+	_, otherOrder := f.quoteAndOrder(t, owner.AccessToken, otherLead)
+	path := func(id string) string { return "/api/v1/orders/orders/" + id }
+	pay := ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}
+
+	// the owner records one payment on each order
+	for _, id := range []string{mineOrder, otherOrder} {
+		if r := f.authedJSON(t, http.MethodPost, path(id)+"/payments", owner.AccessToken, pay); r.status != http.StatusCreated {
+			t.Fatalf("owner pay: %d %s", r.status, r.body)
+		}
+	}
+	paymentCount := func(tok, id string) (status, n int, code string) {
+		r := f.authedJSON(t, http.MethodGet, path(id)+"/payments", tok, nil)
+		var l ordersports.ListPaymentsResponse
+		if r.status == http.StatusOK && json.Unmarshal(r.body, &l) != nil {
+			t.Fatalf("decode payments: %s", r.body)
+		}
+		if r.status == http.StatusNotFound {
+			code = errorCode(t, r.body)
+		}
+		return r.status, len(l.Payments), code
+	}
+
+	if s, n, _ := paymentCount(mineTok, mineOrder); s != http.StatusOK || n != 1 {
+		t.Errorf("own order payments: %d, %d rows, want 200 and 1", s, n)
+	}
+	if s, _, code := paymentCount(mineTok, otherOrder); s != http.StatusNotFound || code != "order_not_found" {
+		t.Errorf("out-of-scope payments: %d %s, want 404 order_not_found", s, code)
+	}
+	if s, n, _ := paymentCount(owner.AccessToken, otherOrder); s != http.StatusOK || n != 1 {
+		t.Errorf("owner (all) payments: %d, %d rows, want 200 and 1", s, n)
+	}
+	// invoice GET: none exists yet, so the in-scope answer is invoice_not_found; out of scope
+	// is order_not_found, indistinguishable from an unknown order
+	for id, want := range map[string]string{mineOrder: "invoice_not_found", otherOrder: "order_not_found", uuid.NewString(): "order_not_found"} {
+		r := f.authedJSON(t, http.MethodGet, path(id)+"/invoice", mineTok, nil)
+		if r.status != http.StatusNotFound || errorCode(t, r.body) != want {
+			t.Errorf("GET invoice %s: %d %s, want 404 %s", id, r.status, r.body, want)
+		}
+	}
+	// writes: in scope answers the envelope; out of scope commits and answers 204
+	if r := f.authedJSON(t, http.MethodPost, path(mineOrder)+"/payments", mineTok, pay); r.status != http.StatusCreated {
+		t.Errorf("in-scope payment write: %d %s, want 201", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, path(otherOrder)+"/payments", mineTok, pay); r.status != http.StatusNoContent {
+		t.Errorf("out-of-scope payment write: %d %s, want 204", r.status, r.body)
+	}
+	if _, n, _ := paymentCount(owner.AccessToken, otherOrder); n != 2 {
+		t.Errorf("the out-of-scope write must still commit: %d payments, want 2", n)
+	}
+}
+
 // TestE2E_OrdersScope_IsPermissionsNotRoleNames: the same caller changes tier the moment
 // a permission is granted or revoked, whatever their role is called.
 func TestE2E_OrdersScope_IsPermissionsNotRoleNames(t *testing.T) {

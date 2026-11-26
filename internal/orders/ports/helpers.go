@@ -146,6 +146,23 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 	return orderToDto(*v), nil
 }
 
+// answerOrderChildWrite answers a write on an order's sub-resource (record payment, credit
+// note, invoice) with its own envelope, to a caller who sees the order in their lead scope;
+// otherwise 204 once the write committed (ADR 0074 + 0075). A failed scope check after the
+// commit is logged and answers 204, never an error.
+func answerOrderChildWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, op string, status int, body any) {
+	_, err := readOrderDto(r.Context(), a, tid, id)
+	switch {
+	case err == nil:
+		writeJSON(w, status, body)
+	case errors.Is(err, query.ErrOrderNotFound):
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		log.ErrorContext(r.Context(), "orders: scope check after "+op, "err", err)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // writeQuotationResult answers a quotation write (ADR 0074): the quotation as GET
 // /orders/quotations/{id} returns it, to a caller who holds orders.quotations.read
 // and sees the quotation in their lead scope; otherwise 204 once the write committed.
