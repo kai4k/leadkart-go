@@ -35,11 +35,10 @@ const (
 type leadsFake struct {
 	assignee map[string]string
 	err      error
-	calls    int
 }
 
+// The fake is read-only after construction, so parallel subtests may share one instance.
 func (f *leadsFake) LeadIDsAssignedTo(_ context.Context, _ tenancy.ID, members []string) ([]string, error) {
-	f.calls++
 	var out []string
 	for lead, a := range f.assignee {
 		if slices.Contains(members, a) {
@@ -51,7 +50,6 @@ func (f *leadsFake) LeadIDsAssignedTo(_ context.Context, _ tenancy.ID, members [
 }
 
 func (f *leadsFake) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, bool, error) {
-	f.calls++
 	a, found := f.assignee[lead]
 	return a, found, f.err
 }
