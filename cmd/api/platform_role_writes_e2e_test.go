@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
@@ -67,10 +68,28 @@ func roleTokenClaims(token string) (tenantID string, platform, impersonating boo
 	return c.TenantID, c.IsPlatform, len(c.Act) > 0 && string(c.Act) != "null", c.Permissions
 }
 
+// roleOperatorToken caches the operator token per fixture, keyed by the fixture's own issuer.
+// It must never be keyed by URL: a closed httptest server's 127.0.0.1:port is handed out again,
+// and a token minted for the old fixture is invalid (other key, other database) at the new one.
 var (
 	roleOperatorMu    sync.Mutex
-	roleOperatorToken = map[string]string{}
+	roleOperatorToken = map[*jwt.Issuer]string{}
 )
+
+// roleOperator is the platform operator token that writes roles in this fixture's companies,
+// minted once per fixture.
+func (f e2eFixture) roleOperator(t *testing.T) string {
+	t.Helper()
+	roleOperatorMu.Lock()
+	defer roleOperatorMu.Unlock()
+	op, ok := roleOperatorToken[f.Issuer]
+	if !ok {
+		p := permission.IdentityPermissions
+		op = mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.RolesView, p.Platform.RolesManage}, false)
+		roleOperatorToken[f.Issuer] = op
+	}
+	return op
+}
 
 // asPlatformForRoleWrite swaps a company token for the platform operator that reaches that company.
 func (f e2eFixture) asPlatformForRoleWrite(t *testing.T, method, path, token string, headers map[string]string) (string, map[string]string) {
@@ -90,14 +109,7 @@ func (f e2eFixture) asPlatformForRoleWrite(t *testing.T, method, path, token str
 	}) {
 		return token, headers
 	}
-	roleOperatorMu.Lock()
-	op, ok := roleOperatorToken[f.URL]
-	if !ok {
-		p := permission.IdentityPermissions
-		op = mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.RolesView, p.Platform.RolesManage}, false)
-		roleOperatorToken[f.URL] = op
-	}
-	roleOperatorMu.Unlock()
+	op := f.roleOperator(t)
 	out := map[string]string{"X-Tenant-Id": tenantID}
 	for k, v := range headers {
 		out[k] = v
