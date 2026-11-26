@@ -778,6 +778,10 @@ Tests: `crm/app/jobs/custody_test.go`, `crm/adapters/reminder_custody_integratio
 | M-1 to M-5 | Non-adjacent duplicate ids count once; CRM leads are locked in id order (no 40P01); a lead that moved since a mode-2 selection is skipped as `lead_moved`; source equals target is 422 `same_assignee`; the stage-in filter is part of the list SQL. |
 | M-6, M-7, M-13 | Lead assignment and call history are SQL keyset pages (`ListPageByLead`), a bad `page_size` is 400 `invalid_page_size`; the reports transfer takes an injected batch id factory; an all-scope caller's assignee check is `Directory.IsActiveMember`, one row, not a subtree walk. |
 
+### Phase B, G5 Home summary (branch `feat/g5a-home-auth-2`)
+
+`GET /home/summary` composes a Home from facts each module states about its own data (`internal/common/homefacts`, no module reads another's tables). The caller's lead scope over orders is resolved ONCE per request and every orders, invoice and payment fact is read inside it; the reminders are the caller's own (`assigned_to_membership_id`), approvals leave out the caller's own request, and the dispatch, stock and team stations are company-wide reads gated only by their app's read permission (those apps have no lead scope). A widget the caller may not see is absent. What customers owe is the `orders.receivables` projection (migration `20261126100016`), written in the transaction of the invoice, payment or credit note, so the Home never scans invoices. Widgets Go cannot compute honestly (sales goals and targets, discount and write-off approvals, route geo data, cheque deposits) are absent, listed in `docs/BFF_API_CHANGES.md` 4q.
+
 ### Phase B, G4 final review fix wave (branch `fix/g4-final-review`)
 
 Status of the final review (`final-review-g4.md`): every Important and Minor finding is fixed; the two web reads and the two follow-ups of the web review are built. Migrations `20261126100014` and `20261126100015`.
