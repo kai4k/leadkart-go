@@ -14,9 +14,11 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +46,28 @@ VALUES ($1, $2, 'new', 'warm', 'Scope Lead', '+919876543210', $3, now(), now())`
 		t.Fatalf("seed lead: %v", err)
 	}
 	return id
+}
+
+// leadFor seeds a lead in the company the token belongs to (read from the token's own tenant claim)
+// and returns its id: quotation create answers 404 lead_not_found for a lead that does not exist,
+// whatever the caller's scope (review G4 M-1), so a flow that quotes needs a real customer.
+func (f e2eFixture) leadFor(t *testing.T, tok string) string {
+	t.Helper()
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a JWT: %q", tok)
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("token payload: %v", err)
+	}
+	var claims struct {
+		TenantID string `json:"tenant_id"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil || claims.TenantID == "" {
+		t.Fatalf("token tenant claim: %v (%s)", err, payload)
+	}
+	return f.seedLeadAssignedTo(t, claims.TenantID, uuid.NewString())
 }
 
 // quoteAndOrder has the owner quote lead and approve it; it returns both ids.

@@ -178,7 +178,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 func confirmedOrderOn(t *testing.T, f e2eFixture, tok, productID, sku string) (orderID, orderPath string) {
 	t.Helper()
 	q := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
-		CustomerLeadID: uuid.NewString(),
+		CustomerLeadID: f.leadFor(t, tok),
 		Items:          []ordersports.LineItemDto{{ProductID: productID, SKU: sku, Quantity: 10, UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 1200}},
 	})
 	if q.status != http.StatusCreated {

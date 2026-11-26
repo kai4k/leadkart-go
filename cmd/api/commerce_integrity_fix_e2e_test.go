@@ -54,18 +54,19 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 		return items
 	}
 	quotes := "/api/v1/orders/quotations"
-	want("quotation note", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(), Items: ordersSampleItems(), Note: nul}), "note_invalid_characters")
-	want("quotation item sku", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(),
+	lead := f.leadFor(t, tok) // the customer must exist: an unknown lead is 404 before the text is looked at
+	want("quotation note", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(), Note: nul}), "note_invalid_characters")
+	want("quotation item sku", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead,
 		Items: item(func(i *ordersports.LineItemDto) { i.SKU = nul })}), "sku_invalid_characters")
-	want("quotation item description", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(),
+	want("quotation item description", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead,
 		Items: item(func(i *ordersports.LineItemDto) { i.Description = nul })}), "description_invalid_characters")
 	// An id is not free text: it was already refused as a malformed UUID.
-	if r := post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(),
+	if r := post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead,
 		Items: item(func(i *ordersports.LineItemDto) { i.ProductID = nul })}); r.status != http.StatusBadRequest || errorCode(t, r.body) != "invalid_body" {
 		t.Errorf("quotation item product id: status %d body %s; want 400 invalid_body", r.status, r.body)
 	}
 
-	resp := post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: uuid.NewString(), Items: ordersSampleItems()})
+	resp := post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems()})
 	var q ordersports.CreateQuotationResponse
 	if err := json.Unmarshal(resp.body, &q); err != nil || resp.status != http.StatusCreated {
 		t.Fatalf("create quotation: status %d body %s", resp.status, resp.body)

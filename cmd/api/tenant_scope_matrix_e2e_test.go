@@ -15,8 +15,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/google/uuid"
-
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -150,7 +148,7 @@ func TestE2E_TenantScope_OrdersScopedRead(t *testing.T) {
 	op := f.mintPlatformTokenWith(t, nil, true)
 
 	created := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", a.AccessToken, ordersports.CreateQuotationRequest{
-		CustomerLeadID: uuid.NewString(), Items: ordersSampleItems(), Note: "scoped quote",
+		CustomerLeadID: f.leadFor(t, a.AccessToken), Items: ordersSampleItems(), Note: "scoped quote",
 	})
 	if created.status != http.StatusCreated {
 		t.Fatalf("tenant A admin create quotation: %d %s", created.status, created.body)
