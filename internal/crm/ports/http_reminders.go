@@ -52,6 +52,10 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnprocessableEntity, errCodeInvalidDueAt, "due_at is required (RFC 3339)")
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		out, err := a.Commands.CreateReminder.Handle(r.Context(), command.CreateReminderCommand{
 			TenantID:               tid,
 			LeadID:                 leadID,
@@ -60,7 +64,7 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 			Type:                   reminder.TypeManual,
 			DueAt:                  req.DueAt,
 			Notes:                  req.Notes,
-			OnlyAssignedTo:         assigneeScope(r.Context(), a),
+			OnlyAssignedTo:         scope,
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
@@ -136,7 +140,10 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 			filter.LeadID = crmlead.ID(canon)
 		}
 
-		selfFilter := assigneeScope(r.Context(), a)
+		selfFilter, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		// Mirror of the leads-list privilege-probe guard (reviewer H8):
 		// caller without read_all + an explicit assignee= that doesn't
 		// match their own membership is a probe.
@@ -184,9 +191,13 @@ func handleMarkReminderSent(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err := a.Commands.MarkReminderSent.Handle(r.Context(), command.MarkReminderSentCommand{
 			TenantID: tid, ReminderID: id, MarkedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		mapReminderMutationErr(w, log, r, err, "mark reminder sent")
 	})
@@ -219,9 +230,13 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for cancel")
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err := a.Commands.CancelReminder.Handle(r.Context(), command.CancelReminderCommand{
 			TenantID: tid, ReminderID: id, CancelledByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		mapReminderMutationErr(w, log, r, err, "cancel reminder")
 	})

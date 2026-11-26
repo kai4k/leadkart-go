@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -102,19 +104,36 @@ const noAssignee = "00000000-0000-0000-0000-000000000000"
 // lead that does not exist (404), so a lead id reveals nothing. The list is
 // never empty: a caller with no usable identity gets the noAssignee sentinel, so
 // "restricted to nobody" can never be mistaken for "unrestricted".
-func assigneeScope(ctx context.Context, a app.Application) []string {
+//
+// A scope that cannot be resolved (the hierarchy read failed) is an error, never
+// an empty scope: the handlers answer 500 and log it, exactly as Orders does
+// (final review N-5, ADR 0076 section 2.8). Pretending the caller sees nobody
+// would show a Team Lead an empty list and a 404 on every lead with no trace.
+func assigneeScope(ctx context.Context, a app.Application) ([]string, error) {
 	p := permission.IdentityPermissions.Crm.Leads
-	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, p.ReadAll, p.ReadTeam)
+	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
 	if err != nil {
-		return []string{noAssignee}
+		return nil, fmt.Errorf("crm: resolve lead scope: %w", err)
 	}
 	if scope.Unrestricted() {
-		return nil
+		return nil, nil
 	}
 	if members := scope.Members(); len(members) > 0 {
-		return members
+		return members, nil
 	}
-	return []string{noAssignee}
+	return []string{noAssignee}, nil
+}
+
+// scopeOr500 resolves the caller's lead scope for a handler; when it cannot, it logs
+// at ERROR, answers 500 and returns ok false.
+func scopeOr500(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (scope []string, ok bool) {
+	scope, err := assigneeScope(r.Context(), a)
+	if err != nil {
+		log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
+		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		return nil, false
+	}
+	return scope, true
 }
 
 // inScope reports whether a lead or reminder assigned to assignee is inside scope
@@ -158,7 +177,10 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 
 		// "Only my leads" gate: callers without crm.leads.read_all see
 		// a SelfFilter-narrowed view. Platform / SuperUser short-circuit.
-		selfFilter := assigneeScope(r.Context(), a)
+		selfFilter, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 
 		// Per reviewer H8: when SelfFilter is active, a caller-supplied
 		// ?assignee=X that points at a DIFFERENT membership is a
@@ -224,11 +246,15 @@ func handleGetLead(log *slog.Logger, a app.Application) http.Handler {
 // (ADR 0074), under the same assignee scoping: a lead assigned to someone else is
 // query.ErrLeadNotFound, exactly as a lead that does not exist.
 func readLeadDto(ctx context.Context, a app.Application, tid tenant.ID, id crmlead.ID) (LeadDto, error) {
+	scope, err := assigneeScope(ctx, a)
+	if err != nil {
+		return LeadDto{}, err
+	}
 	v, err := a.Queries.GetLead.Handle(ctx, query.GetLeadQuery{TenantID: tid, LeadID: id})
 	if err != nil {
 		return LeadDto{}, err
 	}
-	if !inScope(assigneeScope(ctx, a), v.AssigneeMembershipID) {
+	if !inScope(scope, v.AssigneeMembershipID) {
 		return LeadDto{}, query.ErrLeadNotFound
 	}
 	return leadViewToDto(v), nil
@@ -279,10 +305,14 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		out, err := a.Commands.AssignLead.Handle(r.Context(), command.AssignLeadCommand{
 			TenantID: tid, LeadID: id, AssigneeMembershipID: assignee,
 			AssignedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
@@ -333,9 +363,13 @@ func handleChangeStage(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidStage, err.Error())
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err = a.Commands.ChangeLeadStage.Handle(r.Context(), command.ChangeLeadStageCommand{
 			TenantID: tid, LeadID: id, NewStage: stage, ChangedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		writeLeadResult(w, log, r, a, tid, id, "change stage", err)
 	})
@@ -368,9 +402,13 @@ func handleChangeTemperature(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidTemperature, err.Error())
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err = a.Commands.ChangeLeadTemperature.Handle(r.Context(), command.ChangeLeadTemperatureCommand{
 			TenantID: tid, LeadID: id, NewTemperature: temp, ChangedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		writeLeadResult(w, log, r, a, tid, id, "change temperature", err)
 	})
@@ -403,9 +441,13 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidOutcome, err.Error())
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		out, err := a.Commands.LogCall.Handle(r.Context(), command.LogCallCommand{
 			TenantID: tid, LeadID: id, Outcome: outcome, Notes: req.Notes, LoggedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
@@ -443,9 +485,13 @@ func handleConvertLead(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err := a.Commands.ConvertLead.Handle(r.Context(), command.ConvertLeadCommand{
 			TenantID: tid, LeadID: id, ConvertedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		writeLeadResult(w, log, r, a, tid, id, "convert lead", err)
 	})
@@ -477,9 +523,13 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for lose")
 			return
 		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err := a.Commands.LoseLead.Handle(r.Context(), command.LoseLeadCommand{
 			TenantID: tid, LeadID: id, LostByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context(), a),
+			OnlyAssignedTo: scope,
 		})
 		writeLeadResult(w, log, r, a, tid, id, "lose lead", err)
 	})

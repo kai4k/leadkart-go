@@ -18,18 +18,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// leadTeamBridge answers leadscope.TeamReader from the Tasks hierarchy walk (the
-// member and every report beneath them, transitively, active members only).
-type leadTeamBridge struct{ hierarchy *tasksHierarchyAdapter }
-
-var _ leadscope.TeamReader = leadTeamBridge{}
-
-func (b leadTeamBridge) ListSubordinateMembershipIDs(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]string, error) {
-	return b.hierarchy.ListSubordinateMembershipIDs(ctx, tenant.ID(tenantID), membershipID)
-}
+// The team tier of every lead scope reads the reporting tree through the shared
+// hierarchyReader (hierarchy_reader.go), which satisfies leadscope.TeamReader directly.
+var _ leadscope.TeamReader = (*hierarchyReader)(nil)
 
 // crmLeadAssignments answers leadscope.LeadSource from the current assignee
 // recorded on crm.crm_leads (tenant-scoped transaction, so RLS binds too).

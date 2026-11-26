@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -53,8 +54,12 @@ func (f *leadsFake) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (st
 
 type teamFake struct{ under map[string][]string }
 
-func (f teamFake) ListSubordinateMembershipIDs(_ context.Context, _ tenancy.ID, id string) ([]string, error) {
-	return f.under[id], nil
+func (f teamFake) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
+	out := make([]hierarchy.Node, 0, len(f.under[id]))
+	for _, m := range f.under[id] {
+		out = append(out, hierarchy.Node{ID: m, Active: true})
+	}
+	return out, nil
 }
 
 func scopeOf(t *testing.T, in leadscope.Input) leadscope.Scope {

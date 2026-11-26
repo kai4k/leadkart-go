@@ -1,15 +1,21 @@
 package ports
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 )
@@ -17,8 +23,64 @@ import (
 // teamOf answers leadscope.TeamReader: the member and the listed reports.
 type teamOf struct{ reports []string }
 
-func (t teamOf) ListSubordinateMembershipIDs(_ context.Context, _ tenancy.ID, id string) ([]string, error) {
-	return append([]string{id}, t.reports...), nil
+func (t teamOf) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
+	out := []hierarchy.Node{{ID: id, Active: true}}
+	for _, r := range t.reports {
+		out = append(out, hierarchy.Node{ID: r, Active: true, Depth: 1})
+	}
+	return out, nil
+}
+
+// brokenTeam is a hierarchy reader whose database is down.
+type brokenTeam struct{}
+
+func (brokenTeam) Subtree(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
+	return nil, errors.New("hierarchy: connection refused")
+}
+
+// N-5 (final review): a scope that cannot be resolved is a 500 with an ERROR log, in CRM as in
+// Orders; it used to become "restricted to nobody" and showed a Team Lead an empty list and a
+// 404 on every lead with nothing in the log.
+func TestAssigneeScopeFailure_AnswersInternalErrorAndLogs(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	self := uuid.NewString()
+	claims := &jwt.Claims{MembershipID: self, TenantID: uuid.NewString(), TenantSlug: "acme", Permissions: []string{p.Read, p.ReadTeam}}
+	for name, tc := range map[string]struct {
+		handler func(*slog.Logger, app.Application) http.Handler
+		target  string
+	}{
+		"list":               {handleListLeads, "/api/v1/crm/leads"},
+		"get":                {handleGetLead, "/api/v1/crm/leads/" + uuid.NewString()},
+		"list reminders":     {handleListReminders, "/api/v1/crm/reminders"},
+		"mark reminder sent": {handleMarkReminderSent, "/api/v1/crm/reminders/" + uuid.NewString() + "/sent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logs := &bytes.Buffer{}
+			a := newH8App(&recordingLeadsRepo{})
+			a.LeadTeam = brokenTeam{}
+			method := http.MethodGet
+			if name == "mark reminder sent" {
+				method = http.MethodPost
+			}
+			req := httptest.NewRequestWithContext(h8Ctx(t.Context(), claims), method, tc.target, nil)
+			if id := strings.TrimPrefix(tc.target, "/api/v1/crm/leads/"); id != tc.target {
+				req.SetPathValue("leadId", id)
+			}
+			if strings.Contains(tc.target, "/reminders/") {
+				req.SetPathValue("reminderId", strings.Split(tc.target, "/")[5])
+			}
+			rec := httptest.NewRecorder()
+			tc.handler(slog.New(slog.NewTextHandler(logs, nil)), a).ServeHTTP(rec, req)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status %d %s, want 500", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "scope") {
+				t.Fatalf("no ERROR log naming the scope: %q", logs.String())
+			}
+		})
+	}
 }
 
 // ADR 0075: crm.leads.read_team widens the caller's own caseload to their reporting

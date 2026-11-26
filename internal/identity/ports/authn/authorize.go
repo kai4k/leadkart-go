@@ -213,12 +213,16 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 }
 
 // ResolveLeadScope is the ONE place a caller's permissions become the scope of
-// lead-linked records they may read (ADR 0075): allPerm (or operator reach, or
-// tenant.admin through [Satisfies]) = the whole company; teamPerm = the caller
-// and everyone under them; neither = the caller's own. teamPerm "" means the
-// module has no team tier, and team may then be nil. Roles are never inspected,
-// only permissions. Without claims the scope sees nothing.
-func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, allPerm, teamPerm string) (leadscope.Scope, error) {
+// lead-linked records they may read (ADR 0075, 0076): perms.ReadAll (or operator
+// reach, or tenant.admin through [Satisfies]) = the whole company; perms.ReadTeam
+// = the caller and everyone under them in the reporting tree; neither = the
+// caller's own. perms.ReadUnassigned adds the pool of leads with no assignee.
+// An empty name means the module has no such tier, and team may then be nil.
+// Roles are never inspected, only permissions. Without claims the scope sees
+// nothing. The see-everything set (Owner and the Administrator tier through
+// tenant.admin, Super Admin and platform users holding platform.tenants.view)
+// is all-scope here, so no module has to name it.
+func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, perms leadscope.Perms) (leadscope.Scope, error) {
 	c, ok := ClaimsFromContext(ctx)
 	if !ok {
 		return leadscope.Scope{}, nil
@@ -226,8 +230,9 @@ func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, allPerm, t
 	tenantID, _ := EffectiveTenantID(ctx)
 	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), leadscope.Input{
 		MembershipID: c.MembershipID,
-		All:          CanActAcrossTenants(c) || Satisfies(ctx, allPerm),
-		Team:         teamPerm != "" && Satisfies(ctx, teamPerm),
+		All:          CanActAcrossTenants(c) || (perms.ReadAll != "" && Satisfies(ctx, perms.ReadAll)),
+		Team:         perms.ReadTeam != "" && Satisfies(ctx, perms.ReadTeam),
+		Unassigned:   perms.ReadUnassigned != "" && Satisfies(ctx, perms.ReadUnassigned),
 	})
 }
 

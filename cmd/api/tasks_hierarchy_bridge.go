@@ -13,89 +13,55 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// tasksHierarchyAdapter walks the identity.tenant_memberships
-// reports_to chain to produce the set of memberships visible from the
-// supplied actor membership. Used by tasks.command.HierarchyReader +
-// tasks.query.HierarchyReader.
+// tasksHierarchyAdapter answers the Tasks-side HierarchyReader interfaces
+// (command and query) from the shared reporting-tree reader (hierarchy_reader.go,
+// ADR 0076). Tasks wants the ACTIVE members of the subtree: a work item may only
+// be handed to a living subordinate. The walk itself now passes through inactive
+// members, so a report under a member who has left stays reachable (N-3), and it
+// is cycle- and depth-guarded (N-2).
 //
-// SQL: a recursive CTE seeds with the actor's membership id +
-// recursively unions every direct + indirect report. Tenant-scoped via
-// the WHERE tenant_id = $1 + RLS on identity.tenant_memberships.
-//
-// Returns the actor itself + every subordinate (transitively). Empty
-// slice when the actor membership doesn't exist in the tenant.
+// Returns the actor itself + every active subordinate (transitively). Empty
+// slice when the actor membership doesn't exist in the tenant or has left.
+// ADR 0076 Phase B moves Tasks onto the full leadscope resolver.
 type tasksHierarchyAdapter struct {
-	pool *pgxpool.Pool
-	tx   *pg.Transactor
+	tree hierarchy.Reader
 }
 
 func newTasksHierarchyAdapter(pool *pgxpool.Pool, tx *pg.Transactor) *tasksHierarchyAdapter {
-	return &tasksHierarchyAdapter{pool: pool, tx: tx}
+	return &tasksHierarchyAdapter{tree: newProductionHierarchyReader(pool, tx)}
 }
 
-const tasksHierarchyRecursiveSQL = `
-WITH RECURSIVE chain AS (
-    SELECT id, reports_to
-    FROM   identity.tenant_memberships
-    WHERE  tenant_id = $1
-      AND  id = $2
-      AND  status = 'active'
-    UNION ALL
-    SELECT m.id, m.reports_to
-    FROM   identity.tenant_memberships m
-    INNER JOIN chain c ON m.reports_to = c.id
-    WHERE  m.tenant_id = $1
-      AND  m.status = 'active'
-)
-SELECT id FROM chain
-`
+// newProductionHierarchyReader is the one construction of the tree reader the
+// running API uses: slog's default logger and the global OpenTelemetry meter.
+func newProductionHierarchyReader(pool *pgxpool.Pool, tx *pg.Transactor) *hierarchyReader {
+	return newHierarchyReader(pool, tx, slog.Default(), otel.Meter("leadkart/hierarchy"))
+}
 
 // ListSubordinateMembershipIDs satisfies the Tasks-side
 // HierarchyReader interfaces.
 func (a *tasksHierarchyAdapter) ListSubordinateMembershipIDs(ctx context.Context, tenantID tenant.ID, membershipID string) ([]string, error) {
-	tid, err := uuid.Parse(tenantID.String())
+	nodes, err := a.tree.Subtree(ctx, tenancy.ID(tenantID), membershipID)
 	if err != nil {
-		return nil, fmt.Errorf("tasks hierarchy: parse tenant id %q: %w", tenantID, err)
+		return nil, fmt.Errorf("tasks hierarchy: %w", err)
 	}
-	mid, err := uuid.Parse(membershipID)
-	if err != nil {
-		return nil, fmt.Errorf("tasks hierarchy: parse membership id %q: %w", membershipID, err)
+	if len(nodes) == 0 || !nodes[0].Active {
+		return nil, nil // the actor does not exist or has left: nobody is visible from them
 	}
-	var out []string
-	err = a.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, tasksHierarchyRecursiveSQL,
-			pgtype.UUID{Bytes: tid, Valid: true},
-			pgtype.UUID{Bytes: mid, Valid: true})
-		if err != nil {
-			return fmt.Errorf("tasks hierarchy: query: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id pgtype.UUID
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("tasks hierarchy: scan: %w", err)
-			}
-			if !id.Valid {
-				continue
-			}
-			out = append(out, uuid.UUID(id.Bytes).String())
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return hierarchy.ActiveIDs(nodes), nil
 }
 
 // tasksMembershipAdapter is the lightweight active-membership probe

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -86,8 +88,47 @@ func TestMaySelfOrSatisfy(t *testing.T) {
 
 type stubTeam struct{ under []string }
 
-func (s stubTeam) ListSubordinateMembershipIDs(context.Context, tenancy.ID, string) ([]string, error) {
-	return s.under, nil
+func (s stubTeam) Subtree(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
+	out := make([]hierarchy.Node, 0, len(s.under))
+	for _, id := range s.under {
+		out = append(out, hierarchy.Node{ID: id, Active: true})
+	}
+	return out, nil
+}
+
+// ADR 0076 V5/V3: the unassigned pool is its own permission, all and tenant.admin include it,
+// and the see-everything set (operator reach included) is all-scope with no module naming it.
+func TestResolveLeadScope_UnassignedPoolAndSeeEverything(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	perms := leadscope.Perms{ReadAll: p.Crm.Leads.ReadAll, ReadTeam: p.Crm.Leads.ReadTeam, ReadUnassigned: p.Crm.Leads.ReadUnassigned}
+	cases := []struct {
+		name           string
+		claims         *jwt.Claims
+		wantAll        bool
+		wantUnassigned bool
+	}{
+		{"read_team alone has no pool", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Crm.Leads.ReadTeam}}, false, false},
+		{"read_unassigned adds the pool", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadUnassigned}}, false, true},
+		{"read_unassigned alone is own plus the pool", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Crm.Leads.ReadUnassigned}}, false, true},
+		{"read_all includes the pool", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Crm.Leads.ReadAll}}, true, true},
+		{"the Administrator tier sees everything (tenant.admin implies every scope key)", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Meta.TenantAdmin}}, true, true},
+		{"a platform user holding platform.tenants.view sees everything", &jwt.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.TenantsView}}, true, true},
+		{"a platform user without it does not", &jwt.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, MembershipID: selfMem, Permissions: []string{p.PlatformUnverifiedContacts.Manage}}, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := tenancy.WithID(authn.WithClaims(t.Context(), tc.claims), tenancy.ID(tenantA))
+			s, err := authn.ResolveLeadScope(ctx, stubTeam{under: []string{selfMem}}, perms)
+			if err != nil {
+				t.Fatalf("ResolveLeadScope: %v", err)
+			}
+			if s.Unrestricted() != tc.wantAll || s.SeesUnassigned() != tc.wantUnassigned {
+				t.Errorf("Unrestricted=%v SeesUnassigned=%v, want %v %v", s.Unrestricted(), s.SeesUnassigned(), tc.wantAll, tc.wantUnassigned)
+			}
+		})
+	}
 }
 
 // TestResolveLeadScope: the tiers come from permissions only, never from role names.
@@ -114,11 +155,11 @@ func TestResolveLeadScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := tenancy.WithID(authn.WithClaims(t.Context(), tc.claims), tenancy.ID(tenantA))
-			teamPerm := ""
+			perms := leadscope.Perms{ReadAll: p.Orders.Orders.ReadAll}
 			if tc.teamCapable {
-				teamPerm = p.Orders.Orders.ReadTeam
+				perms.ReadTeam = p.Orders.Orders.ReadTeam
 			}
-			s, err := authn.ResolveLeadScope(ctx, stubTeam{under: []string{selfMem, report}}, p.Orders.Orders.ReadAll, teamPerm)
+			s, err := authn.ResolveLeadScope(ctx, stubTeam{under: []string{selfMem, report}}, perms)
 			if err != nil {
 				t.Fatalf("ResolveLeadScope: %v", err)
 			}
@@ -137,7 +178,7 @@ func TestResolveLeadScope(t *testing.T) {
 			}
 		})
 	}
-	if s, err := authn.ResolveLeadScope(t.Context(), stubTeam{}, p.Orders.Orders.ReadAll, ""); err != nil || s.Unrestricted() || s.Allows(selfMem) {
+	if s, err := authn.ResolveLeadScope(t.Context(), stubTeam{}, leadscope.Perms{ReadAll: p.Orders.Orders.ReadAll}); err != nil || s.Unrestricted() || s.Allows(selfMem) {
 		t.Fatalf("no claims: %v %v, want a scope that sees nothing", s, err)
 	}
 }

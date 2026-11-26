@@ -90,6 +90,11 @@ func TestE2E_OrdersAndQuotations_ScopeFollowsPermissions(t *testing.T) {
 		ports.AssignUserManagerRequest{ManagerID: team.membershipID}); r.status != http.StatusOK {
 		t.Fatalf("report -> team lead: %d %s", r.status, r.body)
 	}
+	// ADR 0076 V4: a Sales Manager follows the reporting tree, not read_all; this one runs the team lead's team
+	if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+team.membershipID+"/manager", owner.AccessToken,
+		ports.AssignUserManagerRequest{ManagerID: manager.membershipID}); r.status != http.StatusOK {
+		t.Fatalf("team lead -> manager: %d %s", r.status, r.body)
+	}
 	teamTok := f.loginToken(t, team.email, team.password)
 	reportTok := f.loginToken(t, report.email, report.password)
 	peerTok := f.loginToken(t, peer.email, peer.password)
@@ -121,7 +126,7 @@ func TestE2E_OrdersAndQuotations_ScopeFollowsPermissions(t *testing.T) {
 		{"own: a sales executive sees only the leads assigned to them", reportTok, []string{reportLead}, []string{teamLead, peerLead}},
 		{"own: a peer sees only theirs", peerTok, []string{peerLead}, []string{teamLead, reportLead}},
 		{"team: a team lead sees theirs and their report's, not a peer's", teamTok, []string{teamLead, reportLead}, []string{peerLead}},
-		{"all: a manager holding read_all sees the whole company", managerTok, []string{teamLead, reportLead, peerLead}, nil},
+		{"team: a sales manager sees the whole subtree two levels down, not a peer outside it (ADR 0076 V3, V4)", managerTok, []string{teamLead, reportLead}, []string{peerLead}},
 		{"all: the company owner (tenant.admin) sees the whole company", owner.AccessToken, []string{teamLead, reportLead, peerLead}, nil},
 	}
 	for _, tc := range cases {

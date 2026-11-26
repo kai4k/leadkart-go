@@ -110,12 +110,12 @@ func derefTime(t *time.Time) time.Time {
 // the leads assigned to the caller.
 func orderScope(ctx context.Context, a app.Application) (leadscope.Scope, error) {
 	p := permission.IdentityPermissions.Orders.Orders
-	return authn.ResolveLeadScope(ctx, a.LeadTeam, p.ReadAll, p.ReadTeam)
+	return authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
 }
 
 func quotationScope(ctx context.Context, a app.Application) (leadscope.Scope, error) {
 	p := permission.IdentityPermissions.Orders.Quotations
-	return authn.ResolveLeadScope(ctx, a.LeadTeam, p.ReadAll, p.ReadTeam)
+	return authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
 }
 
 // readQuotationDto is the single-quotation read shared by GET

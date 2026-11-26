@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
@@ -17,15 +18,22 @@ const (
 	tid    = tenancy.ID("0190a000-0000-7000-8000-0000000000ff")
 )
 
+// fakeTeam answers the reporting tree: under[m] is m's subtree (m included), inactive lists the
+// members who have left (they stay in the tree, ADR 0076 H4).
 type fakeTeam struct {
-	under map[string][]string
-	err   error
-	calls int
+	under    map[string][]string
+	inactive []string
+	err      error
+	calls    int
 }
 
-func (f *fakeTeam) ListSubordinateMembershipIDs(_ context.Context, _ tenancy.ID, id string) ([]string, error) {
+func (f *fakeTeam) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
 	f.calls++
-	return f.under[id], f.err
+	out := make([]hierarchy.Node, 0, len(f.under[id]))
+	for i, m := range f.under[id] {
+		out = append(out, hierarchy.Node{ID: m, Active: !slices.Contains(f.inactive, m), Depth: min(i, 1)})
+	}
+	return out, f.err
 }
 
 // fakeLeads is a LeadSource over a lead -> assignee map.
@@ -84,6 +92,69 @@ func TestResolve(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// ADR 0076 H4: the team of a member includes the members who have left, so their records stay
+// visible up the chain; but a leaver is never an assignment target (W5).
+func TestResolve_TeamIncludesInactiveMembersButTheyAreNotAssignable(t *testing.T) {
+	t.Parallel()
+	team := &fakeTeam{under: map[string][]string{me: {me, report, peer}}, inactive: []string{report}}
+	s, err := leadscope.Resolve(t.Context(), team, tid, leadscope.Input{MembershipID: me, Team: true})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if !s.Allows(report) {
+		t.Error("a leaver's records must stay visible to the chain above them")
+	}
+	for who, want := range map[string]bool{me: true, peer: true, report: false, "0190a000-0000-7000-8000-0000000000dd": false, "": false} {
+		if got := s.MayAssignTo(who); got != want {
+			t.Errorf("MayAssignTo(%q) = %v, want %v", who, got, want)
+		}
+	}
+}
+
+// ADR 0076 W5: an all-scope actor may assign to anyone; the caller confirms the target is an
+// active member of the company, because the scope does not enumerate the company.
+func TestMayAssignTo_UnrestrictedScopeAnswersTrue(t *testing.T) {
+	t.Parallel()
+	if !leadscope.All().MayAssignTo(peer) {
+		t.Error("an unrestricted scope may assign to any member (the caller checks they are active)")
+	}
+	var zero leadscope.Scope
+	if zero.MayAssignTo(me) {
+		t.Error("the zero scope assigns to nobody")
+	}
+}
+
+// ADR 0076 V5: the unassigned pool is its own permission; all includes it, nothing else does.
+func TestResolve_UnassignedPool(t *testing.T) {
+	t.Parallel()
+	team := &fakeTeam{under: map[string][]string{me: {me, report}}}
+	for name, tc := range map[string]struct {
+		in   leadscope.Input
+		want bool
+	}{
+		"none":                    {leadscope.Input{MembershipID: me}, false},
+		"team alone":              {leadscope.Input{MembershipID: me, Team: true}, false},
+		"the unassigned perm":     {leadscope.Input{MembershipID: me, Team: true, Unassigned: true}, true},
+		"all implies the pool":    {leadscope.Input{MembershipID: me, All: true}, true},
+		"unassigned with no self": {leadscope.Input{MembershipID: "not-a-uuid", Unassigned: true}, true},
+	} {
+		s, err := leadscope.Resolve(t.Context(), team, tid, tc.in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := s.SeesUnassigned(); got != tc.want {
+			t.Errorf("%s: SeesUnassigned = %v, want %v", name, got, tc.want)
+		}
+		if got := s.Allows(""); got != tc.want {
+			t.Errorf("%s: Allows(unassigned lead) = %v, want %v", name, got, tc.want)
+		}
+	}
+	var zero leadscope.Scope
+	if zero.SeesUnassigned() {
+		t.Error("the zero scope sees no unassigned lead")
 	}
 }
 
