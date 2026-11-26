@@ -51,6 +51,8 @@ type Queries struct {
 	GetQuotation        query.GetQuotationHandler
 	GetInvoiceByOrder   query.GetInvoiceByOrderHandler
 	ListPaymentsByOrder query.ListPaymentsByOrderHandler
+	// ListCreditNotesByOrder is the credit notes of an order's invoice, oldest first (LB-9).
+	ListCreditNotesByOrder query.ListCreditNotesByOrderHandler
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	GetPolicy query.GetPolicyHandler
 }

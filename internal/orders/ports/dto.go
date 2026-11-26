@@ -177,6 +177,22 @@ type InvoiceDto struct {
 	IssuedAt        time.Time     `json:"issued_at"`
 }
 
+// CreditNoteDto is one credit note of an order (LB-9).
+type CreditNoteDto struct {
+	ID            string    `json:"id"`
+	OrderID       string    `json:"order_id"`
+	InvoiceID     string    `json:"invoice_id"`
+	NumberDisplay string    `json:"number_display"`
+	Reason        string    `json:"reason"`
+	AmountPaise   int64     `json:"amount_paise"`
+	IssuedAt      time.Time `json:"issued_at"`
+}
+
+// ListCreditNotesResponse wraps the credit notes of an order, oldest first.
+type ListCreditNotesResponse struct {
+	CreditNotes []CreditNoteDto `json:"credit_notes"`
+}
+
 // MintCreditNoteRequest is the body for POST
 // /api/v1/orders/orders/{orderId}/credit-notes — an operator-driven
 // post-delivery return (BRD §A-014). Amount may be partial (≤ invoice total).

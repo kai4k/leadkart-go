@@ -4950,6 +4950,28 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}/credit-notes:
+    get:
+      tags: [orders]
+      summary: List an order's credit notes (LB-9)
+      description: |
+        The credit notes minted against the order's invoice, oldest first. An order with no invoice
+        yet has none (an empty list). Follows the order's lead scope (ADR 0075): an order outside the
+        caller's scope, or that does not exist, is 404 `order_not_found`. Gate `orders.invoices.read`.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Credit notes, oldest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCreditNotesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     post:
       tags: [orders]
       summary: Mint an operator credit note against the order's invoice
@@ -8348,6 +8370,24 @@ components:
       required: [payments]
       properties:
         payments: { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
+
+    CreditNoteDto:
+      type: object
+      required: [id, order_id, invoice_id, number_display, reason, amount_paise, issued_at]
+      properties:
+        id:             { type: string, format: uuid }
+        order_id:       { type: string, format: uuid }
+        invoice_id:     { type: string, format: uuid }
+        number_display: { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
+        reason:         { type: string }
+        amount_paise:   { type: integer, format: int64 }
+        issued_at:      { type: string, format: date-time }
+
+    ListCreditNotesResponse:
+      type: object
+      required: [credit_notes]
+      properties:
+        credit_notes: { type: array, items: { $ref: '#/components/schemas/CreditNoteDto' } }
 
     InvoiceDto:
       type: object

@@ -84,6 +84,42 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/payments", orderRead(handleListPayments(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments", paymentRecord(handleRecordPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/credit-notes", orderManage(handleMintCreditNote(log, a)))
+	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
+}
+
+// handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the
+// order's invoice, oldest first, under the order's lead scope (404 order_not_found outside it).
+func handleListCreditNotes(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		id, ok := parseOrderID(w, r)
+		if !ok {
+			return
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "list credit notes: scope", err)
+			return
+		}
+		vs, err := a.Queries.ListCreditNotesByOrder.Handle(r.Context(), query.ListCreditNotesByOrderQuery{TenantID: tenant.ID(effTenant), OrderID: id, Scope: scope})
+		if errors.Is(err, query.ErrOrderNotFound) {
+			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			return
+		}
+		if err != nil {
+			internal(w, log, r, "list credit notes", err)
+			return
+		}
+		out := ListCreditNotesResponse{CreditNotes: make([]CreditNoteDto, 0, len(vs))}
+		for _, v := range vs {
+			out.CreditNotes = append(out.CreditNotes, CreditNoteDto(v))
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
 }
 
 // handleMintCreditNote is the operator-driven post-delivery return (BRD §A-014):

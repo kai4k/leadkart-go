@@ -1264,13 +1264,14 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
 		},
 		Queries: ordersapp.Queries{
-			GetOrder:            ordersquery.NewGetOrderHandler(orders, leadAssignments),
-			ListOrdersPage:      ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:  ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			GetQuotation:        ordersquery.NewGetQuotationHandler(quotations, leadAssignments),
-			GetInvoiceByOrder:   ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
-			ListPaymentsByOrder: ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
-			GetPolicy:           ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments),
+			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments),
+			GetInvoiceByOrder:      ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
+			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
+			ListCreditNotesByOrder: ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
+			GetPolicy:              ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
 		},
 	}
 }
