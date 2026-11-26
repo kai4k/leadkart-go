@@ -76,7 +76,7 @@ type BulkReassignSkipped struct {
 // tasks match (call again while it is above zero).
 type BulkReassignWorkItemsResponse struct {
 	BatchID   string                `json:"batch_id"`
-	Moved     int                   `json:"moved"`
+	Assigned  int                   `json:"assigned"`
 	Skipped   []BulkReassignSkipped `json:"skipped"`
 	Remaining int                   `json:"remaining"`
 }

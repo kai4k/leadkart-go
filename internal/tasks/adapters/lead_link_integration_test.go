@@ -104,7 +104,7 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 	res, err := bulk.Handle(ctx, command.BulkReassignWorkItemsCommand{
 		TenantID: tid, ToAssignee: to, ActedBy: by, Reason: "left", FromAssignee: leaver, AnyActiveMember: true,
 	})
-	if err != nil || res.Moved != 1 || res.Remaining != 0 || assigneeOf(elsewhere) != to {
+	if err != nil || res.Assigned != 1 || res.Remaining != 0 || assigneeOf(elsewhere) != to {
 		t.Fatalf("bulk = %+v, %v; the leaver's last open task should move", res, err)
 	}
 	if _, err := bulk.Handle(ctx, command.BulkReassignWorkItemsCommand{TenantID: tid, ToAssignee: to, ActedBy: by, Reason: "x", AnyActiveMember: true}); !errors.Is(err, bulktransfer.ErrSelection) {

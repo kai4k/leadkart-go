@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -394,6 +395,23 @@ func TestReassignInBatch_StampsTheEvent(t *testing.T) {
 	require.Equal(t, batch, r.BatchID)
 
 	require.ErrorIs(t, w.ReassignInBatch(newID(t), newID(t), "x", "not-a-uuid", fixedNow), workitem.ErrInvalid)
+}
+
+// I-6: a reason the outbox (jsonb) or the history cannot hold is refused by the domain with the
+// field-named textlimit error, so it is a 422 and never a 500.
+func TestReassign_ReasonIsBounded(t *testing.T) {
+	t.Parallel()
+	for name, reason := range map[string]string{"NUL": "a\x00b", "too long": strings.Repeat("a", 1001)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := mustNewManual(t, fixedNow)
+			_ = w.PullEvents()
+			require.ErrorIs(t, w.Reassign(newID(t), newID(t), reason, fixedNow), textlimit.ErrInvalid)
+			require.Empty(t, w.PullEvents())
+		})
+	}
+	w := mustNewManual(t, fixedNow)
+	require.NoError(t, w.Reassign(newID(t), newID(t), strings.Repeat("a", 1000), fixedNow))
 }
 
 func TestReassign_IdempotentSelf(t *testing.T) {

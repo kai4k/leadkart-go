@@ -62,11 +62,20 @@ func TestBulkReassign_Answers(t *testing.T) {
 		{"no reason", func(w *scopeWorld) string {
 			return `{"to_assignee_membership_id":"` + w.report + `","from_assignee_membership_id":"` + w.leaver + `"}`
 		}, []string{p.ReadTeam}, 422, "reason_required"},
+		{"a reason holding NUL", func(w *scopeWorld) string {
+			return `{"to_assignee_membership_id":"` + w.report + `","reason":"a\u0000b","from_assignee_membership_id":"` + w.leaver + `"}`
+		}, []string{p.ReadTeam}, 422, "reason_invalid_characters"},
+		{"a reason over the limit", func(w *scopeWorld) string {
+			return `{"to_assignee_membership_id":"` + w.report + `","reason":"` + strings.Repeat("a", 1001) + `","from_assignee_membership_id":"` + w.leaver + `"}`
+		}, []string{p.ReadTeam}, 422, "reason_too_long"},
+		{"source is the target", func(w *scopeWorld) string {
+			return `{"to_assignee_membership_id":"` + w.leaver + `","reason":"r","from_assignee_membership_id":"` + w.leaver + `"}`
+		}, []string{p.ReadTeam}, 422, "same_assignee"},
 		{"a target outside the team", func(w *scopeWorld) string {
 			return `{"to_assignee_membership_id":"` + w.outsider + `","reason":"r","from_assignee_membership_id":"` + w.leaver + `"}`
 		}, []string{p.ReadTeam}, 422, "assignee_not_eligible"},
 		{"an inactive target", func(w *scopeWorld) string {
-			return `{"to_assignee_membership_id":"` + w.leaver + `","reason":"r","from_assignee_membership_id":"` + w.leaver + `"}`
+			return `{"to_assignee_membership_id":"` + w.leaver + `","reason":"r","from_assignee_membership_id":"` + w.report + `"}`
 		}, []string{p.ReadTeam}, 422, "assignee_not_eligible"},
 	}
 	for _, tc := range tests {
@@ -99,7 +108,7 @@ func TestBulkReassign_MovesALeaversOpenTasks(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Moved != 2 || got.BatchID == "" || got.Remaining != 0 || got.Skipped == nil || len(got.Skipped) != 0 {
+	if got.Assigned != 2 || got.BatchID == "" || got.Remaining != 0 || got.Skipped == nil || len(got.Skipped) != 0 {
 		t.Fatalf("result %+v, want 2 moved, a batch id, none left, an empty skipped list", got)
 	}
 	for _, id := range w.leavers {
@@ -118,7 +127,7 @@ func TestBulkReassign_NamedTasksOutsideTheScopeAreSkippedLikeMissingOnes(t *test
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	if got.Moved != 1 || len(got.Skipped) != 1 || got.Skipped[0].WorkItemID != w.outside.String() || got.Skipped[0].Code != "work_item_not_found" {
+	if got.Assigned != 1 || len(got.Skipped) != 1 || got.Skipped[0].WorkItemID != w.outside.String() || got.Skipped[0].Code != "work_item_not_found" {
 		t.Fatalf("result %+v", got)
 	}
 }

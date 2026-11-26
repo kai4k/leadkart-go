@@ -105,8 +105,8 @@ func TestE2E_LeaverLifecycle_DeactivateNeverBlocksAndOneCallMovesTheReports(t *t
 	post := func(tok, userID string, body ports.TransferReportsRequest) httpResp {
 		return f.authedJSON(t, http.MethodPost, "/api/v1/users/"+userID+"/reports/transfer", tok, body)
 	}
-	if r := post(owner.AccessToken, leaver.membershipID, ports.TransferReportsRequest{ManagerID: mgr.membershipID}); r.status != http.StatusBadRequest || errCodeOf(r) != "reason_required" {
-		t.Errorf("no reason: %d %s, want 400 reason_required", r.status, r.body)
+	if r := post(owner.AccessToken, leaver.membershipID, ports.TransferReportsRequest{ManagerID: mgr.membershipID}); r.status != http.StatusUnprocessableEntity || errCodeOf(r) != "reason_required" {
+		t.Errorf("no reason: %d %s, want 422 reason_required", r.status, r.body)
 	}
 	if r := post(owner.AccessToken, leaver.membershipID, ports.TransferReportsRequest{ManagerID: "not-a-uuid", Reason: "x"}); r.status != http.StatusBadRequest || errCodeOf(r) != "invalid_manager_id" {
 		t.Errorf("bad manager id: %d %s, want 400 invalid_manager_id", r.status, r.body)

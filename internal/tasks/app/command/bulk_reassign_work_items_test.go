@@ -68,7 +68,7 @@ func TestBulkReassign_EverythingTheSourceMemberHolds(t *testing.T) {
 	cmd.FromAssignee = w.leaver
 	out, err := w.h.Handle(t.Context(), cmd)
 	require.NoError(t, err)
-	require.Equal(t, 3, out.Moved)
+	require.Equal(t, 3, out.Assigned)
 	require.Empty(t, out.Skipped)
 	require.Zero(t, out.Remaining)
 	require.NotEmpty(t, out.BatchID)
@@ -88,11 +88,27 @@ func TestBulkReassign_ByIDsSkipsWhatTheCallerCannotSeeAndWhatIsFinished(t *testi
 	cmd.WorkItemIDs = []workitem.ID{w.open[0], w.otherHolds, w.done}
 	out, err := w.h.Handle(t.Context(), cmd)
 	require.NoError(t, err)
-	require.Equal(t, 1, out.Moved)
+	require.Equal(t, 1, out.Assigned)
 	require.ElementsMatch(t, []command.BulkSkip{
-		{WorkItemID: w.otherHolds, Code: command.SkipCodeWorkItemNotFound},
-		{WorkItemID: w.done, Code: command.SkipCodeWorkItemTerminal},
+		{ID: w.otherHolds, Code: command.SkipCodeWorkItemNotFound},
+		{ID: w.done, Code: command.SkipCodeWorkItemTerminal},
 	}, out.Skipped)
+}
+
+// I-5: a task the target already holds counts as assigned (the CRM bulk call's rule), so a
+// repeated call reports the same number; M-1 for Tasks: a repeated id counts once.
+func TestBulkReassign_AlreadyWithTheTargetCountsAndRepeatedIDsOnce(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t, 2)
+	cmd := w.cmd()
+	cmd.WorkItemIDs = []workitem.ID{w.open[0], w.open[1], w.open[0]}
+	out, err := w.h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, 2, out.Assigned)
+	again, err := w.h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, 2, again.Assigned, "the repeat finds both tasks already with the target")
+	require.Empty(t, again.Skipped)
 }
 
 func TestBulkReassign_TargetAndSelectionRules(t *testing.T) {
@@ -125,6 +141,6 @@ func TestBulkReassign_LimitLeavesTheRestForTheNextCall(t *testing.T) {
 	cmd.Limit = 2
 	out, err := w.h.Handle(t.Context(), cmd)
 	require.NoError(t, err)
-	require.Equal(t, 2, out.Moved)
+	require.Equal(t, 2, out.Assigned)
 	require.Equal(t, 3, out.Remaining)
 }

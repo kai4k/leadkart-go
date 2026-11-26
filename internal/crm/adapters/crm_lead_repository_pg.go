@@ -189,7 +189,7 @@ func (r *CrmLeadRepository) ListPage(
 		DosageForms:     nullableTextArray(filter.DosageForms),
 		Stage:           pgconv.ZeroToNil(filter.Stage.String()),
 		Stages:          stagesParam(filter.Stages),
-		Temperature:    pgconv.ZeroToNil(filter.Temperature.String()),
+		Temperature:     pgconv.ZeroToNil(filter.Temperature.String()),
 		City:            pgconv.ZeroToNil(filter.City),
 		Pincode:         pgconv.ZeroToNil(filter.Pincode),
 		BusinessType:    pgconv.ZeroToNil(filter.BusinessType),

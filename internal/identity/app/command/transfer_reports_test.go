@@ -32,8 +32,28 @@ func newTransferWorld(t *testing.T, leaverActive bool) *transferWorld {
 	w.tl2 = w.memberReporting(t, w.mgrM.ID(), w.teamLead)
 	w.exec1 = w.memberReporting(t, w.leaver.ID(), w.exec)
 	w.exec2 = w.memberReporting(t, w.leaver.ID(), w.exec)
-	w.h = command.NewTransferReportsHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, w.history, awClock)
+	w.h = command.NewTransferReportsHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, w.history, awClock, func() string { return pinnedTransferBatch })
 	return w
+}
+
+// M-7: the batch id the history rows share is minted by an injected factory, so it can be pinned.
+const pinnedTransferBatch = "0190a000-0000-7000-8000-0000000000b1"
+
+func TestTransferReports_HistoryRowsCarryTheInjectedBatchID(t *testing.T) {
+	t.Parallel()
+	w := newTransferWorld(t, false)
+	if _, err := w.transfer(t, w.adminActor(t), w.tl2.ID()); err != nil {
+		t.Fatalf("transfer: %v", err)
+	}
+	rows := w.history.All()
+	if len(rows) == 0 {
+		t.Fatal("no history rows")
+	}
+	for _, r := range rows {
+		if r.BatchID != pinnedTransferBatch {
+			t.Errorf("row batch %q, want %q", r.BatchID, pinnedTransferBatch)
+		}
+	}
 }
 
 func (w *transferWorld) transfer(t *testing.T, a authority.Actor, newManager membership.ID) (command.TransferReportsResult, error) {

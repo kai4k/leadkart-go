@@ -59,16 +59,22 @@ type TransferReportsResult struct {
 
 // TransferReportsHandler runs the bulk manager change.
 type TransferReportsHandler struct {
-	w   authorityWriter
-	log reportingLog
+	w          authorityWriter
+	log        reportingLog
+	newBatchID func() string
 }
 
 // NewTransferReportsHandler wires the handler. `now` is the explicit time source; nil means time.Now.
-// One row per moved report goes to `history` in the same transaction, all sharing one batch id.
-func NewTransferReportsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, history membership.ReportingHistory, now func() time.Time) TransferReportsHandler {
+// One row per moved report goes to `history` in the same transaction, all sharing one batch id
+// that newBatchID mints (injected, per the TestArch_HandlersInjectIDFactory discipline).
+func NewTransferReportsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, history membership.ReportingHistory, now func() time.Time, newBatchID func() string) TransferReportsHandler {
+	if newBatchID == nil {
+		panic("command: NewTransferReportsHandler newBatchID required")
+	}
 	return TransferReportsHandler{
-		w:   newAuthorityWriter("NewTransferReportsHandler", uow, lock, m, r, p, now),
-		log: newReportingLog("NewTransferReportsHandler", history),
+		w:          newAuthorityWriter("NewTransferReportsHandler", uow, lock, m, r, p, now),
+		log:        newReportingLog("NewTransferReportsHandler", history),
+		newBatchID: newBatchID,
 	}
 }
 
@@ -101,7 +107,7 @@ func (h TransferReportsHandler) Handle(ctx context.Context, cmd TransferReportsC
 		// Every decision is made before the first write: nothing a write does can change what a
 		// later report's decision read, and a refusal leaves the call untouched.
 		out = plan.result
-		batch := newBatchID()
+		batch := h.newBatchID()
 		rows := make([]membership.ReportingChange, 0, len(plan.movers))
 		for _, id := range plan.movers {
 			if err := h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, id, func(m *membership.Membership) (bool, error) {
