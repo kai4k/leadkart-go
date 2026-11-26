@@ -683,6 +683,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	// adapters/). [audit.Reader] is declared in internal/common/audit/
 	// next to its writer counterpart.
 	var auditReader audit.Reader = adapters.NewAuditReaderPG(pool, tx)
+	actorDirectory := adapters.NewActorDirectoryPG(pool, tx) // names the people behind audit rows (C4-2)
 	var searchIndex query.SearchIndex = adapters.NewSearchIndexPG(pool, tx)
 	var statsReader query.PlatformStatsReader = adapters.NewPlatformStatsReaderPG(pool, tx)
 
@@ -889,9 +890,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 					query.NewSearchHandler(searchIndex),
 					hybridCache,
 				),
-				ListAuditEventsByTenant: query.NewListAuditEventsByTenantHandler(auditReader),
-				ListPlatformAccess:      query.NewListPlatformAccessHandler(auditReader),
-				ListAuditEventsByUser:   query.NewListAuditEventsByUserHandler(auditReader),
+				ListAuditEventsByTenant: query.NewListAuditEventsByTenantHandler(auditReader, query.WithActors(actorDirectory)),
+				ListPlatformAccess:      query.NewListPlatformAccessHandler(auditReader, query.WithActors(actorDirectory)),
+				ListAuditEventsByUser:   query.NewListAuditEventsByUserHandler(auditReader, query.WithActors(actorDirectory)),
 
 				// Permission-elevation approval workflow (ADR 0055).
 				GetPermissionRequest:     query.NewGetPermissionRequestHandler(permissionRequests),

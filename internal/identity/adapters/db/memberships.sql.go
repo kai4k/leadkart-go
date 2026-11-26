@@ -428,6 +428,55 @@ func (q *Queries) ListActiveMembershipsInTenantPage(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listActorsInTenantByPersons = `-- name: ListActorsInTenantByPersons :many
+SELECT m.id AS membership_id, m.person_id, p.first_name, p.last_name
+FROM   identity.tenant_memberships m
+JOIN   identity.persons p ON p.id = m.person_id
+WHERE  m.tenant_id = $1::uuid
+  AND  m.person_id = ANY($2::uuid[])
+`
+
+type ListActorsInTenantByPersonsParams struct {
+	TenantID  pgtype.UUID
+	PersonIds []pgtype.UUID
+}
+
+type ListActorsInTenantByPersonsRow struct {
+	MembershipID pgtype.UUID
+	PersonID     pgtype.UUID
+	FirstName    string
+	LastName     string
+}
+
+// C4-2: names the people behind a page of audit rows, one read for the page: the member of ONE
+// tenant for each person asked, any status (a leaver still has a name). One membership per person
+// per tenant (uq_memberships_person_tenant), so a primary-key-sized probe per person. Nothing but
+// the display-name parts is selected.
+func (q *Queries) ListActorsInTenantByPersons(ctx context.Context, arg ListActorsInTenantByPersonsParams) ([]ListActorsInTenantByPersonsRow, error) {
+	rows, err := q.db.Query(ctx, listActorsInTenantByPersons, arg.TenantID, arg.PersonIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActorsInTenantByPersonsRow
+	for rows.Next() {
+		var i ListActorsInTenantByPersonsRow
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.PersonID,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAllMembershipsInTenantPage = `-- name: ListAllMembershipsInTenantPage :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,

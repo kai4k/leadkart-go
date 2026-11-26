@@ -296,6 +296,17 @@ JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
   AND  m.id = ANY(sqlc.arg(ids)::uuid[]);
 
+-- name: ListActorsInTenantByPersons :many
+-- C4-2: names the people behind a page of audit rows, one read for the page: the member of ONE
+-- tenant for each person asked, any status (a leaver still has a name). One membership per person
+-- per tenant (uq_memberships_person_tenant), so a primary-key-sized probe per person. Nothing but
+-- the display-name parts is selected.
+SELECT m.id AS membership_id, m.person_id, p.first_name, p.last_name
+FROM   identity.tenant_memberships m
+JOIN   identity.persons p ON p.id = m.person_id
+WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  m.person_id = ANY(sqlc.arg(person_ids)::uuid[]);
+
 -- name: ListInactiveMembershipsInTenantPage :many
 -- Keyset-paginated INACTIVE listing (the ?status=inactive form of the users
 -- list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's

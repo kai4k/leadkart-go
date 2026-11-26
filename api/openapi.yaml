@@ -6993,6 +6993,7 @@ components:
         id: { type: string, format: uuid }
         kind: { type: string, enum: [read, write] }
         operator_person_id: { type: string, format: uuid }
+        operator_name:  { type: string, description: 'C4-2: the LeadKart staff member''s display name. Omitted when none is on file. Only this platform trail names staff.' }
         tenant_id: { type: string, format: uuid }
         method: { type: string }
         route: { type: string, description: 'The matched pattern, e.g. `GET /api/v1/users/{userId}`; never the raw path' }
@@ -7321,6 +7322,8 @@ components:
         id:             { type: string, format: uuid }
         action:         { type: string }
         actor_id:       { type: string, format: uuid, description: 'The person who issued the command. ABSENT on the tenant feed when LeadKart support acted in an impersonation session (see `changed_by_support`): the tenant never sees the operator person id.' }
+        actor_membership_id: { type: string, format: uuid, description: 'C4-2: the member of the company who did it: the id the `actor=` filter and GET /users/names speak. Omitted for a system event and a support row. On GET /auth/me/activity it is the caller''s own membership, only on rows of the company they are signed in to.' }
+        actor_name:     { type: string, description: 'C4-2: the actor''s display name, as GET /users/names says it; a member who has left keeps theirs. Omitted for a system event and a support row (a company feed never names LeadKart staff).' }
         changed_by_support: { type: boolean, description: 'True when LeadKart support acted for the company in an impersonation session.' }
         tenant_id:      { type: string, format: uuid }
         correlation_id: { type: string, format: uuid }

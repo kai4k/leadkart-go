@@ -566,6 +566,40 @@ func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) erro
 	return err
 }
 
+const listPersonNamesByIDs = `-- name: ListPersonNamesByIDs :many
+SELECT id, first_name, last_name
+FROM   identity.persons
+WHERE  id = ANY($1::uuid[])
+`
+
+type ListPersonNamesByIDsRow struct {
+	ID        pgtype.UUID
+	FirstName string
+	LastName  string
+}
+
+// C4-2: display-name parts of the people asked (LeadKart staff on the platform trail, the caller on
+// their own feed), one primary-key probe each. persons is global, not behind row-level security.
+func (q *Queries) ListPersonNamesByIDs(ctx context.Context, personIds []pgtype.UUID) ([]ListPersonNamesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listPersonNamesByIDs, personIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPersonNamesByIDsRow
+	for rows.Next() {
+		var i ListPersonNamesByIDsRow
+		if err := rows.Scan(&i.ID, &i.FirstName, &i.LastName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const registerPersonFailedLogin = `-- name: RegisterPersonFailedLogin :one
 UPDATE identity.persons p
 SET    failed_login_count   = c.cnt,

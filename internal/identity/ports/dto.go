@@ -150,6 +150,11 @@ type AuditEventDto struct {
 	ID      string `json:"id"`
 	Action  string `json:"action"`
 	ActorID string `json:"actor_id,omitzero"`
+	// ActorMembershipID and ActorName (C4-2) say which member of the company did it: the membership
+	// id the actor= filter and GET /users/names speak, and the display name (a member who has left
+	// keeps theirs). Both are omitted for a system event and for a support row.
+	ActorMembershipID string `json:"actor_membership_id,omitzero"`
+	ActorName         string `json:"actor_name,omitzero"`
 	// ChangedBySupport is true when LeadKart support acted in an impersonation session;
 	// the operator person id is then not shown on the tenant feed.
 	ChangedBySupport bool            `json:"changed_by_support,omitzero"`
@@ -176,8 +181,11 @@ type PlatformAccessDto struct {
 	ID               string `json:"id"`
 	Kind             string `json:"kind"` // "read" or "write"
 	OperatorPersonID string `json:"operator_person_id"`
-	TenantID         string `json:"tenant_id"`
-	Method           string `json:"method"`
+	// OperatorName is the staff member's display name (C4-2); omitted when none is on file. Only
+	// this platform trail names staff: a company feed shows that support acted, never who.
+	OperatorName string `json:"operator_name,omitzero"`
+	TenantID     string `json:"tenant_id"`
+	Method       string `json:"method"`
 	// Route is the matched pattern, e.g. "GET /api/v1/users/{userId}", never the raw path.
 	Route      string            `json:"route"`
 	PathIDs    map[string]string `json:"path_ids,omitzero"`

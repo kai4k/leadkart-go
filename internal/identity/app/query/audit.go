@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,6 +34,58 @@ type AuditEventView struct {
 	// BySupport is true when an operator acted under an impersonation session: the
 	// stored user is then the OPERATOR, whose person id the tenant must not see.
 	BySupport bool
+	// ActorMembershipID and ActorName say which member of the company did it (C4-2): empty for a
+	// system event, for a support row (the operator stays unnamed) and without a [WithActors] directory.
+	ActorMembershipID string
+	ActorName         string
+}
+
+// ----- who did it (C4-2) ----------------------------------------------------
+
+// ActorRef is a person as an audit feed names them. MembershipID is empty when the lookup is by person
+// alone (the platform trail) or the person has no membership in the company asked about.
+type ActorRef struct {
+	PersonID     person.ID
+	MembershipID membership.ID
+	Name         string
+}
+
+// ActorDirectory is the consumer-side port that names the people behind audit rows, one batched read
+// per page. Any status resolves: a member who has left keeps their name (ADR 0076 L3).
+type ActorDirectory interface {
+	// InTenant returns the members of ONE company among the people asked (membership id and name).
+	InTenant(ctx context.Context, tenantID tenant.ID, people []person.ID) ([]ActorRef, error)
+	// Persons returns the names of people, whatever company they belong to (LeadKart staff names
+	// on the platform trail; the caller's own on their own feed).
+	Persons(ctx context.Context, people []person.ID) ([]ActorRef, error)
+}
+
+// AuditOption configures an audit read handler.
+type AuditOption func(*ActorDirectory)
+
+// WithActors makes a handler name the people behind its rows.
+func WithActors(d ActorDirectory) AuditOption { return func(p *ActorDirectory) { *p = d } }
+
+func auditActors(opts []AuditOption) ActorDirectory {
+	var d ActorDirectory
+	for _, o := range opts {
+		o(&d)
+	}
+	return d
+}
+
+// distinctPeople returns each non-nil id once, in first-seen order.
+func distinctPeople(ids iter.Seq[uuid.UUID]) []person.ID {
+	seen := map[uuid.UUID]struct{}{}
+	var out []person.ID
+	for id := range ids {
+		if _, dup := seen[id]; dup || id == uuid.Nil {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, person.ID(id.String()))
+	}
+	return out
 }
 
 // ----- ListAuditEventsByTenant ---------------------------------------------
@@ -54,14 +107,15 @@ type ListAuditEventsByTenantQuery struct {
 // pgxpool/pgx/sqlc imports per ADR 0047 boundary discipline.
 type ListAuditEventsByTenantHandler struct {
 	reader audit.Reader
+	actors ActorDirectory // nil: rows carry the person id only
 }
 
 // NewListAuditEventsByTenantHandler wires the handler.
-func NewListAuditEventsByTenantHandler(reader audit.Reader) ListAuditEventsByTenantHandler {
+func NewListAuditEventsByTenantHandler(reader audit.Reader, opts ...AuditOption) ListAuditEventsByTenantHandler {
 	if reader == nil {
 		panic("query: NewListAuditEventsByTenantHandler reader required")
 	}
-	return ListAuditEventsByTenantHandler{reader: reader}
+	return ListAuditEventsByTenantHandler{reader: reader, actors: auditActors(opts)}
 }
 
 // Handle returns one page of tenant-scoped events.
@@ -98,9 +152,45 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 			views[i].ActorID = ""
 		}
 	}
-	return pagination.BuildPage(views, pageSize, func(v AuditEventView) pagination.Cursor {
+	page := pagination.BuildPage(views, pageSize, func(v AuditEventView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
-	}), nil
+	})
+	if err := h.nameActors(ctx, q.TenantID, page.Items); err != nil {
+		return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_tenant: %w", err)
+	}
+	return page, nil
+}
+
+// nameActors fills the member id and name of each row's actor with one lookup for the page. A
+// support row has no ActorID by now, so the operator is neither asked about nor named.
+func (h ListAuditEventsByTenantHandler) nameActors(ctx context.Context, tenantID tenant.ID, items []AuditEventView) error {
+	if h.actors == nil || len(items) == 0 {
+		return nil
+	}
+	people := distinctPeople(func(yield func(uuid.UUID) bool) {
+		for _, v := range items {
+			if id, err := uuid.Parse(v.ActorID); err == nil && !yield(id) {
+				return
+			}
+		}
+	})
+	if len(people) == 0 {
+		return nil
+	}
+	refs, err := h.actors.InTenant(ctx, tenantID, people)
+	if err != nil {
+		return fmt.Errorf("name actors: %w", err)
+	}
+	byPerson := make(map[string]ActorRef, len(refs))
+	for _, r := range refs {
+		byPerson[r.PersonID.String()] = r
+	}
+	for i := range items {
+		if r, ok := byPerson[items[i].ActorID]; ok {
+			items[i].ActorMembershipID, items[i].ActorName = r.MembershipID.String(), r.Name
+		}
+	}
+	return nil
 }
 
 // ----- ListAuditEventsByUser -----------------------------------------------
@@ -111,19 +201,25 @@ type ListAuditEventsByUserQuery struct {
 	UserID   person.ID
 	Cursor   pagination.Cursor
 	PageSize int
+	// CallerTenantID and CallerMembershipID are the caller's membership in the company they are
+	// signed in to: the actor of each row is the caller, so that membership id names them on this
+	// company's rows (their memberships elsewhere are not read here).
+	CallerTenantID     tenant.ID
+	CallerMembershipID membership.ID
 }
 
-// ListAuditEventsByUserHandler depends on [audit.Reader] only.
+// ListAuditEventsByUserHandler depends on [audit.Reader] (and, to name the caller, an [ActorDirectory]).
 type ListAuditEventsByUserHandler struct {
 	reader audit.Reader
+	actors ActorDirectory // nil: rows carry the person id only
 }
 
 // NewListAuditEventsByUserHandler wires the handler.
-func NewListAuditEventsByUserHandler(reader audit.Reader) ListAuditEventsByUserHandler {
+func NewListAuditEventsByUserHandler(reader audit.Reader, opts ...AuditOption) ListAuditEventsByUserHandler {
 	if reader == nil {
 		panic("query: NewListAuditEventsByUserHandler reader required")
 	}
-	return ListAuditEventsByUserHandler{reader: reader}
+	return ListAuditEventsByUserHandler{reader: reader, actors: auditActors(opts)}
 }
 
 // Handle returns one page of person-scoped events.
@@ -146,9 +242,35 @@ func (h ListAuditEventsByUserHandler) Handle(ctx context.Context, q ListAuditEve
 	}
 
 	views := entriesToViews(entries)
-	return pagination.BuildPage(views, pageSize, func(v AuditEventView) pagination.Cursor {
+	page := pagination.BuildPage(views, pageSize, func(v AuditEventView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
-	}), nil
+	})
+	if err := h.nameCaller(ctx, q, page.Items); err != nil {
+		return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_user: %w", err)
+	}
+	return page, nil
+}
+
+// nameCaller names the caller on their own rows: one read of their name for the page, and their
+// membership id on the rows of the company they are in.
+func (h ListAuditEventsByUserHandler) nameCaller(ctx context.Context, q ListAuditEventsByUserQuery, items []AuditEventView) error {
+	if h.actors == nil || len(items) == 0 {
+		return nil
+	}
+	refs, err := h.actors.Persons(ctx, []person.ID{q.UserID})
+	if err != nil {
+		return fmt.Errorf("name caller: %w", err)
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	for i := range items {
+		items[i].ActorName = refs[0].Name
+		if !q.CallerTenantID.IsZero() && items[i].TenantID == q.CallerTenantID.String() {
+			items[i].ActorMembershipID = q.CallerMembershipID.String()
+		}
+	}
+	return nil
 }
 
 // ----- ListPlatformAccess ---------------------------------------------------
@@ -167,6 +289,8 @@ type PlatformAccessView struct {
 	Reason           string
 	OccurredAt       time.Time
 	DurationMs       int64
+	// OperatorName is the staff member's display name (C4-2); empty when none is on file.
+	OperatorName string
 }
 
 // ListPlatformAccessQuery filters the trail; every filter is optional.
@@ -178,14 +302,17 @@ type ListPlatformAccessQuery struct {
 
 // ListPlatformAccessHandler reads the platform-access trail. The HTTP boundary gates it on
 // platform.audit.view (platform-reserved: a Super Admin holds it).
-type ListPlatformAccessHandler struct{ reader audit.Reader }
+type ListPlatformAccessHandler struct {
+	reader audit.Reader
+	actors ActorDirectory // nil: rows carry the person id only
+}
 
 // NewListPlatformAccessHandler wires the handler.
-func NewListPlatformAccessHandler(reader audit.Reader) ListPlatformAccessHandler {
+func NewListPlatformAccessHandler(reader audit.Reader, opts ...AuditOption) ListPlatformAccessHandler {
 	if reader == nil {
 		panic("query: NewListPlatformAccessHandler reader required")
 	}
-	return ListPlatformAccessHandler{reader: reader}
+	return ListPlatformAccessHandler{reader: reader, actors: auditActors(opts)}
 }
 
 // Handle returns one page of platform-access rows.
@@ -216,9 +343,42 @@ func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAcc
 		}
 		views = append(views, v)
 	}
-	return pagination.BuildPage(views, pageSize, func(v PlatformAccessView) pagination.Cursor {
+	page := pagination.BuildPage(views, pageSize, func(v PlatformAccessView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
-	}), nil
+	})
+	if err := h.nameOperators(ctx, page.Items); err != nil {
+		return pagination.Page[PlatformAccessView]{}, fmt.Errorf("list_platform_access: %w", err)
+	}
+	return page, nil
+}
+
+// nameOperators fills the staff name of each row with one lookup for the page.
+func (h ListPlatformAccessHandler) nameOperators(ctx context.Context, items []PlatformAccessView) error {
+	if h.actors == nil || len(items) == 0 {
+		return nil
+	}
+	people := distinctPeople(func(yield func(uuid.UUID) bool) {
+		for _, v := range items {
+			if id, err := uuid.Parse(v.OperatorPersonID); err == nil && !yield(id) {
+				return
+			}
+		}
+	})
+	if len(people) == 0 {
+		return nil
+	}
+	refs, err := h.actors.Persons(ctx, people)
+	if err != nil {
+		return fmt.Errorf("name operators: %w", err)
+	}
+	byPerson := make(map[string]string, len(refs))
+	for _, r := range refs {
+		byPerson[r.PersonID.String()] = r.Name
+	}
+	for i := range items {
+		items[i].OperatorName = byPerson[items[i].OperatorPersonID]
+	}
+	return nil
 }
 
 // ----- helpers --------------------------------------------------------------
