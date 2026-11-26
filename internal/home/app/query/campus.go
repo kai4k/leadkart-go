@@ -139,69 +139,99 @@ func today(w wanted, clk clock, g gathered, nm resolved) *Today {
 	return out
 }
 
-func todayRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
-	cutoff := clk.started.AddDate(0, 0, -1)
-	switch kind {
-	case todayFollowUps:
-		a := g.agenda
-		if a.DueToday == 0 || len(a.Rows) == 0 {
-			return Row{}, false
-		}
-		r := a.Rows[0]
-		row := Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.LeadName, Place: r.City, At: r.DueAt.In(clk.loc).Format(time.RFC3339), Items: new(a.DueToday)}}
-		if r.DueAt.Before(clk.started) {
-			row.Flag = new("late")
-		}
-		return row, true
-	case todayOrdersToPack:
-		return queueRow(kind, g.queues[orderStateConfirmed], cutoff, clk, nm)
-	case todayWaitInvoice, todayInvoicesToRaise:
-		return queueRow(kind, g.queues[orderStatePacked], cutoff, clk, nm)
-	case todayParcelsNeedNote:
-		if g.dispatch.ToSend == 0 || len(g.dispatch.Waiting) == 0 {
-			return Row{}, false
-		}
-		c := g.dispatch.Waiting[0]
-		return Row{ID: c.ID, Kind: kind, Subject: Subject{
-			Name: nm.lead(nm.orders[c.OrderID].CustomerLeadID).Name, Carrier: c.Carrier, Items: new(g.dispatch.ToSend),
-		}}, true
-	case todayOverdueCollect, todayRemindersToSend:
-		rc := g.recv
-		if rc.OverdueInvoices == 0 || len(rc.Oldest) == 0 {
-			return Row{}, false
-		}
-		r := rc.Oldest[0]
-		return Row{ID: r.InvoiceID, Kind: kind, Flag: new("overdue"), AmountPaise: new(rc.OverduePaise), Subject: Subject{
-			Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.IssuedAt)), Items: new(rc.OverdueInvoices),
-		}}, true
-	case todayLateDeliveries:
-		if g.dispatch.Late == 0 || len(g.dispatch.Road) == 0 {
-			return Row{}, false
-		}
-		c := g.dispatch.Road[0]
-		lead := nm.lead(nm.orders[c.OrderID].CustomerLeadID)
-		return Row{ID: c.ID, Kind: kind, Flag: new("late"), Subject: Subject{
-			Name: lead.Name, Place: lead.City, Days: new(lateDays(clk.started, c.ExpectedAt)), Items: new(g.dispatch.Late),
-		}}, true
-	case todayBatchExpiring:
+// todayBuilders turn one kind of "today" into its row (the first record and how many there
+// are); a kind with nothing to do answers false. Keyed, so a new kind is one entry.
+var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resolved) (Row, bool){
+	todayFollowUps: followUpRow,
+	todayOrdersToPack: func(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+		return queueRow(kind, g.queues[orderStateConfirmed], clk, nm)
+	},
+	todayWaitInvoice: func(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+		return queueRow(kind, g.queues[orderStatePacked], clk, nm)
+	},
+	todayInvoicesToRaise: func(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+		return queueRow(kind, g.queues[orderStatePacked], clk, nm)
+	},
+	todayParcelsNeedNote: parcelRow,
+	todayOverdueCollect:  overdueRow,
+	todayRemindersToSend: overdueRow,
+	todayLateDeliveries:  lateDeliveryRow,
+	todayBatchExpiring: func(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
 		return stockRow(kind, homefacts.AlertBatchExpiring, "expiring", clk, g)
-	case todayBatchesHeld:
+	},
+	todayBatchesHeld: func(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
 		return stockRow(kind, homefacts.AlertBatchHeld, "held", clk, g)
-	case todayPermissions:
-		if g.approvals.Count == 0 || len(g.approvals.Oldest) == 0 {
-			return Row{}, false
-		}
-		r := g.approvals.Oldest[0]
-		return Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.RequesterName, Items: new(g.approvals.Count)}}, true
+	},
+	todayPermissions: permissionRow,
+}
+
+func todayRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	build, ok := todayBuilders[kind]
+	if !ok {
+		return Row{}, false
 	}
-	return Row{}, false
+	return build(kind, clk, g, nm)
+}
+
+func followUpRow(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
+	a := g.agenda
+	if a.DueToday == 0 || len(a.Rows) == 0 {
+		return Row{}, false
+	}
+	r := a.Rows[0]
+	row := Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.LeadName, Place: r.City, At: r.DueAt.In(clk.loc).Format(time.RFC3339), Items: new(a.DueToday)}}
+	if r.DueAt.Before(clk.started) {
+		row.Flag = new("late")
+	}
+	return row, true
+}
+
+func parcelRow(kind string, _ clock, g gathered, nm resolved) (Row, bool) {
+	if g.dispatch.ToSend == 0 || len(g.dispatch.Waiting) == 0 {
+		return Row{}, false
+	}
+	c := g.dispatch.Waiting[0]
+	return Row{ID: c.ID, Kind: kind, Subject: Subject{
+		Name: nm.lead(nm.orders[c.OrderID].CustomerLeadID).Name, Carrier: c.Carrier, Items: new(g.dispatch.ToSend),
+	}}, true
+}
+
+func overdueRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	rc := g.recv
+	if rc.OverdueInvoices == 0 || len(rc.Oldest) == 0 {
+		return Row{}, false
+	}
+	r := rc.Oldest[0]
+	return Row{ID: r.InvoiceID, Kind: kind, Flag: new("overdue"), AmountPaise: new(rc.OverduePaise), Subject: Subject{
+		Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.IssuedAt)), Items: new(rc.OverdueInvoices),
+	}}, true
+}
+
+func lateDeliveryRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	if g.dispatch.Late == 0 || len(g.dispatch.Road) == 0 {
+		return Row{}, false
+	}
+	c := g.dispatch.Road[0]
+	lead := nm.lead(nm.orders[c.OrderID].CustomerLeadID)
+	return Row{ID: c.ID, Kind: kind, Flag: new("late"), Subject: Subject{
+		Name: lead.Name, Place: lead.City, Days: new(lateDays(clk.started, c.ExpectedAt)), Items: new(g.dispatch.Late),
+	}}, true
+}
+
+func permissionRow(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+	if g.approvals.Count == 0 || len(g.approvals.Oldest) == 0 {
+		return Row{}, false
+	}
+	r := g.approvals.Oldest[0]
+	return Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.RequesterName, Items: new(g.approvals.Count)}}, true
 }
 
 // queueRow is the row of an order queue: its oldest order, how long it has waited, how many wait.
-func queueRow(kind string, q homefacts.WaitingOrders, cutoff time.Time, clk clock, nm resolved) (Row, bool) {
+func queueRow(kind string, q homefacts.WaitingOrders, clk clock, nm resolved) (Row, bool) {
 	if q.Total == 0 || len(q.Oldest) == 0 {
 		return Row{}, false
 	}
+	cutoff := clk.started.AddDate(0, 0, -1)
 	o := q.Oldest[0]
 	row := Row{ID: o.ID, Kind: kind, Subject: Subject{
 		Name: nm.lead(o.CustomerLeadID).Name, Minutes: new(int64(clk.started.Sub(o.At).Minutes())), Items: new(q.Total),

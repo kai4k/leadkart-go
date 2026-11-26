@@ -51,28 +51,51 @@ type wanted struct {
 	kind  Kind
 }
 
+// widgetsFor is which widgets this Home shows AND the caller may see: each Home lists its
+// own, and a widget needs the permission of its own app.
 func (h SummaryHandler) widgetsFor(q Query) wanted {
-	owner, office, rep, accounts := q.Kind == KindOwner, q.Kind == KindOffice, q.Kind == KindRep, q.Kind == KindAccounts
-	return wanted{
-		has: q.Has, kind: q.Kind,
-		campus:      (owner || office) && anyOf(q.Has, permLeadsRead, permOrdersRead, permStockRead, permDispatchRead, permUsersView, permPaymentsRead),
-		today:       todayKinds(q),
-		ordersMonth: owner && q.Has(permOrdersReadAll),
-		myOrders:    rep && q.Has(permOrdersRead),
-		invoices:    accounts && q.Has(permInvoicesRead),
-		paymentsAge: (owner || accounts) && q.Has(permPaymentsRead),
-		collections: accounts && q.Has(permPaymentsRead),
-		reminders:   accounts && q.Has(permPaymentsRead),
-		activity:    owner && q.Has(permUsersView),
-		packing:     office && q.Has(permOrdersRead) && q.Has(permStockRead),
-		onTheRoad:   office && q.Has(permDispatchRead),
-		stockAlerts: office && q.Has(permStockRead),
-		topProducts: owner && q.Has(permCatalogRead) && q.Has(permOrdersReadAll),
-		followUps:   rep && q.Has(permLeadsRead),
-		nextVisit:   rep && q.Has(permLeadsRead),
-		approvals:   owner && q.Has(permRolesApprove),
-		teamPerf:    owner && q.Has(permUsersView),
+	w := wanted{has: q.Has, kind: q.Kind, today: todayKinds(q)}
+	switch q.Kind {
+	case KindOwner:
+		w.ownerWidgets(q.Has)
+	case KindOffice:
+		w.officeWidgets(q.Has)
+	case KindRep:
+		w.repWidgets(q.Has)
+	case KindAccounts:
+		w.accountsWidgets(q.Has)
 	}
+	return w
+}
+
+func (w *wanted) ownerWidgets(has func(string) bool) {
+	w.campus = anyOf(has, permLeadsRead, permOrdersRead, permStockRead, permDispatchRead, permUsersView, permPaymentsRead)
+	w.ordersMonth = has(permOrdersReadAll)
+	w.paymentsAge = has(permPaymentsRead)
+	w.activity = has(permUsersView)
+	w.teamPerf = has(permUsersView)
+	w.topProducts = has(permCatalogRead) && has(permOrdersReadAll)
+	w.approvals = has(permRolesApprove)
+}
+
+func (w *wanted) officeWidgets(has func(string) bool) {
+	w.campus = anyOf(has, permLeadsRead, permOrdersRead, permStockRead, permDispatchRead, permUsersView, permPaymentsRead)
+	w.packing = has(permOrdersRead) && has(permStockRead)
+	w.onTheRoad = has(permDispatchRead)
+	w.stockAlerts = has(permStockRead)
+}
+
+func (w *wanted) repWidgets(has func(string) bool) {
+	w.myOrders = has(permOrdersRead)
+	w.followUps = has(permLeadsRead)
+	w.nextVisit = has(permLeadsRead)
+}
+
+func (w *wanted) accountsWidgets(has func(string) bool) {
+	w.invoices = has(permInvoicesRead)
+	w.paymentsAge = has(permPaymentsRead)
+	w.collections = has(permPaymentsRead)
+	w.reminders = has(permPaymentsRead)
 }
 
 // compose builds each wanted widget from what was gathered.
