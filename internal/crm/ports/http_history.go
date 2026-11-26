@@ -1,0 +1,104 @@
+package ports
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/crm/app"
+	"github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+)
+
+// historyRequest is what the two history reads share: the caller's tenant, the lead (404 when the
+// lead is outside the caller's scope, exactly like a missing one), the cursor and the page size.
+// ok false means the answer is already written.
+func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (tid tenant.ID, id crmlead.ID, cursor pagination.Cursor, pageSize int, ok bool) {
+	effTenant, ok := authn.EffectiveTenantID(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return "", "", pagination.Cursor{}, 0, false
+	}
+	tid = tenant.ID(effTenant)
+	if id, ok = parseLeadID(w, r); !ok {
+		return "", "", pagination.Cursor{}, 0, false
+	}
+	params := r.URL.Query()
+	cursor, err := pagination.Decode(params.Get("cursor"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+		return "", "", pagination.Cursor{}, 0, false
+	}
+	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
+		if n, perr := strconv.Atoi(raw); perr == nil {
+			pageSize = n
+		}
+	}
+	// the lead's scope decides: a lead the caller cannot see is 404, before anything is read
+	if _, err := readLeadDto(r.Context(), a, tid, id); err != nil {
+		if errors.Is(err, query.ErrLeadNotFound) {
+			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+		} else {
+			log.ErrorContext(r.Context(), "crm: lead scope check", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		}
+		return "", "", pagination.Cursor{}, 0, false
+	}
+	return tid, id, cursor, pageSize, true
+}
+
+// handleListLeadAssignments is GET /api/v1/crm/leads/{leadId}/assignments (ADR 0076 section 5.3): the
+// lead's assignment history, newest first, every row naming who moved it from whom to whom, when,
+// why and in which bulk batch; members who have left stay on the rows.
+func handleListLeadAssignments(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListAssignmentHistory.Handle(r.Context(), query.ListAssignmentHistoryQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: list lead assignments", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := ListLeadAssignmentsResponse{Items: make([]LeadAssignmentDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, LeadAssignmentDto{
+				ID: v.ID, LeadID: v.LeadID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
+				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
+
+// handleListLeadCalls is GET /api/v1/crm/leads/{leadId}/calls (ADR 0076 section 5.3): the calls
+// logged on the lead, newest first, each naming who logged it; members who have left stay on the rows.
+func handleListLeadCalls(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListCallLogs.Handle(r.Context(), query.ListCallLogsQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: list lead calls", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := ListLeadCallsResponse{Items: make([]LeadCallDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, LeadCallDto{
+				ID: v.ID, LeadID: v.LeadID, Outcome: v.Outcome, Notes: v.Notes, LoggedBy: v.LoggedBy, LoggedAt: v.LoggedAt,
+				CallbackWindowStartAt: v.CallbackWindowStart, CallbackWindowEndAt: v.CallbackWindowEnd,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}

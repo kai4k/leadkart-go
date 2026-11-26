@@ -71,4 +71,7 @@ type Queries struct {
 	GetLead              query.GetLeadHandler
 	ListLeads            query.ListLeadsHandler
 	ListPendingReminders query.ListPendingRemindersHandler
+	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
+	ListAssignmentHistory query.ListAssignmentHistoryHandler
+	ListCallLogs          query.ListCallLogsHandler
 }

@@ -124,6 +124,46 @@ type BulkAssignLeadsResponse struct {
 	Remaining int                 `json:"remaining"`
 }
 
+// LeadAssignmentDto is one row of GET /api/v1/crm/leads/{leadId}/assignments (ADR 0076 section 5.3).
+// Every id is a membership id; resolve names through the member names read, which includes members
+// who have left.
+type LeadAssignmentDto struct {
+	ID               string    `json:"id"`
+	LeadID           string    `json:"lead_id"`
+	PreviousAssignee string    `json:"previous_assignee_membership_id,omitzero"` // absent on the first assignment
+	Assignee         string    `json:"assignee_membership_id"`
+	AssignedBy       string    `json:"assigned_by_membership_id"`
+	Reason           string    `json:"reason,omitzero"`
+	BatchID          string    `json:"batch_id,omitzero"` // set when a bulk transfer wrote the row
+	AssignedAt       time.Time `json:"assigned_at"`
+}
+
+// ListLeadAssignmentsResponse is the page GET /api/v1/crm/leads/{leadId}/assignments returns.
+type ListLeadAssignmentsResponse struct {
+	Items      []LeadAssignmentDto `json:"items"`
+	HasMore    bool                `json:"has_more"`
+	NextCursor string              `json:"next_cursor,omitzero"`
+}
+
+// LeadCallDto is one row of GET /api/v1/crm/leads/{leadId}/calls (ADR 0076 section 5.3).
+type LeadCallDto struct {
+	ID                    string    `json:"id"`
+	LeadID                string    `json:"lead_id"`
+	Outcome               string    `json:"outcome"`
+	Notes                 string    `json:"notes,omitzero"`
+	LoggedBy              string    `json:"logged_by_membership_id"`
+	LoggedAt              time.Time `json:"logged_at"`
+	CallbackWindowStartAt time.Time `json:"callback_window_start_at,omitzero"`
+	CallbackWindowEndAt   time.Time `json:"callback_window_end_at,omitzero"`
+}
+
+// ListLeadCallsResponse is the page GET /api/v1/crm/leads/{leadId}/calls returns.
+type ListLeadCallsResponse struct {
+	Items      []LeadCallDto `json:"items"`
+	HasMore    bool          `json:"has_more"`
+	NextCursor string        `json:"next_cursor,omitzero"`
+}
+
 // HandoverSummaryResponse is GET /api/v1/crm/leads/handover-summary: what one member holds, within
 // the caller's scope, so a manager sees what a leaver leaves behind.
 type HandoverSummaryResponse struct {

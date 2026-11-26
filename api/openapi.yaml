@@ -3391,7 +3391,74 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /api/v1/crm/leads/{leadId}/assignments:
+    get:
+      tags: [crm]
+      summary: The lead's assignment history (who moved it, from whom, to whom, why)
+      description: |
+        ADR 0076 section 5.3 (the audit read behind "anything that person has done till date
+        should be audited and visible even after they have left"). Newest first,
+        cursor-paginated (ADR 0038). Every row carries membership ids only: the previous and the
+        new assignee, the actor, the reason and, for a bulk transfer, the shared `batch_id`.
+        Members who have left stay on the rows; resolve their names with the member names read,
+        which includes inactive members. Gate `crm.leads.read`; the lead must be inside the
+        caller's lead scope, else 404 `lead_not_found` exactly like a missing lead (a member who
+        used to hold the lead and no longer does has no view of it).
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListLeadAssignmentsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/calls:
+    get:
+      tags: [crm]
+      summary: The calls logged on a lead
+      description: |
+        ADR 0076 section 5.3. Newest first, cursor-paginated (ADR 0038); each row names the
+        member who logged the call by membership id, a member who has left included. Gate
+        `crm.leads.read`; a lead outside the caller's lead scope is 404 `lead_not_found`.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of calls
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListLeadCallsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     post:
       tags: [crm]
       summary: Log a call against a lead
@@ -6938,6 +7005,48 @@ components:
               lead_id: { type: string, format: uuid }
               code:    { type: string, enum: [lead_not_found] }
         remaining: { type: integer }
+
+    LeadAssignmentDto:
+      type: object
+      required: [id, lead_id, assignee_membership_id, assigned_by_membership_id, assigned_at]
+      properties:
+        id:                              { type: string, format: uuid }
+        lead_id:                         { type: string, format: uuid }
+        previous_assignee_membership_id: { type: string, format: uuid, description: Absent on the first assignment }
+        assignee_membership_id:          { type: string, format: uuid }
+        assigned_by_membership_id:       { type: string, format: uuid }
+        reason:                          { type: string }
+        batch_id:                        { type: string, format: uuid, description: Set when a bulk transfer wrote the row }
+        assigned_at:                     { type: string, format: date-time }
+
+    ListLeadAssignmentsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/LeadAssignmentDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    LeadCallDto:
+      type: object
+      required: [id, lead_id, outcome, logged_by_membership_id, logged_at]
+      properties:
+        id:                      { type: string, format: uuid }
+        lead_id:                 { type: string, format: uuid }
+        outcome:                 { type: string }
+        notes:                   { type: string }
+        logged_by_membership_id: { type: string, format: uuid }
+        logged_at:               { type: string, format: date-time }
+        callback_window_start_at: { type: string, format: date-time }
+        callback_window_end_at:   { type: string, format: date-time }
+
+    ListLeadCallsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/LeadCallDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     BulkReassignWorkItemsRequest:
       type: object
