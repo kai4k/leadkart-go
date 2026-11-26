@@ -20,7 +20,7 @@ import (
 // bulktransfer parse; the stages are CRM's own.
 func bulkCommand(req BulkAssignLeadsRequest, tid tenant.ID, actedBy string) (command.BulkAssignLeadsCommand, bulktransfer.Request, *bulktransfer.Problem) {
 	parsed, bad := bulktransfer.Parse(
-		bulktransfer.Raw{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.LeadIDs, From: req.FromAssigneeMembershipID},
+		bulktransfer.Request{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.LeadIDs, From: req.FromAssigneeMembershipID},
 		authn.CanonicalID, bulktransfer.Codes{InvalidID: errCodeInvalidLeadID, TooMany: errCodeTooManyLeads})
 	if bad != nil {
 		return command.BulkAssignLeadsCommand{}, bulktransfer.Request{}, bad

@@ -21,7 +21,7 @@ import (
 // the shared bulktransfer parse, the same one the CRM bulk assignment uses.
 func bulkCommand(req BulkReassignWorkItemsRequest, tid tenant.ID, actedBy string) (command.BulkReassignWorkItemsCommand, bulktransfer.Request, *bulktransfer.Problem) {
 	parsed, bad := bulktransfer.Parse(
-		bulktransfer.Raw{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.WorkItemIDs, From: req.FromAssigneeMembershipID},
+		bulktransfer.Request{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.WorkItemIDs, From: req.FromAssigneeMembershipID},
 		authn.CanonicalID, bulktransfer.Codes{InvalidID: errCodeInvalidWorkItemID, TooMany: errCodeTooManyWorkItems})
 	if bad != nil {
 		return command.BulkReassignWorkItemsCommand{}, bulktransfer.Request{}, bad

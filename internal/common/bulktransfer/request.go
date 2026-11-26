@@ -33,15 +33,8 @@ type Codes struct {
 	TooMany   string // more than [Max] record ids
 }
 
-// Raw is the request body as the module's DTO carries it, before any parsing.
-type Raw struct {
-	To     string
-	Reason string
-	IDs    []string
-	From   string
-}
-
-// Request is a parsed bulk transfer: canonical ids, the reason trimmed.
+// Request is a bulk transfer. [Parse] takes it as the module's DTO carries it and returns it
+// parsed: canonical ids, the reason trimmed.
 type Request struct {
 	To     string
 	Reason string
@@ -49,12 +42,12 @@ type Request struct {
 	From   string
 }
 
-// Parse turns the body into a [Request], or the 400 that names what is malformed: the target, a
+// Parse turns the body into a parsed [Request], or the 400 that names what is malformed: the target, a
 // record id, a source member, too many ids, or a selection that is not exactly one of ids / source
 // member. canon canonicalises a UUID (false = not one). It checks the shape only; the rules a
 // well-formed request must also meet (reason, target) are [Request.Validate], which a handler
 // runs after the scope check (ADR 0076 W2: 400, then 403, then 422).
-func Parse(raw Raw, canon func(string) (string, bool), codes Codes) (Request, *Problem) {
+func Parse(raw Request, canon func(string) (string, bool), codes Codes) (Request, *Problem) {
 	to, ok := canon(raw.To)
 	if !ok {
 		return Request{}, &Problem{http.StatusBadRequest, CodeInvalidMembershipID, "to_assignee_membership_id must be a UUID"}
@@ -86,7 +79,7 @@ func Parse(raw Raw, canon func(string) (string, bool), codes Codes) (Request, *P
 // Validate is the 422 half: a reason that is present, free of U+0000 and within [ReasonMaxBytes]
 // (the same code a single assignment answers), and a source member that is not the target.
 func (r Request) Validate() *Problem {
-	if strings.TrimSpace(r.Reason) == "" {
+	if r.Reason == "" { // Parse has trimmed it
 		return &Problem{http.StatusUnprocessableEntity, CodeReasonRequired, "reason is required for a bulk transfer"}
 	}
 	if err := textlimit.Bytes("reason", r.Reason, ReasonMaxBytes); err != nil {

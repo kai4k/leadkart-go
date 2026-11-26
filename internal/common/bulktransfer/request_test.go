@@ -28,17 +28,17 @@ func TestParse_OneParserForBothModules(t *testing.T) {
 	}
 	cases := []struct {
 		name string
-		raw  bulktransfer.Raw
+		raw  bulktransfer.Request
 		code string // "" = accepted
 	}{
-		{"ids", bulktransfer.Raw{To: "t", IDs: []string{"a"}}, ""},
-		{"from", bulktransfer.Raw{To: "t", From: "m"}, ""},
-		{"bad to", bulktransfer.Raw{To: "!", IDs: []string{"a"}}, "invalid_membership_id"},
-		{"bad id", bulktransfer.Raw{To: "t", IDs: []string{"!"}}, "invalid_x_id"},
-		{"bad from", bulktransfer.Raw{To: "t", From: "!"}, "invalid_membership_id"},
-		{"too many", bulktransfer.Raw{To: "t", IDs: over}, "too_many_x"},
-		{"both", bulktransfer.Raw{To: "t", IDs: []string{"a"}, From: "m"}, "invalid_selection"},
-		{"neither", bulktransfer.Raw{To: "t"}, "invalid_selection"},
+		{"ids", bulktransfer.Request{To: "t", IDs: []string{"a"}}, ""},
+		{"from", bulktransfer.Request{To: "t", From: "m"}, ""},
+		{"bad to", bulktransfer.Request{To: "!", IDs: []string{"a"}}, "invalid_membership_id"},
+		{"bad id", bulktransfer.Request{To: "t", IDs: []string{"!"}}, "invalid_x_id"},
+		{"bad from", bulktransfer.Request{To: "t", From: "!"}, "invalid_membership_id"},
+		{"too many", bulktransfer.Request{To: "t", IDs: over}, "too_many_x"},
+		{"both", bulktransfer.Request{To: "t", IDs: []string{"a"}, From: "m"}, "invalid_selection"},
+		{"neither", bulktransfer.Request{To: "t"}, "invalid_selection"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,6 +57,18 @@ func TestParse_OneParserForBothModules(t *testing.T) {
 	}
 }
 
+// Parse is the one place the reason is trimmed (review G4 final M-2): what Validate sees is already trimmed.
+func TestParse_TrimsTheReasonOnce(t *testing.T) {
+	t.Parallel()
+	got, p := bulktransfer.Parse(bulktransfer.Request{To: "t", From: "m", Reason: "  left  "}, canon, testCodes)
+	if p != nil || got.Reason != "left" {
+		t.Fatalf("Parse = %+v, %+v; want the reason trimmed to %q", got, p, "left")
+	}
+	if p := (bulktransfer.Request{To: "t", From: "m", Reason: ""}).Validate(); p == nil || p.Code != "reason_required" {
+		t.Fatalf("an empty reason: %+v, want reason_required", p)
+	}
+}
+
 func TestValidate_ReasonAndTargetAre422(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -65,7 +77,7 @@ func TestValidate_ReasonAndTargetAre422(t *testing.T) {
 		code string
 	}{
 		{"ok", bulktransfer.Request{To: "t", From: "m", Reason: "left"}, ""},
-		{"blank", bulktransfer.Request{To: "t", From: "m", Reason: "   "}, "reason_required"},
+		{"blank", bulktransfer.Request{To: "t", From: "m", Reason: ""}, "reason_required"},
 		{"nul", bulktransfer.Request{To: "t", From: "m", Reason: "a\x00b"}, "reason_invalid_characters"},
 		{"long", bulktransfer.Request{To: "t", From: "m", Reason: strings.Repeat("a", 1001)}, "reason_too_long"},
 		{"same", bulktransfer.Request{To: "m", From: "m", Reason: "left"}, "same_assignee"},
