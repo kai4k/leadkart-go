@@ -161,8 +161,8 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 		}
 		out := homefacts.Receivables{
 			ToCollectPaise: t.ToCollect, OverduePaise: t.Overdue,
-			Buckets:         homefacts.ReceivableBuckets{D0to15: t.Age015, D16to30: t.Age1630, D31to60: t.Age3160, Over60: t.AgeOver60},
-			OverdueInvoices: t.OverdueInvoices, OverdueCustomers: t.OverdueCustomers, CustomersOver30: t.CustomersOver30,
+			Buckets:      homefacts.ReceivableBuckets{D0to15: t.Age015, D16to30: t.Age1630, D31to60: t.Age3160, Over60: t.AgeOver60},
+			OpenInvoices: t.OpenInvoices, OverdueInvoices: t.OverdueInvoices, OverdueCustomers: t.OverdueCustomers, CustomersOver30: t.CustomersOver30,
 		}
 		if rows == 0 || t.Overdue == 0 {
 			return out, nil

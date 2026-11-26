@@ -209,6 +209,8 @@ type gathered struct {
 	agenda      homefacts.Agenda
 	approvals   homefacts.Approvals
 	sellers     []homefacts.SellerSale
+	todayCounts []homefacts.StateCount
+	members     int64
 }
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
@@ -229,6 +231,8 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		agenda      homefacts.Agenda
 		approvals   homefacts.Approvals
 		sellers     []homefacts.SellerSale
+		todayCounts []homefacts.StateCount
+		members     int64
 	)
 	cutoff := clk.started.AddDate(0, 0, -1) // a day ago: what "waited over 24 h" means
 	group, gctx := errgroup.WithContext(ctx)
@@ -302,7 +306,21 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 			return wrap("stock alerts", err)
 		})
 	}
-	if n.agendaRows > 0 {
+	if n.stateCountsToday {
+		group.Go(func() error {
+			v, err := h.orders.StateCounts(gctx, q.TenantID, r, clk.dayStart.UTC(), clk.dayEnd.UTC())
+			todayCounts = v
+			return wrap("orders today", err)
+		})
+	}
+	if n.members {
+		group.Go(func() error {
+			v, err := h.identity.ActiveMembers(gctx, q.TenantID)
+			members = v
+			return wrap("active members", err)
+		})
+	}
+	if n.agenda {
 		group.Go(func() error {
 			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), cutoff, n.agendaRows)
 			agenda = v
@@ -329,6 +347,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	return gathered{
 		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
 		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: sellers,
+		todayCounts: todayCounts, members: members,
 	}, name, nil
 }
 
@@ -339,8 +358,8 @@ type resolved struct {
 	leads    map[string]homefacts.LeadName
 	products map[string]string
 	members  map[string]homefacts.MemberName
-	// orderLead is the customer lead of each order a dispatch row is about.
-	orderLead map[string]string
+	// orders are the orders the dispatch rows are about (their customer and size).
+	orders map[string]homefacts.OrderRow
 }
 
 func (n resolved) lead(id string) homefacts.LeadName { return n.leads[id] }
@@ -372,15 +391,14 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gath
 	}
 	group.Go(func() error {
 		leadIDs := g.leadIDs()
-		var orderLead map[string]string
+		var orders map[string]homefacts.OrderRow
 		if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
 			rows, err := h.orders.Customers(gctx, tenantID, orderIDs)
 			if err != nil {
 				return wrap("order customers", err)
 			}
-			orderLead = make(map[string]string, len(rows))
-			for orderID, row := range rows {
-				orderLead[orderID] = row.CustomerLeadID
+			orders = rows
+			for _, row := range rows {
 				leadIDs = appendUnique(leadIDs, row.CustomerLeadID)
 			}
 		}
@@ -388,7 +406,7 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gath
 			return nil
 		}
 		v, err := h.leads.Names(gctx, tenantID, leadIDs)
-		out.leads, out.orderLead = v, orderLead
+		out.leads, out.orders = v, orders
 		return wrap("lead names", err)
 	})
 	if err := group.Wait(); err != nil {

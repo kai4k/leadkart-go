@@ -1,0 +1,233 @@
+package query
+
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+)
+
+// campus is the overview: one station per app the caller may open, the vans on the road,
+// today's orders and a peek card per station that has one. Every number is read from the facts
+// of the app the station stands for; a station the caller may not open is absent.
+//
+// What a station counts, in the words of the contract's queue: waiting is how many parcels
+// stand in front of it, over_24h the amber ones, late the red ones; attention is the part of
+// the count that needs someone now.
+//
+//	leads     the caller's reminders due by the end of today; amber: over a day late
+//	orders    orders to pack, to invoice and to send; amber: waiting over a day
+//	stock     batches expiring, expired or held and products low; red: the expired ones
+//	dispatch  notes waiting to be sent; amber: waiting over a day; red: on the road past due
+//	team      the company's active members (no queue)
+//	payments  invoices past the default credit terms; waiting is every open invoice
+func campus(w wanted, clk clock, g gathered, nm resolved) *Campus {
+	c := &Campus{Stations: []Station{}}
+	if w.has(permLeadsRead) {
+		a := g.agenda
+		c.Stations = append(c.Stations, Station{
+			Key: "leads", Count: a.DueToday, Attention: a.OverdueOver24h,
+			Queue: StationQueue{Waiting: a.DueToday, Over24h: a.OverdueOver24h},
+		})
+	}
+	if w.has(permOrdersRead) {
+		var total, over int64
+		for _, state := range []string{orderStateConfirmed, orderStatePacked, orderStateInvoiced} {
+			total += g.queues[state].Total
+			over += g.queues[state].OverCutoff
+		}
+		c.Stations = append(c.Stations, Station{Key: "orders", Count: total, Attention: over, Queue: StationQueue{Waiting: total, Over24h: over}})
+		c.OrdersInToday = new(ordersPlaced(g.todayCounts))
+	}
+	if w.has(permStockRead) {
+		t := g.stock.Totals
+		count := t[homefacts.AlertBatchExpiring] + t[homefacts.AlertBatchExpired] + t[homefacts.AlertLowStock] + t[homefacts.AlertBatchHeld]
+		c.Stations = append(c.Stations, Station{
+			Key: "stock", Count: count, Attention: t[homefacts.AlertBatchExpired] + t[homefacts.AlertBatchHeld],
+			Queue: StationQueue{Waiting: count, Late: t[homefacts.AlertBatchExpired]},
+		})
+	}
+	if w.has(permDispatchRead) {
+		d := g.dispatch
+		c.Stations = append(c.Stations, Station{
+			Key: "dispatch", Count: d.ToSend, Attention: d.ToSendOver + d.Late,
+			Queue: StationQueue{Waiting: d.ToSend, Over24h: d.ToSendOver, Late: d.Late},
+		})
+		c.Vans = vans(clk, g.dispatch.Road, nm)
+		c.Peeks.Dispatch = dispatchPeek(g.dispatch, nm)
+	}
+	if w.has(permUsersView) {
+		c.Stations = append(c.Stations, Station{Key: "team", Count: g.members})
+	}
+	if w.has(permPaymentsRead) {
+		rc := g.recv
+		c.Stations = append(c.Stations, Station{
+			Key: "payments", Count: rc.OverdueInvoices, Attention: rc.OverdueInvoices, AmountPaise: new(rc.ToCollectPaise),
+			Queue: StationQueue{Waiting: rc.OpenInvoices, Late: rc.OverdueInvoices},
+		})
+		c.Peeks.Payments = paymentsPeek(clk, g, nm)
+	}
+	return c
+}
+
+// ordersPlaced counts the orders placed in the window, the cancelled ones left out.
+func ordersPlaced(counts []homefacts.StateCount) int64 {
+	var n int64
+	for _, c := range counts {
+		if c.State != orderStateCancelled {
+			n += c.Count
+		}
+	}
+	return n
+}
+
+// vans are the consignments on the road, the late ones first.
+func vans(clk clock, road []homefacts.Consignment, nm resolved) []Van {
+	out := make([]Van, 0, len(road))
+	for _, c := range road {
+		out = append(out, Van{
+			ID: c.ID, Ref: c.Docket, City: nm.lead(nm.orders[c.OrderID].CustomerLeadID).City, LateDays: lateDays(clk.started, c.ExpectedAt),
+		})
+	}
+	return out
+}
+
+// daysOverdue is how many whole days past the default credit terms an invoice is.
+func daysOverdue(clk clock, issued time.Time) int64 {
+	due := issued.In(clk.loc).AddDate(0, 0, clk.policy.CreditTermsDays)
+	return int64(clk.started.Sub(due).Hours() / 24)
+}
+
+func paymentsPeek(clk clock, g gathered, nm resolved) *PaymentsPeek {
+	rows := make([]PeekRow, 0, len(g.recv.Oldest))
+	for _, r := range g.recv.Oldest {
+		rows = append(rows, PeekRow{
+			ID: r.InvoiceID, Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber,
+			Days: new(daysOverdue(clk, r.IssuedAt)), AmountPaise: new(r.OutstandingPaise),
+		})
+	}
+	var today int64
+	if n := len(g.collected); n > 0 && g.collected[n-1].Date == clk.dayStart.Format(time.DateOnly) {
+		today = g.collected[n-1].Paise
+	}
+	return &PaymentsPeek{
+		AmountPaise: g.recv.ToCollectPaise, OverduePaise: g.recv.OverduePaise, OverdueCustomers: g.recv.OverdueCustomers,
+		CameInTodayPaise: today, Rows: rows,
+	}
+}
+
+// dispatchPeek is the dispatch card: the notes waiting to be sent and the late ones on the
+// road. Go has no pickup schedule, so there is no pickup time or carrier on the card.
+func dispatchPeek(d homefacts.DispatchState, nm resolved) *DispatchPeek {
+	rows := make([]PeekRow, 0, len(d.Waiting))
+	for _, c := range d.Waiting {
+		order := nm.orders[c.OrderID]
+		rows = append(rows, PeekRow{ID: c.ID, Name: nm.lead(order.CustomerLeadID).Name, Place: nm.lead(order.CustomerLeadID).City, Items: new(order.Items)})
+	}
+	return &DispatchPeek{ToSend: d.ToSend, Late: d.Late, Rows: rows}
+}
+
+// today lists what needs doing today: one row per kind of the Home the caller may see and that
+// has something to do, carrying the first record and how many there are (subject.items).
+func today(w wanted, clk clock, g gathered, nm resolved) *Today {
+	out := &Today{Items: []Row{}}
+	for _, kind := range w.today {
+		if row, ok := todayRow(kind, clk, g, nm); ok {
+			out.Items = append(out.Items, row)
+		}
+	}
+	out.Count = int64(len(out.Items))
+	return out
+}
+
+func todayRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	cutoff := clk.started.AddDate(0, 0, -1)
+	switch kind {
+	case todayFollowUps:
+		a := g.agenda
+		if a.DueToday == 0 || len(a.Rows) == 0 {
+			return Row{}, false
+		}
+		r := a.Rows[0]
+		row := Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.LeadName, Place: r.City, At: r.DueAt.In(clk.loc).Format(time.RFC3339), Items: new(a.DueToday)}}
+		if r.DueAt.Before(clk.started) {
+			row.Flag = new("late")
+		}
+		return row, true
+	case todayOrdersToPack:
+		return queueRow(kind, g.queues[orderStateConfirmed], cutoff, clk, nm)
+	case todayWaitInvoice, todayInvoicesToRaise:
+		return queueRow(kind, g.queues[orderStatePacked], cutoff, clk, nm)
+	case todayParcelsNeedNote:
+		if g.dispatch.ToSend == 0 || len(g.dispatch.Waiting) == 0 {
+			return Row{}, false
+		}
+		c := g.dispatch.Waiting[0]
+		return Row{ID: c.ID, Kind: kind, Subject: Subject{
+			Name: nm.lead(nm.orders[c.OrderID].CustomerLeadID).Name, Carrier: c.Carrier, Items: new(g.dispatch.ToSend),
+		}}, true
+	case todayOverdueCollect, todayRemindersToSend:
+		rc := g.recv
+		if rc.OverdueInvoices == 0 || len(rc.Oldest) == 0 {
+			return Row{}, false
+		}
+		r := rc.Oldest[0]
+		return Row{ID: r.InvoiceID, Kind: kind, Flag: new("overdue"), AmountPaise: new(rc.OverduePaise), Subject: Subject{
+			Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.IssuedAt)), Items: new(rc.OverdueInvoices),
+		}}, true
+	case todayLateDeliveries:
+		if g.dispatch.Late == 0 || len(g.dispatch.Road) == 0 {
+			return Row{}, false
+		}
+		c := g.dispatch.Road[0]
+		lead := nm.lead(nm.orders[c.OrderID].CustomerLeadID)
+		return Row{ID: c.ID, Kind: kind, Flag: new("late"), Subject: Subject{
+			Name: lead.Name, Place: lead.City, Days: new(lateDays(clk.started, c.ExpectedAt)), Items: new(g.dispatch.Late),
+		}}, true
+	case todayBatchExpiring:
+		return stockRow(kind, homefacts.AlertBatchExpiring, "expiring", clk, g)
+	case todayBatchesHeld:
+		return stockRow(kind, homefacts.AlertBatchHeld, "held", clk, g)
+	case todayPermissions:
+		if g.approvals.Count == 0 || len(g.approvals.Oldest) == 0 {
+			return Row{}, false
+		}
+		r := g.approvals.Oldest[0]
+		return Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.RequesterName, Items: new(g.approvals.Count)}}, true
+	}
+	return Row{}, false
+}
+
+// queueRow is the row of an order queue: its oldest order, how long it has waited, how many wait.
+func queueRow(kind string, q homefacts.WaitingOrders, cutoff time.Time, clk clock, nm resolved) (Row, bool) {
+	if q.Total == 0 || len(q.Oldest) == 0 {
+		return Row{}, false
+	}
+	o := q.Oldest[0]
+	row := Row{ID: o.ID, Kind: kind, Subject: Subject{
+		Name: nm.lead(o.CustomerLeadID).Name, Minutes: new(int64(clk.started.Sub(o.At).Minutes())), Items: new(q.Total),
+	}}
+	if o.At.Before(cutoff) {
+		row.Flag = new(flagOver24h)
+	}
+	return row, true
+}
+
+// stockRow is the row of a stock alert kind: its first batch and how many there are.
+func stockRow(kind, alert, flag string, clk clock, g gathered) (Row, bool) {
+	total := g.stock.Totals[alert]
+	if total == 0 {
+		return Row{}, false
+	}
+	for _, it := range g.stock.Items {
+		if it.Kind != alert {
+			continue
+		}
+		row := Row{ID: it.BatchID, Kind: kind, Flag: new(flag), Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber, Items: new(total)}}
+		if alert == homefacts.AlertBatchExpiring {
+			today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
+			row.Subject.Days = new(int64(it.Expiry.Sub(today).Hours() / 24))
+		}
+		return row, true
+	}
+	return Row{}, false
+}

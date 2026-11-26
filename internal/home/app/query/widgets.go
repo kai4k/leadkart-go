@@ -87,6 +87,7 @@ type StationQueue struct {
 // Van is a consignment on the road.
 type Van struct {
 	ID       string `json:"id"`
+	Ref      string `json:"ref,omitzero"` // the docket number, when the note has one
 	City     string `json:"city"`
 	LateDays int64  `json:"late_days"`
 }
@@ -235,6 +236,7 @@ type OnTheRoad struct {
 // RoadItem is one consignment on the road.
 type RoadItem struct {
 	ID       string `json:"id"`
+	Ref      string `json:"ref,omitzero"` // the docket number, when the note has one
 	Name     string `json:"name"`
 	City     string `json:"city"`
 	LateDays int64  `json:"late_days"`

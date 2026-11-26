@@ -57,6 +57,7 @@ SELECT COALESCE(sum(outstanding_paise), 0)::bigint AS to_collect,
        (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_16')::timestamptz AND issued_at > sqlc.arg('cut_31')::timestamptz), 0))::bigint AS age_16_30,
        (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz AND issued_at > sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_31_60,
        (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_over_60,
+       (count(*))::bigint AS open_invoices,
        (count(*) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_invoices,
        (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_customers,
        (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz))::bigint AS customers_over_30

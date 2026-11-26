@@ -85,6 +85,6 @@ func TestPackingProgress_CountsThePackedAgainstTheOrdersToPack(t *testing.T) {
 	o := &fakeOrders{queues: map[string]homefacts.WaitingOrders{"packed": {Total: 9}, "confirmed": {Total: 7}}}
 	s := ask(t, o, &fakeLeads{}, query.KindOffice, "orders.orders.read", "inventory.stock.read")
 	require.Equal(t, &query.PackingProgress{Packed: 9, Total: 16, Items: []query.PackingOrder{}}, s.Widgets.PackingProgress)
-	require.ElementsMatch(t, []string{"packed", "confirmed"}, o.gotStates)
+	require.ElementsMatch(t, []string{"packed", "confirmed", "invoiced"}, o.gotStates, "one queues read serves the packing counts and the campus orders station")
 	require.Nil(t, ask(t, o, &fakeLeads{}, query.KindOffice, "orders.orders.read").Widgets.PackingProgress, "needs the stock permission too")
 }

@@ -15,6 +15,9 @@ const (
 	orderStateComplete  = "complete"
 	orderStateConfirmed = "confirmed"
 	orderStatePacked    = "packed"
+	orderStateInvoiced  = "invoiced"
+	vanRows             = 8
+	peekRows            = 3
 
 	invoiceQueueRows = 4
 	myOrdersRows     = 4
@@ -41,11 +44,19 @@ type wanted struct {
 	ordersMonth, myOrders, invoices, paymentsAge, collections, reminders, activity, packing bool
 	onTheRoad, stockAlerts, topProducts                                                     bool
 	followUps, nextVisit, approvals, teamPerf                                               bool
+	campus                                                                                  bool
+	// today are the kinds of "today" the caller may see on this Home, in the order shown.
+	today []string
+	has   func(string) bool
+	kind  Kind
 }
 
 func (h SummaryHandler) widgetsFor(q Query) wanted {
 	owner, office, rep, accounts := q.Kind == KindOwner, q.Kind == KindOffice, q.Kind == KindRep, q.Kind == KindAccounts
 	return wanted{
+		has: q.Has, kind: q.Kind,
+		campus:      (owner || office) && anyOf(q.Has, permLeadsRead, permOrdersRead, permStockRead, permDispatchRead, permUsersView, permPaymentsRead),
+		today:       todayKinds(q),
 		ordersMonth: owner && q.Has(permOrdersReadAll),
 		myOrders:    rep && q.Has(permOrdersRead),
 		invoices:    accounts && q.Has(permInvoicesRead),
@@ -62,60 +73,6 @@ func (h SummaryHandler) widgetsFor(q Query) wanted {
 		approvals:   owner && q.Has(permRolesApprove),
 		teamPerf:    owner && q.Has(permUsersView),
 	}
-}
-
-// needs is which facts the wanted widgets share between them: each is read once.
-type needs struct {
-	stateCounts     bool
-	queueStates     []string
-	queueRows       int
-	recent          int
-	receivables     bool
-	receivableRows  int
-	collected       bool
-	payments        int
-	topProducts     int
-	dispatchRoad    int
-	dispatchWaiting int
-	stockPerKind    int
-	agendaRows      int
-	approvalRows    int
-	sellerRows      int
-}
-
-func (w wanted) needs() needs {
-	n := needs{
-		stateCounts:  w.ordersMonth,
-		recent:       pick(w.myOrders, myOrdersRows),
-		receivables:  w.paymentsAge || w.reminders,
-		collected:    w.collections,
-		payments:     pick(w.activity, activityRows),
-		topProducts:  pick(w.topProducts, topProductRows),
-		dispatchRoad: pick(w.onTheRoad, roadRows),
-		stockPerKind: pick(w.stockAlerts, stockPerKind),
-		agendaRows:   pick(w.followUps || w.nextVisit, followUpRows),
-		approvalRows: pick(w.approvals, approvalRows),
-		sellerRows:   pick(w.teamPerf, teamRows),
-	}
-	n.receivableRows = pick(w.reminders, reminderRows)
-	n.queueRows = 1 // the counts only
-	if w.invoices {
-		n.queueRows = invoiceQueueRows
-	}
-	if w.ordersMonth || w.invoices || w.packing {
-		n.queueStates = append(n.queueStates, orderStatePacked)
-	}
-	if w.packing {
-		n.queueStates = append(n.queueStates, orderStateConfirmed)
-	}
-	return n
-}
-
-func pick(on bool, n int) int {
-	if on {
-		return n
-	}
-	return 0
 }
 
 // compose builds each wanted widget from what was gathered.
@@ -164,6 +121,12 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 	}
 	if want.teamPerf {
 		w.TeamPerformance = teamPerformance(clk, g.sellers, nm)
+	}
+	if want.campus {
+		w.Campus = campus(want, clk, g, nm)
+	}
+	if len(want.today) > 0 {
+		w.Today = today(want, clk, g, nm)
 	}
 }
 
@@ -326,8 +289,8 @@ func lateDays(now, expected time.Time) int64 {
 func onTheRoad(clk clock, road []homefacts.Consignment, nm resolved) *OnTheRoad {
 	out := &OnTheRoad{Items: make([]RoadItem, 0, len(road))}
 	for _, c := range road {
-		lead := nm.lead(nm.orderLead[c.OrderID])
-		it := RoadItem{ID: c.ID, Name: lead.Name, City: lead.City, LateDays: lateDays(clk.started, c.ExpectedAt)}
+		lead := nm.lead(nm.orders[c.OrderID].CustomerLeadID)
+		it := RoadItem{ID: c.ID, Ref: c.Docket, Name: lead.Name, City: lead.City, LateDays: lateDays(clk.started, c.ExpectedAt)}
 		if !c.ExpectedAt.IsZero() {
 			it.ETA = c.ExpectedAt.In(clk.loc).Format(time.DateOnly)
 		}

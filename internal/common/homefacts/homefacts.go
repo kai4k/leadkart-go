@@ -82,6 +82,7 @@ type Receivables struct {
 	ToCollectPaise   int64
 	OverduePaise     int64
 	Buckets          ReceivableBuckets
+	OpenInvoices     int64
 	OverdueInvoices  int64
 	OverdueCustomers int64
 	CustomersOver30  int64

@@ -63,6 +63,7 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 	require.Equal(t, total, got.ToCollectPaise)
 	require.Equal(t, total, got.OverduePaise, "40 days old against 30-day terms is overdue")
 	require.Equal(t, total, got.Buckets.D31to60)
+	require.EqualValues(t, 1, got.OpenInvoices)
 	require.EqualValues(t, 1, got.OverdueInvoices)
 	require.EqualValues(t, 1, got.OverdueCustomers)
 	require.EqualValues(t, 1, got.CustomersOver30)
