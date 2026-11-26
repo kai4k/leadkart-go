@@ -137,6 +137,11 @@ func TestE2E_QuotationCreate_NeedsTheLeadInScope(t *testing.T) {
 	if r := create(owner.AccessToken, other); r.status != http.StatusCreated {
 		t.Errorf("the owner (all scope) creates on any lead: %d %s, want 201", r.status, r.body)
 	}
+	// review G4 M-1: the whole-company scope still gets 404 lead_not_found for a lead that does not
+	// exist, byte-identical to the rep's answer (W3)
+	if r := create(owner.AccessToken, uuid.NewString()); r.status != http.StatusNotFound || errorCode(t, r.body) != "lead_not_found" || string(r.body) != string(unknown.body) {
+		t.Errorf("the owner on an unknown lead: %d %s, want 404 lead_not_found like %s", r.status, r.body, unknown.body)
+	}
 }
 
 // TestE2E_FunctionalAll_DispatchAndAccountsSeeEveryOrder: the dispatch and accounts

@@ -47,9 +47,10 @@ func (f *leadsFake) LeadIDsAssignedTo(_ context.Context, _ tenancy.ID, members [
 	return out, f.err
 }
 
-func (f *leadsFake) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, error) {
+func (f *leadsFake) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, bool, error) {
 	f.calls++
-	return f.assignee[lead], f.err
+	a, found := f.assignee[lead]
+	return a, found, f.err
 }
 
 type teamFake struct{ under map[string][]string }

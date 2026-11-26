@@ -40,11 +40,11 @@ func (a assignees) LeadIDsAssignedTo(context.Context, tenancy.ID, []string) ([]s
 	return []string{a.lead}, nil
 }
 
-func (a assignees) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, error) {
+func (a assignees) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, bool, error) {
 	if lead == a.lead {
-		return a.assignee, nil
+		return a.assignee, true, nil
 	}
-	return "", nil
+	return "", false, nil
 }
 
 func TestWriteQuotationResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {

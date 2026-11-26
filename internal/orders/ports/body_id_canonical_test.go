@@ -41,13 +41,21 @@ func newBodyIDWorld() *bodyIDWorld {
 	return &bodyIDWorld{
 		tid:  uuid.NewString(),
 		repo: repo,
-		app: app.Application{Commands: app.Commands{
+		app: app.Application{Leads: knownLeadSource{unusedLeadSource{}}, Commands: app.Commands{
 			CreateQuotation: command.NewCreateQuotationHandler(repo, now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
 			ReviseQuotation: command.NewReviseQuotationHandler(repo, now),
 		}, Queries: app.Queries{
 			GetQuotation: query.NewGetQuotationHandler(repo, unusedLeadSource{}),
 		}},
 	}
+}
+
+// knownLeadSource knows every lead id, for the create route that checks the lead exists (review G4
+// M-1) even for a whole-company caller; every other lookup is the unused source's.
+type knownLeadSource struct{ unusedLeadSource }
+
+func (knownLeadSource) AssigneeOf(context.Context, tenancy.ID, string) (string, bool, error) {
+	return "", true, nil
 }
 
 // unusedLeadSource backs a caller whose scope is the whole company, which never asks it anything.
@@ -57,8 +65,8 @@ func (unusedLeadSource) LeadIDsAssignedTo(context.Context, tenancy.ID, []string)
 	return nil, errors.New("unexpected lead lookup: the test caller sees every quotation")
 }
 
-func (unusedLeadSource) AssigneeOf(context.Context, tenancy.ID, string) (string, error) {
-	return "", errors.New("unexpected lead lookup: the test caller sees every quotation")
+func (unusedLeadSource) AssigneeOf(context.Context, tenancy.ID, string) (string, bool, error) {
+	return "", false, errors.New("unexpected lead lookup: the test caller sees every quotation")
 }
 
 func (w *bodyIDWorld) post(t *testing.T, h http.Handler, body string, pathID string) *httptest.ResponseRecorder {
