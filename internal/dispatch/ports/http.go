@@ -1,12 +1,14 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
@@ -117,9 +119,7 @@ func handleGet(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		got, err := a.Queries.GetConsignmentNote.Handle(r.Context(), query.GetConsignmentNoteQuery{
-			TenantID: tid, ConsignmentNoteID: id,
-		})
+		dto, err := readNoteDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrConsignmentNoteNotFound):
 			writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
@@ -127,9 +127,19 @@ func handleGet(log *slog.Logger, a app.Application) http.Handler {
 			log.ErrorContext(r.Context(), "dispatch: get consignment note", "err", err)
 			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
 		default:
-			writeJSON(w, http.StatusOK, consignmentNoteToDto(*got))
+			writeJSON(w, http.StatusOK, dto)
 		}
 	})
+}
+
+// readNoteDto is the single-note read shared by GET /dispatch/consignment-notes/{id}
+// and every note write's answer (ADR 0074).
+func readNoteDto(ctx context.Context, a app.Application, tid tenant.ID, id consignmentnote.ID) (ConsignmentNoteDto, error) {
+	got, err := a.Queries.GetConsignmentNote.Handle(ctx, query.GetConsignmentNoteQuery{TenantID: tid, ConsignmentNoteID: id})
+	if err != nil {
+		return ConsignmentNoteDto{}, err
+	}
+	return consignmentNoteToDto(*got), nil
 }
 
 func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
@@ -185,7 +195,7 @@ func handleMarkDispatched(log *slog.Logger, a app.Application) http.Handler {
 			DocketNumber:             req.DocketNumber,
 			TransitionedByMembership: actor,
 		})
-		writeNoteResult(w, log, r, a, tid, id, err, "mark dispatched")
+		writeNoteResult(w, log, r, a, tid, id, "mark dispatched", err)
 	})
 }
 
@@ -199,7 +209,7 @@ func handleMarkInTransit(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, ConsignmentNoteID: id,
 			TransitionedByMembership: actor,
 		})
-		writeNoteResult(w, log, r, a, tid, id, err, "mark in transit")
+		writeNoteResult(w, log, r, a, tid, id, "mark in transit", err)
 	})
 }
 
@@ -213,7 +223,7 @@ func handleMarkDelivered(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, ConsignmentNoteID: id,
 			TransitionedByMembership: actor,
 		})
-		writeNoteResult(w, log, r, a, tid, id, err, "mark delivered")
+		writeNoteResult(w, log, r, a, tid, id, "mark delivered", err)
 	})
 }
 
@@ -237,7 +247,7 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 			Reason:                   req.Reason,
 			TransitionedByMembership: actor,
 		})
-		writeNoteResult(w, log, r, a, tid, id, err, "mark failed")
+		writeNoteResult(w, log, r, a, tid, id, "mark failed", err)
 	})
 }
 
@@ -292,25 +302,22 @@ func writeInvalid(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
 }
 
-// writeNoteResult answers a consignment-note write: on success 200 with the note
-// as GET /dispatch/consignment-notes/{id} returns it (same query, same
-// projection; the response IS the refetch, ADR 0038 web contract); otherwise the
-// mapped refusal.
-func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id consignmentnote.ID, err error, op string) {
-	if err != nil {
-		mapMutationErr(w, log, r, err, op)
-		return
-	}
-	got, err := a.Queries.GetConsignmentNote.Handle(r.Context(), query.GetConsignmentNoteQuery{TenantID: tid, ConsignmentNoteID: id})
-	switch {
-	case errors.Is(err, query.ErrConsignmentNoteNotFound):
-		writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
-	case err != nil:
-		log.ErrorContext(r.Context(), "dispatch: read consignment note after "+op, "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
-	default:
-		writeJSON(w, http.StatusOK, consignmentNoteToDto(*got))
-	}
+// writeNoteResult answers a consignment-note write (ADR 0074): the note as GET
+// /dispatch/consignment-notes/{id} returns it, to a caller who holds
+// dispatch.consignment_notes.read; otherwise 204 once the write committed.
+func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id consignmentnote.ID, op string, err error) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[ConsignmentNoteDto]{
+		Log: log, What: "dispatch: read consignment note after " + op, Status: http.StatusOK, Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { mapMutationErr(w, log, r, err, op) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.Satisfies(ctx, permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read)
+		},
+		Read: func(ctx context.Context) (ConsignmentNoteDto, error) {
+			return readNoteDto(ctx, a, tid, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, query.ErrConsignmentNoteNotFound) },
+		WriteJSON: writeJSON,
+	})
 }
 
 // mapMutationErr maps a failed consignment-note write (err is never nil); success is [writeNoteResult].

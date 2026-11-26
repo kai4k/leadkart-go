@@ -1,9 +1,9 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -247,10 +249,7 @@ func handleGetProduct(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		v, err := a.Queries.GetProduct.Handle(r.Context(), query.GetProductQuery{
-			TenantID:  tenant.ID(effTenant),
-			ProductID: product.ID(id.String()),
-		})
+		dto, err := readProductDto(r.Context(), a, tenant.ID(effTenant), product.ID(id.String()))
 		switch {
 		case errors.Is(err, product.ErrNotFound):
 			writeError(w, http.StatusNotFound, ErrCodeNotFound, "")
@@ -260,7 +259,7 @@ func handleGetProduct(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, productViewToDto(v))
+		writeJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -304,31 +303,48 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 			ExpiryAlertThresholdDays: req.ExpiryAlertThresholdDays,
 			ProductCategory:          req.ProductCategory,
 		})
-		var refusal *command.FieldRefusal
-		switch {
-		case errors.As(err, &refusal):
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
-			return
-		case errors.Is(err, product.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeNotFound, "")
-			return
-		case errors.Is(err, product.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "update product failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		// 200 with the product as GET returns it (ADR 0038 web contract: the response IS the refetch).
-		v, err := a.Queries.GetProduct.Handle(r.Context(), query.GetProductQuery{
-			TenantID: tenant.ID(effTenant), ProductID: product.ID(id.String())})
-		if err != nil {
-			log.ErrorContext(r.Context(), "read product after update failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		writeJSON(w, http.StatusOK, productViewToDto(v))
+		writeProductResult(w, log, r, a, tenant.ID(effTenant), product.ID(id.String()), "update product", err)
+	})
+}
+
+// readProductDto is the single-product read shared by GET /inventory/products/{id} and
+// every product write's answer (ADR 0074).
+func readProductDto(ctx context.Context, a app.Application, tid tenant.ID, id product.ID) (ProductDto, error) {
+	v, err := a.Queries.GetProduct.Handle(ctx, query.GetProductQuery{TenantID: tid, ProductID: id})
+	if err != nil {
+		return ProductDto{}, err
+	}
+	return productViewToDto(v), nil
+}
+
+// writeProductResult answers a product write (ADR 0074): the product as GET
+// /inventory/products/{id} returns it, to a caller who holds inventory.catalog.read;
+// otherwise 204 once the write committed.
+func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id product.ID, op string, err error) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[ProductDto]{
+		Log: log, What: "read product after " + op, Status: http.StatusOK, Err: err,
+		MapErr: func(w http.ResponseWriter, err error) {
+			var refusal *command.FieldRefusal
+			switch {
+			case errors.As(err, &refusal):
+				writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
+			case errors.Is(err, product.ErrNotFound):
+				writeError(w, http.StatusNotFound, ErrCodeNotFound, "")
+			case errors.Is(err, product.ErrInvalid):
+				writeError(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
+			default:
+				log.ErrorContext(r.Context(), op+" failed", "err", err)
+				writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			}
+		},
+		MayRead: func(ctx context.Context) bool {
+			return authn.Satisfies(ctx, permission.IdentityPermissions.Inventory.Catalog.Read)
+		},
+		Read: func(ctx context.Context) (ProductDto, error) {
+			return readProductDto(ctx, a, tid, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, product.ErrNotFound) },
+		WriteJSON: writeJSON,
 	})
 }
 
@@ -362,25 +378,7 @@ func handleChangeProductStatus(log *slog.Logger, a app.Application, reactivate b
 		} else {
 			err = a.Commands.DeactivateProduct.Handle(r.Context(), cmd)
 		}
-		switch {
-		case errors.Is(err, product.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeNotFound, "")
-			return
-		case errors.Is(err, product.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "change product status failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		v, err := a.Queries.GetProduct.Handle(r.Context(), query.GetProductQuery{TenantID: cmd.TenantID, ProductID: cmd.ProductID})
-		if err != nil {
-			log.ErrorContext(r.Context(), "read product after status change failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		writeJSON(w, http.StatusOK, productViewToDto(v))
+		writeProductResult(w, log, r, a, cmd.TenantID, cmd.ProductID, "change product status", err)
 	})
 }
 
