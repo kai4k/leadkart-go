@@ -69,6 +69,9 @@ type platformPermissions struct {
 	TenantsView, TenantsCreate, TenantsManage string
 	UsersView, UsersCreate, UsersManage       string
 	RolesView, RolesManage                    string
+	// AuditView reads the platform-access trail (GET /platform/audit/access, ADR 0076 P5).
+	// Platform-reserved: tenant.admin never implies it.
+	AuditView string
 	// ImpersonationManage opens, lists and ends impersonation sessions
 	// (POST/GET/DELETE /platform/impersonation/sessions). A session mints a
 	// tenant.admin token for any tenant, so it is its own permission: being
@@ -109,7 +112,9 @@ type rolesPermissions struct {
 //
 // ReadTeam (ADR 0075) widens the "only my assigned leads" filter to the caller's own plus
 // everyone under them in the reporting hierarchy; ReadAll widens it to the company.
-type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll string }
+//
+// ReadUnassigned (ADR 0076 V5) widens crm.leads.read to the leads that have no assignee yet.
+type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll, ReadUnassigned string }
 
 // crmPermissions groups the CRM bounded context surface. Slice 1 only
 // ships the Leads namespace; CallLogs / Reminders / AssignmentHistory
@@ -152,7 +157,10 @@ type inventoryPermissions struct {
 // ReadAll (team-wide visibility via the org hierarchy) + Reassign
 // (move a work item to a different membership in the manager's chain
 // per §6.7 visibility rule).
-type tasksWorkItemsPermissions struct{ Read, ReadAll, Manage, Reassign string }
+//
+// ReadTeam (ADR 0076) is the middle tier: the caller's own plus everyone under them in the
+// reporting tree. ReadAll is the whole company.
+type tasksWorkItemsPermissions struct{ Read, ReadTeam, ReadAll, Manage, Reassign string }
 
 // tasksPermissions groups the Tasks bounded context surface. Slice 1
 // only ships the WorkItems namespace; future Reminders / Templates
@@ -285,6 +293,7 @@ var IdentityPermissions = struct {
 		RolesManage:         "platform.roles.manage",
 		ImpersonationManage: "platform.impersonation.manage",
 		TenantsOwnership:    "platform.tenants.ownership",
+		AuditView:           "platform.audit.view",
 	},
 	Tenants: tenantsPermissions{
 		View:           "identity.tenants.view",
@@ -319,6 +328,8 @@ var IdentityPermissions = struct {
 			Manage:   "crm.leads.manage",
 			ReadTeam: "crm.leads.read_team",
 			ReadAll:  "crm.leads.read_all",
+
+			ReadUnassigned: "crm.leads.read_unassigned",
 		},
 	},
 
@@ -347,6 +358,7 @@ var IdentityPermissions = struct {
 	Tasks: tasksPermissions{
 		WorkItems: tasksWorkItemsPermissions{
 			Read:     "tasks.work_items.read",
+			ReadTeam: "tasks.work_items.read_team",
 			ReadAll:  "tasks.work_items.read_all",
 			Manage:   "tasks.work_items.manage",
 			Reassign: "tasks.work_items.reassign",
@@ -403,6 +415,7 @@ func allNames() []string {
 		p.Platform.TenantsView, p.Platform.TenantsCreate, p.Platform.TenantsManage,
 		p.Platform.UsersView, p.Platform.UsersCreate, p.Platform.UsersManage,
 		p.Platform.RolesView, p.Platform.RolesManage, p.Platform.ImpersonationManage, p.Platform.TenantsOwnership,
+		p.Platform.AuditView,
 		p.Tenants.View, p.Tenants.Update, p.Tenants.UpdateSettings,
 		p.Tenants.Suspend, p.Tenants.Activate,
 		p.Users.View, p.Users.Create, p.Users.Update,
@@ -412,7 +425,7 @@ func allNames() []string {
 		p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 
 		// CRM bounded context (ADR 0060).
-		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll,
+		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned,
 
 		// Platform bounded context (ADR 0059).
 		p.PlatformUnverifiedContacts.Manage,
@@ -424,7 +437,7 @@ func allNames() []string {
 		p.Inventory.Stock.Read, p.Inventory.Stock.Manage,
 
 		// Tasks bounded context (BRD §6.8).
-		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.ReadAll,
+		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.ReadTeam, p.Tasks.WorkItems.ReadAll,
 		p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign,
 
 		// Dispatch bounded context (ADR 0063).

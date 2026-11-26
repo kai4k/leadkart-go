@@ -22,10 +22,12 @@ var testNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 func TestDefaultRoleCatalog_ContainsExpectedNames(t *testing.T) {
 	t.Parallel()
 	specs := seed.DefaultRoleCatalog()
-	if len(specs) != 14 {
-		t.Fatalf("catalog size: got %d want 14 (13 .NET roles + Team Lead, ADR 0069)", len(specs))
+	if len(specs) != 16 {
+		t.Fatalf("catalog size: got %d want 16 (13 .NET roles + Team Lead ADR 0069 + Accounts Manager and Executive ADR 0076)", len(specs))
 	}
 	want := []string{
+		role.SystemRoles.Tenant.AccountsManager,
+		role.SystemRoles.Tenant.AccountsExecutive,
 		role.SystemRoles.Tenant.CompanyOwner,
 		role.SystemRoles.Tenant.Administrator,
 		role.SystemRoles.Tenant.SeniorManager,
@@ -91,8 +93,8 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	specs := seed.DefaultRoleCatalog()
 	p := permission.IdentityPermissions
 	tasksMember := []string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage}
-	tasksManager := []string{
-		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.ReadAll,
+	tasksTeam := []string{
+		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.ReadTeam,
 		p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign,
 	}
 	dispatchOps := []string{p.Dispatch.ConsignmentNotes.Read, p.Dispatch.ConsignmentNotes.Manage}
@@ -115,35 +117,39 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	elevation := []string{p.Meta.RequestPermissionElevation}
 	directory := []string{p.Users.View, p.Roles.View}
 	approver := []string{p.Roles.Approve}
-	crmManager := []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign, p.Crm.Leads.Manage}
 	crmExec := []string{p.Crm.Leads.Read, p.Crm.Leads.Manage}
-	crmTeam := []string{p.Crm.Leads.ReadTeam} // the Team Lead sees its team's leads (ADR 0075)
+	crmLead := slices.Concat(crmExec, []string{p.Crm.Leads.ReadTeam, p.Crm.Leads.Assign})
+	crmManager := slices.Concat(crmLead, []string{p.Crm.Leads.ReadUnassigned}) // no read_all (V4)
 	invRead := []string{p.Inventory.Catalog.Read, p.Inventory.Stock.Read}
-	// Which orders and quotations a role sees is its permissions (ADR 0075): none of these =
-	// the records on the caller's own leads; team = plus the reporting hierarchy; all = everything.
-	ordersAll := []string{p.Orders.Quotations.ReadAll, p.Orders.Orders.ReadAll}
-	ordersTeam := []string{p.Orders.Quotations.ReadTeam, p.Orders.Orders.ReadTeam}
+	// Which orders and quotations a role sees is its permissions (ADR 0075/0076): none of these =
+	// the records on the caller's own leads; team = plus the reporting tree; all = everything.
+	ordersTeamScope := []string{p.Orders.Quotations.ReadTeam, p.Orders.Orders.ReadTeam}
+	accountsRead := []string{
+		p.Orders.Orders.Read, p.Orders.Orders.ReadAll,
+		p.Orders.Payments.Read, p.Orders.Payments.Record, p.Orders.Invoices.Read,
+	}
 	want := map[string][]string{
-		role.SystemRoles.Tenant.Administrator:       slices.Concat([]string{p.Meta.TenantAdmin}, tasksManager),
-		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksManager, ordersRead),
-		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksManager, directory, approver, crmManager, invRead,
-			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersAll),
-		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
-		role.SystemRoles.Tenant.SalesManager:    slices.Concat(invRead, tasksManager, ordersFull, ordersAll, directory, approver, crmManager),
-		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
+		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
+		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
+		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
+			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope),
+		role.SystemRoles.Tenant.OfficeExecutive:   tasksMember,
+		role.SystemRoles.Tenant.SalesManager:      slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope),
+		role.SystemRoles.Tenant.SalesExecutive:    slices.Concat(tasksMember, ordersExec, crmExec),
+		role.SystemRoles.Tenant.AccountsManager:   slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}),
+		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead),
 		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
-		role.SystemRoles.Tenant.PurchaseManager: slices.Concat([]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Manage},
-			tasksManager, directory, approver),
-		role.SystemRoles.Tenant.PurchaseExecutive: tasksMember,
-		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksManager, dispatchOps, directory, approver,
+		role.SystemRoles.Tenant.PurchaseManager: slices.Concat(
+			[]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Read, p.Inventory.Stock.Manage},
+			tasksTeam, directory, approver),
+		role.SystemRoles.Tenant.PurchaseExecutive: slices.Concat(tasksMember, invRead),
+		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksTeam, dispatchOps, directory, approver,
 			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}),
 		// the dispatch team packs and ships every order of the company
 		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
-		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksManager, directory, approver, []string{p.Users.Update}),
-		role.SystemRoles.Tenant.HrExecutive:       tasksMember,
-		role.SystemRoles.Tenant.TeamLead: slices.Concat(directory, approver, crmExec, crmTeam, ordersTeam,
-			[]string{p.Orders.Quotations.Read, p.Orders.Orders.Read},
-			[]string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign}),
+		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
+		role.SystemRoles.Tenant.HrExecutive:       slices.Concat(tasksMember, directory),
+		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope),
 	}
 	// Every tenant role additionally carries the self-service notification
 	// inbox bundle, and every non-owner role may request elevation. The
@@ -180,8 +186,8 @@ func TestDefaultRoleCatalog_TierLevels(t *testing.T) {
 	r := role.SystemRoles.Tenant
 	want := map[string]int{
 		r.CompanyOwner: 0, r.Administrator: 10, r.OfficeAdministrator: 10, r.SeniorManager: 15,
-		r.SalesManager: 20, r.PurchaseManager: 20, r.DispatchManager: 20, r.HrManager: 20, r.TeamLead: 30,
-		r.SalesExecutive: 50, r.PurchaseExecutive: 50, r.DispatchExecutive: 50, r.HrExecutive: 50, r.OfficeExecutive: 50,
+		r.SalesManager: 20, r.PurchaseManager: 20, r.DispatchManager: 20, r.HrManager: 20, r.AccountsManager: 20, r.TeamLead: 30,
+		r.AccountsExecutive: 50, r.SalesExecutive: 50, r.PurchaseExecutive: 50, r.DispatchExecutive: 50, r.HrExecutive: 50, r.OfficeExecutive: 50,
 	}
 	specs := seed.DefaultRoleCatalog()
 	if len(specs) != len(want) {
@@ -205,13 +211,13 @@ func TestDefaultRoleCatalog_DailyWorkGrants(t *testing.T) {
 	r := role.SystemRoles.Tenant
 	must := map[string][]string{
 		r.Administrator:  {p.Meta.TenantAdmin, p.Meta.RequestPermissionElevation},
-		r.SalesManager:   {p.Users.View, p.Roles.View, p.Roles.Approve, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign, p.Crm.Leads.Manage},
-		r.TeamLead:       {p.Users.View, p.Roles.View, p.Roles.Approve, p.Crm.Leads.Read, p.Crm.Leads.Manage, p.Tasks.WorkItems.Reassign},
+		r.SalesManager:   {p.Users.View, p.Roles.View, p.Roles.Approve, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadUnassigned, p.Crm.Leads.Assign, p.Crm.Leads.Manage},
+		r.TeamLead:       {p.Users.View, p.Roles.View, p.Roles.Approve, p.Crm.Leads.Read, p.Crm.Leads.Manage, p.Crm.Leads.Assign, p.Tasks.WorkItems.Reassign},
 		r.SalesExecutive: {p.Crm.Leads.Read, p.Crm.Leads.Manage, p.Meta.RequestPermissionElevation},
 		r.HrManager:      {p.Roles.Approve, p.Users.Update},
 	}
 	mustNot := map[string][]string{
-		r.TeamLead:       {p.Tasks.WorkItems.ReadAll, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign},
+		r.TeamLead:       {p.Tasks.WorkItems.ReadAll, p.Crm.Leads.ReadAll},
 		r.SalesExecutive: {p.Users.View, p.Roles.Approve},
 		r.CompanyOwner:   {p.Roles.Approve},
 	}
@@ -224,6 +230,34 @@ func TestDefaultRoleCatalog_DailyWorkGrants(t *testing.T) {
 		for _, n := range mustNot[s.Name] {
 			if slices.Contains(s.Permissions, n) {
 				t.Errorf("%s must not hold %s", s.Name, n)
+			}
+		}
+	}
+}
+
+// S-1 (ADR 0076): no seeded role below the Administrator tier holds a company-wide scope key
+// except the functional-all grant on orders (dispatch and accounts roles only). tenant.admin
+// roles carry the keys through implication, not explicitly.
+func TestDefaultRoleCatalog_NoCompanyWideSightBelowAdminTier(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	r := role.SystemRoles.Tenant
+	wide := []string{p.Crm.Leads.ReadAll, p.Orders.Quotations.ReadAll, p.Tasks.WorkItems.ReadAll}
+	ordersAllHolders := []string{r.DispatchManager, r.DispatchExecutive, r.AccountsManager, r.AccountsExecutive}
+	for _, s := range seed.DefaultRoleCatalog() {
+		for _, n := range wide {
+			if slices.Contains(s.Permissions, n) {
+				t.Errorf("%s holds %s; below the Administrator tier scope follows the tree (V4)", s.Name, n)
+			}
+		}
+		holds := slices.Contains(s.Permissions, p.Orders.Orders.ReadAll)
+		if holds != slices.Contains(ordersAllHolders, s.Name) {
+			t.Errorf("%s holds orders.orders.read_all = %v; only dispatch and accounts roles may (V2)", s.Name, holds)
+		}
+		for _, n := range []string{p.Crm.Leads.ReadUnassigned} {
+			want := s.Name == r.SalesManager || s.Name == r.SeniorManager
+			if slices.Contains(s.Permissions, n) != want {
+				t.Errorf("%s: %s held = %v, want %v (V5)", s.Name, n, !want, want)
 			}
 		}
 	}
@@ -375,7 +409,7 @@ func TestApplyDefaultRoles_FreshTenant_CreatesAllSpecs(t *testing.T) {
 		mustInclude := []string{
 			permission.IdentityPermissions.Meta.TenantAdmin,
 			permission.IdentityPermissions.Tasks.WorkItems.Read,
-			permission.IdentityPermissions.Tasks.WorkItems.ReadAll,
+			permission.IdentityPermissions.Tasks.WorkItems.ReadTeam, // read_all comes through tenant.admin (ADR 0076)
 			permission.IdentityPermissions.Tasks.WorkItems.Manage,
 			permission.IdentityPermissions.Tasks.WorkItems.Reassign,
 		}

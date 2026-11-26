@@ -17,10 +17,10 @@ package role
 //	Tenant.Administrator,
 //	Tenant.OfficeAdministrator     — 10 (Admin tier)
 //	Tenant.SeniorManager           — 15 (Manager tier; outranks department managers)
-//	Tenant.{Sales,Purchase,Dispatch,HR}Manager
+//	Tenant.{Sales,Purchase,Dispatch,HR,Accounts}Manager
 //	                               — 20 (Manager tier)
 //	Tenant.TeamLead                — 30 (Team Lead tier)
-//	Tenant.{Office,Sales,Purchase,Dispatch,HR}Executive
+//	Tenant.{Office,Sales,Purchase,Dispatch,HR,Accounts}Executive
 //	                               — HierarchyLevelDefault (50, User tier)
 //
 // Tiers and levels: ADR 0069 H1.
@@ -45,6 +45,8 @@ var SystemRoles = struct {
 		DispatchExecutive   string
 		HrManager           string
 		HrExecutive         string
+		AccountsManager     string
+		AccountsExecutive   string
 	}
 }{
 	Platform: struct {
@@ -71,6 +73,8 @@ var SystemRoles = struct {
 		DispatchExecutive   string
 		HrManager           string
 		HrExecutive         string
+		AccountsManager     string
+		AccountsExecutive   string
 	}{
 		CompanyOwner:        "Company Owner",
 		Administrator:       "Administrator",
@@ -86,5 +90,7 @@ var SystemRoles = struct {
 		DispatchExecutive:   "Dispatch Executive",
 		HrManager:           "HR Manager",
 		HrExecutive:         "HR Executive",
+		AccountsManager:     "Accounts Manager",
+		AccountsExecutive:   "Accounts Executive",
 	},
 }

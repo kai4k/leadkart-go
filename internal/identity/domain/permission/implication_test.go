@@ -17,6 +17,10 @@ func TestImpliedByTenantAdmin(t *testing.T) {
 		{p.Users.View, true}, {p.Users.UpdatePermissions, true}, {p.Roles.Assign, true},
 		{p.Tenants.Update, true}, {p.Tenants.UpdateSettings, true},
 		{p.Crm.Leads.ReadAll, true}, {p.Inventory.Stock.Manage, true},
+		// ADR 0076 scope permissions: tenant.admin implies the two tenant-plane ones,
+		// never the platform-reserved audit view.
+		{p.Crm.Leads.ReadUnassigned, true}, {p.Tasks.WorkItems.ReadTeam, true},
+		{p.Platform.AuditView, false},
 		{p.PlatformMarketplace.Purchase, true}, {p.PlatformLeadCredits.Read, true},
 		{p.Meta.TenantAdmin, false},
 		{p.Platform.TenantsView, false}, {p.Platform.UsersManage, false}, {p.Platform.RolesManage, false},
@@ -32,6 +36,28 @@ func TestImpliedByTenantAdmin(t *testing.T) {
 				t.Fatalf("ImpliedByTenantAdmin(%q) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+// ADR 0076: the three new keys are in the catalogue under their wire names, and
+// platform.audit.view is platform-reserved.
+func TestADR0076Keys_WireNamesAndReservation(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	for got, want := range map[string]string{
+		p.Crm.Leads.ReadUnassigned: "crm.leads.read_unassigned",
+		p.Tasks.WorkItems.ReadTeam: "tasks.work_items.read_team",
+		p.Platform.AuditView:       "platform.audit.view",
+	} {
+		if got != want || !permission.IsKnown(got) {
+			t.Errorf("key %q: want %q, known=%v", got, want, permission.IsKnown(got))
+		}
+	}
+	if !permission.IsPlatformReserved(p.Platform.AuditView) {
+		t.Error("platform.audit.view must be platform-reserved")
+	}
+	if permission.IsPlatformReserved(p.Crm.Leads.ReadUnassigned) || permission.IsPlatformReserved(p.Tasks.WorkItems.ReadTeam) {
+		t.Error("tenant-plane scope keys must not be platform-reserved")
 	}
 }
 

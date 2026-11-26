@@ -14,6 +14,7 @@ var platformReserved = func() map[string]struct{} {
 		p.Platform.TenantsView, p.Platform.TenantsCreate, p.Platform.TenantsManage,
 		p.Platform.UsersView, p.Platform.UsersCreate, p.Platform.UsersManage,
 		p.Platform.RolesView, p.Platform.RolesManage, p.Platform.ImpersonationManage, p.Platform.TenantsOwnership,
+		p.Platform.AuditView,
 		p.PlatformUnverifiedContacts.Manage,
 		p.PlatformLeadCredits.Topup,
 		p.Tenants.Suspend, p.Tenants.Activate,
