@@ -364,31 +364,28 @@ func TestAssignLead_TargetMustBeActiveAndInScope(t *testing.T) {
 	tests := []struct {
 		name    string
 		perms   []string
-		target  func(w *accessWorld) string
+		target  string // "other" (the owner's active report), "inactive", "outsider" (active, outside the team) or "stranger" (not a member)
 		want    int
 		wantErr string
 	}{
-		{"own scope: another member is outside the scope", nil, func(w *accessWorld) string { return w.other }, http.StatusUnprocessableEntity, "assignee_not_eligible"},
-		{"team: an active report", []string{p.ReadTeam}, func(w *accessWorld) string { return w.other }, http.StatusOK, ""},
-		{"team: an inactive report", []string{p.ReadTeam}, func(w *accessWorld) string { return "inactive" }, http.StatusUnprocessableEntity, "assignee_not_eligible"},
-		{"team: an active member outside the team", []string{p.ReadTeam}, func(w *accessWorld) string { return "outsider" }, http.StatusUnprocessableEntity, "assignee_not_eligible"},
-		{"all: any active member", []string{p.ReadAll}, func(w *accessWorld) string { return "outsider" }, http.StatusOK, ""},
-		{"all: an inactive member", []string{p.ReadAll}, func(w *accessWorld) string { return "inactive" }, http.StatusUnprocessableEntity, "assignee_not_eligible"},
-		{"all: someone who is not a member of the company", []string{p.ReadAll}, func(w *accessWorld) string { return uuid.NewString() }, http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"own scope: another member is outside the scope", nil, "other", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"team: an active report", []string{p.ReadTeam}, "other", http.StatusOK, ""},
+		{"team: an inactive report", []string{p.ReadTeam}, "inactive", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"team: an active member outside the team", []string{p.ReadTeam}, "outsider", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"all: any active member", []string{p.ReadAll}, "outsider", http.StatusOK, ""},
+		{"all: an inactive member", []string{p.ReadAll}, "inactive", http.StatusUnprocessableEntity, "assignee_not_eligible"},
+		{"all: someone who is not a member of the company", []string{p.ReadAll}, "stranger", http.StatusUnprocessableEntity, "assignee_not_eligible"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newAccessWorld(t)
-			ids := map[string]string{"inactive": uuid.NewString(), "outsider": uuid.NewString()}
+			ids := map[string]string{"other": w.other, "inactive": uuid.NewString(), "outsider": uuid.NewString(), "stranger": uuid.NewString()}
 			w.app.LeadTeam = directoryTeam{
 				active: map[string]bool{w.owner: true, w.other: true, ids["inactive"]: false, ids["outsider"]: true},
 				under:  map[string][]string{w.owner: {w.other, ids["inactive"]}},
 			}
-			target := tc.target(w)
-			if id, ok := ids[target]; ok {
-				target = id
-			}
+			target := ids[tc.target]
 			body := `{"assignee_membership_id":"` + target + `","reason":"handover"}`
 			r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner, tc.perms...)), http.MethodPost, "/", strings.NewReader(body))
 			r.SetPathValue("leadId", w.leadID)

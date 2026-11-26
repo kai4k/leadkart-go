@@ -16,7 +16,8 @@ import (
 )
 
 // HoldingsReader is the pgx/sqlc implementation of [crmlead.HoldingsReader]: two counts under the
-// tenant's row-level security.
+// tenant's row-level security, in a [pg.TxScopeTenant] transaction (GUC bound from the explicit
+// tenantID, ADR 0062).
 type HoldingsReader struct {
 	tx *pg.Transactor
 	q  *db.Queries

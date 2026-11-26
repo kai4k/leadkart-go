@@ -60,7 +60,7 @@ func (tm team) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.
 type subordinates struct{ team }
 
 func (s subordinates) ListSubordinateMembershipIDs(ctx context.Context, tid tenant.ID, id string) ([]string, error) {
-	nodes, err := s.team.Subtree(ctx, tenancy.ID(tid), id)
+	nodes, err := s.Subtree(ctx, tenancy.ID(tid), id)
 	var out []string
 	for _, n := range nodes {
 		if n.Active {
@@ -73,7 +73,7 @@ func (s subordinates) ListSubordinateMembershipIDs(ctx context.Context, tid tena
 type activeMembers struct{ team }
 
 func (a activeMembers) ExistsActiveInTenant(_ context.Context, _ tenant.ID, id string) (bool, error) {
-	return a.team.active[id], nil
+	return a.active[id], nil
 }
 
 type scopeWorld struct {

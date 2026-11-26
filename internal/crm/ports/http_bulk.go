@@ -14,6 +14,47 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
+// badRequest is a 400 answer: the wire code and what to tell the caller.
+type badRequest struct{ code, message string }
+
+// bulkCommand turns the request body into the command, or the 400 that names what is malformed.
+// The selection rule: exactly one of lead_ids and from_assignee_membership_id.
+func bulkCommand(req BulkAssignLeadsRequest, tid tenant.ID, actedBy string) (command.BulkAssignLeadsCommand, *badRequest) {
+	to, ok := authn.CanonicalID(req.ToAssigneeMembershipID)
+	if !ok {
+		return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidMembershipID, "to_assignee_membership_id must be a UUID"}
+	}
+	cmd := command.BulkAssignLeadsCommand{TenantID: tid, ToAssignee: to, ActedBy: actedBy, Reason: strings.TrimSpace(req.Reason)}
+	for _, raw := range req.LeadIDs {
+		id, ok := authn.CanonicalID(raw)
+		if !ok {
+			return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidLeadID, "lead_ids must be UUIDs"}
+		}
+		cmd.LeadIDs = append(cmd.LeadIDs, crmlead.ID(id))
+	}
+	if len(cmd.LeadIDs) > command.MaxBulkLeads {
+		return command.BulkAssignLeadsCommand{}, &badRequest{errCodeTooManyLeads, "at most 500 lead_ids per call"}
+	}
+	if req.FromAssigneeMembershipID != "" {
+		from, ok := authn.CanonicalID(req.FromAssigneeMembershipID)
+		if !ok {
+			return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidMembershipID, "from_assignee_membership_id must be a UUID"}
+		}
+		cmd.FromAssignee = from
+	}
+	if (len(cmd.LeadIDs) == 0) == (cmd.FromAssignee == "") {
+		return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidSelection, "name either lead_ids or from_assignee_membership_id, not both"}
+	}
+	for _, raw := range req.Stages {
+		st, err := crmlead.ParseStage(raw)
+		if err != nil {
+			return command.BulkAssignLeadsCommand{}, &badRequest{errCodeInvalidStage, err.Error()}
+		}
+		cmd.Stages = append(cmd.Stages, st)
+	}
+	return cmd, nil
+}
+
 // handleHandoverSummary is GET /api/v1/crm/leads/handover-summary?assignee={memberId}: what one
 // member holds (leads by stage, pending reminders), so a manager sees what a leaver leaves behind.
 // A member outside the caller's scope is 403, the same answer the lead list gives for ?assignee=.
@@ -71,43 +112,10 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		to, ok := authn.CanonicalID(req.ToAssigneeMembershipID)
-		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "to_assignee_membership_id must be a UUID")
+		cmd, bad := bulkCommand(req, tid, c.MembershipID)
+		if bad != nil {
+			writeError(w, http.StatusBadRequest, bad.code, bad.message)
 			return
-		}
-		cmd := command.BulkAssignLeadsCommand{TenantID: tid, ToAssignee: to, ActedBy: c.MembershipID, Reason: strings.TrimSpace(req.Reason)}
-		for _, raw := range req.LeadIDs {
-			id, ok := authn.CanonicalID(raw)
-			if !ok {
-				writeError(w, http.StatusBadRequest, errCodeInvalidLeadID, "lead_ids must be UUIDs")
-				return
-			}
-			cmd.LeadIDs = append(cmd.LeadIDs, crmlead.ID(id))
-		}
-		if len(cmd.LeadIDs) > command.MaxBulkLeads {
-			writeError(w, http.StatusBadRequest, errCodeTooManyLeads, "at most 500 lead_ids per call")
-			return
-		}
-		if req.FromAssigneeMembershipID != "" {
-			from, ok := authn.CanonicalID(req.FromAssigneeMembershipID)
-			if !ok {
-				writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "from_assignee_membership_id must be a UUID")
-				return
-			}
-			cmd.FromAssignee = from
-		}
-		if (len(cmd.LeadIDs) == 0) == (cmd.FromAssignee == "") {
-			writeError(w, http.StatusBadRequest, errCodeInvalidSelection, "name either lead_ids or from_assignee_membership_id, not both")
-			return
-		}
-		for _, raw := range req.Stages {
-			st, err := crmlead.ParseStage(raw)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, errCodeInvalidStage, err.Error())
-				return
-			}
-			cmd.Stages = append(cmd.Stages, st)
 		}
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
