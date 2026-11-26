@@ -92,8 +92,8 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id calll
 }
 
 // ListPageByLead mirrors the adapter's keyset page: newest first on (logged_at, id).
-func (r *FakeRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
-	rows, _ := r.ListByLead(ctx, tenantID, leadID)
+func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
+	rows := r.ForLead(tenantID, leadID)
 	slices.SortFunc(rows, func(a, b *calllog.CallLog) int {
 		if c := b.LoggedAt().Compare(a.LoggedAt()); c != 0 {
 			return c
@@ -111,13 +111,10 @@ func (r *FakeRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID,
 	}), nil
 }
 
-// ListByLead returns every call log for the supplied (tenant, leadID)
-// in unspecified order. Slice 1 unit tests don't exercise the newest-
-// first ordering; that's covered by adapter integration tests against
-// the `logged_at DESC` index. Cross-tenant rows are filtered out to
-// mirror the SQL adapter's RLS-bound behavior.
-func (r *FakeRepository) ListByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*calllog.CallLog, error) {
-
+// ForLead is a test helper, not part of [calllog.Repository]: every call log of the (tenant, leadID)
+// in unspecified order. Cross-tenant rows are filtered out to mirror the SQL adapter's RLS-bound
+// behavior. The newest-first keyset order is [FakeRepository.ListPageByLead] and the adapter's.
+func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*calllog.CallLog {
 	out := []*calllog.CallLog{}
 	for _, c := range r.ByID {
 		if c.TenantID() != tenantID {
@@ -127,5 +124,5 @@ func (r *FakeRepository) ListByLead(_ context.Context, tenantID tenant.ID, leadI
 			out = append(out, c)
 		}
 	}
-	return out, nil
+	return out
 }

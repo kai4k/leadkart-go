@@ -30,11 +30,3 @@ WHERE  tenant_id = $1
         (assigned_at, id) < (sqlc.narg('cursor_assigned_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY assigned_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListAssignmentHistoryByLead :many
-SELECT id, tenant_id, lead_id,
-       previous_assignee_membership_id, assignee_membership_id,
-       assigned_by_membership_id, reason, assigned_at, created_at, batch_id
-FROM   crm.assignment_history
-WHERE  lead_id = $1
-ORDER  BY assigned_at DESC, id DESC;

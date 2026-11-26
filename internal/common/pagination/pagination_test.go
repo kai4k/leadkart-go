@@ -10,6 +10,22 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
 
+// A caller-supplied page_size is parsed once for every list: blank is "use the default" (0), a
+// positive integer is passed on to be clamped, anything else is an error the port answers 400.
+func TestParsePageSize(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]int{"": 0, "  ": 0, "1": 1, " 25 ": 25, "5000": 5000} {
+		if got, err := pagination.ParsePageSize(in); err != nil || got != want {
+			t.Errorf("ParsePageSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"0", "-1", "abc", "1.5", "9999999999999999999"} {
+		if _, err := pagination.ParsePageSize(in); !errors.Is(err, pagination.ErrInvalidPageSize) {
+			t.Errorf("ParsePageSize(%q) error = %v, want ErrInvalidPageSize", in, err)
+		}
+	}
+}
+
 func TestEncodeDecodeRoundTrip(t *testing.T) {
 	t.Parallel()
 

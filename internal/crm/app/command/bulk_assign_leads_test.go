@@ -97,7 +97,7 @@ func TestBulkAssign_ByLeadIDs(t *testing.T) {
 		if w.holder(t, id) != memHeir {
 			t.Errorf("lead %s still held by %s", id, w.holder(t, id))
 		}
-		rows, _ := w.history.ListByLead(t.Context(), testTenantID, id)
+		rows := w.history.ForLead(testTenantID, id)
 		if inBatch := slices.DeleteFunc(slices.Clone(rows), func(r *assignmenthistory.Entry) bool { return r.BatchID() != out.BatchID }); len(rows) != 2 || len(inBatch) != 1 {
 			t.Errorf("lead %s: %d history rows, %d in batch %s, want 2 and 1", id, len(rows), len(inBatch), out.BatchID)
 		}
@@ -158,7 +158,7 @@ func TestBulkAssign_TargetRules(t *testing.T) {
 	if err != nil || out.Assigned != 2 {
 		t.Fatalf("with one already there: %+v, %v", out, err)
 	}
-	if rows, _ := w.history.ListByLead(t.Context(), testTenantID, already); len(rows) != 1 {
+	if rows := w.history.ForLead(testTenantID, already); len(rows) != 1 {
 		t.Errorf("the lead already with the target got %d history rows, want its 1 original", len(rows))
 	}
 

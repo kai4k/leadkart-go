@@ -94,8 +94,8 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id assig
 }
 
 // ListPageByLead mirrors the adapter's keyset page: newest first on (assigned_at, id).
-func (r *FakeRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
-	rows, _ := r.ListByLead(ctx, tenantID, leadID)
+func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
+	rows := r.ForLead(tenantID, leadID)
 	slices.SortFunc(rows, func(a, b *assignmenthistory.Entry) int {
 		if c := b.AssignedAt().Compare(a.AssignedAt()); c != 0 {
 			return c
@@ -113,13 +113,10 @@ func (r *FakeRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID,
 	}), nil
 }
 
-// ListByLead returns every assignment-history entry for the supplied
-// (tenant, leadID) in unspecified order. Slice 1 unit tests don't
-// exercise the newest-first ordering; that's covered by adapter
-// integration tests. Cross-tenant rows are filtered out to mirror the
-// SQL adapter's RLS-bound behavior.
-func (r *FakeRepository) ListByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*assignmenthistory.Entry, error) {
-
+// ForLead is a test helper, not part of [assignmenthistory.Repository]: every entry of the
+// (tenant, leadID) in unspecified order. Cross-tenant rows are filtered out to mirror the SQL
+// adapter's RLS-bound behavior. The newest-first keyset order is [FakeRepository.ListPageByLead].
+func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*assignmenthistory.Entry {
 	out := []*assignmenthistory.Entry{}
 	for _, e := range r.ByID {
 		if e.TenantID() != tenantID {
@@ -129,5 +126,5 @@ func (r *FakeRepository) ListByLead(_ context.Context, tenantID tenant.ID, leadI
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return out
 }

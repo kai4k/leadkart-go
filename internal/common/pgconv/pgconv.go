@@ -10,6 +10,7 @@
 package pgconv
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,16 @@ import (
 // real uuid value — callers reject zero IDs upstream in domain factories.
 func PgUUID(id uuid.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: id, Valid: true}
+}
+
+// ParseUUID parses a string id into an always-Valid pgtype.UUID. A malformed id is an error that
+// names what it was (what), never a silent NULL: it is the one parse step the adapters share.
+func ParseUUID(what, s string) (pgtype.UUID, error) {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("parse %s %q: %w", what, s, err)
+	}
+	return PgUUID(id), nil
 }
 
 // PgUUIDOrNull wraps an optional uuid.UUID. uuid.Nil maps to Valid=false

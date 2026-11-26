@@ -5,8 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -123,14 +121,10 @@ func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Han
 			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize := 0
-		if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-			n, perr := strconv.Atoi(raw)
-			if perr != nil || n < 1 {
-				writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, "page_size must be a positive integer")
-				return
-			}
-			pageSize = n
+		pageSize, err := pagination.ParsePageSize(params.Get("page_size"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+			return
 		}
 		// the task's scope decides: one the caller cannot see is 404, before anything is read
 		if _, err := readWorkItemDto(r.Context(), a, tid, id); err != nil {

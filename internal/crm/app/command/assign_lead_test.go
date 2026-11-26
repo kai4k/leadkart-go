@@ -41,7 +41,7 @@ func TestAssignLead_FirstAssignment(t *testing.T) {
 		t.Fatalf("lead.assignee: %q", got.AssigneeMembershipID())
 	}
 	// History row written.
-	rows, _ := history.ListByLead(t.Context(), testTenantID, id)
+	rows := history.ForLead(testTenantID, id)
 	if len(rows) != 1 {
 		t.Fatalf("history rows: %d", len(rows))
 	}
@@ -71,7 +71,7 @@ func TestAssignLead_IdempotentSelfAssignWritesNoHistory(t *testing.T) {
 	if out.AssignmentID != "" {
 		t.Fatalf("self-assign should return zero AssignmentID, got %q", out.AssignmentID)
 	}
-	rows, _ := history.ListByLead(t.Context(), testTenantID, id)
+	rows := history.ForLead(testTenantID, id)
 	if len(rows) != 1 {
 		t.Fatalf("history rows after self-assign: %d (want 1)", len(rows))
 	}
@@ -93,7 +93,7 @@ func TestAssignLead_Reassignment(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("second: %v", err)
 	}
-	rows, _ := history.ListByLead(t.Context(), testTenantID, id)
+	rows := history.ForLead(testTenantID, id)
 	if len(rows) != 2 {
 		t.Fatalf("history rows: %d", len(rows))
 	}
@@ -175,7 +175,7 @@ func TestAssignLead_TargetMustBeEligible_AfterTheScopeCheck(t *testing.T) {
 		t.Fatalf("ineligible target: %v, want ErrAssigneeNotEligible", err)
 	}
 	got, _ := leads.GetByID(t.Context(), testTenantID, id)
-	rows, _ := history.ListByLead(t.Context(), testTenantID, id)
+	rows := history.ForLead(testTenantID, id)
 	if got.AssigneeMembershipID() != "" || len(rows) != 0 {
 		t.Fatalf("a refused target changed state: assignee %q, history rows %d", got.AssigneeMembershipID(), len(rows))
 	}

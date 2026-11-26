@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -108,11 +107,10 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize := 0
-		if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-			if n, perr := strconv.Atoi(raw); perr == nil {
-				pageSize = n
-			}
+		pageSize, err := pagination.ParsePageSize(params.Get("page_size"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+			return
 		}
 		filter := reminder.PendingFilter{}
 		if t := strings.TrimSpace(params.Get("type")); t != "" {

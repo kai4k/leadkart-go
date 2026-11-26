@@ -108,67 +108,27 @@ func (r *CallLogRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 	return out, nil
 }
 
-// ListByLead satisfies [calllog.Repository]. Tenant-scoped read — GUC
-// bound from the explicit tenantID parameter.
-func (r *CallLogRepository) ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*calllog.CallLog, error) {
-	lid, err := uuid.Parse(leadID.String())
-	if err != nil {
-		return nil, fmt.Errorf("crm call_log repo: parse lead id %q: %w", leadID, err)
-	}
-	var out []*calllog.CallLog
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		rows, err := q.ListCallLogsByLead(ctx, pgconv.PgUUID(lid))
-		if err != nil {
-			return fmt.Errorf("crm call_log repo: list by lead: %w", err)
-		}
-		out = make([]*calllog.CallLog, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, rowToCallLog(row))
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // ListPageByLead satisfies [calllog.Repository]: one keyset page, newest first.
 func (r *CallLogRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
-	lid, err := uuid.Parse(leadID.String())
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: parse lead id %q: %w", leadID, err)
+		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: %w", err)
 	}
-	tid, err := uuid.Parse(tenantID.String())
+	lid, err := pgconv.ParseUUID("lead id", leadID.String())
 	if err != nil {
-		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: parse tenant id %q: %w", tenantID, err)
+		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: %w", err)
 	}
-	clamped := pagination.ClampPageSize(pageSize)
-	var items []*calllog.CallLog
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListCallLogsPageByLead(ctx, db.ListCallLogsPageByLeadParams{
-			TenantID:       pgconv.PgUUID(tid),
-			LeadID:         pgconv.PgUUID(lid),
-			CursorLoggedAt: pgconv.PgTimestamp(cursor.SortValue),
-			CursorID:       uuidParamOpt(cursor.ID),
-			PageSize:       int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
+	return pg.KeysetPage(ctx, r.tx, tenantID.String(), pageSize,
+		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmCallLog, error) {
+			return r.q.WithTx(tx).ListCallLogsPageByLead(ctx, db.ListCallLogsPageByLeadParams{
+				TenantID: tid, LeadID: lid,
+				CursorLoggedAt: pgconv.PgTimestamp(cursor.SortValue), CursorID: uuidParamOpt(cursor.ID), PageSize: limit,
+			})
+		},
+		rowToCallLog,
+		func(c *calllog.CallLog) pagination.Cursor {
+			return pagination.Cursor{SortValue: c.LoggedAt(), ID: c.ID().String()}
 		})
-		if qerr != nil {
-			return fmt.Errorf("crm call_log repo: list page by lead: %w", qerr)
-		}
-		items = make([]*calllog.CallLog, 0, len(rows))
-		for _, row := range rows {
-			items = append(items, rowToCallLog(row))
-		}
-		return nil
-	})
-	if err != nil {
-		return pagination.Page[*calllog.CallLog]{}, err
-	}
-	return pagination.BuildPage(items, clamped, func(c *calllog.CallLog) pagination.Cursor {
-		return pagination.Cursor{SortValue: c.LoggedAt(), ID: c.ID().String()}
-	}), nil
 }
 
 func drainCallLogEvents(ctx context.Context, tx pgx.Tx, c *calllog.CallLog, tenant uuid.UUID) error {

@@ -26,7 +26,7 @@ func TestLogCall_HappyPath(t *testing.T) {
 	if out.CallID.IsZero() {
 		t.Fatal("CallID should be set")
 	}
-	rows, _ := calls.ListByLead(t.Context(), testTenantID, id)
+	rows := calls.ForLead(testTenantID, id)
 	if len(rows) != 1 {
 		t.Fatalf("calls rows: %d", len(rows))
 	}

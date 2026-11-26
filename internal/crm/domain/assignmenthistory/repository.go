@@ -30,10 +30,6 @@ type Repository interface {
 	// GetByID returns the entry from the supplied tenant or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Entry, error)
 
-	// ListByLead returns every assignment-history entry for a lead under
-	// the supplied tenant, newest first. No pagination at slice 1.
-	ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*Entry, error)
-
 	// ListPageByLead is one keyset page (ADR 0038) of a lead's history, newest first on
 	// (assigned_at, id): the SQL does the paging, so a long-lived lead never loads whole.
 	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*Entry], error)

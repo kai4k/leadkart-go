@@ -64,49 +64,33 @@ var _ reminder.AssignmentLister = (*ReminderAssignmentHistoryPG)(nil)
 
 // ListByLead satisfies [reminder.AssignmentLister]: newest first, keyset on (assigned_at, id).
 func (h *ReminderAssignmentHistoryPG) ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
-	tid, err := uuid.Parse(tenantID.String())
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return pagination.Page[reminder.Assignment]{}, fmt.Errorf("crm reminder history: parse tenant id %q: %w", tenantID, err)
+		return pagination.Page[reminder.Assignment]{}, fmt.Errorf("crm reminder history: %w", err)
 	}
-	lid, err := uuid.Parse(leadID.String())
+	lid, err := pgconv.ParseUUID("lead id", leadID.String())
 	if err != nil {
-		return pagination.Page[reminder.Assignment]{}, fmt.Errorf("crm reminder history: parse lead id %q: %w", leadID, err)
+		return pagination.Page[reminder.Assignment]{}, fmt.Errorf("crm reminder history: %w", err)
 	}
-	clamped := pagination.ClampPageSize(pageSize)
-	params := db.ListReminderAssignmentsByLeadParams{
-		TenantID:         pgconv.PgUUID(tid),
-		LeadID:           pgconv.PgUUID(lid),
-		CursorAssignedAt: pgconv.PgTimestamp(cursor.SortValue),
-		CursorID:         uuidParamOpt(cursor.ID),
-		PageSize:         int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
-	}
-	var rows []db.ListReminderAssignmentsByLeadRow
-	err = h.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		got, qerr := h.q.WithTx(tx).ListReminderAssignmentsByLead(ctx, params)
-		if qerr != nil {
-			return fmt.Errorf("crm reminder history: list: %w", qerr)
-		}
-		rows = got
-		return nil
-	})
-	if err != nil {
-		return pagination.Page[reminder.Assignment]{}, err
-	}
-	items := make([]reminder.Assignment, 0, len(rows))
-	for _, r := range rows {
-		items = append(items, reminder.Assignment{
-			ID:               uuidStringOrEmpty(r.ID),
-			ReminderID:       reminder.ID(uuidStringOrEmpty(r.ReminderID)),
-			LeadID:           crmlead.ID(uuidStringOrEmpty(r.LeadID)),
-			PreviousAssignee: uuidStringOrEmpty(r.PreviousAssigneeMembershipID),
-			Assignee:         uuidStringOrEmpty(r.AssigneeMembershipID),
-			AssignedBy:       uuidStringOrEmpty(r.AssignedByMembershipID),
-			Reason:           r.Reason,
-			BatchID:          uuidStringOrEmpty(r.BatchID),
-			At:               r.AssignedAt.Time.UTC(),
-		})
-	}
-	return pagination.BuildPage(items, clamped, func(a reminder.Assignment) pagination.Cursor {
-		return pagination.Cursor{SortValue: a.At, ID: a.ID}
-	}), nil
+	return pg.KeysetPage(ctx, h.tx, tenantID.String(), pageSize,
+		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.ListReminderAssignmentsByLeadRow, error) {
+			return h.q.WithTx(tx).ListReminderAssignmentsByLead(ctx, db.ListReminderAssignmentsByLeadParams{
+				TenantID: tid, LeadID: lid,
+				CursorAssignedAt: pgconv.PgTimestamp(cursor.SortValue), CursorID: uuidParamOpt(cursor.ID), PageSize: limit,
+			})
+		},
+		func(r db.ListReminderAssignmentsByLeadRow) reminder.Assignment {
+			return reminder.Assignment{
+				ID:               uuidStringOrEmpty(r.ID),
+				ReminderID:       reminder.ID(uuidStringOrEmpty(r.ReminderID)),
+				LeadID:           crmlead.ID(uuidStringOrEmpty(r.LeadID)),
+				PreviousAssignee: uuidStringOrEmpty(r.PreviousAssigneeMembershipID),
+				Assignee:         uuidStringOrEmpty(r.AssigneeMembershipID),
+				AssignedBy:       uuidStringOrEmpty(r.AssignedByMembershipID),
+				Reason:           r.Reason,
+				BatchID:          uuidStringOrEmpty(r.BatchID),
+				At:               r.AssignedAt.Time.UTC(),
+			}
+		},
+		func(a reminder.Assignment) pagination.Cursor { return pagination.Cursor{SortValue: a.At, ID: a.ID} })
 }

@@ -72,7 +72,7 @@ func TestLogCall_ScopeIsCheckedInsideTheTransaction(t *testing.T) {
 	if !errors.Is(err, command.ErrLeadNotFound) {
 		t.Fatalf("a lead reassigned before the write must not exist for its old assignee, got %v", err)
 	}
-	if rows, _ := calls.ListByLead(t.Context(), testTenantID, id); len(rows) != 0 {
+	if rows := calls.ForLead(testTenantID, id); len(rows) != 0 {
 		t.Fatalf("a call was logged on a lead outside the caller's scope: %d rows", len(rows))
 	}
 	if leads.getByIDCalls != 0 || leads.updateByIDCalls != 1 {

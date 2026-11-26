@@ -31,11 +31,6 @@ type Repository interface {
 	// [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*CallLog, error)
 
-	// ListByLead returns every call log for a lead under the supplied
-	// tenant, newest first. No pagination at slice 1 — high-volume leads
-	// can switch to a paged variant in slice 2.
-	ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*CallLog, error)
-
 	// ListPageByLead is one keyset page (ADR 0038) of a lead's call log, newest first on
 	// (logged_at, id): the SQL does the paging, so a long-lived customer's log never loads whole.
 	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*CallLog], error)

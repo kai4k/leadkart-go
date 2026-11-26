@@ -4,8 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -34,13 +32,9 @@ func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a 
 		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 		return "", "", pagination.Cursor{}, 0, false
 	}
-	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-		n, perr := strconv.Atoi(raw)
-		if perr != nil || n < 1 {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, "page_size must be a positive integer")
-			return "", "", pagination.Cursor{}, 0, false
-		}
-		pageSize = n
+	if pageSize, err = pagination.ParsePageSize(params.Get("page_size")); err != nil {
+		writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+		return "", "", pagination.Cursor{}, 0, false
 	}
 	// the lead's scope decides: a lead the caller cannot see is 404, before anything is read
 	if _, err := readLeadDto(r.Context(), a, tid, id); err != nil {

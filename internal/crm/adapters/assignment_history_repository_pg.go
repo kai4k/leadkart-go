@@ -110,67 +110,27 @@ func (r *AssignmentHistoryRepository) GetByID(ctx context.Context, tenantID tena
 	return out, nil
 }
 
-// ListByLead satisfies [assignmenthistory.Repository]. Tenant-scoped
-// read — GUC bound from the explicit tenantID parameter.
-func (r *AssignmentHistoryRepository) ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) ([]*assignmenthistory.Entry, error) {
-	lid, err := uuid.Parse(leadID.String())
-	if err != nil {
-		return nil, fmt.Errorf("crm assignment_history repo: parse lead id %q: %w", leadID, err)
-	}
-	var out []*assignmenthistory.Entry
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		rows, err := q.ListAssignmentHistoryByLead(ctx, pgconv.PgUUID(lid))
-		if err != nil {
-			return fmt.Errorf("crm assignment_history repo: list by lead: %w", err)
-		}
-		out = make([]*assignmenthistory.Entry, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, rowToHistoryEntry(row))
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // ListPageByLead satisfies [assignmenthistory.Repository]: one keyset page, newest first.
 func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
-	lid, err := uuid.Parse(leadID.String())
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: parse lead id %q: %w", leadID, err)
+		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: %w", err)
 	}
-	tid, err := uuid.Parse(tenantID.String())
+	lid, err := pgconv.ParseUUID("lead id", leadID.String())
 	if err != nil {
-		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: parse tenant id %q: %w", tenantID, err)
+		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: %w", err)
 	}
-	clamped := pagination.ClampPageSize(pageSize)
-	var items []*assignmenthistory.Entry
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListAssignmentHistoryPageByLead(ctx, db.ListAssignmentHistoryPageByLeadParams{
-			TenantID:         pgconv.PgUUID(tid),
-			LeadID:           pgconv.PgUUID(lid),
-			CursorAssignedAt: pgconv.PgTimestamp(cursor.SortValue),
-			CursorID:         uuidParamOpt(cursor.ID),
-			PageSize:         int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
+	return pg.KeysetPage(ctx, r.tx, tenantID.String(), pageSize,
+		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmAssignmentHistory, error) {
+			return r.q.WithTx(tx).ListAssignmentHistoryPageByLead(ctx, db.ListAssignmentHistoryPageByLeadParams{
+				TenantID: tid, LeadID: lid,
+				CursorAssignedAt: pgconv.PgTimestamp(cursor.SortValue), CursorID: uuidParamOpt(cursor.ID), PageSize: limit,
+			})
+		},
+		rowToHistoryEntry,
+		func(e *assignmenthistory.Entry) pagination.Cursor {
+			return pagination.Cursor{SortValue: e.AssignedAt(), ID: e.ID().String()}
 		})
-		if qerr != nil {
-			return fmt.Errorf("crm assignment_history repo: list page by lead: %w", qerr)
-		}
-		items = make([]*assignmenthistory.Entry, 0, len(rows))
-		for _, row := range rows {
-			items = append(items, rowToHistoryEntry(row))
-		}
-		return nil
-	})
-	if err != nil {
-		return pagination.Page[*assignmenthistory.Entry]{}, err
-	}
-	return pagination.BuildPage(items, clamped, func(e *assignmenthistory.Entry) pagination.Cursor {
-		return pagination.Cursor{SortValue: e.AssignedAt(), ID: e.ID().String()}
-	}), nil
 }
 
 func rowToHistoryEntry(row db.CrmAssignmentHistory) *assignmenthistory.Entry {

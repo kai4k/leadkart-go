@@ -31,6 +31,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -139,6 +141,25 @@ func ClampPageSize(supplied int) int {
 		return MinPageSize
 	}
 	return supplied
+}
+
+// ErrInvalidPageSize surfaces when a client supplies a page_size that is not a positive integer.
+// HTTP handlers map it to 400 invalid_page_size.
+var ErrInvalidPageSize = errors.New("pagination: page_size must be a positive integer")
+
+// ParsePageSize parses the raw page_size query value once for every list endpoint: blank means "use
+// the default" (0, which [ClampPageSize] turns into [DefaultPageSize]); a positive integer is passed
+// on to be clamped; anything else is [ErrInvalidPageSize].
+func ParsePageSize(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, ErrInvalidPageSize
+	}
+	return n, nil
 }
 
 // BuildPage assembles the wire response from a result slice that was

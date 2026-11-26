@@ -1,6 +1,7 @@
 package pgconv_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,20 @@ import (
 )
 
 var fixedNow = time.Date(2026, 5, 30, 12, 0, 0, 0, time.UTC)
+
+// ParseUUID is the adapters' one "string id to a Valid pgtype.UUID" step; a malformed id is an
+// error naming what it was, never a silent NULL.
+func TestParseUUID(t *testing.T) {
+	t.Parallel()
+	want := uuid.MustParse("01923400-0000-7000-8000-aaaaaaaa0001")
+	got, err := pgconv.ParseUUID("tenant id", want.String())
+	if err != nil || !got.Valid || got.Bytes != want {
+		t.Fatalf("ParseUUID(valid) = %+v, %v", got, err)
+	}
+	if _, err := pgconv.ParseUUID("lead id", "not-a-uuid"); err == nil || !strings.Contains(err.Error(), "lead id") {
+		t.Fatalf("ParseUUID(bad) error = %v, want one naming the lead id", err)
+	}
+}
 
 // TestZeroToNil_EmptyReturnsNil pins the load-bearing invariant relocated
 // from crm/adapters: ZeroToNil is used for every nullable filter on the

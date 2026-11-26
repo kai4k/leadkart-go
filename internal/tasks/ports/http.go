@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -159,11 +158,10 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize := 0
-		if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-			if n, perr := strconv.Atoi(raw); perr == nil {
-				pageSize = n
-			}
+		pageSize, err := pagination.ParsePageSize(params.Get("page_size"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+			return
 		}
 		filter, err := parseListFilter(params)
 		if err != nil {

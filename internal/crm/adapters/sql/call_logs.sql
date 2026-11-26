@@ -34,11 +34,3 @@ WHERE  tenant_id = $1
         (logged_at, id) < (sqlc.narg('cursor_logged_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY logged_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListCallLogsByLead :many
-SELECT id, tenant_id, lead_id, outcome, notes,
-       logged_by_membership_id, logged_at, created_at,
-       callback_window_start_at, callback_window_end_at
-FROM   crm.call_logs
-WHERE  lead_id = $1
-ORDER  BY logged_at DESC, id DESC;

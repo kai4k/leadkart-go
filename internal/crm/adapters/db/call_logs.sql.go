@@ -82,46 +82,6 @@ func (q *Queries) InsertCallLog(ctx context.Context, arg InsertCallLogParams) er
 	return err
 }
 
-const listCallLogsByLead = `-- name: ListCallLogsByLead :many
-SELECT id, tenant_id, lead_id, outcome, notes,
-       logged_by_membership_id, logged_at, created_at,
-       callback_window_start_at, callback_window_end_at
-FROM   crm.call_logs
-WHERE  lead_id = $1
-ORDER  BY logged_at DESC, id DESC
-`
-
-func (q *Queries) ListCallLogsByLead(ctx context.Context, leadID pgtype.UUID) ([]CrmCallLog, error) {
-	rows, err := q.db.Query(ctx, listCallLogsByLead, leadID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCallLog
-	for rows.Next() {
-		var i CrmCallLog
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.LeadID,
-			&i.Outcome,
-			&i.Notes,
-			&i.LoggedByMembershipID,
-			&i.LoggedAt,
-			&i.CreatedAt,
-			&i.CallbackWindowStartAt,
-			&i.CallbackWindowEndAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCallLogsPageByLead = `-- name: ListCallLogsPageByLead :many
 SELECT id, tenant_id, lead_id, outcome, notes,
        logged_by_membership_id, logged_at, created_at,

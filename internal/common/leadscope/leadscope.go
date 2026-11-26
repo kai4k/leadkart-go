@@ -199,7 +199,7 @@ func (s Scope) CanSeeLead(ctx context.Context, src LeadSource, tenantID tenancy.
 	if len(s.members) == 0 && !s.unassigned {
 		return false, nil
 	}
-	_, visible, err := s.leadAccess(ctx, src, tenantID, leadID)
+	_, visible, err := s.LeadAccess(ctx, src, tenantID, leadID)
 	return visible, err
 }
 
@@ -207,10 +207,6 @@ func (s Scope) CanSeeLead(ctx context.Context, src LeadSource, tenantID tenancy.
 // sees it, for the whole-company scope too (CanSeeLead answers true there without a lookup).
 // Quotation create uses it so an unknown lead id is 404 for every caller.
 func (s Scope) LeadAccess(ctx context.Context, src LeadSource, tenantID tenancy.ID, leadID string) (found, visible bool, err error) {
-	return s.leadAccess(ctx, src, tenantID, leadID)
-}
-
-func (s Scope) leadAccess(ctx context.Context, src LeadSource, tenantID tenancy.ID, leadID string) (found, visible bool, err error) {
 	assignee, found, err := src.AssigneeOf(ctx, tenantID, leadID)
 	if err != nil {
 		return false, false, fmt.Errorf("leadscope: lead assignee: %w", err)

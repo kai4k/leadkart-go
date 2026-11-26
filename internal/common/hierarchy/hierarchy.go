@@ -58,14 +58,3 @@ func IDs(nodes []Node) []string {
 	}
 	return out
 }
-
-// ActiveIDs returns the ids of the active nodes, in order.
-func ActiveIDs(nodes []Node) []string {
-	out := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		if n.Active {
-			out = append(out, n.ID)
-		}
-	}
-	return out
-}
