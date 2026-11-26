@@ -512,9 +512,16 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 const setPendingRemindersResponsible = `-- name: SetPendingRemindersResponsible :execrows
 UPDATE crm.reminders
 SET    responsible_membership_id = $1::uuid
-WHERE  tenant_id = $2::uuid
-  AND  assigned_to_membership_id = $3::uuid
-  AND  state = 'pending'
+WHERE  id IN (
+    SELECT r.id
+    FROM   crm.reminders r
+    WHERE  r.tenant_id = $2::uuid
+      AND  r.assigned_to_membership_id = $3::uuid
+      AND  r.state = 'pending'
+    ORDER  BY r.due_at, r.id
+    FOR UPDATE SKIP LOCKED
+)
+  AND  tenant_id = $2::uuid
 `
 
 type SetPendingRemindersResponsibleParams struct {
@@ -523,8 +530,12 @@ type SetPendingRemindersResponsibleParams struct {
 	Assignee    pgtype.UUID
 }
 
-// The custody sweep's one write: the stand-in of every pending reminder an assignee holds in one
-// company. Never the assignee, never a finished reminder.
+// The custody write: the stand-in of every pending reminder an assignee holds in one company. Never
+// the assignee, never a finished reminder. The stand-in is a projection that is refreshed again (by
+// the next sweep, or the next membership event), so a reminder another transaction is working on (an
+// assignment moving it, which locks in (due_at, id) order) is SKIPPED rather than waited for: the
+// sweep never blocks an assignment and can never deadlock with one (review G4 final M-7). The
+// locking subselect takes its rows in the same (due_at, id) order the assignment does.
 func (q *Queries) SetPendingRemindersResponsible(ctx context.Context, arg SetPendingRemindersResponsibleParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setPendingRemindersResponsible, arg.Responsible, arg.TenantID, arg.Assignee)
 	if err != nil {

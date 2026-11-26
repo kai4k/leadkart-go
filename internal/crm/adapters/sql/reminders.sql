@@ -89,13 +89,24 @@ FROM   crm.reminders
 WHERE  state = 'pending';
 
 -- name: SetPendingRemindersResponsible :execrows
--- The custody sweep's one write: the stand-in of every pending reminder an assignee holds in one
--- company. Never the assignee, never a finished reminder.
+-- The custody write: the stand-in of every pending reminder an assignee holds in one company. Never
+-- the assignee, never a finished reminder. The stand-in is a projection that is refreshed again (by
+-- the next sweep, or the next membership event), so a reminder another transaction is working on (an
+-- assignment moving it, which locks in (due_at, id) order) is SKIPPED rather than waited for: the
+-- sweep never blocks an assignment and can never deadlock with one (review G4 final M-7). The
+-- locking subselect takes its rows in the same (due_at, id) order the assignment does.
 UPDATE crm.reminders
 SET    responsible_membership_id = sqlc.narg('responsible')::uuid
-WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  assigned_to_membership_id = sqlc.arg('assignee')::uuid
-  AND  state = 'pending';
+WHERE  id IN (
+    SELECT r.id
+    FROM   crm.reminders r
+    WHERE  r.tenant_id = sqlc.arg('tenant_id')::uuid
+      AND  r.assigned_to_membership_id = sqlc.arg('assignee')::uuid
+      AND  r.state = 'pending'
+    ORDER  BY r.due_at, r.id
+    FOR UPDATE SKIP LOCKED
+)
+  AND  tenant_id = sqlc.arg('tenant_id')::uuid;
 
 -- name: ListPendingRemindersPage :many
 -- Cursor (keyset) pagination on (due_at ASC, id ASC) per ADR 0038. Hot
