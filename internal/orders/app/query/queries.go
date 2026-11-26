@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -111,21 +113,31 @@ func lineItemsView(items []quotation.LineItem) []LineItemView {
 
 // ----- GetOrder -------------------------------------------------------------
 
-// GetOrderQuery selects a single order by ID under tenant scope.
+// GetOrderQuery selects a single order by ID under tenant scope. Scope is the
+// caller's lead scope (leadscope, ADR 0075): an order on a lead outside it is
+// [ErrOrderNotFound], exactly as an order that does not exist. The zero Scope
+// sees nothing.
 type GetOrderQuery struct {
 	TenantID tenant.ID
 	OrderID  order.ID
+	Scope    leadscope.Scope
 }
 
 // GetOrderHandler runs the single-order read.
-type GetOrderHandler struct{ orders order.Repository }
+type GetOrderHandler struct {
+	orders order.Repository
+	leads  leadscope.LeadSource
+}
 
-// NewGetOrderHandler wires the handler.
-func NewGetOrderHandler(orders order.Repository) GetOrderHandler {
+// NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
+func NewGetOrderHandler(orders order.Repository, leads leadscope.LeadSource) GetOrderHandler {
 	if orders == nil {
 		panic("query: NewGetOrderHandler orders required")
 	}
-	return GetOrderHandler{orders: orders}
+	if leads == nil {
+		panic("query: NewGetOrderHandler leads required")
+	}
+	return GetOrderHandler{orders: orders, leads: leads}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -137,27 +149,42 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		}
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
+	visible, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID().String())
+	if err != nil {
+		return nil, fmt.Errorf("orders get_order: %w", err)
+	}
+	if !visible {
+		return nil, ErrOrderNotFound
+	}
 	v := OrderViewOf(o)
 	return &v, nil
 }
 
 // ----- GetQuotation ---------------------------------------------------------
 
-// GetQuotationQuery selects a single quotation by ID under tenant scope.
+// GetQuotationQuery selects a single quotation by ID under tenant scope. Scope
+// is the caller's lead scope, as for [GetOrderQuery].
 type GetQuotationQuery struct {
 	TenantID    tenant.ID
 	QuotationID quotation.ID
+	Scope       leadscope.Scope
 }
 
 // GetQuotationHandler runs the single-quotation read.
-type GetQuotationHandler struct{ quotations quotation.Repository }
+type GetQuotationHandler struct {
+	quotations quotation.Repository
+	leads      leadscope.LeadSource
+}
 
-// NewGetQuotationHandler wires the handler.
-func NewGetQuotationHandler(quotations quotation.Repository) GetQuotationHandler {
+// NewGetQuotationHandler wires the handler. leads answers who a lead is assigned to.
+func NewGetQuotationHandler(quotations quotation.Repository, leads leadscope.LeadSource) GetQuotationHandler {
 	if quotations == nil {
 		panic("query: NewGetQuotationHandler quotations required")
 	}
-	return GetQuotationHandler{quotations: quotations}
+	if leads == nil {
+		panic("query: NewGetQuotationHandler leads required")
+	}
+	return GetQuotationHandler{quotations: quotations, leads: leads}
 }
 
 // Handle returns the quotation read model or [ErrQuotationNotFound].
@@ -168,6 +195,13 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 			return nil, ErrQuotationNotFound
 		}
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
+	}
+	visible, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), quo.CustomerLeadID().String())
+	if err != nil {
+		return nil, fmt.Errorf("orders get_quotation: %w", err)
+	}
+	if !visible {
+		return nil, ErrQuotationNotFound
 	}
 	v := QuotationViewOf(quo)
 	return &v, nil

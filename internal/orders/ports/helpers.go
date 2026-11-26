@@ -1,15 +1,19 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
@@ -101,41 +105,79 @@ func derefTime(t *time.Time) time.Time {
 
 // ----- error mapping --------------------------------------------------------
 
-// writeQuotationResult answers a quotation write: on success 200 with the
-// quotation as GET /orders/quotations/{id} returns it (same query, same
-// projection; the response IS the refetch, ADR 0038 web contract); otherwise
-// the mapped refusal.
-func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, err error, op string) {
-	if err != nil {
-		mapQuotationMutation(w, log, r, err, op)
-		return
-	}
-	v, err := a.Queries.GetQuotation.Handle(r.Context(), query.GetQuotationQuery{TenantID: tid, QuotationID: id})
-	switch {
-	case errors.Is(err, query.ErrQuotationNotFound):
-		writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
-	case err != nil:
-		internal(w, log, r, "read quotation after "+op, err)
-	default:
-		writeJSON(w, http.StatusOK, quotationToDto(*v))
-	}
+// orderScope / quotationScope resolve the caller's lead scope for the two
+// resources (ADR 0075): orders.orders.read_all or read_team widen it, else it is
+// the leads assigned to the caller.
+func orderScope(ctx context.Context, a app.Application) (leadscope.Scope, error) {
+	p := permission.IdentityPermissions.Orders.Orders
+	return authn.ResolveLeadScope(ctx, a.LeadTeam, p.ReadAll, p.ReadTeam)
 }
 
-// writeOrderResult is [writeQuotationResult] for an order (GET /orders/orders/{id}).
-func writeOrderResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, err error, op string) {
+func quotationScope(ctx context.Context, a app.Application) (leadscope.Scope, error) {
+	p := permission.IdentityPermissions.Orders.Quotations
+	return authn.ResolveLeadScope(ctx, a.LeadTeam, p.ReadAll, p.ReadTeam)
+}
+
+// readQuotationDto is the single-quotation read shared by GET
+// /orders/quotations/{id} and every quotation write's answer (ADR 0074), under
+// the same lead scope: a quotation on a lead outside it is query.ErrQuotationNotFound.
+func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID) (QuotationDto, error) {
+	scope, err := quotationScope(ctx, a)
 	if err != nil {
-		mapOrderMutation(w, log, r, err, op)
-		return
+		return QuotationDto{}, err
 	}
-	v, err := a.Queries.GetOrder.Handle(r.Context(), query.GetOrderQuery{TenantID: tid, OrderID: id})
-	switch {
-	case errors.Is(err, query.ErrOrderNotFound):
-		writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
-	case err != nil:
-		internal(w, log, r, "read order after "+op, err)
-	default:
-		writeJSON(w, http.StatusOK, orderToDto(*v))
+	v, err := a.Queries.GetQuotation.Handle(ctx, query.GetQuotationQuery{TenantID: tid, QuotationID: id, Scope: scope})
+	if err != nil {
+		return QuotationDto{}, err
 	}
+	return quotationToDto(*v), nil
+}
+
+// readOrderDto is [readQuotationDto] for an order (GET /orders/orders/{id}).
+func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id order.ID) (OrderDto, error) {
+	scope, err := orderScope(ctx, a)
+	if err != nil {
+		return OrderDto{}, err
+	}
+	v, err := a.Queries.GetOrder.Handle(ctx, query.GetOrderQuery{TenantID: tid, OrderID: id, Scope: scope})
+	if err != nil {
+		return OrderDto{}, err
+	}
+	return orderToDto(*v), nil
+}
+
+// writeQuotationResult answers a quotation write (ADR 0074): the quotation as GET
+// /orders/quotations/{id} returns it, to a caller who holds orders.quotations.read
+// and sees the quotation in their lead scope; otherwise 204 once the write committed.
+func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, op string, err error) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[QuotationDto]{
+		Log: log, What: "orders: read quotation after " + op, Status: http.StatusOK, Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { mapQuotationMutation(w, log, r, err, op) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Quotations.Read)
+		},
+		Read: func(ctx context.Context) (QuotationDto, error) {
+			return readQuotationDto(ctx, a, tid, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, query.ErrQuotationNotFound) },
+		WriteJSON: writeJSON,
+	})
+}
+
+// writeOrderResult is [writeQuotationResult] for an order (orders.orders.read).
+func writeOrderResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, op string, err error) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[OrderDto]{
+		Log: log, What: "orders: read order after " + op, Status: http.StatusOK, Err: err,
+		MapErr: func(w http.ResponseWriter, err error) { mapOrderMutation(w, log, r, err, op) },
+		MayRead: func(ctx context.Context) bool {
+			return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Orders.Read)
+		},
+		Read: func(ctx context.Context) (OrderDto, error) {
+			return readOrderDto(ctx, a, tid, id)
+		},
+		Hidden:    func(err error) bool { return errors.Is(err, query.ErrOrderNotFound) },
+		WriteJSON: writeJSON,
+	})
 }
 
 // mapQuotationMutation maps a failed quotation write (err is never nil).

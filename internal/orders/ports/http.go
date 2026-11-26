@@ -187,14 +187,14 @@ func handleGetQuotation(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		v, err := a.Queries.GetQuotation.Handle(r.Context(), query.GetQuotationQuery{TenantID: tid, QuotationID: id})
+		dto, err := readQuotationDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrQuotationNotFound):
 			writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 		case err != nil:
 			internal(w, log, r, "get quotation", err)
 		default:
-			writeJSON(w, http.StatusOK, quotationToDto(*v))
+			writeJSON(w, http.StatusOK, dto)
 		}
 	})
 }
@@ -216,7 +216,7 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
 			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor,
 		})
-		writeQuotationResult(w, log, r, a, tid, id, err, "revise quotation")
+		writeQuotationResult(w, log, r, a, tid, id, "revise quotation", err)
 	})
 }
 
@@ -261,7 +261,7 @@ func handleRejectQuotation(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.RejectQuotation.Handle(r.Context(), command.RejectQuotationCommand{
 			TenantID: tid, QuotationID: id, Reason: req.Reason, RejectedByMembership: actor,
 		})
-		writeQuotationResult(w, log, r, a, tid, id, err, "reject quotation")
+		writeQuotationResult(w, log, r, a, tid, id, "reject quotation", err)
 	})
 }
 
@@ -279,14 +279,14 @@ func handleGetOrder(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		v, err := a.Queries.GetOrder.Handle(r.Context(), query.GetOrderQuery{TenantID: tid, OrderID: id})
+		dto, err := readOrderDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrOrderNotFound):
 			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case err != nil:
 			internal(w, log, r, "get order", err)
 		default:
-			writeJSON(w, http.StatusOK, orderToDto(*v))
+			writeJSON(w, http.StatusOK, dto)
 		}
 	})
 }
@@ -305,7 +305,7 @@ func handleRecordTokenPayment(log *slog.Logger, a app.Application) http.Handler 
 			TenantID: tid, OrderID: id, Method: req.Method, AmountPaise: req.AmountPaise,
 			ExternalReference: req.ExternalReference, Notes: req.Notes, RecordedByMembership: actor,
 		})
-		writeOrderResult(w, log, r, a, tid, id, err, "record token payment")
+		writeOrderResult(w, log, r, a, tid, id, "record token payment", err)
 	})
 }
 
@@ -318,7 +318,7 @@ func handleConfirmOrder(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.ConfirmOrder.Handle(r.Context(), command.ConfirmOrderCommand{
 			TenantID: tid, OrderID: id, ConfirmedByMembership: actor,
 		})
-		writeOrderResult(w, log, r, a, tid, id, err, "confirm order")
+		writeOrderResult(w, log, r, a, tid, id, "confirm order", err)
 	})
 }
 
@@ -336,7 +336,7 @@ func handlePackOrder(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, OrderID: id, CarrierName: req.CarrierName, BoxCount: req.BoxCount,
 			WeightGrams: req.WeightGrams, ExpectedDeliveryAt: req.ExpectedDeliveryAt, PackedByMembership: actor,
 		})
-		writeOrderResult(w, log, r, a, tid, id, err, "pack order")
+		writeOrderResult(w, log, r, a, tid, id, "pack order", err)
 	})
 }
 
@@ -383,7 +383,7 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CancelOrder.Handle(r.Context(), command.CancelOrderCommand{
 			TenantID: tid, OrderID: id, Reason: req.Reason, CancelledByMembership: actor,
 		})
-		writeOrderResult(w, log, r, a, tid, id, err, "cancel order")
+		writeOrderResult(w, log, r, a, tid, id, "cancel order", err)
 	})
 }
 
@@ -396,7 +396,7 @@ func handleCompleteOrder(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.CompleteOrder.Handle(r.Context(), command.CompleteOrderCommand{
 			TenantID: tid, OrderID: id, TransitionedByMembership: actor,
 		})
-		writeOrderResult(w, log, r, a, tid, id, err, "complete order")
+		writeOrderResult(w, log, r, a, tid, id, "complete order", err)
 	})
 }
 

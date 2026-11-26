@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -209,6 +210,25 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 			writeError(w, http.StatusForbidden, errCodeForbidden, "missing permission: "+permName)
 		}))
 	}
+}
+
+// ResolveLeadScope is the ONE place a caller's permissions become the scope of
+// lead-linked records they may read (ADR 0075): allPerm (or operator reach, or
+// tenant.admin through [Satisfies]) = the whole company; teamPerm = the caller
+// and everyone under them; neither = the caller's own. teamPerm "" means the
+// module has no team tier, and team may then be nil. Roles are never inspected,
+// only permissions. Without claims the scope sees nothing.
+func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, allPerm, teamPerm string) (leadscope.Scope, error) {
+	c, ok := ClaimsFromContext(ctx)
+	if !ok {
+		return leadscope.Scope{}, nil
+	}
+	tenantID, _ := EffectiveTenantID(ctx)
+	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), leadscope.Input{
+		MembershipID: c.MembershipID,
+		All:          CanActAcrossTenants(c) || Satisfies(ctx, allPerm),
+		Team:         teamPerm != "" && Satisfies(ctx, teamPerm),
+	})
 }
 
 // MaySelfOrSatisfy is the predicate behind RequirePermissionOrSelf: the target

@@ -1187,7 +1187,12 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	newCreditNoteID := func() creditnote.ID { return creditnote.ID(ids.NewV7().String()) }
 	newPaymentID := func() payment.ID { return payment.ID(ids.NewV7().String()) }
 
+	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
+	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
+	leadAssignments := newCrmLeadAssignments(pool, tx)
+
 	return ordersapp.Application{
+		LeadTeam: leadTeamBridge{hierarchy: newTasksHierarchyAdapter(pool, tx)},
 		Commands: ordersapp.Commands{
 			CreateQuotation:    orderscommand.NewCreateQuotationHandler(quotations, now, newQuotationID),
 			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
@@ -1205,10 +1210,10 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
 		},
 		Queries: ordersapp.Queries{
-			GetOrder:            ordersquery.NewGetOrderHandler(orders),
-			ListOrdersPage:      ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx)),
-			ListQuotationsPage:  ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx)),
-			GetQuotation:        ordersquery.NewGetQuotationHandler(quotations),
+			GetOrder:            ordersquery.NewGetOrderHandler(orders, leadAssignments),
+			ListOrdersPage:      ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments),
+			ListQuotationsPage:  ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments),
+			GetQuotation:        ordersquery.NewGetQuotationHandler(quotations, leadAssignments),
 			GetInvoiceByOrder:   ordersquery.NewGetInvoiceByOrderHandler(invoices),
 			ListPaymentsByOrder: ordersquery.NewListPaymentsByOrderHandler(payments),
 			GetPolicy:           ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),

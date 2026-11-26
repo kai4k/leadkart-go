@@ -100,6 +100,8 @@ func newAccessWorld(t *testing.T) *accessWorld {
 }
 
 func (w *accessWorld) claims(membership string, perms ...string) *jwt.Claims {
+	// crm.leads.read always: a write answers the lead body only to a caller who may GET it (ADR 0074).
+	perms = append([]string{permission.IdentityPermissions.Crm.Leads.Read}, perms...)
 	return &jwt.Claims{MembershipID: membership, TenantID: w.tenantID, TenantSlug: "acme", Permissions: perms}
 }
 

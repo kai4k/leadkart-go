@@ -1,6 +1,7 @@
 package authn_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -80,6 +81,64 @@ func TestMaySelfOrSatisfy(t *testing.T) {
 	}
 	if authn.MaySelfOrSatisfy(t.Context(), selfMem, p.Users.View) {
 		t.Fatal("no claims must be false")
+	}
+}
+
+type stubTeam struct{ under []string }
+
+func (s stubTeam) ListSubordinateMembershipIDs(context.Context, tenancy.ID, string) ([]string, error) {
+	return s.under, nil
+}
+
+// TestResolveLeadScope: the tiers come from permissions only, never from role names.
+func TestResolveLeadScope(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	report := "0190a000-0000-7000-8000-0000000000bb"
+	cases := []struct {
+		name        string
+		claims      *jwt.Claims
+		wantAll     bool
+		wantAllows  []string
+		wantDenies  []string
+		teamCapable bool
+	}{
+		{"read_all", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Orders.Orders.ReadAll}}, true, []string{selfMem, report}, nil, true},
+		{"read_team", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Orders.Orders.ReadTeam}}, false, []string{selfMem, report}, []string{"0190a000-0000-7000-8000-0000000000cc"}, true},
+		{"neither is own", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem}, false, []string{selfMem}, []string{report}, true},
+		{"tenant.admin implies all", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Meta.TenantAdmin}}, true, []string{report}, nil, true},
+		{"operator reach is unrestricted", &jwt.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.TenantsView}}, true, []string{report}, nil, true},
+		{"a module with no team tier ignores read_team", &jwt.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Orders.Orders.ReadTeam}}, false, []string{selfMem}, []string{report}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := tenancy.WithID(authn.WithClaims(t.Context(), tc.claims), tenancy.ID(tenantA))
+			teamPerm := ""
+			if tc.teamCapable {
+				teamPerm = p.Orders.Orders.ReadTeam
+			}
+			s, err := authn.ResolveLeadScope(ctx, stubTeam{under: []string{selfMem, report}}, p.Orders.Orders.ReadAll, teamPerm)
+			if err != nil {
+				t.Fatalf("ResolveLeadScope: %v", err)
+			}
+			if s.Unrestricted() != tc.wantAll {
+				t.Errorf("Unrestricted = %v, want %v", s.Unrestricted(), tc.wantAll)
+			}
+			for _, m := range tc.wantAllows {
+				if !s.Allows(m) {
+					t.Errorf("must allow %s", m)
+				}
+			}
+			for _, m := range tc.wantDenies {
+				if s.Allows(m) {
+					t.Errorf("must deny %s", m)
+				}
+			}
+		})
+	}
+	if s, err := authn.ResolveLeadScope(t.Context(), stubTeam{}, p.Orders.Orders.ReadAll, ""); err != nil || s.Unrestricted() || s.Allows(selfMem) {
+		t.Fatalf("no claims: %v %v, want a scope that sees nothing", s, err)
 	}
 }
 

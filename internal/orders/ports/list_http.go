@@ -41,6 +41,14 @@ func parseListParams(w http.ResponseWriter, r *http.Request, validState func(str
 		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return p, false
 	}
+	// a cursor that decodes but whose id is not a UUID is as invalid as one that does not decode;
+	// left alone it would fail in the adapter as a 500.
+	if cursor.ID != "" {
+		if _, ok := authn.CanonicalID(cursor.ID); !ok {
+			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+			return p, false
+		}
+	}
 	p.cursor = cursor
 	if raw := strings.TrimSpace(q.Get("page_size")); raw != "" {
 		if n, perr := strconv.Atoi(raw); perr == nil {
@@ -97,10 +105,16 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "list orders: resolve scope", err)
+			return
+		}
 		page, err := a.Queries.ListOrdersPage.Handle(r.Context(), query.ListOrdersPageQuery{
 			TenantID: tenant.ID(effTenant),
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
+			Scope:    scope,
 			Filter: query.OrderListFilter{
 				State: p.state, CustomerLeadID: p.customerLeadID, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
 			},
@@ -128,10 +142,16 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		scope, err := quotationScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "list quotations: resolve scope", err)
+			return
+		}
 		page, err := a.Queries.ListQuotationsPage.Handle(r.Context(), query.ListQuotationsPageQuery{
 			TenantID: tenant.ID(effTenant),
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
+			Scope:    scope,
 			Filter: query.QuotationListFilter{
 				State: p.state, CustomerLeadID: p.customerLeadID, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
 			},

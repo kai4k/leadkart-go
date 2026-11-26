@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -20,14 +22,21 @@ type OrderListFilter struct {
 	// created_at >= PlacedFrom and created_at < PlacedTo. Nil = unbounded.
 	PlacedFrom *time.Time
 	PlacedTo   *time.Time
+	// RestrictToLeads limits the list to orders whose customer lead is in LeadIDs
+	// (possibly none). The handler sets it from the caller's lead scope (ADR 0075);
+	// the port never does.
+	RestrictToLeads bool
+	LeadIDs         []string
 }
 
 // QuotationListFilter narrows the quotation list; same semantics as [OrderListFilter].
 type QuotationListFilter struct {
-	State          string
-	CustomerLeadID string
-	PlacedFrom     *time.Time
-	PlacedTo       *time.Time
+	State           string
+	CustomerLeadID  string
+	PlacedFrom      *time.Time
+	PlacedTo        *time.Time
+	RestrictToLeads bool
+	LeadIDs         []string
 }
 
 // OrderReader is the read side of the order list, declared with its consumer;
@@ -48,25 +57,42 @@ type ListOrdersPageQuery struct {
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   OrderListFilter
+	// Scope is the caller's lead scope (ADR 0075); the zero Scope sees nothing.
+	Scope leadscope.Scope
 }
 
 // ListOrdersPageHandler returns a keyset-paginated page of orders.
-type ListOrdersPageHandler struct{ orders OrderReader }
+type ListOrdersPageHandler struct {
+	orders OrderReader
+	leads  leadscope.LeadSource
+}
 
-// NewListOrdersPageHandler wires the handler.
-func NewListOrdersPageHandler(orders OrderReader) ListOrdersPageHandler {
+// NewListOrdersPageHandler wires the handler. leads answers which leads belong to a scope.
+func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource) ListOrdersPageHandler {
 	if orders == nil {
 		panic("query: NewListOrdersPageHandler orders required")
 	}
-	return ListOrdersPageHandler{orders: orders}
+	if leads == nil {
+		panic("query: NewListOrdersPageHandler leads required")
+	}
+	return ListOrdersPageHandler{orders: orders, leads: leads}
 }
 
 // Handle asks the reader for one row more than the page holds;
-// pagination.BuildPage turns the extra row into HasMore + next_cursor.
+// pagination.BuildPage turns the extra row into HasMore + next_cursor. A scope
+// that sees no lead at all answers an empty page without reading.
 func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery) (pagination.Page[OrderView], error) {
 	if q.TenantID.IsZero() {
 		return pagination.Page[OrderView]{}, errors.New("orders list_orders: tenant id required")
 	}
+	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	if err != nil {
+		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
+	}
+	if restricted && len(leadIDs) == 0 {
+		return pagination.Page[OrderView]{Items: []OrderView{}}, nil
+	}
+	q.Filter.RestrictToLeads, q.Filter.LeadIDs = restricted, leadIDs
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.orders.ListOrders(ctx, q.TenantID, q.Filter, q.Cursor, size+1)
 	if err != nil {
@@ -87,17 +113,24 @@ type ListQuotationsPageQuery struct {
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   QuotationListFilter
+	Scope    leadscope.Scope
 }
 
 // ListQuotationsPageHandler returns a keyset-paginated page of quotations.
-type ListQuotationsPageHandler struct{ quotations QuotationReader }
+type ListQuotationsPageHandler struct {
+	quotations QuotationReader
+	leads      leadscope.LeadSource
+}
 
 // NewListQuotationsPageHandler wires the handler.
-func NewListQuotationsPageHandler(quotations QuotationReader) ListQuotationsPageHandler {
+func NewListQuotationsPageHandler(quotations QuotationReader, leads leadscope.LeadSource) ListQuotationsPageHandler {
 	if quotations == nil {
 		panic("query: NewListQuotationsPageHandler quotations required")
 	}
-	return ListQuotationsPageHandler{quotations: quotations}
+	if leads == nil {
+		panic("query: NewListQuotationsPageHandler leads required")
+	}
+	return ListQuotationsPageHandler{quotations: quotations, leads: leads}
 }
 
 // Handle mirrors [ListOrdersPageHandler.Handle].
@@ -105,6 +138,14 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 	if q.TenantID.IsZero() {
 		return pagination.Page[QuotationView]{}, errors.New("orders list_quotations: tenant id required")
 	}
+	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	if err != nil {
+		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
+	}
+	if restricted && len(leadIDs) == 0 {
+		return pagination.Page[QuotationView]{Items: []QuotationView{}}, nil
+	}
+	q.Filter.RestrictToLeads, q.Filter.LeadIDs = restricted, leadIDs
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.quotations.ListQuotations(ctx, q.TenantID, q.Filter, q.Cursor, size+1)
 	if err != nil {

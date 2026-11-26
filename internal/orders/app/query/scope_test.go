@@ -1,0 +1,184 @@
+package query_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+)
+
+const (
+	scopeMe     = "0190a000-0000-7000-8000-00000000000a"
+	scopeReport = "0190a000-0000-7000-8000-00000000000b"
+	scopePeer   = "0190a000-0000-7000-8000-00000000000c"
+	scopeTenant = "0190a000-0000-7000-8000-0000000000ff"
+)
+
+// leadsFake is a leadscope.LeadSource over lead -> assignee.
+type leadsFake struct {
+	assignee map[string]string
+	err      error
+	calls    int
+}
+
+func (f *leadsFake) LeadIDsAssignedTo(_ context.Context, _ tenancy.ID, members []string) ([]string, error) {
+	f.calls++
+	var out []string
+	for lead, a := range f.assignee {
+		if slices.Contains(members, a) {
+			out = append(out, lead)
+		}
+	}
+	slices.Sort(out)
+	return out, f.err
+}
+
+func (f *leadsFake) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (string, error) {
+	f.calls++
+	return f.assignee[lead], f.err
+}
+
+type teamFake struct{ under map[string][]string }
+
+func (f teamFake) ListSubordinateMembershipIDs(_ context.Context, _ tenancy.ID, id string) ([]string, error) {
+	return f.under[id], nil
+}
+
+func scopeOf(t *testing.T, in leadscope.Input) leadscope.Scope {
+	t.Helper()
+	s, err := leadscope.Resolve(t.Context(), teamFake{under: map[string][]string{scopeMe: {scopeMe, scopeReport}}}, scopeTenant, in)
+	require.NoError(t, err)
+	return s
+}
+
+func TestListOrdersPageHandler_ScopeNarrowsToVisibleLeads(t *testing.T) {
+	t.Parallel()
+	leads := &leadsFake{assignee: map[string]string{"l-me": scopeMe, "l-report": scopeReport, "l-peer": scopePeer}}
+	for name, tc := range map[string]struct {
+		scope        leadscope.Scope
+		wantRestrict bool
+		wantLeads    []string
+	}{
+		"own":  {scopeOf(t, leadscope.Input{MembershipID: scopeMe}), true, []string{"l-me"}},
+		"team": {scopeOf(t, leadscope.Input{MembershipID: scopeMe, Team: true}), true, []string{"l-me", "l-report"}},
+		"all":  {scopeOf(t, leadscope.Input{MembershipID: scopeMe, All: true}), false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &fakeOrderReader{rows: orderViews(1)}
+			_, err := query.NewListOrdersPageHandler(r, leads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: tc.scope})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantRestrict, r.gotF.RestrictToLeads)
+			require.Equal(t, tc.wantLeads, r.gotF.LeadIDs)
+		})
+	}
+}
+
+func TestListOrdersPageHandler_ScopeWithNoVisibleLeadsAnswersEmptyWithoutReading(t *testing.T) {
+	t.Parallel()
+	r := &fakeOrderReader{rows: orderViews(2)}
+	leads := &leadsFake{assignee: map[string]string{"l-peer": scopePeer}}
+	// zero Scope (never resolved) and a member with no leads both see nothing
+	for name, scope := range map[string]leadscope.Scope{"zero": {}, "no leads": scopeOf(t, leadscope.Input{MembershipID: scopeMe})} {
+		page, err := query.NewListOrdersPageHandler(r, leads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: scope})
+		require.NoError(t, err, name)
+		require.NotNil(t, page.Items, name)
+		require.Empty(t, page.Items, name)
+		require.False(t, page.HasMore, name)
+	}
+	require.Zero(t, r.gotLim, "the reader must not run when no lead is visible")
+}
+
+func TestListOrdersPageHandler_LeadSourceErrorFails(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{}, &leadsFake{err: boom}).Handle(t.Context(),
+		query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeMe})})
+	require.ErrorIs(t, err, boom)
+}
+
+func TestListQuotationsPageHandler_ScopeNarrowsToVisibleLeads(t *testing.T) {
+	t.Parallel()
+	leads := &leadsFake{assignee: map[string]string{"l-me": scopeMe, "l-peer": scopePeer}}
+	r := &fakeQuotationReader{}
+	_, err := query.NewListQuotationsPageHandler(r, leads).Handle(t.Context(), query.ListQuotationsPageQuery{
+		TenantID: scopeTenant, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeMe})})
+	require.NoError(t, err)
+	require.True(t, r.gotF.RestrictToLeads)
+	require.Equal(t, []string{"l-me"}, r.gotF.LeadIDs)
+}
+
+func scopeItems() []quotation.LineItem {
+	return []quotation.LineItem{{ProductID: "p", SKU: "S", Description: "d", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100, GstRateBps: 500}}
+}
+
+func newScopedOrder(t *testing.T, lead string) (*ordertest.FakeRepository, order.ID) {
+	t.Helper()
+	repo := ordertest.NewFakeRepository()
+	o, err := order.New(order.NewInput{
+		ID: "0190a000-0000-7000-8000-0000000000e1", TenantID: scopeTenant,
+		ApprovedQuotationID: "0190a000-0000-7000-8000-0000000000d1", CustomerLeadID: quotation.CustomerLeadID(lead),
+		ConfirmedItems:        scopeItems(),
+		CreatedByMembershipID: scopeMe, Now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), o))
+	return repo, o.ID()
+}
+func TestGetOrderHandler_OutOfScopeIsNotFound(t *testing.T) {
+	t.Parallel()
+	lead := "0190a000-0000-7000-8000-0000000000a1"
+	repo, id := newScopedOrder(t, lead)
+	leads := &leadsFake{assignee: map[string]string{lead: scopeReport}}
+	h := query.NewGetOrderHandler(repo, leads)
+	for name, tc := range map[string]struct {
+		scope leadscope.Scope
+		want  bool
+	}{
+		"all sees it":                              {scopeOf(t, leadscope.Input{MembershipID: scopePeer, All: true}), true},
+		"the team lead sees a report":              {scopeOf(t, leadscope.Input{MembershipID: scopeMe, Team: true}), true},
+		"a peer does not":                          {scopeOf(t, leadscope.Input{MembershipID: scopePeer}), false},
+		"the lead's own assignee does":             {scopeOf(t, leadscope.Input{MembershipID: scopeReport}), true},
+		"a team lead without that member does not": {scopeOf(t, leadscope.Input{MembershipID: scopePeer, Team: true}), false},
+		"the zero scope does not":                  {leadscope.Scope{}, false},
+	} {
+		v, err := h.Handle(t.Context(), query.GetOrderQuery{TenantID: scopeTenant, OrderID: id, Scope: tc.scope})
+		if tc.want {
+			require.NoError(t, err, name)
+			require.Equal(t, string(id), v.ID, name)
+		} else {
+			require.ErrorIs(t, err, query.ErrOrderNotFound, name)
+		}
+	}
+}
+
+func TestGetQuotationHandler_OutOfScopeIsNotFound(t *testing.T) {
+	t.Parallel()
+	lead := "0190a000-0000-7000-8000-0000000000a1"
+	repo := quotationtest.NewFakeRepository()
+	q, err := quotation.New(quotation.NewInput{
+		ID: "0190a000-0000-7000-8000-0000000000d1", TenantID: scopeTenant, CustomerLeadID: quotation.CustomerLeadID(lead),
+		InitialItems:          scopeItems(),
+		CreatedByMembershipID: scopeMe, Now: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), q))
+	leads := &leadsFake{assignee: map[string]string{lead: scopeMe}}
+	h := query.NewGetQuotationHandler(repo, leads)
+
+	_, err = h.Handle(t.Context(), query.GetQuotationQuery{TenantID: scopeTenant, QuotationID: q.ID(), Scope: scopeOf(t, leadscope.Input{MembershipID: scopeMe})})
+	require.NoError(t, err)
+	_, err = h.Handle(t.Context(), query.GetQuotationQuery{TenantID: scopeTenant, QuotationID: q.ID(), Scope: scopeOf(t, leadscope.Input{MembershipID: scopePeer})})
+	require.ErrorIs(t, err, query.ErrQuotationNotFound)
+}

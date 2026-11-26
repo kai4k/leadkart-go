@@ -116,6 +116,16 @@ func DefaultRoleCatalog() []RoleSpec {
 		p.Orders.Quotations.Read, p.Orders.Orders.Read,
 		p.Orders.Payments.Read, p.Orders.Invoices.Read,
 	}
+	// Which orders and quotations a role SEES is its permissions, never its name (ADR 0075).
+	// No scope permission = the records on the caller's own leads (Sales Executive). read_team =
+	// plus everyone under the caller in the reporting hierarchy (Team Lead). read_all = every
+	// order of the company (managers, the dispatch team). Owner and the administrators carry
+	// tenant.admin, which implies read_all.
+	ordersAll := []string{p.Orders.Quotations.ReadAll, p.Orders.Orders.ReadAll}
+	ordersTeam := []string{
+		p.Orders.Quotations.Read, p.Orders.Orders.Read,
+		p.Orders.Quotations.ReadTeam, p.Orders.Orders.ReadTeam,
+	}
 
 	// Notifications inbox is self-service: every tenant role can read +
 	// manage its OWN notifications (recipient scoping is enforced in the
@@ -151,12 +161,12 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.SeniorManager,
 			HierarchyLevel: role.HierarchyLevelSeniorManager,
 			Permissions: slices.Concat(tasksManager, directory, approver, crmManager, invRead,
-				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead),
+				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersAll),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.SalesManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions:    slices.Concat(invRead, tasksManager, ordersFull, directory, approver, crmManager),
+			Permissions:    slices.Concat(invRead, tasksManager, ordersFull, ordersAll, directory, approver, crmManager),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseManager,
@@ -168,7 +178,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.DispatchManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksManager, dispatchOps, directory, approver,
-				[]string{p.Orders.Orders.Read, p.Inventory.Stock.Read}),
+				[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrManager,
@@ -182,7 +192,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.TeamLead,
 			HierarchyLevel: role.HierarchyLevelTeamLead,
-			Permissions: slices.Concat(directory, approver, crmExec,
+			Permissions: slices.Concat(directory, approver, crmExec, ordersTeam,
 				[]string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign}),
 		},
 		{
@@ -203,7 +213,8 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.DispatchExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, dispatchOps),
+			// the dispatch team packs and ships every order of the company
+			Permissions: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrExecutive,

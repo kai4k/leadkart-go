@@ -131,17 +131,20 @@ FROM   orders.quotations
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
 AND    ($3::uuid IS NULL OR customer_lead_id = $3)
-AND    ($4::timestamptz IS NULL OR created_at >= $4)
-AND    ($5::timestamptz IS NULL OR created_at < $5)
-AND    (created_at, id) < ($6::timestamptz, $7::uuid)
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+AND    ($6::timestamptz IS NULL OR created_at >= $6)
+AND    ($7::timestamptz IS NULL OR created_at < $7)
+AND    (created_at, id) < ($8::timestamptz, $9::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $8
+LIMIT  $10
 `
 
 type ListQuotationsPageParams struct {
 	TenantID        pgtype.UUID
 	State           string
 	CustomerLeadID  pgtype.UUID
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
 	PlacedFrom      pgtype.Timestamptz
 	PlacedTo        pgtype.Timestamptz
 	CursorCreatedAt pgtype.Timestamptz
@@ -156,6 +159,8 @@ func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPage
 		arg.TenantID,
 		arg.State,
 		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
 		arg.PlacedFrom,
 		arg.PlacedTo,
 		arg.CursorCreatedAt,
