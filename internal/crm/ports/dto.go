@@ -36,6 +36,7 @@ type LeadDto struct {
 	ExtraProfile            map[string]any `json:"extra_profile,omitzero"`
 	AssigneeMembershipID    string         `json:"assignee_membership_id,omitzero"`
 	AssignedAt              time.Time      `json:"assigned_at,omitzero"`
+	Source                  string         `json:"source"`
 	SourcePurchaseID        string         `json:"source_purchase_id,omitzero"`
 	SourcePlatformLeadID    string         `json:"source_platform_lead_id,omitzero"`
 	ConvertedAt             time.Time      `json:"converted_at,omitzero"`
@@ -262,6 +263,8 @@ const (
 	errCodeInvalidResponsible    = "invalid_responsible"
 	errCodeTooManyLeads          = "too_many_leads"
 	errCodeInvalidAssigneeStatus = "invalid_assignee_status"
+	errCodeInvalidFilter         = "invalid_filter"
+	errCodeInvalidSource         = "invalid_source"
 	errCodeInvalidSelection      = "invalid_selection"
 	errCodeLeadTerminal          = "lead_terminal"
 	errCodeReasonRequired        = "reason_required"

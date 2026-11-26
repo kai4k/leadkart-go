@@ -88,6 +88,12 @@ type ListFilter struct {
 	DosageForms          []string
 	NameQuery            string // pg_trgm partial-match search on contact_name
 
+	// UnassignedOnly narrows to leads with no assignee (LB-1, the pool). The app layer applies it
+	// only inside a scope that sees the pool; the list never widens a scope.
+	UnassignedOnly bool
+	// Source narrows to purchased or hand-entered leads ("" = both, LB-2).
+	Source Source
+
 	// SelfFilter constrains the result set to these assignees (ANDed with
 	// AssigneeMembershipID). Used by the app layer to enforce the caller's lead
 	// scope (ADR 0075): themselves, or themselves plus their team, for callers

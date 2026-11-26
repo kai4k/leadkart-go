@@ -174,6 +174,42 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('source')::text IS NULL OR (sqlc.narg('source')::text = 'purchased') = (source_purchase_id IS NOT NULL))
+  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
+        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListUnassignedCrmLeadsPage :many
+-- The pool (LB-1): leads with no assignee, newest first, keyset on (created_at, id) DESC. A statement
+-- of its own because the predicate must be a literal for the partial index
+-- idx_crm_leads_tenant_unassigned_created to serve it under a generic plan too; behind a
+-- "$n OR assignee IS NULL" switch only a custom plan could. The assignee filters are absent: the pool
+-- is who holds no lead, so they cannot apply (the port refuses the combination).
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, state, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id IS NULL
+  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
+  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
+  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
+  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
+  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
+  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
+  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
+  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('source')::text IS NULL OR (sqlc.narg('source')::text = 'purchased') = (source_purchase_id IS NOT NULL))
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC

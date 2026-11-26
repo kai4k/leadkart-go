@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -238,7 +239,11 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		}
 		filter, err := parseListFilter(params)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidStage, err.Error())
+			code := errCodeInvalidStage
+			if fe, ok := errors.AsType[filterError](err); ok {
+				code = fe.code
+			}
+			writeError(w, http.StatusBadRequest, code, err.Error())
 			return
 		}
 
@@ -672,7 +677,40 @@ func parseListFilter(params url.Values) (crmlead.ListFilter, error) {
 	if dr := params["dosage_form"]; len(dr) > 0 {
 		f.DosageForms = filterNonEmpty(dr)
 	}
+	if s := strings.TrimSpace(params.Get("source")); s != "" {
+		src, err := crmlead.ParseSource(s)
+		if err != nil {
+			return crmlead.ListFilter{}, filterError{code: errCodeInvalidSource, msg: "source must be purchased or manual"}
+		}
+		f.Source = src
+	}
+	if err := parseUnassigned(params, &f); err != nil {
+		return crmlead.ListFilter{}, err
+	}
 	return f, nil
+}
+
+// filterError is a refused list filter with its own error code (the default is invalid_stage).
+type filterError struct{ code, msg string }
+
+func (e filterError) Error() string { return e.msg }
+
+// parseUnassigned reads ?unassigned= (LB-1). The pool cannot be combined with an assignee or with
+// the handover queue: both name who holds the lead, and the pool is who holds none.
+func parseUnassigned(params url.Values, f *crmlead.ListFilter) error {
+	raw := strings.TrimSpace(params.Get("unassigned"))
+	if raw == "" {
+		return nil
+	}
+	on, err := strconv.ParseBool(raw)
+	if err != nil {
+		return filterError{code: errCodeInvalidFilter, msg: "unassigned must be true or false"}
+	}
+	if on && (f.AssigneeMembershipID != "" || strings.TrimSpace(params.Get("assignee_status")) != "") {
+		return filterError{code: errCodeInvalidFilter, msg: "unassigned cannot be combined with assignee or assignee_status"}
+	}
+	f.UnassignedOnly = on
+	return nil
 }
 
 func filterNonEmpty(in []string) []string {
@@ -741,6 +779,7 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		ExtraProfile:            v.ExtraProfile,
 		AssigneeMembershipID:    v.AssigneeMembershipID,
 		AssignedAt:              v.AssignedAt,
+		Source:                  v.Source,
 		SourcePurchaseID:        v.SourcePurchaseID,
 		SourcePlatformLeadID:    v.SourcePlatformLeadID,
 		ConvertedAt:             v.ConvertedAt,

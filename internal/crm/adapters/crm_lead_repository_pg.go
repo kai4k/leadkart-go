@@ -181,32 +181,9 @@ func (r *CrmLeadRepository) ListPage(
 		return pagination.Page[*crmlead.CrmLead]{}, fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
 	}
 
-	params := db.ListCrmLeadsPageParams{
-		TenantID: pgconv.PgUUID(tid),
-		// peek-one-extra trick per ADR 0038
-		PageSize:        int32(clamped) + 1, //nolint:gosec // clamped ≤ 200 by ClampPageSize
-		ProductRanges:   nullableTextArray(filter.ProductRanges),
-		DosageForms:     nullableTextArray(filter.DosageForms),
-		Stage:           pgconv.ZeroToNil(filter.Stage.String()),
-		Stages:          stagesParam(filter.Stages),
-		Temperature:     pgconv.ZeroToNil(filter.Temperature.String()),
-		City:            pgconv.ZeroToNil(filter.City),
-		Pincode:         pgconv.ZeroToNil(filter.Pincode),
-		BusinessType:    pgconv.ZeroToNil(filter.BusinessType),
-		MedicineSystem:  pgconv.ZeroToNil(filter.MedicineSystem),
-		NameQuery:       nameQueryPattern(filter.NameQuery),
-		Assignee:        uuidParamOpt(filter.AssigneeMembershipID),
-		SelfAssignees:   uuidArrayOpt(filter.SelfFilter),
-		SelfUnassigned:  slices.Contains(filter.SelfFilter, crmlead.UnassignedPool),
-		AssigneeIn:      uuidArrayOpt(filter.AssigneeIn),
-		CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
-		CursorID:        uuidParamOpt(cursor.ID),
-	}
-
 	var rows []db.CrmCrmLead
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		got, err := q.ListCrmLeadsPage(ctx, params)
+		got, err := r.queryPage(ctx, r.q.WithTx(tx), pgconv.PgUUID(tid), filter, cursor, int32(clamped)+1) //nolint:gosec // clamped ≤ 200 by ClampPageSize; +1 is the peek-one-extra row of ADR 0038
 		if err != nil {
 			return fmt.Errorf("crm lead repo: list page: %w", err)
 		}
@@ -240,6 +217,52 @@ func (r *CrmLeadRepository) ListPage(
 		HasMore:    hasMore,
 		NextCursor: next,
 	}, nil
+}
+
+// queryPage runs the list statement the filter calls for: the pool has a statement of its own so
+// its partial index serves it under any plan (see ListUnassignedCrmLeadsPage).
+func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant pgtype.UUID, f crmlead.ListFilter, cursor pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
+	source := pgconv.ZeroToNil(f.Source.String())
+	if f.UnassignedOnly {
+		return q.ListUnassignedCrmLeadsPage(ctx, db.ListUnassignedCrmLeadsPageParams{
+			TenantID:        tenant,
+			PageSize:        limit,
+			ProductRanges:   nullableTextArray(f.ProductRanges),
+			DosageForms:     nullableTextArray(f.DosageForms),
+			Stage:           pgconv.ZeroToNil(f.Stage.String()),
+			Stages:          stagesParam(f.Stages),
+			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
+			City:            pgconv.ZeroToNil(f.City),
+			Pincode:         pgconv.ZeroToNil(f.Pincode),
+			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
+			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
+			NameQuery:       nameQueryPattern(f.NameQuery),
+			Source:          source,
+			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
+			CursorID:        uuidParamOpt(cursor.ID),
+		})
+	}
+	return q.ListCrmLeadsPage(ctx, db.ListCrmLeadsPageParams{
+		TenantID:        tenant,
+		PageSize:        limit,
+		ProductRanges:   nullableTextArray(f.ProductRanges),
+		DosageForms:     nullableTextArray(f.DosageForms),
+		Stage:           pgconv.ZeroToNil(f.Stage.String()),
+		Stages:          stagesParam(f.Stages),
+		Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
+		City:            pgconv.ZeroToNil(f.City),
+		Pincode:         pgconv.ZeroToNil(f.Pincode),
+		BusinessType:    pgconv.ZeroToNil(f.BusinessType),
+		MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
+		NameQuery:       nameQueryPattern(f.NameQuery),
+		Source:          source,
+		Assignee:        uuidParamOpt(f.AssigneeMembershipID),
+		SelfAssignees:   uuidArrayOpt(f.SelfFilter),
+		SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
+		AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
+		CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
+		CursorID:        uuidParamOpt(cursor.ID),
+	})
 }
 
 // ----- Helpers --------------------------------------------------------------
@@ -303,8 +326,8 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		HasDrugLicence:          p.HasDrugLicence,
 		HasGst:                  p.HasGst,
 		GstVerified:             p.GstVerified,
-		ProductRanges:           p.ProductRanges,
-		DosageForms:             p.DosageForms,
+		ProductRanges:           notNilStrings(p.ProductRanges),
+		DosageForms:             notNilStrings(p.DosageForms),
 		ExtraProfile:            extra,
 		AssigneeMembershipID:    uuidParamOpt(l.AssigneeMembershipID()),
 		AssignedAt:              pgconv.PgTimestamp(l.AssignedAt()),
@@ -354,8 +377,8 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		HasDrugLicence:          p.HasDrugLicence,
 		HasGst:                  p.HasGst,
 		GstVerified:             p.GstVerified,
-		ProductRanges:           p.ProductRanges,
-		DosageForms:             p.DosageForms,
+		ProductRanges:           notNilStrings(p.ProductRanges),
+		DosageForms:             notNilStrings(p.DosageForms),
 	})
 }
 
@@ -473,6 +496,14 @@ func uuidStringOrEmpty(p pgtype.UUID) string {
 		return ""
 	}
 	return uuid.UUID(p.Bytes).String()
+}
+
+// notNilStrings is a text[] column's value: the columns are NOT NULL, and a nil slice binds as NULL.
+func notNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 // nullableTextArray returns the slice or nil if empty — sqlc treats

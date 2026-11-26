@@ -3266,6 +3266,23 @@ paths:
             `inactive` is the handover queue (ADR 0076): the leads held by members who have
             left, within the caller's scope (every leaver of the company for an all-scope
             caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
+        - name: unassigned
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: |
+            `true` lists only leads with no assignee (the pool, LB-1), filtered in SQL before the
+            keyset page is cut, newest first. A caller without `crm.leads.read_unassigned` (or an
+            all-scope read) gets an empty page, never another member's leads. Cannot be combined
+            with `assignee` or `assignee_status` (400 `invalid_filter`); a value that is not a
+            boolean is 400 `invalid_filter`. `false` is no filter.
+        - name: source
+          in: query
+          required: false
+          schema: { type: string, enum: [purchased, manual] }
+          description: |
+            Where the lead came from (LB-2): `purchased` leads were minted from a marketplace
+            purchase, `manual` ones were entered by hand. Any other value is 400 `invalid_source`.
         - name: city
           in: query
           required: false
@@ -7273,10 +7290,11 @@ components:
     # ===== CRM (ADR 0060) ==============================================
     CrmLeadDto:
       type: object
-      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, created_at]
+      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at]
       properties:
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
+        source:                      { type: string, enum: [purchased, manual], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), else `manual` (LB-2)' }
         stage:                       { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
         temperature:                 { type: string, enum: [hot, warm, cold, dead] }
         contact_name:                { type: string }
