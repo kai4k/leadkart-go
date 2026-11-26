@@ -158,6 +158,10 @@ type CrmLead struct {
 	// Cleared (zero) when the lead has never been assigned.
 	assigneeMembershipID string
 	assignedAt           time.Time
+	// assignmentVersion is the per-lead fencing token: it advances by one on every real
+	// reassignment, under the lead's row lock, so consumers order assignments by it rather than by
+	// any server's clock (review G4 final M-6).
+	assignmentVersion int64
 
 	// Lifecycle metadata.
 	convertedAt             time.Time
@@ -361,6 +365,7 @@ type Snapshot struct {
 	SourcePlatformLeadID    string
 	AssigneeMembershipID    string
 	AssignedAt              time.Time
+	AssignmentVersion       int64
 	ConvertedAt             time.Time
 	ConvertedByMembershipID string
 	LostAt                  time.Time
@@ -384,6 +389,7 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 		sourcePlatformLeadID:    s.SourcePlatformLeadID,
 		assigneeMembershipID:    s.AssigneeMembershipID,
 		assignedAt:              s.AssignedAt,
+		assignmentVersion:       s.AssignmentVersion,
 		convertedAt:             s.ConvertedAt,
 		convertedByMembershipID: s.ConvertedByMembershipID,
 		lostAt:                  s.LostAt,
@@ -426,6 +432,9 @@ func (l *CrmLead) AssigneeMembershipID() string { return l.assigneeMembershipID 
 // AssignedAt returns the timestamp of the most recent assignment;
 // zero when never assigned.
 func (l *CrmLead) AssignedAt() time.Time { return l.assignedAt }
+
+// AssignmentVersion is the per-lead fencing token: how many real assignments the lead has had.
+func (l *CrmLead) AssignmentVersion() int64 { return l.assignmentVersion }
 
 // ConvertedAt returns the terminal-Convert timestamp; zero when the
 // lead is not in [StageConverted].
@@ -489,6 +498,7 @@ func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) 
 	previous := l.assigneeMembershipID
 	l.assigneeMembershipID = newAssignee
 	l.assignedAt = now
+	l.assignmentVersion++
 	l.recordEvent(AssignedEvent{
 		LeadID:                 l.id,
 		TenantID:               l.tenantID,
@@ -497,6 +507,7 @@ func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) 
 		AssignedByMembershipID: assignedBy,
 		Reason:                 reason,
 		At:                     now,
+		Version:                l.assignmentVersion,
 	})
 	return nil
 }

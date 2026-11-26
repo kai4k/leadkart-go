@@ -21,9 +21,9 @@ type MoveLeadWorkItemsCommand struct {
 	To       string
 	By       string
 	Reason   string
-	// At is when the lead was assigned (the event's occurred-at); the watermark orders events by it.
-	// Zero means "now".
-	At time.Time
+	// Version is the lead's assignment version (CRM's fencing token carried on the event); the
+	// watermark orders a lead's assignments by it, never by a clock.
+	Version int64
 }
 
 // MoveLeadWorkItemsResult is how many tasks moved, and whether the event was stale (an
@@ -68,12 +68,8 @@ func (h MoveLeadWorkItemsHandler) Handle(ctx context.Context, cmd MoveLeadWorkIt
 		return MoveLeadWorkItemsResult{}, errors.New("tasks move lead work items: tenant, lead, target and actor required")
 	}
 	now := h.now()
-	at := cmd.At
-	if at.IsZero() {
-		at = now
-	}
 	// the watermark sees every event, a first assignment included: it is the lead's owner of record
-	current, err := h.owner.Advance(ctx, cmd.TenantID, cmd.LeadID, cmd.To, at)
+	current, err := h.owner.Advance(ctx, cmd.TenantID, cmd.LeadID, cmd.To, cmd.Version)
 	if err != nil {
 		return MoveLeadWorkItemsResult{}, fmt.Errorf("tasks move lead work items: lead watermark: %w", err)
 	}

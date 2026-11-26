@@ -183,6 +183,8 @@ type CrmCrmLead struct {
 	LostReason              string
 	CreatedAt               pgtype.Timestamptz
 	CreatedByMembershipID   pgtype.UUID
+	// ADR 0076 W7 fencing token: +1 on every real assignment, under the lead row lock. Consumers order lead-assigned events by it.
+	AssignmentVersion int64
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -798,6 +800,8 @@ type TasksLeadOwner struct {
 	AssigneeMembershipID pgtype.UUID
 	AssignedAt           pgtype.Timestamptz
 	UpdatedAt            pgtype.Timestamptz
+	// The newest crm.lead_assigned.v1 assignment_version applied for the lead; an event with a lower or equal one is stale.
+	AssignmentVersion int64
 }
 
 // WorkItem aggregate per BRD §6.8. State machine: pending → in_progress → completed | overdue | cancelled. Auto-creation idempotency via (source_entity_type, source_entity_id) partial unique index. Bulk assignment via batch_id.

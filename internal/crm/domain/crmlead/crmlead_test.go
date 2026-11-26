@@ -2,6 +2,7 @@ package crmlead_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -449,6 +450,29 @@ func TestAssign_Reassignment(t *testing.T) {
 	got := evs[0].(crmlead.AssignedEvent)
 	if got.PreviousAssignee != tidMemSalesA || got.AssigneeMembershipID != tidMemSalesB {
 		t.Fatalf("event: %+v", got)
+	}
+}
+
+// Review G4 final M-6: each real assignment advances a per-lead fencing token under the lead's row
+// lock, and the event carries it, so consumers order assignments by it, not by any server's clock. An
+// idempotent re-assignment does not advance it.
+func TestAssign_CarriesAMonotonicFencingToken(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	var seen []int64
+	for _, who := range []string{tidMemSalesA, tidMemSalesB, tidMemSalesB, tidMemSalesA} {
+		if err := l.Assign(who, tidMemManager, "r", fixedNow); err != nil { // the same instant: only the token orders them
+			t.Fatalf("Assign: %v", err)
+		}
+		for _, ev := range l.PullEvents() {
+			seen = append(seen, ev.(crmlead.AssignedEvent).Version)
+		}
+	}
+	if want := []int64{1, 2, 3}; !slices.Equal(seen, want) {
+		t.Fatalf("event versions = %v, want %v (the repeat of the same assignee emits nothing)", seen, want)
+	}
+	if l.AssignmentVersion() != 3 {
+		t.Fatalf("AssignmentVersion = %d, want 3", l.AssignmentVersion())
 	}
 }
 

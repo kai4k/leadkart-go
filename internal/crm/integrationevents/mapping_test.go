@@ -81,6 +81,14 @@ func TestFromDomainEvent_AssignedV1_FirstAndReassign(t *testing.T) {
 	if v2.PreviousAssignee != memberA {
 		t.Fatalf("prev: %v", v2.PreviousAssignee)
 	}
+	reassign.Version = 7
+	got3, err := integrationevents.FromDomainEvent(reassign)
+	if err != nil {
+		t.Fatalf("versioned err: %v", err)
+	}
+	if v3 := got3.(integrationevents.CrmLeadAssignedV1); v3.AssignmentVersion != 7 {
+		t.Fatalf("assignment_version = %d, want the lead's fencing token 7 (review G4 final M-6)", v3.AssignmentVersion)
+	}
 }
 
 func TestFromDomainEvent_StageChangedAndTemperatureChanged(t *testing.T) {

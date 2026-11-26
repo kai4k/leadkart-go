@@ -27,17 +27,18 @@ ORDER  BY assigned_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;
 
 -- name: AdvanceLeadOwner :one
--- Records the newest lead assignment seen; an older (or equal-time) one leaves the row as it is.
--- Returns the holder of record after the call: the written row when this assignment won, else the
--- row already there.
+-- Records the newest lead assignment seen, by the lead's assignment version (CRM's fencing token); an
+-- older (or equal) one leaves the row as it is. Returns the holder of record after the call: the
+-- written row when this assignment won, else the row already there.
 WITH advanced AS (
-    INSERT INTO tasks.lead_owner (tenant_id, lead_id, assignee_membership_id, assigned_at)
-    VALUES ($1, $2, $3, $4)
+    INSERT INTO tasks.lead_owner (tenant_id, lead_id, assignee_membership_id, assignment_version, assigned_at)
+    VALUES ($1, $2, $3, $4, now())
     ON CONFLICT (tenant_id, lead_id) DO UPDATE
        SET assignee_membership_id = EXCLUDED.assignee_membership_id,
-           assigned_at            = EXCLUDED.assigned_at,
+           assignment_version     = EXCLUDED.assignment_version,
+           assigned_at            = now(),
            updated_at             = now()
-     WHERE tasks.lead_owner.assigned_at < EXCLUDED.assigned_at
+     WHERE tasks.lead_owner.assignment_version < EXCLUDED.assignment_version
     RETURNING assignee_membership_id
 )
 SELECT assignee_membership_id FROM advanced

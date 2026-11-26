@@ -49,7 +49,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -65,7 +65,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -83,7 +83,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -116,7 +116,8 @@ SET    stage                      = $2,
        has_gst                    = $23,
        gst_verified               = $24,
        product_ranges             = $25,
-       dosage_forms               = $26
+       dosage_forms               = $26,
+       assignment_version         = $27
 WHERE  id = $1;
 
 -- name: CountCrmLeadsByStageForAssignee :many
@@ -155,7 +156,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)

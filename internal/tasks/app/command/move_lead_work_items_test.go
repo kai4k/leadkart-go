@@ -49,7 +49,7 @@ func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 
 	owner := workitemtest.NewFakeLeadOwnership()
 	out, err := command.NewMoveLeadWorkItemsHandler(repo, owner, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
-		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver", At: fixedNow,
+		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver", Version: 1,
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, out.Moved)
@@ -61,7 +61,7 @@ func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 
 	// replay: nothing left to move
 	again, err := command.NewMoveLeadWorkItemsHandler(repo, owner, now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
-		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver", At: fixedNow,
+		TenantID: tid, LeadID: lead, From: from, To: to, By: by, Reason: "leaver", Version: 1,
 	})
 	require.NoError(t, err)
 	require.Zero(t, again.Moved)
@@ -88,7 +88,7 @@ func TestMoveLeadWorkItems_TheOldRepLosesTheTaskWithTheLead(t *testing.T) {
 	require.NoError(t, repo.Add(t.Context(), w))
 
 	_, err = command.NewMoveLeadWorkItemsHandler(repo, workitemtest.NewFakeLeadOwnership(), now).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
-		TenantID: tid, LeadID: lead, From: oldRep, To: newRep, By: mover, Reason: "reassigned", At: fixedNow,
+		TenantID: tid, LeadID: lead, From: oldRep, To: newRep, By: mover, Reason: "reassigned", Version: 1,
 	})
 	require.NoError(t, err)
 	require.Equal(t, mover, repo.ByID[id].AssignedByMembershipID())
@@ -123,14 +123,15 @@ func TestMoveLeadWorkItems_AStaleEventNeverMovesATaskBackwards(t *testing.T) {
 	require.NoError(t, repo.Add(t.Context(), w))
 	h := command.NewMoveLeadWorkItemsHandler(repo, workitemtest.NewFakeLeadOwnership(), now)
 
-	t1, t2 := fixedNow, fixedNow.Add(time.Minute)
+	// the order is the lead's assignment version, whatever the servers' clocks said (review G4 final M-6)
+	v1, v2 := int64(1), int64(2)
 	// event 2 first: the tasks are still with A, B holds nothing: no move
-	out, err := h.Handle(t.Context(), command.MoveLeadWorkItemsCommand{TenantID: tid, LeadID: lead, From: b, To: c, By: by, Reason: "second", At: t2})
+	out, err := h.Handle(t.Context(), command.MoveLeadWorkItemsCommand{TenantID: tid, LeadID: lead, From: b, To: c, By: by, Reason: "second", Version: v2})
 	require.NoError(t, err)
 	require.Zero(t, out.Moved)
 	require.Equal(t, a, repo.ByID[id].AssignedToMembershipID())
 	// then the replay of event 1: stale, so A's tasks go to C, not to B
-	out, err = h.Handle(t.Context(), command.MoveLeadWorkItemsCommand{TenantID: tid, LeadID: lead, From: a, To: b, By: by, Reason: "first", At: t1})
+	out, err = h.Handle(t.Context(), command.MoveLeadWorkItemsCommand{TenantID: tid, LeadID: lead, From: a, To: b, By: by, Reason: "first", Version: v1})
 	require.NoError(t, err)
 	require.Equal(t, 1, out.Moved)
 	require.Equal(t, c, repo.ByID[id].AssignedToMembershipID(), "the task follows the lead's current holder, never B")

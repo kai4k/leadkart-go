@@ -82,7 +82,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -122,6 +122,7 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.LostReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.AssignmentVersion,
 	)
 	return i, err
 }
@@ -136,7 +137,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -179,6 +180,7 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.LostReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.AssignmentVersion,
 	)
 	return i, err
 }
@@ -193,7 +195,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -236,6 +238,7 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.LostReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.AssignmentVersion,
 	)
 	return i, err
 }
@@ -364,7 +367,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, assignment_version
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
@@ -478,6 +481,7 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 			&i.LostReason,
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
+			&i.AssignmentVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -515,7 +519,8 @@ SET    stage                      = $2,
        has_gst                    = $23,
        gst_verified               = $24,
        product_ranges             = $25,
-       dosage_forms               = $26
+       dosage_forms               = $26,
+       assignment_version         = $27
 WHERE  id = $1
 `
 
@@ -546,6 +551,7 @@ type UpdateCrmLeadParams struct {
 	GstVerified             bool
 	ProductRanges           []string
 	DosageForms             []string
+	AssignmentVersion       int64
 }
 
 // Persists the mutable CrmLead state. tenant_id + source_* + created_at
@@ -579,6 +585,7 @@ func (q *Queries) UpdateCrmLead(ctx context.Context, arg UpdateCrmLeadParams) er
 		arg.GstVerified,
 		arg.ProductRanges,
 		arg.DosageForms,
+		arg.AssignmentVersion,
 	)
 	return err
 }

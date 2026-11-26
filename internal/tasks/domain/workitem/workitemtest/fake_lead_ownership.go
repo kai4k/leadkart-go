@@ -2,7 +2,6 @@ package workitemtest
 
 import (
 	"context"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -15,7 +14,7 @@ type ownerKey struct {
 
 type ownerMark struct {
 	assignee string
-	at       time.Time
+	version  int64
 }
 
 // FakeLeadOwnership is the in-memory [workitem.LeadOwnerTracker]. Single-test-owner, like every
@@ -31,12 +30,12 @@ func NewFakeLeadOwnership() *FakeLeadOwnership {
 
 var _ workitem.LeadOwnerTracker = (*FakeLeadOwnership)(nil)
 
-// Advance mirrors the adapter: the newest assignment wins, a tie keeps the recorded holder.
-func (f *FakeLeadOwnership) Advance(_ context.Context, tenantID tenant.ID, leadID, assignee string, at time.Time) (string, error) {
+// Advance mirrors the adapter: the highest assignment version wins, a tie keeps the recorded holder.
+func (f *FakeLeadOwnership) Advance(_ context.Context, tenantID tenant.ID, leadID, assignee string, version int64) (string, error) {
 	k := ownerKey{tenantID, leadID}
-	if cur, ok := f.marks[k]; ok && !cur.at.Before(at) {
+	if cur, ok := f.marks[k]; ok && cur.version >= version {
 		return cur.assignee, nil
 	}
-	f.marks[k] = ownerMark{assignee: assignee, at: at}
+	f.marks[k] = ownerMark{assignee: assignee, version: version}
 	return assignee, nil
 }

@@ -41,7 +41,11 @@ type CrmLeadAssignedV1 struct {
 	AssigneeMembershipID   uuid.UUID `json:"assignee_membership_id"`
 	AssignedByMembershipID uuid.UUID `json:"assigned_by_membership_id"`
 	Reason                 string    `json:"reason,omitzero"` // the actor's reason; consumers that move work with the lead record it
-	OccurredAtUTC          time.Time `json:"occurred_at_utc"`
+	// AssignmentVersion is the lead's fencing token: +1 on every real assignment, under the lead's
+	// row lock. Consumers order a lead's assignments by it, never by OccurredAtUTC (two API servers'
+	// clocks can disagree by more than the gap between two reassignments).
+	AssignmentVersion int64     `json:"assignment_version,omitzero"`
+	OccurredAtUTC     time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

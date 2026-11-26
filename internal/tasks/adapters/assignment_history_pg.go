@@ -3,7 +3,6 @@ package adapters
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -105,25 +104,24 @@ var _ workitem.LeadOwnerTracker = (*LeadOwnershipPG)(nil)
 
 // Advance satisfies [workitem.LeadOwnerTracker]: one upsert that only a newer assignment wins, then the
 // holder of record.
-func (o *LeadOwnershipPG) Advance(ctx context.Context, tenantID tenant.ID, leadID, assignee string, at time.Time) (string, error) {
-	tid, err := uuid.Parse(tenantID.String())
+func (o *LeadOwnershipPG) Advance(ctx context.Context, tenantID tenant.ID, leadID, assignee string, version int64) (string, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return "", fmt.Errorf("tasks lead owner: parse tenant id %q: %w", tenantID, err)
+		return "", fmt.Errorf("tasks lead owner: %w", err)
 	}
-	lid, err := uuid.Parse(leadID)
+	lid, err := pgconv.ParseUUID("lead id", leadID)
 	if err != nil {
-		return "", fmt.Errorf("tasks lead owner: parse lead id %q: %w", leadID, err)
+		return "", fmt.Errorf("tasks lead owner: %w", err)
 	}
-	who, err := uuid.Parse(assignee)
+	who, err := pgconv.ParseUUID("assignee", assignee)
 	if err != nil {
-		return "", fmt.Errorf("tasks lead owner: parse assignee %q: %w", assignee, err)
+		return "", fmt.Errorf("tasks lead owner: %w", err)
 	}
 	var current string
 	err = o.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := o.q.WithTx(tx)
 		got, qerr := q.AdvanceLeadOwner(ctx, db.AdvanceLeadOwnerParams{
-			TenantID: pgconv.PgUUID(tid), LeadID: pgconv.PgUUID(lid),
-			AssigneeMembershipID: pgconv.PgUUID(who), AssignedAt: pgconv.PgRequiredTimestamp(at),
+			TenantID: tid, LeadID: lid, AssigneeMembershipID: who, AssignmentVersion: version,
 		})
 		if qerr != nil {
 			return fmt.Errorf("tasks lead owner: advance: %w", qerr)

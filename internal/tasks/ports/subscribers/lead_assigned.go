@@ -49,14 +49,14 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *integrationeve
 		To:       evt.AssigneeMembershipID.String(),
 		By:       evt.AssignedByMembershipID.String(),
 		Reason:   evt.Reason,
-		At:       evt.OccurredAtUTC,
+		Version:  evt.AssignmentVersion,
 	})
 	if err != nil {
 		return fmt.Errorf("tasks subscribers: move lead work items: %w", err) // retry: the move is idempotent
 	}
 	if out.Stale {
 		h.log.WarnContext(ctx, "tasks: stale lead-assigned event (a newer assignment was applied first); tasks follow the lead's current holder",
-			"lead_id", evt.LeadID.String(), "tenant_id", evt.TenantIDClaim.String(), "event_assigned_at", evt.OccurredAtUTC)
+			"lead_id", evt.LeadID.String(), "tenant_id", evt.TenantIDClaim.String(), "event_assignment_version", evt.AssignmentVersion)
 	}
 	if out.Moved > 0 {
 		h.log.InfoContext(ctx, "tasks: open tasks followed their reassigned lead",

@@ -100,6 +100,7 @@ func FromDomainEvent(d any) (Event, error) {
 			AssigneeMembershipID:   assignee,
 			AssignedByMembershipID: assignedBy,
 			Reason:                 e.Reason,
+			AssignmentVersion:      e.Version,
 			OccurredAtUTC:          e.At.UTC(),
 		}, nil
 

@@ -43,6 +43,7 @@ type AssignedEvent struct {
 	AssignedByMembershipID string
 	Reason                 string
 	At                     time.Time
+	Version                int64 // the lead's assignment fencing token after this assignment
 }
 
 func (AssignedEvent) isCrmLeadEvent() {}

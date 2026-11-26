@@ -103,15 +103,15 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 
 	// I-7: an older lead-assigned event, replayed after a newer one, never moves a task backwards:
 	// the watermark answers with the newer holder
-	newer, err := owner.Advance(ctx, tid, uuid.NewString(), to, now.Add(time.Hour))
+	newer, err := owner.Advance(ctx, tid, uuid.NewString(), to, 1)
 	if err != nil || newer != to {
 		t.Fatalf("first advance = %q, %v", newer, err)
 	}
 	staleLead := uuid.NewString()
-	if cur, err := owner.Advance(ctx, tid, staleLead, by, now.Add(2*time.Minute)); err != nil || cur != by {
+	if cur, err := owner.Advance(ctx, tid, staleLead, by, 2); err != nil || cur != by {
 		t.Fatalf("advance = %q, %v, want the event's own holder", cur, err)
 	}
-	if cur, err := owner.Advance(ctx, tid, staleLead, leaver, now); err != nil || cur != by {
+	if cur, err := owner.Advance(ctx, tid, staleLead, leaver, 1); err != nil || cur != by {
 		t.Fatalf("stale advance = %q, %v, want the newer holder %s", cur, err, by)
 	}
 
