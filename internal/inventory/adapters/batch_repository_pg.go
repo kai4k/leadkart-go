@@ -150,8 +150,8 @@ func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant
 		return pagination.Page[*batch.Batch]{}, fmt.Errorf("batch repo: parse product id: %w", err)
 	}
 
-	cursorExpiry := pgconv.PgDate(maxCursorTime())
-	cursorID := pgconv.PgUUID(maxCursorUUID())
+	cursorExpiry := pgconv.PgDate(pagination.FirstPageSortValue())
+	cursorID := pgconv.PgUUID(uuid.Max)
 	if cursor.ID != "" {
 		cursorExpiry = pgconv.PgDate(cursor.SortValue)
 		uid, perr := uuid.Parse(cursor.ID)

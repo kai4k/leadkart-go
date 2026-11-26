@@ -102,6 +102,20 @@ func Decode(s string) (Cursor, error) {
 	return c, nil
 }
 
+// FirstPageID is the all-FF tiebreak id (uuid.Max) used as the keyset
+// bound of the first page: ordered strictly after every real UUID, so
+// `(sort_value, id) < (FirstPageSortValue, FirstPageID)` matches every row.
+// A string so this package stays free of project and uuid imports; callers
+// that need a uuid.UUID use uuid.Max (pinned equal by a test).
+const FirstPageID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+// FirstPageSortValue is the first-page sentinel sort value shared by every
+// keyset list: the last representable microsecond of year 9999 UTC, which
+// fits PostgreSQL timestamptz and pgtype.Timestamptz bounds.
+func FirstPageSortValue() time.Time {
+	return time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+}
+
 // Page-size policy per ADR 0038. Constants exported so per-endpoint
 // handlers don't redefine them inconsistently.
 const (

@@ -459,20 +459,15 @@ func isPendingRequestUniqueViolation(err error) bool {
 	return pgErr.ConstraintName == constraintPermissionRequestsPending
 }
 
-// permReqFirstPageBefore / permReqFirstPageBeforeID are first-page
-// sentinels (no cursor): far-future timestamp + all-FF UUID admits all rows.
-var (
-	permReqFirstPageBefore   = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-	permReqFirstPageBeforeID = uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
-)
-
+// cursorOrPermReqSentinel maps no cursor (or a malformed id) to the shared
+// first-page sentinel: far-future timestamp + all-FF UUID admits all rows.
 func cursorOrPermReqSentinel(c pagination.Cursor) (time.Time, uuid.UUID) {
 	if c.ID == "" && c.SortValue.IsZero() {
-		return permReqFirstPageBefore, permReqFirstPageBeforeID
+		return pagination.FirstPageSortValue(), uuid.Max
 	}
 	id, err := uuid.Parse(c.ID)
 	if err != nil {
-		return permReqFirstPageBefore, permReqFirstPageBeforeID
+		return pagination.FirstPageSortValue(), uuid.Max
 	}
 	return c.SortValue, id
 }

@@ -23,7 +23,7 @@ import (
 // enforces tenant-admin / platform-operator).
 //
 // Cursor semantics — keyset over (occurred_at_utc DESC, id DESC) per
-// ADR 0038. First page sentinel: pass (FirstPageBefore, FirstPageBeforeID).
+// ADR 0038. First page sentinel: pass (pagination.FirstPageSortValue(), uuid.Max).
 // Subsequent pages: pass the LAST row's (OccurredAtUTC, ID) from the
 // previous page.
 type Reader interface {
@@ -35,14 +35,3 @@ type Reader interface {
 	// strictly older than (before, beforeID) in keyset tuple order.
 	ListByUser(ctx context.Context, userID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int32) ([]Entry, error)
 }
-
-// FirstPageBefore is the sentinel timestamp passed when no cursor is
-// supplied (first page). A future date guarantees the keyset tuple
-// admits every existing row.
-var FirstPageBefore = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-
-// FirstPageBeforeID is the sentinel UUID paired with [FirstPageBefore].
-// uuid.Max — ordered strictly greater than every real v7/v4 UUID by
-// byte-comparison, so the (occurred_at_utc, id) < (sentinel, sentinel)
-// keyset predicate matches every row.
-var FirstPageBeforeID = uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")

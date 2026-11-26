@@ -22,7 +22,7 @@ import (
 // empty cursor maps to the sentinel MAX values so page 1 matches every row.
 func listCursor(c pagination.Cursor) (time.Time, uuid.UUID, error) {
 	if c.ID == "" {
-		return maxCursorTime(), maxCursorUUID(), nil
+		return pagination.FirstPageSortValue(), uuid.Max, nil
 	}
 	id, err := uuid.Parse(c.ID)
 	if err != nil {

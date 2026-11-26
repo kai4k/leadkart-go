@@ -119,9 +119,9 @@ func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 
 	// Empty cursor (first page) uses sentinel values so the keyset
 	// predicate matches every row.
-	cursorCreatedAt := pgconv.PgRequiredTimestamp(maxCursorTime())
+	cursorCreatedAt := pgconv.PgRequiredTimestamp(pagination.FirstPageSortValue())
 	var cursorID pgtype.UUID
-	cursorID = pgconv.PgUUID(maxCursorUUID())
+	cursorID = pgconv.PgUUID(uuid.Max)
 	if cursor.ID != "" {
 		cursorCreatedAt = pgconv.PgRequiredTimestamp(cursor.SortValue)
 		uid, perr := uuid.Parse(cursor.ID)
