@@ -20,6 +20,9 @@ type Application struct {
 	// LeadTeam answers who reports to a member. The HTTP port needs it to resolve a
 	// caller's team scope (leadscope, ADR 0075) before it calls the scoped queries.
 	LeadTeam leadscope.TeamReader
+	// Leads answers which member a lead is assigned to. The HTTP port needs it to check
+	// that a new quotation's lead is in the caller's scope (ADR 0076 W3).
+	Leads leadscope.LeadSource
 }
 
 // Commands aggregates all Orders command handlers (BRD §6.4 + ADR 0063 saga).

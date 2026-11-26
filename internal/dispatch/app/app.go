@@ -11,9 +11,22 @@
 package app
 
 import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 )
+
+// OrderLeadResolver answers which lead an order belongs to. The order is Orders' data, so
+// the composition root binds this (ADR 0076 N-9): a consignment note follows the
+// lead scope of its order.
+type OrderLeadResolver interface {
+	// LeadOfOrder returns the order's lead id; found is false for an order that
+	// does not exist in the tenant.
+	LeadOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (leadID string, found bool, err error)
+}
 
 // Application is the Dispatch facade. Every external port (HTTP +
 // subscribers) takes an Application + dispatches directly into its
@@ -21,6 +34,13 @@ import (
 type Application struct {
 	Commands Commands
 	Queries  Queries
+
+	// The three below let the HTTP port apply the caller's orders scope to a
+	// consignment note (ADR 0076 N-9, W3, W11): the reporting tree, the lead
+	// assignments and the order-to-lead lookup. All bound in cmd/api.
+	LeadTeam        leadscope.TeamReader
+	LeadAssignments leadscope.LeadSource
+	OrderLeads      OrderLeadResolver
 }
 
 // Commands aggregates all Dispatch command handlers.

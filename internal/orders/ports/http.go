@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -164,6 +165,25 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		}
 		items, ok := toCmdItems(w, req.Items)
 		if !ok {
+			return
+		}
+		// ADR 0076 W3: a quotation is created only on a lead in the caller's quotation scope;
+		// outside it the lead is as one that does not exist
+		scope, err := quotationScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "create quotation: scope", err)
+			return
+		}
+		visible := true
+		if lead != "" { // an absent lead is the domain's 422 to give
+			visible, err = scope.CanSeeLead(r.Context(), a.Leads, tenancy.ID(tid), lead)
+			if err != nil {
+				internal(w, log, r, "create quotation: scope check", err)
+				return
+			}
+		}
+		if !visible {
+			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		}
 		id, err := a.Commands.CreateQuotation.Handle(r.Context(), command.CreateQuotationCommand{

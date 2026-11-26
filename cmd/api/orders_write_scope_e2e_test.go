@@ -83,6 +83,7 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		{"credit-notes", order("credit-notes"), ordersports.MintCreditNoteRequest{Reason: "r", AmountPaise: 1}, unknownOrder, orderID, "order_not_found"},
 	}
 	for _, tc := range cases {
+		// arch-test:serial — the rows share one fixture and the final no-write check reads their combined effect.
 		t.Run(tc.name, func(t *testing.T) {
 			out := f.authedJSON(t, http.MethodPost, tc.path(tc.own), repTok, tc.body)
 			unknown := f.authedJSON(t, http.MethodPost, tc.path(tc.unknown), repTok, tc.body)
@@ -106,6 +107,35 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 	var l ordersports.ListPaymentsResponse
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &l) != nil || len(l.Payments) != 0 {
 		t.Errorf("payments after refused writes: %d %s, want 200 and none", r.status, r.body)
+	}
+}
+
+// TestE2E_QuotationCreate_NeedsTheLeadInScope: a quotation is created only on a lead the
+// caller's quotation scope sees; an out-of-scope lead answers as an unknown one (ADR 0076 W3).
+func TestE2E_QuotationCreate_NeedsTheLeadInScope(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "qcreate")
+	rep := f.createMember(t, owner, "rep")
+	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	repTok := f.loginToken(t, rep.email, rep.password)
+	mine := f.seedLeadAssignedTo(t, owner.TenantID, rep.membershipID)
+	other := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	create := func(tok, lead string) httpResp {
+		return f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok,
+			ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems()})
+	}
+	if r := create(repTok, mine); r.status != http.StatusCreated {
+		t.Errorf("create on my lead: %d %s, want 201", r.status, r.body)
+	}
+	out, unknown := create(repTok, other), create(repTok, uuid.NewString())
+	if out.status != http.StatusNotFound || errorCode(t, out.body) != "lead_not_found" {
+		t.Errorf("create on a lead outside the scope: %d %s, want 404 lead_not_found", out.status, out.body)
+	}
+	if out.status != unknown.status || string(out.body) != string(unknown.body) {
+		t.Errorf("out of scope %d %s differs from unknown lead %d %s", out.status, out.body, unknown.status, unknown.body)
+	}
+	if r := create(owner.AccessToken, other); r.status != http.StatusCreated {
+		t.Errorf("the owner (all scope) creates on any lead: %d %s, want 201", r.status, r.body)
 	}
 }
 

@@ -79,6 +79,16 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")
 			return
 		}
+		visible, err := orderInScope(r.Context(), a, tid, orderID)
+		if err != nil {
+			log.ErrorContext(r.Context(), "dispatch: create consignment note: scope", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		if !visible {
+			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			return
+		}
 		out, err := a.Commands.CreateConsignmentNote.Handle(r.Context(), command.CreateConsignmentNoteCommand{
 			TenantID:              tid,
 			OrderID:               consignmentnote.OrderID(orderID),
@@ -139,6 +149,14 @@ func readNoteDto(ctx context.Context, a app.Application, tid tenant.ID, id consi
 	if err != nil {
 		return ConsignmentNoteDto{}, err
 	}
+	// a note follows its order's lead scope: outside it, the note does not exist (ADR 0076 N-9)
+	visible, err := orderInScope(ctx, a, tid, got.OrderID)
+	if err != nil {
+		return ConsignmentNoteDto{}, err
+	}
+	if !visible {
+		return ConsignmentNoteDto{}, query.ErrConsignmentNoteNotFound
+	}
 	return consignmentNoteToDto(*got), nil
 }
 
@@ -158,6 +176,16 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 		orderID, ok := authn.CanonicalID(rawOrderID)
 		if !ok {
 			writeError(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")
+			return
+		}
+		visible, err := orderInScope(r.Context(), a, tid, orderID)
+		if err != nil {
+			log.ErrorContext(r.Context(), "dispatch: get consignment note by order: scope", "err", err)
+			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		if !visible {
+			writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 			return
 		}
 		got, err := a.Queries.GetConsignmentNoteByOrder.Handle(r.Context(), query.GetConsignmentNoteByOrderQuery{
@@ -190,6 +218,9 @@ func handleMarkDispatched(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, errCodeDocketRequired, "docket_number is required")
 			return
 		}
+		if !requireNoteInScope(w, log, r, a, tid, id, "mark dispatched") {
+			return
+		}
 		err := a.Commands.MarkDispatched.Handle(r.Context(), command.MarkDispatchedCommand{
 			TenantID: tid, ConsignmentNoteID: id,
 			DocketNumber:             req.DocketNumber,
@@ -205,6 +236,9 @@ func handleMarkInTransit(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		if !requireNoteInScope(w, log, r, a, tid, id, "mark in transit") {
+			return
+		}
 		err := a.Commands.MarkInTransit.Handle(r.Context(), command.MarkInTransitCommand{
 			TenantID: tid, ConsignmentNoteID: id,
 			TransitionedByMembership: actor,
@@ -217,6 +251,9 @@ func handleMarkDelivered(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, id, ok := actorTenantID(w, r)
 		if !ok {
+			return
+		}
+		if !requireNoteInScope(w, log, r, a, tid, id, "mark delivered") {
 			return
 		}
 		err := a.Commands.MarkDelivered.Handle(r.Context(), command.MarkDeliveredCommand{
@@ -240,6 +277,9 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 		}
 		if strings.TrimSpace(req.Reason) == "" {
 			writeError(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
+			return
+		}
+		if !requireNoteInScope(w, log, r, a, tid, id, "mark failed") {
 			return
 		}
 		err := a.Commands.MarkFailed.Handle(r.Context(), command.MarkFailedCommand{

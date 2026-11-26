@@ -1174,6 +1174,10 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 	}
 
 	return dispatchapp.Application{
+		// a consignment note follows its order's lead scope (ADR 0076 N-9)
+		LeadTeam:        newProductionHierarchyReader(pool, tx),
+		LeadAssignments: newCrmLeadAssignments(pool, tx),
+		OrderLeads:      orderLeadLookup{tx: tx},
 		Commands: dispatchapp.Commands{
 			CreateConsignmentNote: dispatchcommand.NewCreateConsignmentNoteHandler(tx, repo, now, newID),
 			MarkDispatched:        dispatchcommand.NewMarkDispatchedHandler(tx, notes, orderStep, stockStep, now),
@@ -1219,6 +1223,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 
 	return ordersapp.Application{
 		LeadTeam: newProductionHierarchyReader(pool, tx),
+		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
 			CreateQuotation:    orderscommand.NewCreateQuotationHandler(quotations, now, newQuotationID),
 			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
