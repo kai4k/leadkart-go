@@ -169,6 +169,12 @@ func handleGetTenantBySlug(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
+		// An operator reading another company by slug is entering it: a reason and an access row,
+		// like the id door (ADR 0076 P3, P4).
+		if !authn.EnterResolvedTenant(w, r, tenancy.ID(view.ID)) {
+			return
+		}
+
 		writeJSON(w, http.StatusOK, projectViewToDto(view))
 	})
 }

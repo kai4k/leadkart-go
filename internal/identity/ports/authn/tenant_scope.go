@@ -456,6 +456,36 @@ func pathTenantAccess(
 	return r, true
 }
 
+// EnterResolvedTenant is the path door's check for a handler that learns which company a request
+// reaches only AFTER looking it up (GET /tenants/by-slug/{slug}: the URL names a slug, not an id): an
+// operator who reads a company other than their own needs a reason and leaves one [ScopeAccess] row,
+// exactly like the header and path-id doors (ADR 0076 P3, P4; review G4 final M-9). Everyone else
+// passes untouched. false means the 400 is already written.
+func EnterResolvedTenant(w http.ResponseWriter, r *http.Request, resolved tenancy.ID) bool {
+	tenantID := string(resolved)
+	c, ok := ClaimsFromContext(r.Context())
+	sr, has := r.Context().Value(scopeRequestKey{}).(*scopeRequest)
+	if !ok || !has || !IsPlatformOperator(c) || sameID(tenantID, c.TenantID) {
+		return true
+	}
+	reason, reasonOK := scopeReason(r)
+	if !reasonOK {
+		sr.log.WarnContext(r.Context(), "operator tenant scope rejected",
+			"scope_mode", "tenant-via-slug", "reason", errCodeTenantScopeReason, "requested_tenant_id", tenantID,
+			"caller_tenant_id", c.TenantID, "operator_person_id", c.Subject, "method", r.Method, "path", r.URL.Path)
+		writeError(w, http.StatusBadRequest, errCodeTenantScopeReason, scopeReasonMsg)
+		return false
+	}
+	sr.log.InfoContext(r.Context(), "operator tenant scope",
+		"scope_mode", "tenant-via-slug", "effective_tenant_id", tenantID,
+		"caller_tenant_id", c.TenantID, "operator_person_id", c.Subject, "method", r.Method, "path", r.URL.Path)
+	sr.access = &ScopeAccess{
+		OperatorPersonID: c.Subject, TenantID: tenantID, Method: r.Method, Route: cmp.Or(r.Pattern, r.URL.Path),
+		PathIDs: pathIDsOf(r), Reason: reason,
+	}
+	return true
+}
+
 type scopeRefusal struct {
 	status    int
 	code, msg string
