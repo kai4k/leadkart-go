@@ -74,15 +74,21 @@ func WithListLog(log *slog.Logger) ListOption {
 // scope, how many members the scope holds, how many lead ids the list was bound to, and how long the
 // list took. When a scoped list binds more than 50,000 lead ids or its 95th percentile passes 150 ms,
 // the owner column on orders and quotations is built; until then this line is the only evidence.
-type scopedListLog struct{ log *slog.Logger }
+type scopedListLog struct {
+	log *slog.Logger
+	now func() time.Time
+}
 
 func newScopedListLog(opts []ListOption) scopedListLog {
-	l := scopedListLog{log: slog.New(slog.DiscardHandler)}
+	l := scopedListLog{log: slog.New(slog.DiscardHandler), now: time.Now}
 	for _, o := range opts {
 		o(&l)
 	}
 	return l
 }
+
+// start is the instant a scoped list began, for [scopedListLog.record].
+func (l scopedListLog) start() time.Time { return l.now() }
 
 // record logs one scoped list; a whole-company list (restricted false) binds no ids and is not logged.
 func (l scopedListLog) record(ctx context.Context, list string, tenantID tenant.ID, scope leadscope.Scope, restricted bool, leadIDsBound int, started time.Time) {
@@ -92,7 +98,7 @@ func (l scopedListLog) record(ctx context.Context, list string, tenantID tenant.
 	l.log.InfoContext(ctx, "scoped list",
 		"list", list, "tenant_id", tenantID.String(),
 		"members_in_scope", len(scope.Members()), "lead_ids_bound", leadIDsBound,
-		"duration_ms", time.Since(started).Milliseconds())
+		"duration_ms", l.now().Sub(started).Milliseconds())
 }
 
 // ListOrdersPageHandler returns a keyset-paginated page of orders.
@@ -120,7 +126,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	if q.TenantID.IsZero() {
 		return pagination.Page[OrderView]{}, errors.New("orders list_orders: tenant id required")
 	}
-	started := time.Now()
+	started := h.measure.start()
 	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
@@ -177,7 +183,7 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 	if q.TenantID.IsZero() {
 		return pagination.Page[QuotationView]{}, errors.New("orders list_quotations: tenant id required")
 	}
-	started := time.Now()
+	started := h.measure.start()
 	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
 	if err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)

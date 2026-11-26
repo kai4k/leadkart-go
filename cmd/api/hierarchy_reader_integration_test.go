@@ -4,6 +4,9 @@
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 
+// arch-test:no-synctest — the second trigger writer blocks on a real Postgres advisory lock across the wire protocol,
+// which a virtual clock cannot advance.
+
 // arch-test:raw-sql-justified — seeds members and persons in bulk (up to 5,000) and rewires reports_to with the
 // trigger on or off, as the schema owner; the HTTP API creates one member at a time, hashes a password for each,
 // and refuses by design the cycles and the over-deep chains this file must plant to prove the guards.
@@ -25,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -390,8 +394,8 @@ func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *test
 	select {
 	case err := <-second:
 		t.Errorf("the second write ran while the first was open (err %v): the trigger does not serialise writers", err)
-		_ = tx2.Rollback(t.Context())
-		_ = tx1.Rollback(t.Context())
+		require.NoError(t, tx2.Rollback(t.Context()))
+		require.NoError(t, tx1.Rollback(t.Context()))
 		return
 	case <-time.After(750 * time.Millisecond):
 	}
@@ -402,7 +406,7 @@ func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *test
 	if err == nil || !strings.Contains(err.Error(), "reporting line would form a cycle") {
 		t.Errorf("second write after the first committed: %v, want the cycle refused", err)
 	}
-	_ = tx2.Rollback(t.Context())
+	require.NoError(t, tx2.Rollback(t.Context())) // the failed statement left the transaction aborted; rollback ends it
 }
 
 // The membership repository's two reads behind the manager commands (ADR 0076 H8, L8): the

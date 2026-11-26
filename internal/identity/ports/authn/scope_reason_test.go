@@ -133,7 +133,7 @@ func TestTenantScope_PathTenantRoutesNeedTheReasonAndLeaveARow(t *testing.T) {
 func TestTenantScope_ReasonRefusesControlAndFormatCharacters(t *testing.T) {
 	t.Parallel()
 	for name, reason := range map[string]string{
-		"NUL": "ticket\x00 4412", "newline": "ticket\n4412", "bidi override": "ticket ‮4412", "zero-width": "ticket​4412",
+		"NUL": "ticket\x00 4412", "newline": "ticket\n4412", "bidi override": "ticket " + string(rune(0x202e)) + "4412", "zero-width": "ticket" + string(rune(0x200b)) + "4412",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
