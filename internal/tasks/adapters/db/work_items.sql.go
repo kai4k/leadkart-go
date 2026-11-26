@@ -200,9 +200,15 @@ SELECT id, tenant_id, type, priority, state,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id
 FROM   tasks.work_items
-WHERE  id = $1
+WHERE  tenant_id = $1
+  AND  id = $2
   AND  NOT is_deleted
 `
+
+type GetWorkItemByIDParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
 
 type GetWorkItemByIDRow struct {
 	ID                     pgtype.UUID
@@ -227,9 +233,82 @@ type GetWorkItemByIDRow struct {
 	CreatedByMembershipID  pgtype.UUID
 }
 
-func (q *Queries) GetWorkItemByID(ctx context.Context, id pgtype.UUID) (GetWorkItemByIDRow, error) {
-	row := q.db.QueryRow(ctx, getWorkItemByID, id)
+func (q *Queries) GetWorkItemByID(ctx context.Context, arg GetWorkItemByIDParams) (GetWorkItemByIDRow, error) {
+	row := q.db.QueryRow(ctx, getWorkItemByID, arg.TenantID, arg.ID)
 	var i GetWorkItemByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Type,
+		&i.Priority,
+		&i.State,
+		&i.Title,
+		&i.Description,
+		&i.AssignedToMembershipID,
+		&i.AssignedByMembershipID,
+		&i.DueAt,
+		&i.CompletedAt,
+		&i.CancelledAt,
+		&i.CancellationReason,
+		&i.BatchID,
+		&i.SourceModule,
+		&i.SourceEntityType,
+		&i.SourceEntityID,
+		&i.LeadID,
+		&i.CreatedAt,
+		&i.CreatedByMembershipID,
+	)
+	return i, err
+}
+
+const getWorkItemByIDForUpdate = `-- name: GetWorkItemByIDForUpdate :one
+SELECT id, tenant_id, type, priority, state,
+       title, description,
+       assigned_to_membership_id, assigned_by_membership_id,
+       due_at, completed_at, cancelled_at, cancellation_reason,
+       batch_id, source_module, source_entity_type, source_entity_id, lead_id,
+       created_at, created_by_membership_id
+FROM   tasks.work_items
+WHERE  tenant_id = $1
+  AND  id = $2
+  AND  NOT is_deleted
+FOR UPDATE
+`
+
+type GetWorkItemByIDForUpdateParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+type GetWorkItemByIDForUpdateRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	Type                   string
+	Priority               string
+	State                  string
+	Title                  string
+	Description            string
+	AssignedToMembershipID pgtype.UUID
+	AssignedByMembershipID pgtype.UUID
+	DueAt                  pgtype.Timestamptz
+	CompletedAt            pgtype.Timestamptz
+	CancelledAt            pgtype.Timestamptz
+	CancellationReason     string
+	BatchID                pgtype.UUID
+	SourceModule           string
+	SourceEntityType       *string
+	SourceEntityID         *string
+	LeadID                 pgtype.UUID
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+}
+
+// The UpdateByID load path: the row is locked until the transaction ends, so two writers on one
+// task are serialised and the second sees the first's committed state (no lost update). The tenant
+// predicate is explicit, not RLS alone.
+func (q *Queries) GetWorkItemByIDForUpdate(ctx context.Context, arg GetWorkItemByIDForUpdateParams) (GetWorkItemByIDForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getWorkItemByIDForUpdate, arg.TenantID, arg.ID)
+	var i GetWorkItemByIDForUpdateRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -553,48 +632,63 @@ func (q *Queries) ListWorkItemsPage(ctx context.Context, arg ListWorkItemsPagePa
 	return items, nil
 }
 
-const updateWorkItem = `-- name: UpdateWorkItem :exec
+const updateWorkItem = `-- name: UpdateWorkItem :execrows
 UPDATE tasks.work_items
-SET    priority                  = $2,
-       state                     = $3,
-       title                     = $4,
-       description               = $5,
-       assigned_to_membership_id = $6,
+SET    priority                  = $1,
+       state                     = $2,
+       title                     = $3,
+       description               = $4,
+       assigned_to_membership_id = $5,
+       assigned_by_membership_id = $6,
        due_at                    = $7,
        completed_at              = $8,
        cancelled_at              = $9,
        cancellation_reason       = $10
-WHERE  id = $1
+WHERE  tenant_id = $11
+  AND  id = $12
+  AND  state = $13
   AND  NOT is_deleted
 `
 
 type UpdateWorkItemParams struct {
-	ID                     pgtype.UUID
 	Priority               string
 	State                  string
 	Title                  string
 	Description            string
 	AssignedToMembershipID pgtype.UUID
+	AssignedByMembershipID pgtype.UUID
 	DueAt                  pgtype.Timestamptz
 	CompletedAt            pgtype.Timestamptz
 	CancelledAt            pgtype.Timestamptz
 	CancellationReason     string
+	TenantID               pgtype.UUID
+	ID                     pgtype.UUID
+	LoadedState            string
 }
 
 // Persists the mutable WorkItem state. tenant_id + type + source_* +
-// created_at + created_by_membership_id are aggregate-immutable.
-func (q *Queries) UpdateWorkItem(ctx context.Context, arg UpdateWorkItemParams) error {
-	_, err := q.db.Exec(ctx, updateWorkItem,
-		arg.ID,
+// created_at + created_by_membership_id are aggregate-immutable. The write is conditional on the
+// state the aggregate was loaded in (the row is also locked FOR UPDATE by the load): zero rows
+// means the task changed under the writer, and the repository answers a conflict, never a
+// silent overwrite.
+func (q *Queries) UpdateWorkItem(ctx context.Context, arg UpdateWorkItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateWorkItem,
 		arg.Priority,
 		arg.State,
 		arg.Title,
 		arg.Description,
 		arg.AssignedToMembershipID,
+		arg.AssignedByMembershipID,
 		arg.DueAt,
 		arg.CompletedAt,
 		arg.CancelledAt,
 		arg.CancellationReason,
+		arg.TenantID,
+		arg.ID,
+		arg.LoadedState,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

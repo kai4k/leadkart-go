@@ -1,6 +1,8 @@
 package command_test
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,4 +98,67 @@ func TestWorkItemCommands_InScopeWorksAndAssignerSeesTheItem(t *testing.T) {
 	err = command.NewCancelWorkItemHandler(f.repo, now).Handle(t.Context(), command.CancelWorkItemCommand{
 		TenantID: f.tenantID, WorkItemID: f.wid, ActorID: f.owner, OnlyVisibleTo: &command.Visibility{Members: []string{f.owner}}})
 	require.ErrorIs(t, err, command.ErrReasonRequired)
+}
+
+// txSpyRepo marks the span of every UpdateByID closure, which in production is the open transaction.
+type txSpyRepo struct {
+	workitem.Repository
+	inClosure atomic.Bool
+}
+
+func (r *txSpyRepo) UpdateByID(ctx context.Context, tid tenant.ID, id workitem.ID, fn func(*workitem.WorkItem) (bool, error)) error {
+	return r.Repository.UpdateByID(ctx, tid, id, func(w *workitem.WorkItem) (bool, error) {
+		r.inClosure.Store(true)
+		defer r.inClosure.Store(false)
+		return fn(w)
+	})
+}
+
+type spyMemberships struct {
+	inner  *fakeMemberships
+	repo   *txSpyRepo
+	nested bool
+}
+
+func (m *spyMemberships) ExistsActiveInTenant(ctx context.Context, tid tenant.ID, id string) (bool, error) {
+	m.nested = m.nested || m.repo.inClosure.Load()
+	return m.inner.ExistsActiveInTenant(ctx, tid, id)
+}
+
+type spyHierarchy struct {
+	inner  *fakeHierarchy
+	repo   *txSpyRepo
+	nested bool
+}
+
+func (h *spyHierarchy) ListSubordinateMembershipIDs(ctx context.Context, tid tenant.ID, id string) ([]string, error) {
+	h.nested = h.nested || h.repo.inClosure.Load()
+	return h.inner.ListSubordinateMembershipIDs(ctx, tid, id)
+}
+
+// Review G4 scope I-3 (and lifecycle I-1): the target of a reassignment is decided BEFORE the
+// update transaction opens, so no membership probe or tree walk takes a second pool connection
+// while the work item's connection is held. The answer order (not found, then the target) holds.
+func TestReassignWorkItem_TargetIsDecidedBeforeTheTransaction(t *testing.T) {
+	t.Parallel()
+	f := newScopeFixture(t)
+	repo := &txSpyRepo{Repository: f.repo}
+	mem := &spyMemberships{inner: newFakeMemberships(f.owner, f.target), repo: repo}
+	hier := &spyHierarchy{inner: &fakeHierarchy{Subordinates: map[string][]string{f.owner: {f.owner, f.target}}}, repo: repo}
+	h := command.NewReassignWorkItemHandler(repo, hier, mem, func() time.Time { return fixedNow })
+
+	require.NoError(t, h.Handle(t.Context(), command.ReassignWorkItemCommand{
+		TenantID: f.tenantID, WorkItemID: f.wid, NewAssigneeMembershipID: f.target, ReassignedByMembershipID: f.owner,
+		OnlyVisibleTo: &command.Visibility{Members: []string{f.owner}}}))
+	require.False(t, mem.nested, "the membership probe ran inside the update transaction")
+	require.False(t, hier.nested, "the tree walk ran inside the update transaction")
+	require.Equal(t, f.target, f.repo.ByID[f.wid].AssignedToMembershipID())
+
+	// out of scope: still 404 even though the target is bad
+	g := newScopeFixture(t)
+	err := command.NewReassignWorkItemHandler(&txSpyRepo{Repository: g.repo}, hier, mem, func() time.Time { return fixedNow }).
+		Handle(t.Context(), command.ReassignWorkItemCommand{
+			TenantID: g.tenantID, WorkItemID: g.wid, NewAssigneeMembershipID: uuid.NewString(), ReassignedByMembershipID: f.owner,
+			OnlyVisibleTo: &command.Visibility{Members: []string{uuid.NewString()}}})
+	require.ErrorIs(t, err, command.ErrWorkItemNotFound)
 }

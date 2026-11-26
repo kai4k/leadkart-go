@@ -68,24 +68,26 @@ func (r *WorkItemRepository) UpdateByID(
 	updateFn func(*workitem.WorkItem) (bool, error),
 ) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
-		return r.updateOnTx(ctx, tx, id, updateFn)
+		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	}
 	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		return r.updateOnTx(ctx, tx, id, updateFn)
+		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	})
 }
 
 func (r *WorkItemRepository) updateOnTx(
 	ctx context.Context,
 	tx pgx.Tx,
+	tenantID tenant.ID,
 	id workitem.ID,
 	updateFn func(*workitem.WorkItem) (bool, error),
 ) error {
 	q := r.q.WithTx(tx)
-	w, err := loadWorkItem(ctx, q, id)
+	w, err := loadWorkItemForUpdate(ctx, q, tenantID, id)
 	if err != nil {
 		return err
 	}
+	loadedState := w.State()
 	persist, err := updateFn(w)
 	if err != nil {
 		return err
@@ -94,7 +96,7 @@ func (r *WorkItemRepository) updateOnTx(
 		_ = w.PullEvents()
 		return nil
 	}
-	if err := persistWorkItemState(ctx, q, w); err != nil {
+	if err := persistWorkItemState(ctx, q, w, loadedState); err != nil {
 		return err
 	}
 	return drainWorkItemEvents(ctx, tx, w)
@@ -105,7 +107,7 @@ func (r *WorkItemRepository) GetByID(ctx context.Context, tenantID tenant.ID, id
 	var out *workitem.WorkItem
 	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		got, err := loadWorkItem(ctx, q, id)
+		got, err := loadWorkItem(ctx, q, tenantID, id)
 		if err != nil {
 			return err
 		}
@@ -338,12 +340,12 @@ func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tena
 
 // ----- Helpers --------------------------------------------------------------
 
-func loadWorkItem(ctx context.Context, q *db.Queries, id workitem.ID) (*workitem.WorkItem, error) {
-	lid, err := uuid.Parse(id.String())
+func loadWorkItem(ctx context.Context, q *db.Queries, tenantID tenant.ID, id workitem.ID) (*workitem.WorkItem, error) {
+	tid, lid, err := parseTenantAndID(tenantID, id)
 	if err != nil {
-		return nil, fmt.Errorf("tasks repo: parse id %q: %w", id, err)
+		return nil, err
 	}
-	row, err := q.GetWorkItemByID(ctx, pgconv.PgUUID(lid))
+	row, err := q.GetWorkItemByID(ctx, db.GetWorkItemByIDParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(lid)})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, workitem.ErrNotFound
@@ -351,6 +353,35 @@ func loadWorkItem(ctx context.Context, q *db.Queries, id workitem.ID) (*workitem
 		return nil, fmt.Errorf("tasks repo: get by id: %w", err)
 	}
 	return getByIDRowToWorkItem(row)
+}
+
+// loadWorkItemForUpdate is the UpdateByID load path: the row is locked FOR UPDATE until the
+// transaction ends.
+func loadWorkItemForUpdate(ctx context.Context, q *db.Queries, tenantID tenant.ID, id workitem.ID) (*workitem.WorkItem, error) {
+	tid, lid, err := parseTenantAndID(tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	row, err := q.GetWorkItemByIDForUpdate(ctx, db.GetWorkItemByIDForUpdateParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(lid)})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, workitem.ErrNotFound
+		}
+		return nil, fmt.Errorf("tasks repo: lock by id: %w", err)
+	}
+	return getByIDForUpdateRowToWorkItem(row)
+}
+
+func parseTenantAndID(tenantID tenant.ID, id workitem.ID) (uuid.UUID, uuid.UUID, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("tasks repo: parse tenant id %q: %w", tenantID, err)
+	}
+	lid, err := uuid.Parse(id.String())
+	if err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("tasks repo: parse id %q: %w", id, err)
+	}
+	return tid, lid, nil
 }
 
 func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem) error {
@@ -395,23 +426,35 @@ func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem)
 	return nil
 }
 
-func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkItem) error {
-	lid, err := uuid.Parse(w.ID().String())
+// persistWorkItemState writes the aggregate back, conditional on the state it was loaded in. Zero
+// rows affected means the task changed under the writer: a conflict, never a silent overwrite.
+func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkItem, loadedState workitem.State) error {
+	tid, lid, err := parseTenantAndID(w.TenantID(), w.ID())
 	if err != nil {
-		return fmt.Errorf("tasks repo: parse id %q: %w", w.ID(), err)
+		return err
 	}
-	return q.UpdateWorkItem(ctx, db.UpdateWorkItemParams{
+	n, err := q.UpdateWorkItem(ctx, db.UpdateWorkItemParams{
+		TenantID:               pgconv.PgUUID(tid),
 		ID:                     pgconv.PgUUID(lid),
+		LoadedState:            loadedState.String(),
 		Priority:               w.Priority().String(),
 		State:                  w.State().String(),
 		Title:                  w.Title(),
 		Description:            w.Description(),
 		AssignedToMembershipID: pgUUIDOpt(w.AssignedToMembershipID()),
+		AssignedByMembershipID: pgUUIDOpt(w.AssignedByMembershipID()),
 		DueAt:                  pgconv.PgRequiredTimestamp(w.DueAt()),
 		CompletedAt:            pgconv.PgTimestamp(w.CompletedAt()),
 		CancelledAt:            pgconv.PgTimestamp(w.CancelledAt()),
 		CancellationReason:     w.CancellationReason(),
 	})
+	if err != nil {
+		return fmt.Errorf("tasks repo: update: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("%w: the task changed while it was being updated", workitem.ErrConflict)
+	}
+	return nil
 }
 
 func drainWorkItemEvents(ctx context.Context, tx pgx.Tx, w *workitem.WorkItem) error {

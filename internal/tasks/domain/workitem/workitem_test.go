@@ -396,6 +396,24 @@ func TestReassignInBatch_StampsTheEvent(t *testing.T) {
 	require.ErrorIs(t, w.ReassignInBatch(newID(t), newID(t), "x", "not-a-uuid", fixedNow), workitem.ErrInvalid)
 }
 
+// Review G4 scope I-2: a reassignment makes the reassigner the task's assigner, so "assigned by me"
+// no longer lets the previous holder (who was also the assigner of a self-assigned task) in.
+// created_by stays the permanent stamp; an idempotent no-op changes nothing.
+func TestReassign_MakesTheReassignerTheAssigner(t *testing.T) {
+	t.Parallel()
+	w := mustNewManual(t, fixedNow)
+	created := w.CreatedByMembershipID()
+	reassigner := newID(t)
+	require.NoError(t, w.Reassign(newID(t), reassigner, "moved", fixedNow))
+	require.Equal(t, reassigner, w.AssignedByMembershipID())
+	require.Equal(t, created, w.CreatedByMembershipID())
+
+	same := mustNewManual(t, fixedNow)
+	before := same.AssignedByMembershipID()
+	require.NoError(t, same.Reassign(same.AssignedToMembershipID(), newID(t), "", fixedNow))
+	require.Equal(t, before, same.AssignedByMembershipID())
+}
+
 func TestReassign_IdempotentSelf(t *testing.T) {
 	t.Parallel()
 	now := fixedNow

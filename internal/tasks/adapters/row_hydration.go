@@ -72,6 +72,15 @@ func getByIDRowToWorkItem(row db.GetWorkItemByIDRow) (*workitem.WorkItem, error)
 	)
 }
 
+func getByIDForUpdateRowToWorkItem(row db.GetWorkItemByIDForUpdateRow) (*workitem.WorkItem, error) {
+	return snapshotFromColumns(
+		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
+		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
+		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
+		row.SourceEntityType, row.SourceEntityID,
+	)
+}
+
 func openBySourceRowToWorkItem(row db.GetOpenWorkItemBySourceRow) (*workitem.WorkItem, error) {
 	return snapshotFromColumns(
 		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,

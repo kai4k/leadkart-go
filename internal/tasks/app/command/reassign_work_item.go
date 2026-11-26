@@ -63,18 +63,24 @@ func NewReassignWorkItemHandler(
 
 // Handle reassigns the task. Order of answers (ADR 0076 W2): a task outside the caller's scope is
 // [ErrWorkItemNotFound]; then a target that is unknown, inactive or outside the actor's scope is
-// [ErrInvalidAssignee] / [ErrForbiddenReassign]. All of it runs inside the update transaction.
+// [ErrInvalidAssignee] / [ErrForbiddenReassign]. The scope is checked inside the update
+// transaction on the locked row; the target is decided before it opens.
 func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkItemCommand) error {
 	if err := validateReassign(cmd); err != nil {
 		return err
 	}
 	now := h.now()
+	// The target does not depend on the row, so it is decided BEFORE the update transaction opens:
+	// no membership probe or tree walk takes another pool connection while the work item's is held
+	// (ADR 0072). The verdict is returned inside the closure only after the scope guard, which keeps
+	// the answer order (404, then the target).
+	targetErr := h.checkTarget(ctx, cmd)
 	err := h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {
 		if err := cmd.OnlyVisibleTo.guard(w); err != nil {
 			return false, err
 		}
-		if err := h.checkTarget(ctx, cmd); err != nil {
-			return false, err
+		if targetErr != nil {
+			return false, targetErr
 		}
 		return reassign(w, cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, cmd.Reason, now)
 	})
