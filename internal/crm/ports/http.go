@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -93,24 +94,33 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 const noAssignee = "00000000-0000-0000-0000-000000000000"
 
 // assigneeScope is THE single-lead access rule, used by every list, single-lead
-// and reminder handler: a caller holding crm.leads.read_all (or operator reach)
-// is unrestricted and gets ""; everyone else is restricted to their own
-// membership. A restricted caller sees a lead assigned to someone else exactly
-// as a lead that does not exist (404), so a lead id reveals nothing.
-func assigneeScope(ctx context.Context) string {
-	// The shared lead-scope rule (leadscope, ADR 0075). CRM has no team tier yet, so no
-	// team permission and no hierarchy reader: the scope is the whole company or the caller's own.
-	scope, err := authn.ResolveLeadScope(ctx, nil, permission.IdentityPermissions.Crm.Leads.ReadAll, "")
+// and reminder handler. It is the shared lead-scope rule (leadscope, ADR 0075):
+// a caller holding crm.leads.read_all (or operator reach) is unrestricted and
+// gets nil; crm.leads.read_team gets themselves plus everyone under them in the
+// reporting hierarchy; everyone else gets only their own membership. A
+// restricted caller sees a lead assigned to anyone outside the list exactly as a
+// lead that does not exist (404), so a lead id reveals nothing. The list is
+// never empty: a caller with no usable identity gets the noAssignee sentinel, so
+// "restricted to nobody" can never be mistaken for "unrestricted".
+func assigneeScope(ctx context.Context, a app.Application) []string {
+	p := permission.IdentityPermissions.Crm.Leads
+	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, p.ReadAll, p.ReadTeam)
 	if err != nil {
-		return noAssignee
+		return []string{noAssignee}
 	}
 	if scope.Unrestricted() {
-		return ""
+		return nil
 	}
-	if members := scope.Members(); len(members) == 1 {
-		return members[0]
+	if members := scope.Members(); len(members) > 0 {
+		return members
 	}
-	return noAssignee
+	return []string{noAssignee}
+}
+
+// inScope reports whether a lead or reminder assigned to assignee is inside scope
+// (nil = unrestricted).
+func inScope(scope []string, assignee string) bool {
+	return scope == nil || slices.Contains(scope, assignee)
 }
 
 // ----- Handlers --------------------------------------------------------------
@@ -148,7 +158,7 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 
 		// "Only my leads" gate: callers without crm.leads.read_all see
 		// a SelfFilter-narrowed view. Platform / SuperUser short-circuit.
-		selfFilter := assigneeScope(r.Context())
+		selfFilter := assigneeScope(r.Context(), a)
 
 		// Per reviewer H8: when SelfFilter is active, a caller-supplied
 		// ?assignee=X that points at a DIFFERENT membership is a
@@ -158,9 +168,9 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		// empty page silently. 403 with a clear code surfaces intent.
 		// Same-membership ?assignee=self is harmless + the SQL collapses
 		// to a single predicate.
-		if selfFilter != "" && filter.AssigneeMembershipID != "" && filter.AssigneeMembershipID != selfFilter {
+		if filter.AssigneeMembershipID != "" && !inScope(selfFilter, filter.AssigneeMembershipID) {
 			writeError(w, http.StatusForbidden, errCodeForbidden,
-				"caller lacks crm.leads.read_all; ?assignee must equal the caller's own membership")
+				"caller lacks crm.leads.read_all; ?assignee must be the caller's own membership or, with crm.leads.read_team, one of their team")
 			return
 		}
 
@@ -218,7 +228,7 @@ func readLeadDto(ctx context.Context, a app.Application, tid tenant.ID, id crmle
 	if err != nil {
 		return LeadDto{}, err
 	}
-	if scope := assigneeScope(ctx); scope != "" && v.AssigneeMembershipID != scope {
+	if !inScope(assigneeScope(ctx, a), v.AssigneeMembershipID) {
 		return LeadDto{}, query.ErrLeadNotFound
 	}
 	return leadViewToDto(v), nil
@@ -272,7 +282,7 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 		out, err := a.Commands.AssignLead.Handle(r.Context(), command.AssignLeadCommand{
 			TenantID: tid, LeadID: id, AssigneeMembershipID: assignee,
 			AssignedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
@@ -325,7 +335,7 @@ func handleChangeStage(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err = a.Commands.ChangeLeadStage.Handle(r.Context(), command.ChangeLeadStageCommand{
 			TenantID: tid, LeadID: id, NewStage: stage, ChangedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		writeLeadResult(w, log, r, a, tid, id, "change stage", err)
 	})
@@ -360,7 +370,7 @@ func handleChangeTemperature(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err = a.Commands.ChangeLeadTemperature.Handle(r.Context(), command.ChangeLeadTemperatureCommand{
 			TenantID: tid, LeadID: id, NewTemperature: temp, ChangedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		writeLeadResult(w, log, r, a, tid, id, "change temperature", err)
 	})
@@ -395,7 +405,7 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out, err := a.Commands.LogCall.Handle(r.Context(), command.LogCallCommand{
 			TenantID: tid, LeadID: id, Outcome: outcome, Notes: req.Notes, LoggedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
@@ -435,7 +445,7 @@ func handleConvertLead(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.ConvertLead.Handle(r.Context(), command.ConvertLeadCommand{
 			TenantID: tid, LeadID: id, ConvertedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		writeLeadResult(w, log, r, a, tid, id, "convert lead", err)
 	})
@@ -469,7 +479,7 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.LoseLead.Handle(r.Context(), command.LoseLeadCommand{
 			TenantID: tid, LeadID: id, LostByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo: assigneeScope(r.Context()),
+			OnlyAssignedTo: assigneeScope(r.Context(), a),
 		})
 		writeLeadResult(w, log, r, a, tid, id, "lose lead", err)
 	})

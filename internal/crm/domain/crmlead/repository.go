@@ -87,11 +87,11 @@ type ListFilter struct {
 	DosageForms          []string
 	NameQuery            string // pg_trgm partial-match search on contact_name
 
-	// SelfFilter constrains the result set to a single assignee. When
-	// set + non-zero, overrides AssigneeMembershipID. Used by the app
-	// layer to enforce the "only my assigned leads" rule for callers
-	// without [crm.leads.read_all].
-	SelfFilter string
+	// SelfFilter constrains the result set to these assignees (ANDed with
+	// AssigneeMembershipID). Used by the app layer to enforce the caller's lead
+	// scope (ADR 0075): themselves, or themselves plus their team, for callers
+	// without [crm.leads.read_all]. nil = unrestricted.
+	SelfFilter []string
 }
 
 // Compile-time guarantee that the sentinel errors are wrapped-comparable.

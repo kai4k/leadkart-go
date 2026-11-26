@@ -106,7 +106,10 @@ type rolesPermissions struct {
 // Manage by the assigned SalesExecutive + SalesManager + CompanyOwner;
 // ReadAll overrides the per-handler "only my assigned leads" filter
 // (Auth0 "read:any" canon) — held by SalesManager + CompanyOwner.
-type crmLeadsPermissions struct{ Read, Assign, Manage, ReadAll string }
+//
+// ReadTeam (ADR 0075) widens the "only my assigned leads" filter to the caller's own plus
+// everyone under them in the reporting hierarchy; ReadAll widens it to the company.
+type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll string }
 
 // crmPermissions groups the CRM bounded context surface. Slice 1 only
 // ships the Leads namespace; CallLogs / Reminders / AssignmentHistory
@@ -311,10 +314,11 @@ var IdentityPermissions = struct {
 
 	Crm: crmPermissions{
 		Leads: crmLeadsPermissions{
-			Read:    "crm.leads.read",
-			Assign:  "crm.leads.assign",
-			Manage:  "crm.leads.manage",
-			ReadAll: "crm.leads.read_all",
+			Read:     "crm.leads.read",
+			Assign:   "crm.leads.assign",
+			Manage:   "crm.leads.manage",
+			ReadTeam: "crm.leads.read_team",
+			ReadAll:  "crm.leads.read_all",
 		},
 	},
 
@@ -408,7 +412,7 @@ func allNames() []string {
 		p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 
 		// CRM bounded context (ADR 0060).
-		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadAll,
+		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll,
 
 		// Platform bounded context (ADR 0059).
 		p.PlatformUnverifiedContacts.Manage,

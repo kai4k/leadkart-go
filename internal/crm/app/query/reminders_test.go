@@ -63,7 +63,7 @@ func TestListPendingReminders_SelfFilter(t *testing.T) {
 	h := query.NewListPendingRemindersHandler(reminders)
 	page, err := h.Handle(t.Context(), query.ListPendingRemindersQuery{
 		TenantID:   testTenantID,
-		SelfFilter: assigneeA,
+		SelfFilter: []string{assigneeA},
 	})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)

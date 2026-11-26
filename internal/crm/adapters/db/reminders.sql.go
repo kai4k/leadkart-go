@@ -242,17 +242,19 @@ FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  state = 'pending'
   AND  ($2::uuid IS NULL OR assigned_to_membership_id = $2::uuid)
-  AND  ($3::text IS NULL OR type = $3::text)
-  AND  ($4::uuid IS NULL OR lead_id = $4::uuid)
-  AND  ($5::timestamptz IS NULL OR
-        (due_at, id) > ($5::timestamptz, $6::uuid))
+  AND  ($3::uuid[] IS NULL OR assigned_to_membership_id = ANY($3::uuid[]))
+  AND  ($4::text IS NULL OR type = $4::text)
+  AND  ($5::uuid IS NULL OR lead_id = $5::uuid)
+  AND  ($6::timestamptz IS NULL OR
+        (due_at, id) > ($6::timestamptz, $7::uuid))
 ORDER  BY due_at ASC, id ASC
-LIMIT  $7::int
+LIMIT  $8::int
 `
 
 type ListPendingRemindersPageParams struct {
 	TenantID    pgtype.UUID
 	Assignee    pgtype.UUID
+	Assignees   []pgtype.UUID
 	Type        *string
 	LeadID      pgtype.UUID
 	CursorDueAt pgtype.Timestamptz
@@ -271,6 +273,7 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 	rows, err := q.db.Query(ctx, listPendingRemindersPage,
 		arg.TenantID,
 		arg.Assignee,
+		arg.Assignees,
 		arg.Type,
 		arg.LeadID,
 		arg.CursorDueAt,

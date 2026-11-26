@@ -1000,6 +1000,8 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 
 	return crmWiringResult{
 		App: crmapp.Application{
+			// the team tier of the lead scope walks the reporting hierarchy (ADR 0075)
+			LeadTeam: leadTeamBridge{hierarchy: newTasksHierarchyAdapter(pool, tx)},
 			Commands: crmapp.Commands{
 				IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
 				AssignLead:            crmcommand.NewAssignLeadHandler(leads, history, tx, now, newHistoryID),

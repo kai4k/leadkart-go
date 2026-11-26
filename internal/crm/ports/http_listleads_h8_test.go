@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -228,8 +229,8 @@ func TestHandleListLeads_PlatformMemberNarrowing(t *testing.T) {
 			if rec.Code != http.StatusOK || repo.calls != 1 {
 				t.Fatalf("plain list: %d %s (repo calls %d)", rec.Code, rec.Body.String(), repo.calls)
 			}
-			if gotSelf := repo.last.SelfFilter == self; gotSelf != tc.wantSelf {
-				t.Fatalf("SelfFilter forwarded = %q, narrowed=%v, want narrowed=%v", repo.last.SelfFilter, gotSelf, tc.wantSelf)
+			if gotSelf := slices.Equal(repo.last.SelfFilter, []string{self}); gotSelf != tc.wantSelf {
+				t.Fatalf("SelfFilter forwarded = %v, narrowed=%v, want narrowed=%v", repo.last.SelfFilter, gotSelf, tc.wantSelf)
 			}
 
 			repo2 := &recordingLeadsRepo{}

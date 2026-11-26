@@ -21,7 +21,7 @@ type CancelReminderCommand struct {
 	// OnlyAssignedTo, when set, limits the command to a reminder assigned to
 	// this membership: any other reminder does not exist for the caller
 	// (ErrReminderNotFound). Empty means unrestricted.
-	OnlyAssignedTo string
+	OnlyAssignedTo []string // nil = unrestricted; a team scope lists several (ADR 0075)
 }
 
 // CancelReminderHandler runs the cancel flow.

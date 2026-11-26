@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -26,8 +27,9 @@ type ChangeLeadStageCommand struct {
 	Reason                string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
-	// Empty means unrestricted (read_all callers, operators, system callers).
-	OnlyAssignedTo string
+	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
+	// (read_all callers, operators, system callers).
+	OnlyAssignedTo []string
 }
 
 // ChangeLeadStageHandler runs the stage-advance flow.
@@ -90,8 +92,9 @@ type ChangeLeadTemperatureCommand struct {
 	ChangedByMembershipID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
-	// Empty means unrestricted (read_all callers, operators, system callers).
-	OnlyAssignedTo string
+	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
+	// (read_all callers, operators, system callers).
+	OnlyAssignedTo []string
 }
 
 // ChangeLeadTemperatureHandler runs the temperature-change flow.
@@ -151,8 +154,9 @@ type ConvertLeadCommand struct {
 	ConvertedByMembershipID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
-	// Empty means unrestricted (read_all callers, operators, system callers).
-	OnlyAssignedTo string
+	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
+	// (read_all callers, operators, system callers).
+	OnlyAssignedTo []string
 }
 
 // ConvertLeadHandler runs the convert flow.
@@ -209,8 +213,9 @@ type LoseLeadCommand struct {
 	Reason             string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
-	// Empty means unrestricted (read_all callers, operators, system callers).
-	OnlyAssignedTo string
+	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
+	// (read_all callers, operators, system callers).
+	OnlyAssignedTo []string
 }
 
 // LoseLeadHandler runs the lose flow.
@@ -263,9 +268,9 @@ func (h LoseLeadHandler) Handle(ctx context.Context, cmd LoseLeadCommand) error 
 // sentinels HTTP handlers branch on.
 // leadInScope is the one in-command form of the single-lead access rule: a
 // command that carries OnlyAssignedTo reaches only a lead assigned to that
-// membership. Empty is unrestricted.
-func leadInScope(l *crmlead.CrmLead, onlyAssignedTo string) bool {
-	return onlyAssignedTo == "" || l.AssigneeMembershipID() == onlyAssignedTo
+// membership in the list. nil is unrestricted.
+func leadInScope(l *crmlead.CrmLead, onlyAssignedTo []string) bool {
+	return onlyAssignedTo == nil || slices.Contains(onlyAssignedTo, l.AssigneeMembershipID())
 }
 
 func mapLeadError(err error) error {

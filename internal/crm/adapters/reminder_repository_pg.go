@@ -141,6 +141,7 @@ func (r *ReminderRepository) ListPagePending(
 	params := db.ListPendingRemindersPageParams{
 		TenantID:    pgconv.PgUUID(tid),
 		Assignee:    uuidParamOpt(filter.AssigneeMembershipID),
+		Assignees:   uuidArrayOpt(filter.AssigneeIn),
 		Type:        pgconv.ZeroToNil(filter.Type.String()),
 		LeadID:      uuidParamOpt(filter.LeadID.String()),
 		CursorDueAt: pgconv.PgTimestamp(cursor.SortValue),

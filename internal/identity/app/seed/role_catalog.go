@@ -68,7 +68,8 @@ type RoleSpec struct {
 //     crm.leads.{read,manage} and the tasks it hands out
 //   - Sales Executive      → crm.leads.{read,manage} on top of quotes and orders
 //   - every non-owner role → identity.meta.request_permission_elevation
-//   - Team Lead deliberately holds no read_all: today read_all is tenant-wide
+//   - Team Lead deliberately holds no read_all: it holds crm.leads.read_team (and the
+//     orders read_team pair), the caller's own plus everyone under them (ADR 0075)
 //
 // Returns a fresh slice on each call (callers may mutate without
 // worrying about poisoning a shared package var).
@@ -138,6 +139,7 @@ func DefaultRoleCatalog() []RoleSpec {
 	approver := []string{p.Roles.Approve}
 	crmManager := []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign, p.Crm.Leads.Manage}
 	crmExec := []string{p.Crm.Leads.Read, p.Crm.Leads.Manage}
+	crmTeam := []string{p.Crm.Leads.ReadTeam} // the Team Lead sees its team's leads (ADR 0075)
 	invRead := []string{p.Inventory.Catalog.Read, p.Inventory.Stock.Read}
 
 	specs := []RoleSpec{
@@ -171,7 +173,9 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions: slices.Concat([]string{p.Inventory.Catalog.Manage, p.Inventory.Stock.Manage},
+			// a catalogue manager must be able to read the catalogue, else its product
+			// writes answer 204 (ADR 0074)
+			Permissions: slices.Concat([]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Manage},
 				tasksManager, directory, approver),
 		},
 		{
@@ -192,7 +196,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.TeamLead,
 			HierarchyLevel: role.HierarchyLevelTeamLead,
-			Permissions: slices.Concat(directory, approver, crmExec, ordersTeam,
+			Permissions: slices.Concat(directory, approver, crmExec, crmTeam, ordersTeam,
 				[]string{p.Tasks.WorkItems.Read, p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign}),
 		},
 		{

@@ -79,6 +79,7 @@ FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  state = 'pending'
   AND  (sqlc.narg('assignee')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('assignee')::uuid)
+  AND  (sqlc.narg('assignees')::uuid[] IS NULL OR assigned_to_membership_id = ANY(sqlc.narg('assignees')::uuid[]))
   AND  (sqlc.narg('type')::text IS NULL OR type = sqlc.narg('type')::text)
   AND  (sqlc.narg('lead_id')::uuid IS NULL OR lead_id = sqlc.narg('lead_id')::uuid)
   AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR
