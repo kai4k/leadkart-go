@@ -78,8 +78,9 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	// Create + approve quotation → order seeded.
 	numbers := documentnumbertest.NewFakeAllocator()
 	createQuote := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID)
+	customerLead := uuid.NewString()
 	quoteID, err := createQuote.Handle(ctx, command.CreateQuotationCommand{
-		TenantID: tid, CustomerLeadID: uuid.NewString(),
+		TenantID: tid, CustomerLeadID: customerLead,
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
@@ -108,6 +109,10 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.NoError(t, pack.Handle(ctx, command.PackOrderCommand{
 		TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor,
 	}))
+	// The packed event carries the order's customer lead: Dispatch stores it on the note (RG2-I2).
+	packed, ok := enq.events[len(enq.events)-1].(integrationevents.OrderPackedV1)
+	require.True(t, ok, "the pack enqueues OrderPackedV1")
+	require.Equal(t, customerLead, packed.CustomerLeadID)
 
 	// Invoice → invoiced + gapless number.
 	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, stockFresh(), now, invID)

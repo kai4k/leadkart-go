@@ -261,10 +261,33 @@ func (r *CrmLeadRepository) ListPage(
 	}, nil
 }
 
-// queryPage runs the list statement the filter calls for: the pool has a statement of its own so
-// its partial index serves it under any plan (see ListUnassignedCrmLeadsPage).
+// queryPage runs the list statement the filter calls for: the pool and the manual slice have
+// statements of their own so their partial indexes serve them under any plan (see
+// ListUnassignedCrmLeadsPage, ListManualCrmLeadsPage).
 func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant pgtype.UUID, f crmlead.ListFilter, cursor pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
-	source := pgconv.ZeroToNil(f.Source.String())
+	purchasedOnly, manualOnly := f.Source == crmlead.SourcePurchased, f.Source == crmlead.SourceManual
+	if manualOnly && !f.UnassignedOnly {
+		return q.ListManualCrmLeadsPage(ctx, db.ListManualCrmLeadsPageParams{
+			TenantID:        tenant,
+			PageSize:        limit,
+			ProductRanges:   nullableTextArray(f.ProductRanges),
+			DosageForms:     nullableTextArray(f.DosageForms),
+			Stage:           pgconv.ZeroToNil(f.Stage.String()),
+			Stages:          stagesParam(f.Stages),
+			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
+			City:            pgconv.ZeroToNil(f.City),
+			Pincode:         pgconv.ZeroToNil(f.Pincode),
+			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
+			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
+			NameQuery:       nameQueryPattern(f.NameQuery),
+			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
+			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
+			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
+			AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
+			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
+			CursorID:        uuidParamOpt(cursor.ID),
+		})
+	}
 	if f.UnassignedOnly {
 		return q.ListUnassignedCrmLeadsPage(ctx, db.ListUnassignedCrmLeadsPageParams{
 			TenantID:        tenant,
@@ -279,7 +302,8 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 			NameQuery:       nameQueryPattern(f.NameQuery),
-			Source:          source,
+			PurchasedOnly:   purchasedOnly,
+			ManualOnly:      manualOnly,
 			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
 			CursorID:        uuidParamOpt(cursor.ID),
 		})
@@ -297,7 +321,7 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 		BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 		MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 		NameQuery:       nameQueryPattern(f.NameQuery),
-		Source:          source,
+		PurchasedOnly:   purchasedOnly,
 		Assignee:        uuidParamOpt(f.AssigneeMembershipID),
 		SelfAssignees:   uuidArrayOpt(f.SelfFilter),
 		SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),

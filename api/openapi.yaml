@@ -2023,7 +2023,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListAllTenantsResponse' }
-        '400': { description: "`invalid_status_filter`, `invalid_cursor`, `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter`, `invalid_cursor` (also a cursor that decodes but was not issued by this API), `invalid_page_size` (not a positive integer), `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/v1/platform/persons/{personId}:
@@ -3313,8 +3313,9 @@ paths:
       summary: Create a lead by hand (LB-3)
       description: |
         The lead starts in `new`, `source: manual`, assigned to its creator unless
-        `assignee_membership_id` names someone else; then the `assignee_not_eligible` rule of `/assign`
-        applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
+        `assignee_membership_id` names someone else; that is an assignment, so it also needs
+        `crm.leads.assign` (403 `forbidden` without it, as `/assign`), and then the
+        `assignee_not_eligible` rule of `/assign` applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
         already held by another lead of the company is 409 `duplicate_phone`; the body carries
         `existing_lead_id` only when the caller may read that lead (holds `crm.leads.read` and has it in
         scope), otherwise only the code. Gate `crm.leads.manage`. Retried with the same `X-Command-Id` it
@@ -4361,7 +4362,8 @@ paths:
       summary: Get the consignment note of an order, or list the notes (C-3)
       description: |
         With `order_id`: the single note of that order (404 `consignment_note_not_found` when it has
-        none, or when the order is outside the caller's orders scope).
+        none, or when the order is outside the caller's orders scope). `order_id` with any list
+        parameter (`status`, `cursor`, `page_size`, even empty) is 400 `invalid_filter`.
 
         Without `order_id`: the list of notes, newest first (keyset on `(created_at, id)` DESC,
         ADR 0038), optionally of one `status`. A note follows its order's lead scope (ADR 0076 N-9):
@@ -4378,7 +4380,7 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
-          description: "List only. Any other value is 400 `invalid_status_filter`."
+          description: "List only (with `order_id`: 400 `invalid_filter`). Any other value is 400 `invalid_status_filter`."
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -4585,9 +4587,11 @@ paths:
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (`draft`, `approved`, `rejected`; anything else is 400 `invalid_status_filter`),
         `customer_lead_id` (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to`
-        (UTC dates, `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`,
-        `invalid_placed_to`, or `invalid_placed_range` when from is after to). A bad `cursor` is
-        400 `invalid_cursor`. Each item is the same shape as `GET /orders/quotations/{quotationId}`.
+        (calendar days, `YYYY-MM-DD`, of the company's business day: its UTC offset in the commerce
+        policy, `expiry.business_day_utc_offset_minutes`, +05:30 by default; each inclusive of its
+        day; 400 `invalid_placed_from`, `invalid_placed_to`, or `invalid_placed_range` when from is
+        after to). A bad `cursor` is 400 `invalid_cursor`, a `page_size` that is not a positive
+        integer 400 `invalid_page_size`. Each item is the same shape as `GET /orders/quotations/{quotationId}`.
       x-required-permissions: [orders.quotations.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -4779,10 +4783,12 @@ paths:
 
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (an order state; anything else is 400 `invalid_status_filter`), `customer_lead_id`
-        (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (UTC dates,
-        `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`, `invalid_placed_to`, or
-        `invalid_placed_range` when from is after to). A bad `cursor` is 400 `invalid_cursor`. Each
-        item is the same shape as `GET /orders/orders/{orderId}`.
+        (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (calendar days,
+        `YYYY-MM-DD`, of the company's business day: its UTC offset in the commerce policy,
+        `expiry.business_day_utc_offset_minutes`, +05:30 by default; each inclusive of its day; 400
+        `invalid_placed_from`, `invalid_placed_to`, or `invalid_placed_range` when from is after to).
+        A bad `cursor` is 400 `invalid_cursor`, a `page_size` that is not a positive integer 400
+        `invalid_page_size`. Each item is the same shape as `GET /orders/orders/{orderId}`.
       x-required-permissions: [orders.orders.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -5157,7 +5163,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TenantNotActive' }
-        '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}/lose:
@@ -7607,6 +7613,8 @@ components:
     CreateLeadRequest:
       type: object
       required: [contact_name, phone_e164, pincode]
+      additionalProperties: false
+      description: An unknown field is 400 `invalid_body`. contact_name, city, district and state are stored trimmed.
       properties:
         contact_name:           { type: string, maxLength: 200 }
         phone_e164:             { type: string, description: '+91 followed by 10 digits' }
@@ -8344,11 +8352,13 @@ components:
 
     ConsignmentNoteDto:
       type: object
-      required: [id, tenant_id, order_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
+      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
       properties:
         id:                       { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
         order_id:                 { type: string, format: uuid }
+        order_number_display:     { type: string, example: 'SO-0412', description: 'RW2-2: the order''s human number (one batched read per page); empty when the order is not found' }
+        customer_name:            { type: string, description: 'RW2-2: the order''s customer (the lead''s contact name); empty when the lead is gone, as on OrderDto' }
         status:                   { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
         carrier_name:             { type: string }
         docket_number:            { type: string }
@@ -8459,8 +8469,11 @@ components:
 
     QuotationDto:
       type: object
-      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, created_at]
+      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
       properties:
+        subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (ADR 0061: GST per line, floored)' }
+        tax_paise:         { type: integer, format: int64 }
+        grand_total_paise: { type: integer, format: int64 }
         id:               { type: string, format: uuid }
         tenant_id:        { type: string, format: uuid }
         number_display:   { type: string, example: 'QT-0935', description: 'LB-8: the company''s quotation number, gap-free, never reset' }

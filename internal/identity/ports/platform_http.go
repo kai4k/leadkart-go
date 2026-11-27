@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -107,7 +106,11 @@ func handleListAllTenants(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
 			return
 		}
-		pageSize, _ := strconv.Atoi(q.Get("page_size"))
+		pageSize, err := pagination.ParsePageSize(q.Get("page_size"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
+			return
+		}
 		view, err := a.Queries.ListTenantsPage.Handle(r.Context(), query.ListTenantsPageQuery{
 			Cursor: cursor, PageSize: pageSize, Status: status, Query: search,
 		})

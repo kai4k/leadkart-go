@@ -58,8 +58,12 @@ func readRoleDto(ctx context.Context, a app.Application, tid tenant.ID, id role.
 		return RoleDto{}, err
 	}
 	dto := projectRoleViewToDto(view)
-	if err := addMemberCounts(ctx, a, tid, &dto); err != nil {
-		return RoleDto{}, err
+	if authn.Satisfies(ctx, permission.IdentityPermissions.Users.View) { // the roster rule, as addMemberCounts
+		n, err := a.Queries.CountRoleHolders.HandleOne(ctx, tid, id) // this role's holders only (RG2-M12)
+		if err != nil {
+			return RoleDto{}, err
+		}
+		dto.MemberCount = &n
 	}
 	return dto, nil
 }

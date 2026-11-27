@@ -16,7 +16,7 @@ SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
        created_at, created_by_membership_id, number_seq
-FROM  orders.quotations
+FROM   orders.quotations
 WHERE  id = $1
 `
 
@@ -46,7 +46,7 @@ SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
        created_at, created_by_membership_id, number_seq
-FROM  orders.quotations
+FROM   orders.quotations
 WHERE  id = $1
 FOR UPDATE
 `
@@ -131,7 +131,7 @@ SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
        created_at, created_by_membership_id, number_seq
-FROM  orders.quotations
+FROM   orders.quotations
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
 AND    ($3::uuid IS NULL OR customer_lead_id = $3)

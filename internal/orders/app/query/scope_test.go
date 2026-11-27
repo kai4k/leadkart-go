@@ -128,13 +128,13 @@ func TestScopedLists_RecordTheMeasuredTrigger(t *testing.T) {
 	t.Parallel()
 	leads := &leadsFake{assignee: map[string]string{"l-me": scopeMe, "l-report": scopeReport, "l-peer": scopePeer}}
 	team := scopeOf(t, leadscope.Input{MembershipID: scopeMe, Team: true})
-	for name, run := range map[string]func(query.ListOption, leadscope.Scope) error{
-		"orders": func(opt query.ListOption, s leadscope.Scope) error {
+	for name, run := range map[string]func(query.Option, leadscope.Scope) error{
+		"orders": func(opt query.Option, s leadscope.Scope) error {
 			_, err := query.NewListOrdersPageHandler(&fakeOrderReader{rows: orderViews(1)}, leads, opt).
 				Handle(t.Context(), query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: s})
 			return err
 		},
-		"quotations": func(opt query.ListOption, s leadscope.Scope) error {
+		"quotations": func(opt query.Option, s leadscope.Scope) error {
 			_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}, leads, opt).
 				Handle(t.Context(), query.ListQuotationsPageQuery{TenantID: scopeTenant, Scope: s})
 			return err

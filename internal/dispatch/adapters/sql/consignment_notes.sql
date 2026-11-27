@@ -7,19 +7,19 @@ INSERT INTO dispatch.consignment_notes (
     id, tenant_id, order_id, status, carrier_name, docket_number,
     box_count, weight_grams, expected_delivery_at,
     dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id, customer_lead_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9,
     $10, $11, $12, $13, $14,
-    $15, $16
+    $15, $16, $17
 );
 
 -- name: GetConsignmentNoteByID :one
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1;
 
@@ -27,24 +27,42 @@ WHERE  id = $1;
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1;
 
 -- name: ListConsignmentNotesPage :many
--- The note list (C-3), newest first, keyset on (created_at, id) DESC per ADR 0038. Filters are off at
--- their neutral value: status '' = every status; restrict_orders false = every order of the company
--- (a restricted caller binds the orders of the leads they see). The optional filters stay catch-all
--- terms, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs
--- the shipped text under both plan modes and pins that the tenant's own keyset indexes serve it.
+-- The note list (C-3) of the whole company (dispatch, accounts: the all scope), newest first, keyset on
+-- (created_at, id) DESC per ADR 0038. status '' = every status. The status filter stays a catch-all
+-- term, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs the
+-- shipped text under both plan modes and pins the index that serves each shape.
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status'))
-AND    (NOT sqlc.arg('restrict_orders')::boolean OR order_id = ANY(sqlc.arg('order_ids')::uuid[]))
+AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListConsignmentNotesPageOfLeads :many
+-- The note list (C-3) of a restricted caller (own or team orders scope, ADR 0076 N-9): only the notes
+-- whose order's customer lead is one of the scope's leads (RG2-I2). The lead ids are the ones the
+-- orders lists bind (bounded by the scope, never by the company's order history), and the note keeps
+-- its order's lead in customer_lead_id, so no order id is read or bound. Same keyset and status filter
+-- as ListConsignmentNotesPage. The plan test pins, per scope, idx_cn_tenant_lead_created (an own scope;
+-- every generic plan) or, for a team holding most of the company's notes, the company's keyset walk
+-- filtered by lead (custom plan): both bounded by the scope, never by the company's order history.
+SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
+       box_count, weight_grams, expected_delivery_at,
+       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
+       created_at, created_by_membership_id, customer_lead_id
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
+AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status'))
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
@@ -55,7 +73,7 @@ LIMIT  sqlc.arg('row_limit');
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE;

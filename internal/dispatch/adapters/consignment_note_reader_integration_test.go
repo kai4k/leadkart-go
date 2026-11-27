@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; package-level
 // `task ci:test:int -timeout=15m` bounds execution.
-// arch-test:parallel-safe — every test mints a FRESH tenant_id and the table is RLS-scoped, so tests are
-// isolated by tenant.
 // arch-test:raw-sql-justified — seeds 60,000 notes in one statement as the schema owner and reads the
 // plans of the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate
 // at a time.
@@ -11,11 +9,15 @@
 package adapters_test
 
 import (
+	"context"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -31,27 +33,29 @@ import (
 )
 
 // C-3 on a real database: newest first, keyset-paged without skipping or repeating a note, narrowed by
-// status and by the orders of a scope, and never another company's.
+// status and by the leads of a scope (the note's own customer_lead_id, RG2-I2), and never another
+// company's.
 func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T) {
-	t.Parallel()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewConsignmentNoteRepository(pool, tx)
 	reader := adapters.NewConsignmentNoteReader(pool, tx)
 	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
 	base := nowUTC()
+	leadA, leadB := ids.NewV7().String(), ids.NewV7().String()
 
-	add := func(tid tenant.ID, at time.Time) *consignmentnote.ConsignmentNote {
+	add := func(tid tenant.ID, lead string, at time.Time) *consignmentnote.ConsignmentNote {
 		cn, err := consignmentnote.New(consignmentnote.NewInput{
 			ID: consignmentnote.ID(ids.NewV7().String()), TenantID: tid, OrderID: consignmentnote.OrderID(ids.NewV7().String()),
-			CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 1000, CreatedByMembershipID: membership.ID(ids.NewV7().String()), Now: at,
+			CustomerLeadID: consignmentnote.LeadID(lead),
+			CarrierName:    "BlueDart", BoxCount: 1, WeightGrams: 1000, CreatedByMembershipID: membership.ID(ids.NewV7().String()), Now: at,
 		})
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(t.Context(), cn))
 		return cn
 	}
-	n1, n2, n3 := add(tid, base), add(tid, base.Add(time.Minute)), add(tid, base.Add(2*time.Minute))
-	add(other, base.Add(time.Hour))
+	n1, n2, n3 := add(tid, leadA, base), add(tid, leadB, base.Add(time.Minute)), add(tid, leadA, base.Add(2*time.Minute))
+	add(other, leadA, base.Add(time.Hour))
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, n2.ID(), func(c *consignmentnote.ConsignmentNote) (bool, error) {
 		return true, c.MarkDispatched("DOCKET-1", membership.ID(ids.NewV7().String()), base.Add(3*time.Minute))
 	}))
@@ -78,47 +82,111 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, []string{n2.ID().String()}, idsOf(dispatched))
 
-	scoped, err := reader.ListNotes(t.Context(), tid, query.NoteListFilter{RestrictToOrders: true, OrderIDs: []string{n1.OrderID().String(), n3.OrderID().String()}}, pagination.Cursor{}, 10)
+	ofA := query.NoteListFilter{Leads: query.LeadFilter{Restricted: true, IDs: []string{leadA}}}
+	scoped, err := reader.ListNotes(t.Context(), tid, ofA, pagination.Cursor{}, 10)
 	require.NoError(t, err)
-	require.Equal(t, []string{n3.ID().String(), n1.ID().String()}, idsOf(scoped), "only the notes of the scope's orders")
+	require.Equal(t, []string{n3.ID().String(), n1.ID().String()}, idsOf(scoped), "only the notes of the scope's leads, this company only")
+	scopedFirst, err := reader.ListNotes(t.Context(), tid, ofA, pagination.Cursor{}, 1)
+	require.NoError(t, err)
+	scopedNext, err := reader.ListNotes(t.Context(), tid, ofA, pagination.Cursor{SortValue: scopedFirst[0].CreatedAt, ID: scopedFirst[0].ID}, 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{n1.ID().String()}, idsOf(scopedNext), "the scoped list pages on the same keyset")
+	none, err := reader.ListNotes(t.Context(), tid, query.NoteListFilter{Leads: query.LeadFilter{Restricted: true, IDs: []string{}}}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, none, "a restricted filter with no lead matches nothing")
 }
 
-// The list statement keeps the tenant's keyset indexes under a custom AND a generic plan (its optional
-// filters are catch-all terms a generic plan cannot fold away): never a scan of every company's notes.
-func TestConsignmentNotesList_KeepsAnIndexUnderCustomAndGenericPlans(t *testing.T) {
+// Both list statements are served by their own index under a custom AND a generic plan, for every scope
+// (RG2-I2): the whole company walks the company's keyset (or, with a status, its status keyset under a
+// custom plan); a restricted scope reads its leads' notes through idx_cn_tenant_lead_created, except a
+// custom plan for a team that holds most of the company, which walks the keyset and filters. Realistic
+// statistics: one company of 40,000 notes over 5,000 leads (about 8 notes a lead, two years of orders)
+// beside five companies of 4,000; a rep's own scope holds 40 leads, a team lead's 3,000.
+func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), md5('nt' || (g % 6))::uuid, gen_random_uuid(),
+	// The rows land in the package's shared table, whose statistics every later plan gate reads: they go
+	// away with the test, and the statistics are gathered again without them.
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM dispatch.consignment_notes WHERE tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`)
+		_, _ = owner.Exec(done, `ANALYZE dispatch.consignment_notes`)
+	})
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id)
+		SELECT gen_random_uuid(), md5('nt0')::uuid, gen_random_uuid(), md5('nl' || (g % 5000))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
 		       now() - (g || ' minutes')::interval, gen_random_uuid()
-		FROM generate_series(1, 60000) g`)
+		FROM generate_series(1, 40000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id)
+		SELECT gen_random_uuid(), md5('nt' || (1 + g % 5))::uuid, gen_random_uuid(), md5('no' || (g % 2500))::uuid,
+		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
+		       now() - (g || ' minutes')::interval, gen_random_uuid()
+		FROM generate_series(1, 20000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE dispatch.consignment_notes`)
 	require.NoError(t, err)
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('nt0')::uuid`).Scan(&tenantID))
+	leads := func(n int) []string {
+		out := make([]string, 0, n)
+		for k := range n {
+			var id uuid.UUID
+			require.NoError(t, owner.QueryRow(ctx, `SELECT md5('nl' || $1::text)::uuid`, strconv.Itoa(k)).Scan(&id))
+			out = append(out, id.String())
+		}
+		return out
+	}
+	own, team := leads(40), leads(3000)
 
-	st := pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPage")
-	for name, status := range map[string]string{"unfiltered": "", "by status": "in_transit"} {
-		args := st.Args(nil, map[string]any{"tenant_id": tenantID, "status": status, "restrict_orders": false, "order_ids": []string{},
-			"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max, "row_limit": 51})
-		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+	company := pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPage")
+	ofLeads := pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPageOfLeads")
+	page := func(status string, lead []string) map[string]any {
+		named := map[string]any{"tenant_id": tenantID, "status": status,
+			"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max, "row_limit": 51}
+		if lead != nil {
+			named["lead_ids"] = lead
+		}
+		return named
+	}
+	cases := []struct {
+		name           string
+		st             pgtest.Statement
+		named          map[string]any
+		custom, generc string // the only index each plan may read
+	}{
+		{"all scope", company, page("", nil), "idx_cn_tenant_created_keyset", "idx_cn_tenant_created_keyset"},
+		{"all scope, by status", company, page("in_transit", nil), "idx_cn_tenant_status_created", "idx_cn_tenant_created_keyset"},
+		{"own scope", ofLeads, page("", own), "idx_cn_tenant_lead_created", "idx_cn_tenant_lead_created"},
+		{"own scope, by status", ofLeads, page("in_transit", own), "idx_cn_tenant_lead_created", "idx_cn_tenant_lead_created"},
+		// A team that holds most of the company's notes walks the company's keyset (or status keyset)
+		// and filters by lead: the page fills after a few dozen rows, cheaper than reading every note of
+		// 3,000 leads. The generic plan cannot see the array's size and keeps the lead index.
+		{"team scope", ofLeads, page("", team), "idx_cn_tenant_created_keyset", "idx_cn_tenant_lead_created"},
+		{"team scope, by status", ofLeads, page("in_transit", team), "idx_cn_tenant_status_created", "idx_cn_tenant_lead_created"},
+	}
+	for _, tc := range cases {
+		args := tc.st.Args(nil, tc.named)
+		for _, p := range []struct {
+			mode, want string
+			plan       func(pgx.Tx) (string, error)
+		}{
+			{"custom", tc.custom, func(tx pgx.Tx) (string, error) { return tc.st.Plan(ctx, tx, args...) }},
+			{"generic", tc.generc, func(tx pgx.Tx) (string, error) { return tc.st.GenericPlan(ctx, tx, args...) }},
 		} {
 			tx, err := sharedPG.Pool().Begin(ctx)
 			require.NoError(t, err)
 			rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
-			got, err := plan(tx)
+			got, err := p.plan(tx)
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
-			require.NotContains(t, got, "Seq Scan", "%s %s plan scans the whole table:\n%s", name, mode, got)
-			require.Contains(t, got, "idx_cn_tenant_", "%s %s plan uses none of the tenant's indexes:\n%s", name, mode, got)
+			// the plan text binds the 3,000 ids of a team: name the indexes, not the whole plan
+			assert.Equal(t, []string{p.want}, pgtest.IndexNames(got), "%s (%s) reads another index than its own", tc.name, p.mode)
+			assert.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) scans the whole table", tc.name, p.mode)
 		}
 	}
 }

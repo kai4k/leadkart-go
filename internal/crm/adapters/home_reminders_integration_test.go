@@ -77,8 +77,8 @@ func TestHomeReminders_Agenda_IsTheCallersPendingReminders_DueByTheEndOfToday(t 
 // other companies of 200 leads and 600 reminders, as the schema owner, and gathers the planner
 // statistics as the owner does (the application role does not own the tables, and PostgreSQL then
 // skips its ANALYZE with only a warning). The rows go away with the test. It returns one member
-// (the caller) and five of the company's leads (the names a Home row asks for).
-func seedRealisticReminders(t *testing.T, tid string, now time.Time) (string, []string) {
+// (the caller).
+func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -118,23 +118,20 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) (string, []
 	}
 	var me string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hm' || $1::uuid || 1)::uuid::text`, tid).Scan(&me))
-	rows, err := owner.Query(ctx, `SELECT md5('hl' || $1::uuid || g)::uuid::text FROM generate_series(1, 5) g`, tid)
-	require.NoError(t, err)
-	leads, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
-	return me, leads
+	return me
 }
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
 // realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
 // is set, and a sequential scan fails. The caller's reminders walk the partial
 // idx_crm_reminders_pending_assignee_due (their own open backlog) in due order (no Sort), each
-// row's lead a probe of uq_crm_leads_id_tenant; the lead names are probes of the same key.
+// row's lead a probe of uq_crm_leads_id_tenant. The Home names its leads through the shared lead
+// directory (`ListLeadContactsByIDs`, RG2-M8), gated in lead_directory_integration_test.go.
 func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := crmRepoFixture(t)
 	tid := uuid.NewString()
 	now := time.Date(2026, 11, 24, 5, 12, 0, 0, time.UTC)
-	me, leads := seedRealisticReminders(t, tid, now)
+	me := seedRealisticReminders(t, tid, now)
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)
 	defer conn.Release()
@@ -142,7 +139,7 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 
 	named := map[string]any{
 		"tenant_id": tid, "assignee": me, "now": now, "day_end": now.Add(13 * time.Hour), "cutoff": now.AddDate(0, 0, -1),
-		"row_limit": int32(3), "lead_ids": leads,
+		"row_limit": int32(3),
 	}
 	// A row's lead is one probe by id: crm_leads has two unique keys that start with it (the
 	// primary key, and (id, tenant_id) for the reminders' composite foreign key), equal for a
@@ -157,7 +154,6 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 		{"sql/home_reminders.sql", "HomeReminderCounts", []string{reminders}, false, false},
 		{"sql/home_reminders.sql", "HomeReminderRows", []string{reminders}, true, true},
 		{"sql/home_reminders.sql", "HomeNextReminder", []string{reminders}, true, true},
-		{"sql/home_facts.sql", "HomeLeadNames", nil, true, false},
 	} {
 		st := pgtest.ShippedStatement(t, g.file, g.name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){

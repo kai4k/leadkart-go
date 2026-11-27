@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
@@ -94,13 +95,16 @@ func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.
 	return f.sellers, f.err
 }
 
+// leadNames is the contact a test Home names its rows with.
+type leadNames = map[string]leadcontact.Contact
+
 type fakeLeads struct {
-	names map[string]homefacts.LeadName
+	names map[string]leadcontact.Contact
 	calls atomic.Int32
 	asked []string
 }
 
-func (f *fakeLeads) Names(_ context.Context, _ tenancy.ID, ids []string) (map[string]homefacts.LeadName, error) {
+func (f *fakeLeads) Contacts(_ context.Context, _ tenancy.ID, ids []string) (map[string]leadcontact.Contact, error) {
 	f.calls.Add(1)
 	f.asked = ids
 	return f.names, nil
@@ -223,7 +227,7 @@ func TestScopeIsResolvedOnce_AndEveryWidgetReadsInsideIt(t *testing.T) {
 	team, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
 	require.NoError(t, err)
 	o := &fakeOrders{recent: []homefacts.OrderRow{{ID: "o1", Number: "SO-0007", CustomerLeadID: "l1", State: "packing", TotalPaise: 1290000}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Dr. Kulkarni Clinic", City: "Pune"}}}
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Dr. Kulkarni Clinic", City: "Pune"}}}
 	a := &fakeAssigned{ids: []string{"l1", "l2"}}
 	s, err := handler(o, l, a).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindRep, Has: has("orders.orders.read"), Scope: team, Tier: "own",
@@ -251,7 +255,7 @@ func TestAccountsHome_InvoiceQueue_FlagsTheOnesPastTheCutoff_AndNamesThemInOneCa
 		{ID: "o1", Number: "SO-0100", CustomerLeadID: "l1", Items: 6, TotalPaise: 4230000, At: now.Add(-30 * time.Hour)},
 		{ID: "o2", Number: "SO-0101", CustomerLeadID: "l1", Items: 2, TotalPaise: 100, At: now.Add(-2 * time.Hour)},
 	}}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Sai Medicals", City: "Pune"}}}
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Sai Medicals", City: "Pune"}}}
 	s, err := handler(o, l, &fakeAssigned{}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindAccounts, Has: has("orders.invoices.read"), Scope: leadscope.All(), Tier: "all",
 	})

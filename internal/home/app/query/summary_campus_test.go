@@ -27,7 +27,7 @@ func ownerScenario() deps {
 		collected: []homefacts.DayAmount{{Date: "2026-11-24", Paise: 1200000}},
 		customers: map[string]homefacts.OrderRow{"o2": {CustomerLeadID: "l3", Items: 2}, "o3": {CustomerLeadID: "l4", Items: 3}},
 	}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{
+	l := &fakeLeads{names: leadNames{
 		"l1": {Name: "Sai Medicals", City: "Pune"}, "l2": {Name: "Samarth Agencies", City: "Pune"},
 		"l3": {Name: "Sanjivani Medicals", City: "Latur"}, "l4": {Name: "Mahalaxmi Medical", City: "Sangli"},
 	}}

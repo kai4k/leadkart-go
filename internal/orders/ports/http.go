@@ -165,6 +165,8 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 		switch {
 		case errors.Is(err, creditnote.ErrExceedsInvoice):
 			writeError(w, http.StatusUnprocessableEntity, errCodeCreditNoteExceedsInvoice, err.Error())
+		case errors.Is(err, creditnote.ErrTooManyCreditNotes):
+			writeError(w, http.StatusUnprocessableEntity, errCodeCreditNoteLimitReached, err.Error())
 		case errors.Is(err, invoice.ErrNotFound):
 			writeError(w, http.StatusNotFound, errCodeInvoiceNotFound, "order has no invoice to credit")
 		case errors.Is(err, textlimit.ErrInvalid):

@@ -44,10 +44,6 @@ type Repository interface {
 	// Used for slug-availability checks and auth-routing.
 	GetBySlug(ctx context.Context, s slug.Slug) (*Tenant, error)
 
-	// ListAll returns every Tenant ordered by created_at. Platform-operator
-	// path only; access gate lives in HTTP middleware.
-	ListAll(ctx context.Context) ([]*Tenant, error)
-
 	// ListPage is the keyset page of the operator's companies list (C3-3), newest first on
 	// (created_at, id) DESC after the before-cursor, at most limit rows. The platform company itself
 	// ([PlatformSlug]) is never in it: the list puts it first on its own. Platform-operator path only.

@@ -81,7 +81,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// the order must exist for every caller, the all scope included (404 order_not_found)
-		_, exists, err := a.OrderLeads.LeadOfOrder(r.Context(), tenancy.ID(tid), orderID)
+		leadID, exists, err := a.OrderLeads.LeadOfOrder(r.Context(), tenancy.ID(tid), orderID)
 		if err != nil {
 			log.ErrorContext(r.Context(), "dispatch: create consignment note: order lookup", "err", err)
 			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
@@ -104,6 +104,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 		out, err := a.Commands.CreateConsignmentNote.Handle(r.Context(), command.CreateConsignmentNoteCommand{
 			TenantID:              tid,
 			OrderID:               consignmentnote.OrderID(orderID),
+			CustomerLeadID:        consignmentnote.LeadID(leadID),
 			CarrierName:           req.CarrierName,
 			BoxCount:              req.BoxCount,
 			WeightGrams:           req.WeightGrams,
@@ -184,6 +185,13 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 		if rawOrderID == "" {
 			listNotes(w, r, log, a, tid) // C-3: without order_id the same path is the list
 			return
+		}
+		// order_id answers ONE note; a list parameter beside it is a client mistake, shown, never dropped
+		for _, p := range []string{"status", "cursor", "page_size"} {
+			if r.URL.Query().Has(p) {
+				writeError(w, http.StatusBadRequest, errCodeInvalidFilter, "order_id cannot be combined with "+p+": it answers one note, not a list")
+				return
+			}
 		}
 		orderID, ok := authn.CanonicalID(rawOrderID)
 		if !ok {
@@ -402,6 +410,8 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		ID:                    v.ID,
 		TenantID:              v.TenantID,
 		OrderID:               v.OrderID,
+		OrderNumberDisplay:    v.OrderNumberDisplay,
+		CustomerName:          v.CustomerName,
 		Status:                v.Status,
 		CarrierName:           v.CarrierName,
 		DocketNumber:          v.DocketNumber,

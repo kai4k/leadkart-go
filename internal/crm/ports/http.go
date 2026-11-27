@@ -160,19 +160,11 @@ func scopeAssignees(scope leadscope.Scope) []string {
 // to any ACTIVE member of the company, which the hierarchy reader confirms (it answers nothing
 // for an id that is not a member here, and the member's status when it is).
 func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID) command.AssigneeEligibility {
-	return func(ctx context.Context, member string) (bool, error) {
-		if !scope.Unrestricted() {
-			return scope.MayAssignTo(member), nil
-		}
-		if a.Directory == nil {
-			return false, errors.New("crm: no member directory wired")
-		}
-		active, err := a.Directory.IsActiveMember(ctx, tenancy.ID(tid), member)
-		if err != nil {
-			return false, fmt.Errorf("crm: look up assignee: %w", err)
-		}
-		return active, nil
+	var members command.ActiveMemberChecker
+	if a.Directory != nil {
+		members = a.Directory
 	}
+	return command.AssigneeRule(members, scope, tid)
 }
 
 // inactiveInScope lists the members who have left and whose leads the caller may see: every

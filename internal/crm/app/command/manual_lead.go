@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -54,10 +55,12 @@ type CreateLeadCommand struct {
 	TenantID              tenant.ID
 	Profile               crmlead.Profile
 	CreatedByMembershipID string
-	// AssigneeMembershipID, when set, is who receives the lead instead of the creator; it must pass
-	// EligibleAssignee (the same rule as POST /assign, ADR 0076 W5).
+	// AssigneeMembershipID, when set to someone other than the creator, is who receives the lead; it
+	// must pass [AssigneeRule] inside Scope (the same rule as POST /assign, ADR 0076 W5). The port has
+	// already required crm.leads.assign for it.
 	AssigneeMembershipID string
-	EligibleAssignee     AssigneeEligibility
+	// Scope is the caller's lead scope; the zero Scope hands a lead to nobody but the creator.
+	Scope leadscope.Scope
 }
 
 // CreateLeadHandler creates a hand-entered lead, its first assignment and the history row of that
@@ -67,23 +70,25 @@ type CreateLeadHandler struct {
 	phones    crmlead.PhoneFinder
 	history   assignmenthistory.Repository
 	uow       pg.TenantUnitOfWork
+	members   ActiveMemberChecker
 	now       func() time.Time
 	newLeadID func() crmlead.ID
 	newHistID func() assignmenthistory.ID
 }
 
 // NewCreateLeadHandler wires the handler; the ID factories are injected (TestArch_HandlersInjectIDFactory).
+// members is required: the W5 check on an explicit assignee is never optional (RG2-M5).
 func NewCreateLeadHandler(
 	leads crmlead.Repository, phones crmlead.PhoneFinder, history assignmenthistory.Repository,
-	uow pg.TenantUnitOfWork, now func() time.Time, newLeadID func() crmlead.ID, newHistID func() assignmenthistory.ID,
+	uow pg.TenantUnitOfWork, members ActiveMemberChecker, now func() time.Time, newLeadID func() crmlead.ID, newHistID func() assignmenthistory.ID,
 ) CreateLeadHandler {
-	if leads == nil || phones == nil || history == nil || uow == nil || newLeadID == nil || newHistID == nil {
-		panic("command: NewCreateLeadHandler leads, phones, history, uow and the id factories required")
+	if leads == nil || phones == nil || history == nil || uow == nil || members == nil || newLeadID == nil || newHistID == nil {
+		panic("command: NewCreateLeadHandler leads, phones, history, uow, members and the id factories required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return CreateLeadHandler{leads: leads, phones: phones, history: history, uow: uow, now: now, newLeadID: newLeadID, newHistID: newHistID}
+	return CreateLeadHandler{leads: leads, phones: phones, history: history, uow: uow, members: members, now: now, newLeadID: newLeadID, newHistID: newHistID}
 }
 
 // Handle creates the lead and returns its id. The profile is judged first (a field refusal is the
@@ -103,8 +108,8 @@ func (h CreateLeadHandler) Handle(ctx context.Context, cmd CreateLeadCommand) (c
 	assignee := cmd.AssigneeMembershipID
 	if assignee == "" {
 		assignee = cmd.CreatedByMembershipID
-	} else if cmd.EligibleAssignee != nil {
-		ok, err := cmd.EligibleAssignee(ctx, assignee)
+	} else if assignee != cmd.CreatedByMembershipID {
+		ok, err := AssigneeRule(h.members, cmd.Scope, cmd.TenantID)(ctx, assignee)
 		if err != nil {
 			return "", fmt.Errorf("crm create_lead: assignee eligibility: %w", err)
 		}

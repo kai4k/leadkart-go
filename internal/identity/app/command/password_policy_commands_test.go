@@ -44,9 +44,8 @@ func TestRegisterTenant_RefusesAPasswordThatFailsTheDefaultPolicy(t *testing.T) 
 	// The saturated gate proves the policy is checked before any hashing: the
 	// answer is the violation, not ErrBusy.
 	requireViolation(t, err, tenant.PasswordRuleMinLength, tenant.PasswordRuleUppercase, tenant.PasswordRuleDigit, tenant.PasswordRuleSymbol)
-	all, lerr := deps.tenants.ListAll(t.Context())
-	if lerr != nil || len(all) != 0 {
-		t.Fatalf("a refused registration adds no tenant: %d %v", len(all), lerr)
+	if all := deps.tenants.(*tenanttest.FakeRepository).All(); len(all) != 0 {
+		t.Fatalf("a refused registration adds no tenant: %d", len(all))
 	}
 }
 

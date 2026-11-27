@@ -1,7 +1,8 @@
-// dispatch_scope_bridge.go — the composition-root read that lets Dispatch bind its note list to a
-// caller's orders scope (C-3, ADR 0076 N-9): which orders belong to a set of leads. The orders are
-// Orders' data and Dispatch may not read its schema, so the read lives here, beside the other lead
-// bridges.
+// dispatch_scope_bridge.go — the composition-root read that lets the Home's dispatch widgets
+// bind to a caller's orders scope (review RG1-C2, ADR 0076 N-9): which orders belong to a set of
+// leads. The orders are Orders' data and Dispatch may not read its schema, so the read lives here.
+// Kept only through the RG1 + RG2 merge: the next commit moves the Home statements onto
+// dispatch.consignment_notes.customer_lead_id (RG2-I2) and deletes this file.
 package main
 
 import (
@@ -12,18 +13,18 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 )
 
-// ordersOfLeads answers dispatchquery.OrderLister from orders.orders, served by
+// ordersOfLeads answers homefacts.OrderLister from orders.orders, served by
 // idx_orders_orders_tenant_lead_created (tenant, customer lead).
 type ordersOfLeads struct {
 	tx *pg.Transactor
 }
 
-var _ dispatchquery.OrderLister = ordersOfLeads{}
+var _ homefacts.OrderLister = ordersOfLeads{}
 
 const orderIDsOfLeadsSQL = `
 SELECT id
@@ -32,7 +33,7 @@ WHERE  tenant_id = $1
   AND  customer_lead_id = ANY($2::uuid[])
 `
 
-// OrderIDsOfLeads satisfies dispatchquery.OrderLister.
+// OrderIDsOfLeads satisfies homefacts.OrderLister.
 func (o ordersOfLeads) OrderIDsOfLeads(ctx context.Context, tenantID tenancy.ID, leadIDs []string) ([]string, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {

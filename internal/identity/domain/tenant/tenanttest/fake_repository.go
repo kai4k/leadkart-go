@@ -13,7 +13,7 @@
 //     a mock-with-canned-responses. It honors every contract guarantee:
 //     ErrNotFound on missing IDs/slugs, ErrSlugTaken on duplicate slug
 //     at Add time (mirrors the SQL unique-constraint translation),
-//     created_at ordering on ListAll.
+//     created_at ordering on the pages.
 //   - Single-test-owner pattern: each test creates its OWN
 //     FakeRepository via [NewFakeRepository] — no shared mutable state
 //     across tests. t.Parallel is naturally safe because no two tests
@@ -183,11 +183,9 @@ func (f *FakeRepository) CountByStatus(_ context.Context) (tenant.StatusCounts, 
 	return out, nil
 }
 
-// ListAll returns every tenant ordered by created_at — same order as
-// the SQL adapter (`ORDER BY created_at`) so callers can rely on
-// stable ordering.
-func (f *FakeRepository) ListAll(_ context.Context) ([]*tenant.Tenant, error) {
-
+// All returns every stored tenant ordered by created_at (test inspection; the repository contract
+// has no unpaged list, RG2-M7).
+func (f *FakeRepository) All() []*tenant.Tenant {
 	out := make([]*tenant.Tenant, 0, len(f.rows))
 	for _, t := range f.rows {
 		out = append(out, t)
@@ -195,5 +193,5 @@ func (f *FakeRepository) ListAll(_ context.Context) ([]*tenant.Tenant, error) {
 	slices.SortFunc(out, func(a, b *tenant.Tenant) int {
 		return a.CreatedAt().Compare(b.CreatedAt())
 	})
-	return out, nil
+	return out
 }

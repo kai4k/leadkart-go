@@ -245,6 +245,8 @@ type DispatchConsignmentNote struct {
 	FailureReason         string
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	// The customer lead of the note's order, copied when the note is created (a note follows its order's lead scope, ADR 0076 N-9). Not an FK (ADR 0001).
+	CustomerLeadID pgtype.UUID
 }
 
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.

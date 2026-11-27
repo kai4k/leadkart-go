@@ -99,13 +99,17 @@ func (r *CreditNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, 
 
 // ListByInvoice returns every credit note on the invoice in issue order.
 func (r *CreditNoteRepository) ListByInvoice(ctx context.Context, tenantID tenant.ID, invoiceID invoice.ID) ([]*creditnote.CreditNote, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: parse tenant id %q: %w", tenantID, err)
+	}
 	iid, err := uuid.Parse(invoiceID.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse invoice id %q: %w", invoiceID, err)
 	}
 	var out []*creditnote.CreditNote
 	run := func(ctx context.Context, tx pgx.Tx) error {
-		rows, gerr := r.q.WithTx(tx).ListCreditNotesByInvoice(ctx, pgconv.PgUUID(iid))
+		rows, gerr := r.q.WithTx(tx).ListCreditNotesByInvoice(ctx, db.ListCreditNotesByInvoiceParams{TenantID: pgconv.PgUUID(tid), InvoiceID: pgconv.PgUUID(iid)})
 		if gerr != nil {
 			return fmt.Errorf("orders repo: list credit notes: %w", gerr)
 		}

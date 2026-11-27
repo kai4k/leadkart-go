@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 // ----- GetPersonHandler ----------------------------------------------------
@@ -252,71 +251,5 @@ func TestListPersonMemberships_HappyPath(t *testing.T) {
 		if v.PersonID != p.ID().String() {
 			t.Errorf("PersonID mismatch on row: %+v", v)
 		}
-	}
-}
-
-// ----- ListAllTenantsHandler ----------------------------------------------
-
-func TestNewListAllTenantsHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListAllTenantsHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
-// tenantsErrRepo injects failure on ListAll.
-type tenantsErrRepo struct {
-	tenant.Repository
-	err error
-}
-
-func (r tenantsErrRepo) ListAll(_ context.Context) ([]*tenant.Tenant, error) {
-	return nil, r.err
-}
-
-func TestListAllTenants_PropagatesError(t *testing.T) {
-	t.Parallel()
-	sentinel := errors.New("list-all boom")
-	repo := tenantsErrRepo{Repository: tenanttest.NewFakeRepository(), err: sentinel}
-	h := query.NewListAllTenantsHandler(repo)
-	_, err := h.Handle(t.Context(), query.ListAllTenantsQuery{})
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("err = %v, want sentinel", err)
-	}
-}
-
-func TestListAllTenants_HappyPath(t *testing.T) {
-	t.Parallel()
-	repo := tenanttest.NewFakeRepository()
-	tn1 := newTenant(t, testTenantID, testTenantSlugStr)
-	tn2 := newTenant(t, tenant.ID("99999999-9999-9999-9999-999999999999"), "beta-pharma")
-	if err := repo.Add(t.Context(), tn1); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Add(t.Context(), tn2); err != nil {
-		t.Fatal(err)
-	}
-	h := query.NewListAllTenantsHandler(repo)
-	got, err := h.Handle(t.Context(), query.ListAllTenantsQuery{})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("len = %d, want 2", len(got))
-	}
-}
-
-func TestListAllTenants_EmptyRepoReturnsEmpty(t *testing.T) {
-	t.Parallel()
-	h := query.NewListAllTenantsHandler(tenanttest.NewFakeRepository())
-	got, err := h.Handle(t.Context(), query.ListAllTenantsQuery{})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("len = %d, want 0", len(got))
 	}
 }

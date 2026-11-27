@@ -33,8 +33,10 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		var req CreateLeadRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields() // a field the route does not take is refused, never silently dropped
+		if err := dec.Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON, or names a field this route does not take")
 			return
 		}
 		assignee := ""
@@ -43,6 +45,13 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 				writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
 				return
 			}
+		}
+		// Handing the new lead to someone else is an assignment: it needs crm.leads.assign, as
+		// POST /assign does (RG2-M5); crm.leads.manage alone creates leads for the caller only.
+		if assignee != "" && !strings.EqualFold(assignee, c.MembershipID) &&
+			!authn.Satisfies(r.Context(), permission.IdentityPermissions.Crm.Leads.Assign) {
+			writeError(w, http.StatusForbidden, errCodeForbidden, "assigning the lead to someone else needs crm.leads.assign")
+			return
 		}
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
@@ -59,7 +68,7 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 			},
 			CreatedByMembershipID: c.MembershipID,
 			AssigneeMembershipID:  assignee,
-			EligibleAssignee:      assigneeEligibility(a, ls, tid),
+			Scope:                 ls,
 		})
 		if err != nil {
 			if !writeLeadEditError(w, r, ls, err) {

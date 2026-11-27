@@ -68,24 +68,6 @@ SELECT id, slug, legal_name, display_name, status,
 FROM   identity.tenants
 WHERE  slug = $1;
 
--- name: ListAllTenants :many
--- Cross-tenant listing — Platform-operator path only. The aggregate
--- table is non-RLS, so this returns every row regardless of the
--- caller's tenant context. The HTTP layer gates on RequirePlatform
--- before dispatching here.
-SELECT id, slug, legal_name, display_name, status,
-       created_at, activated_at, suspended_at,
-       gst_number, pan_number, drug_licence_number,
-       admin_phone, admin_address_street, admin_address_city,
-       admin_address_district, admin_address_state, admin_address_state_code,
-       admin_address_pincode,
-       password_min_length, password_require_uppercase, password_require_lowercase,
-       password_require_digit, password_require_symbol,
-       password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency, version
-FROM   identity.tenants
-ORDER  BY created_at DESC;
-
 -- name: ListTenantsPage :many
 -- The operator's companies list (C3-3): newest first, keyset on (created_at, id) DESC, optionally of
 -- one status and/or whose names contain the search. The platform company is not in it (the list puts it

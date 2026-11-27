@@ -98,8 +98,7 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 }
 
 // The actor-filtered feed statement must read the (tenant_id, user_id, occurred_at_utc) index.
-func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) {
-	t.Parallel()
+func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) { // serial: it ANALYZEs a shared table
 	pool := repoFixture(t)
 	tn, user := ids.NewV7(), ids.NewV7()
 	// 3,000 rows: one company, 30 acting persons, spread over time

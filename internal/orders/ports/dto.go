@@ -63,6 +63,9 @@ type QuotationDto struct {
 	State             string        `json:"state"`
 	RevisionNumber    int64         `json:"revision_number"`
 	Items             []LineItemDto `json:"items"`
+	SubtotalPaise     int64         `json:"subtotal_paise"`
+	TaxPaise          int64         `json:"tax_paise"`
+	GrandTotalPaise   int64         `json:"grand_total_paise"`
 	RejectionReason   string        `json:"rejection_reason,omitzero"`
 	CreatedAt         time.Time     `json:"created_at"`
 }

@@ -1,7 +1,9 @@
 package pagination_test
 
 import (
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -110,6 +112,51 @@ func TestDecodeRejectsGarbage(t *testing.T) {
 	}
 }
 
+// RG2-M6: a cursor that decodes but is not one this API issued (an id that is not a UUID, or a sort
+// value with no id) is ErrInvalidCursor here, once, for every list, never a 500 further down.
+func TestDecodeRejectsATamperedCursor(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
+	tamper := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
+	for name, input := range map[string]string{
+		"id not a uuid":        pagination.Encode(pagination.Cursor{SortValue: at, ID: "1 OR 1=1"}),
+		"id a number":          pagination.Encode(pagination.Cursor{SortValue: at, ID: "42"}),
+		"id not canonical":     pagination.Encode(pagination.Cursor{SortValue: at, ID: "{019234ab-cd56-7890-abcd-ef0123456789}"}),
+		"only a sort value":    tamper(`{"s":"2026-05-18T12:34:56Z"}`),
+		"id of the wrong type": tamper(`{"s":"2026-05-18T12:34:56Z","i":7}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := pagination.Decode(input); !errors.Is(err, pagination.ErrInvalidCursor) {
+				t.Fatalf("Decode(%s) error = %v, want ErrInvalidCursor", name, err)
+			}
+		})
+	}
+	ok := pagination.Cursor{SortValue: at, ID: "019234ab-cd56-7890-abcd-ef0123456789"}
+	if got, err := pagination.Decode(pagination.Encode(ok)); err != nil || got.ID != ok.ID {
+		t.Fatalf("a cursor this API issued: %+v, %v", got, err)
+	}
+}
+
+// A version-keyed list (the company settings history) carries a version number as its id: its own
+// decoder applies the same shape rule with a positive integer in place of the UUID.
+func TestDecodeSequence(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
+	got, err := pagination.DecodeSequence(pagination.Encode(pagination.Cursor{SortValue: at, ID: "12"}))
+	if err != nil || got.ID != "12" {
+		t.Fatalf("version cursor: %+v, %v", got, err)
+	}
+	if c, err := pagination.DecodeSequence(""); err != nil || c.ID != "" {
+		t.Fatalf("empty: %+v, %v", c, err)
+	}
+	for _, id := range []string{"0", "-3", "x", "019234ab-cd56-7890-abcd-ef0123456789"} {
+		if _, err := pagination.DecodeSequence(pagination.Encode(pagination.Cursor{SortValue: at, ID: id})); !errors.Is(err, pagination.ErrInvalidCursor) {
+			t.Errorf("DecodeSequence(id %q) error = %v, want ErrInvalidCursor", id, err)
+		}
+	}
+}
+
 func TestClampPageSize(t *testing.T) {
 	t.Parallel()
 
@@ -162,7 +209,7 @@ func TestBuildPage_FullPageDetectsMore(t *testing.T) {
 	// Caller fetched LIMIT page_size+1 = 6 rows; the 6th signals "more exists".
 	items := []int{1, 2, 3, 4, 5, 6}
 	page := pagination.BuildPage(items, 5, func(i int) pagination.Cursor {
-		return pagination.Cursor{SortValue: time.Unix(int64(i), 0).UTC(), ID: "id-" + string(rune('0'+i))}
+		return pagination.Cursor{SortValue: time.Unix(int64(i), 0).UTC(), ID: fmt.Sprintf("019234ab-cd56-7890-abcd-%012d", i)}
 	})
 	if !page.HasMore {
 		t.Error("full page should have has_more=true")

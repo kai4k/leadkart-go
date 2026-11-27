@@ -128,24 +128,40 @@ SET    stage                      = $2,
 WHERE  id = $1;
 
 -- name: ListLeadContactsByIDs :many
--- The contact of each lead of a page of orders or quotations, in one read (LB-7): primary-key lookups.
-SELECT id, contact_name, phone_e164
+-- The contact of each lead of a page of orders, quotations or consignment notes, or of a Home (LB-7,
+-- RW2-2, RG2-M8: the one batched lead read), in one read: primary-key lookups.
+SELECT id, contact_name, city, phone_e164
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  id = ANY(sqlc.arg('lead_ids')::uuid[]);
 
 -- name: SearchLeadIDsByName :many
 -- Leads whose name STARTS with the typed text, case-insensitively, returning ids only (LB-10). A range
--- over the stored lower-cased key, [from, to): the bounds are computed by the caller (the lower-cased
--- text and the same text with its last character raised), so the predicate is two plain comparisons
--- that Postgres lets an index serve behind row-level security (see migration 20261126100033) and that
--- plan identically with the bounds as parameters. Served by idx_crm_leads_tenant_name_key.
+-- over the stored key lower(btrim(contact_name)), [lower(q), lower(q) || U+10FFFF): both bounds are
+-- lower-cased here, by the same lower() as the key (migration 20261127200002), and the key is
+-- COLLATE "C" (byte order), so the range is exactly "starts with q". Two plain comparisons of the
+-- column against parameter expressions, which Postgres lets an index serve behind row-level security
+-- (see migration 20261126100033) and which plan the same as parameters. The caller never sends an
+-- empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key.
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
-  AND  contact_name_key >= sqlc.arg('key_from')::text
-  AND  contact_name_key <  sqlc.arg('key_to')::text
+  AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
+  AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
 ORDER  BY contact_name_key, id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByNameAssignedTo :many
+-- SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
+-- one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
+-- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key: the company, then each
+-- member, then the same name-key range, so the read touches only in-scope matches.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
+  AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
+  AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
 LIMIT  sqlc.arg('row_limit')::int;
 
 -- name: FindLeadHoldingPhone :one
@@ -214,7 +230,48 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
-  AND  (sqlc.narg('source')::text IS NULL OR (sqlc.narg('source')::text = 'purchased') = (source_purchase_id IS NOT NULL))
+  AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
+  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
+        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListManualCrmLeadsPage :many
+-- ?source=manual (LB-2, RG2-M14): the leads typed in by hand, a small slice of a company that buys its
+-- leads. A statement of its own so `source_purchase_id IS NULL` is a literal and the partial index
+-- idx_crm_leads_tenant_manual_created serves it under a generic plan too; inside ListCrmLeadsPage the
+-- source could only be a switch no index can serve, and a page walked the whole company. Otherwise the
+-- same filters, keyset and order as ListCrmLeadsPage. (?source=purchased stays in ListCrmLeadsPage:
+-- purchased leads are the bulk of a company, so its keyset walk fills a page at once.)
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, state, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  source_purchase_id IS NULL
+  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
+  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
+  AND  (sqlc.narg('assignee')::uuid IS NULL OR assignee_membership_id = sqlc.narg('assignee')::uuid)
+  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
+        OR assignee_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
+        OR (sqlc.arg('self_unassigned')::bool AND assignee_membership_id IS NULL))
+  AND  (sqlc.narg('assignee_in')::uuid[] IS NULL OR assignee_membership_id = ANY(sqlc.narg('assignee_in')::uuid[]))
+  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
+  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
+  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
+  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
+  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
+  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC
@@ -250,7 +307,8 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
-  AND  (sqlc.narg('source')::text IS NULL OR (sqlc.narg('source')::text = 'purchased') = (source_purchase_id IS NOT NULL))
+  AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
+  AND  (NOT sqlc.arg('manual_only')::bool OR source_purchase_id IS NULL)
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC

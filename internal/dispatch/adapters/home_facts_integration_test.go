@@ -54,10 +54,10 @@ func seedNote(t *testing.T, tenantID, orderID, status string, created time.Time,
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tenantID)
 	id := uuid.NewString()
 	_, err = conn.Exec(t.Context(), `
-		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, status, carrier_name, docket_number, box_count, weight_grams,
+		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
 		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
-		VALUES ($1, $2, $3, $4, 'Speedline Cargo', 'D-1', 3, 1000, $5, $6, $7, $8)`,
-		id, tenantID, orderID, status, expected, dispatched, created, uuid.NewString())
+		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9)`,
+		id, tenantID, orderID, uuid.NewString(), status, expected, dispatched, created, uuid.NewString())
 	require.NoError(t, err)
 	return id
 }
@@ -151,9 +151,9 @@ func seedRealisticNotes(t *testing.T, tid string) []string {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `
-		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, status, carrier_name, docket_number, box_count, weight_grams,
+		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
 		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), c.id, gen_random_uuid(),
+		SELECT gen_random_uuid(), c.id, gen_random_uuid(), gen_random_uuid(),
 		       CASE WHEN g % 100 = 0 THEN 'pending' WHEN g % 100 = 1 THEN 'in_transit' WHEN g % 100 = 2 THEN 'dispatched'
 		            WHEN g % 100 = 3 THEN 'failed' ELSE 'delivered' END,
 		       'Speedline Cargo', 'CN-' || g, 3, 1000,

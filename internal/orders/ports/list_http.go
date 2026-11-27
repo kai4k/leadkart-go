@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,14 +23,14 @@ type listParams struct {
 	pageSize       int
 	state          string
 	customerLeadID string
-	customer       string // partial customer-name search (LB-10)
-	placedFrom     *time.Time
-	placedTo       *time.Time
+	customer       string     // starts-with customer-name search (LB-10)
+	placedFrom     *time.Time // a business day, inclusive (RW2-3)
+	placedTo       *time.Time // a business day, inclusive
 }
 
 const dateLayout = "2006-01-02"
 
-// A customer-name search needs three characters to use the trigram index, and a name is never longer
+// A customer-name search (starts with) needs three characters to narrow a list, and a name is never longer
 // than the lead's contact_name (200); 100 is plenty for what a person types into a search box.
 const (
 	minCustomerQueryChars = 3
@@ -42,28 +41,20 @@ const (
 // and placed_to. It answers 400 (ProblemDetails with a code naming the
 // parameter) and reports false on the first bad one. validState judges the
 // status value against the aggregate's own states. placed_from / placed_to are
-// UTC dates (YYYY-MM-DD), both inclusive of their day.
+// calendar days (YYYY-MM-DD) of the company's business day, both inclusive; the
+// query handler turns them into instants with the company's UTC offset (RW2-3).
 func parseListParams(w http.ResponseWriter, r *http.Request, validState func(string) bool) (listParams, bool) {
 	q := r.URL.Query()
 	var p listParams
-	cursor, err := pagination.Decode(q.Get("cursor"))
+	cursor, err := pagination.Decode(q.Get("cursor")) // the UUID id rule lives in Decode (RG2-M6)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return p, false
 	}
-	// a cursor that decodes but whose id is not a UUID is as invalid as one that does not decode;
-	// left alone it would fail in the adapter as a 500.
-	if cursor.ID != "" {
-		if _, ok := authn.CanonicalID(cursor.ID); !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-			return p, false
-		}
-	}
 	p.cursor = cursor
-	if raw := strings.TrimSpace(q.Get("page_size")); raw != "" {
-		if n, perr := strconv.Atoi(raw); perr == nil {
-			p.pageSize = n
-		}
+	if p.pageSize, err = pagination.ParsePageSize(q.Get("page_size")); err != nil {
+		writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+		return p, false
 	}
 	if s := strings.TrimSpace(q.Get("status")); s != "" {
 		if !validState(s) {
@@ -105,10 +96,9 @@ func parseListParams(w http.ResponseWriter, r *http.Request, validState func(str
 			writeError(w, http.StatusBadRequest, errCodeInvalidPlacedTo, "placed_to must be a date, YYYY-MM-DD")
 			return p, false
 		}
-		end := d.AddDate(0, 0, 1) // the whole of that day: created_at < next midnight
-		p.placedTo = &end
+		p.placedTo = &d
 	}
-	if p.placedFrom != nil && p.placedTo != nil && !p.placedFrom.Before(*p.placedTo) {
+	if p.placedFrom != nil && p.placedTo != nil && p.placedFrom.After(*p.placedTo) {
 		writeError(w, http.StatusBadRequest, errCodeInvalidPlacedRange, "placed_from must not be after placed_to")
 		return p, false
 	}
@@ -136,9 +126,8 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter: query.OrderListFilter{
-				State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
-			},
+			Filter:   query.OrderListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer},
+			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
@@ -177,9 +166,8 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter: query.QuotationListFilter{
-				State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
-			},
+			Filter:   query.QuotationListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer},
+			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")

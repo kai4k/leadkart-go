@@ -44,35 +44,53 @@ func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenant.I
 		}
 		curAt = cursor.SortValue
 	}
-	orderIDs := make([]pgtype.UUID, 0, len(f.OrderIDs)) // never nil: NULL would make "= ANY" match nothing by accident
-	for _, s := range f.OrderIDs {
-		id, perr := uuid.Parse(s)
-		if perr != nil {
-			return nil, fmt.Errorf("dispatch list: parse scoped order id %q: %w", s, perr)
-		}
-		orderIDs = append(orderIDs, pgconv.PgUUID(id))
+	leadIDs, err := leadIDsParam(f.Leads)
+	if err != nil {
+		return nil, fmt.Errorf("dispatch list: %w", err)
 	}
 	out := []query.ConsignmentNoteView{}
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListConsignmentNotesPage(ctx, db.ListConsignmentNotesPageParams{
-			TenantID:        pgconv.PgUUID(tid),
-			Status:          f.Status,
-			RestrictOrders:  f.RestrictToOrders,
-			OrderIds:        orderIDs,
-			CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
-			CursorID:        pgconv.PgUUID(curID),
-			RowLimit:        int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
-		})
+		q := r.q.WithTx(tx)
+		var rows []db.DispatchConsignmentNote
+		var qerr error
+		if f.Leads.Restricted {
+			rows, qerr = q.ListConsignmentNotesPageOfLeads(ctx, db.ListConsignmentNotesPageOfLeadsParams{
+				TenantID: pgconv.PgUUID(tid), LeadIds: leadIDs, Status: f.Status,
+				CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt), CursorID: pgconv.PgUUID(curID),
+				RowLimit: int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
+			})
+		} else {
+			rows, qerr = q.ListConsignmentNotesPage(ctx, db.ListConsignmentNotesPageParams{
+				TenantID: pgconv.PgUUID(tid), Status: f.Status,
+				CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt), CursorID: pgconv.PgUUID(curID),
+				RowLimit: int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
+			})
+		}
 		if qerr != nil {
 			return fmt.Errorf("dispatch list: query notes: %w", qerr)
 		}
 		for _, row := range rows {
-			out = append(out, query.NewConsignmentNoteView(rowToConsignmentNote(db.DispatchConsignmentNote(row))))
+			out = append(out, query.NewConsignmentNoteView(rowToConsignmentNote(row)))
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// leadIDsParam is the lead-id array a lead-scoped note statement binds (customer_lead_id = ANY($n)):
+// never nil, since NULL would make "= ANY" match nothing by accident. For every lead-scoped note read
+// of this package (the C-3 list, the Home dispatch widgets).
+func leadIDsParam(f query.LeadFilter) ([]pgtype.UUID, error) {
+	out := make([]pgtype.UUID, 0, len(f.IDs))
+	for _, s := range f.IDs {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("parse scoped lead id %q: %w", s, err)
+		}
+		out = append(out, pgconv.PgUUID(id))
 	}
 	return out, nil
 }

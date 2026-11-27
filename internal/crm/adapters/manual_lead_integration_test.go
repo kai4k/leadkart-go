@@ -11,6 +11,7 @@
 package adapters_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -25,12 +26,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
+
+// everyoneActive is a command.ActiveMemberChecker for which every member is active (these tests hand no
+// lead to anyone but its creator).
+type everyoneActive struct{}
+
+func (everyoneActive) IsActiveMember(context.Context, tenancy.ID, string) (bool, error) {
+	return true, nil
+}
 
 type manualLeadWorld struct {
 	leads   *adapters.CrmLeadRepository
@@ -52,7 +62,7 @@ func newManualLeadWorld(t *testing.T) manualLeadWorld {
 		now:     time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
 	}
 	clock := func() time.Time { return w.now }
-	w.create = command.NewCreateLeadHandler(w.leads, w.leads, w.history, tx, clock,
+	w.create = command.NewCreateLeadHandler(w.leads, w.leads, w.history, tx, everyoneActive{}, clock,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) },
 		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
 	w.update = command.NewUpdateLeadProfileHandler(w.leads, w.leads, tx, clock)
@@ -136,12 +146,8 @@ func TestCreateLead_ConcurrentSamePhone(t *testing.T) {
 // generic plan.
 func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
+	owner := crmSeedOwner(t, "ph") // deletes the seed and re-analyses when the test ends (RG2-M9)
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
 		SELECT gen_random_uuid(), md5('ph' || (g % 6))::uuid, 'new', 'warm', 'Phone Lead ' || g,
 		       '+9198' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)

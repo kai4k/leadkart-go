@@ -201,6 +201,7 @@ func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now
 	if err := validateOptionalUUID("created by membership id", createdByMembershipID); err != nil {
 		return nil, err
 	}
+	p = p.trimmed()
 	if err := validateProfile(p); err != nil {
 		return nil, err
 	}
@@ -690,6 +691,16 @@ func (l *CrmLead) recordEvent(e Event) {
 }
 
 // ----- Validation helpers ---------------------------------------------------
+
+// trimmed is the profile as it is stored: the name and the place without the spaces around them, so
+// the stored name (and the search key derived from it) is what a person sees and types.
+func (p Profile) trimmed() Profile {
+	p.ContactName = strings.TrimSpace(p.ContactName)
+	p.City = strings.TrimSpace(p.City)
+	p.District = strings.TrimSpace(p.District)
+	p.State = strings.TrimSpace(p.State)
+	return p
+}
 
 func validateProfile(p Profile) error {
 	// contact_name is limited in CHARACTERS, the unit of the column CHECK (length()).

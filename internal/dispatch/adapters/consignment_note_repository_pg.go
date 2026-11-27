@@ -169,6 +169,10 @@ func insertConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 	if err != nil {
 		return fmt.Errorf("consignment note repo: parse created_by: %w", err)
 	}
+	lead, err := uuid.Parse(cn.CustomerLeadID().String())
+	if err != nil {
+		return fmt.Errorf("consignment note repo: parse customer_lead_id: %w", err)
+	}
 	err = q.InsertConsignmentNote(ctx, db.InsertConsignmentNoteParams{
 		ID:                    pgconv.PgUUID(id),
 		TenantID:              pgconv.PgUUID(tid),
@@ -186,6 +190,7 @@ func insertConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 		FailureReason:         cn.FailureReason(),
 		CreatedAt:             pgconv.PgRequiredTimestamp(cn.CreatedAt()),
 		CreatedByMembershipID: pgconv.PgUUID(createdBy),
+		CustomerLeadID:        pgconv.PgUUID(lead),
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -222,6 +227,7 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		ID:                    consignmentnote.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:              tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:               consignmentnote.OrderID(pgconv.UUIDFromPg(row.OrderID).String()),
+		CustomerLeadID:        consignmentnote.LeadID(pgconv.UUIDFromPg(row.CustomerLeadID).String()),
 		Status:                consignmentnote.Status(row.Status),
 		CarrierName:           row.CarrierName,
 		DocketNumber:          row.DocketNumber,

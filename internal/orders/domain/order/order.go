@@ -146,7 +146,7 @@ func New(in NewInput) (*Order, error) {
 
 	itemsCopy := make([]quotation.LineItem, len(in.ConfirmedItems))
 	copy(itemsCopy, in.ConfirmedItems)
-	subtotal, tax, grand := computeTotals(itemsCopy)
+	subtotal, tax, grand := quotation.Totals(itemsCopy)
 
 	o := &Order{
 		id:                    in.ID,
@@ -172,23 +172,6 @@ func New(in NewInput) (*Order, error) {
 		CreatedByMembershipID: o.createdByMembershipID,
 	})
 	return o, nil
-}
-
-// computeTotals sums items to (subtotal, tax, grand). Per ADR 0061:
-//
-//	line_subtotal = unit_sale_paise * quantity
-//	line_tax      = line_subtotal * gst_rate_bps / 10000
-//
-// Integer-only — the bps representation carries no rounding risk.
-func computeTotals(items []quotation.LineItem) (subtotal, tax, grand int64) {
-	for _, it := range items {
-		lineSubtotal := it.UnitSalePaise * int64(it.Quantity)
-		lineTax := lineSubtotal * int64(it.GstRateBps) / 10000
-		subtotal += lineSubtotal
-		tax += lineTax
-	}
-	grand = subtotal + tax
-	return
 }
 
 // Snapshot is the persistence DTO for [UnmarshalFromDB].

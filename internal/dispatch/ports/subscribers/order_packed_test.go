@@ -46,6 +46,7 @@ func validEvent(tenantID, orderID string) ordersevents.OrderPackedV1 {
 	return ordersevents.OrderPackedV1{
 		OrderID:              orderID,
 		TenantID:             tenantID,
+		CustomerLeadID:       ids.NewV7().String(),
 		BoxCount:             3,
 		WeightGrams:          7500,
 		CarrierName:          "BlueDart",
@@ -85,6 +86,9 @@ func TestOrderPackedIngestor_HappyPath(t *testing.T) {
 	if cn.BoxCount() != 3 {
 		t.Errorf("box count=%d", cn.BoxCount())
 	}
+	if cn.CustomerLeadID().String() != evt.CustomerLeadID {
+		t.Errorf("customer lead=%q want the event's %q (RG2-I2)", cn.CustomerLeadID(), evt.CustomerLeadID)
+	}
 	if len(repo.DrainedEvents) != 1 {
 		t.Fatalf("DrainedEvents len=%d want 1", len(repo.DrainedEvents))
 	}
@@ -123,6 +127,11 @@ func TestOrderPackedIngestor_RejectsMissingIDs(t *testing.T) {
 	evt.OrderID = ""
 	if err := h.Handle(t.Context(), &evt); err == nil {
 		t.Fatal("want error on missing order_id")
+	}
+	noLead := validEvent(ids.NewV7().String(), ids.NewV7().String())
+	noLead.CustomerLeadID = ""
+	if err := h.Handle(t.Context(), &noLead); err == nil {
+		t.Fatal("want error on missing customer_lead_id: a note without its lead has no scope")
 	}
 }
 

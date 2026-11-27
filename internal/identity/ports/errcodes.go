@@ -381,6 +381,9 @@ const (
 	// surface; clients should retry without the cursor (loads page 1).
 	ErrCodeInvalidCursor = "invalid_cursor"
 
+	// ErrCodeInvalidPageSize — page_size is not a positive integer (pagination.ParsePageSize).
+	ErrCodeInvalidPageSize = "invalid_page_size"
+
 	// ErrCodeInvalidFilter — a list filter (operator, tenant, from, to) failed to parse. 400.
 	ErrCodeInvalidFilter = "invalid_filter"
 

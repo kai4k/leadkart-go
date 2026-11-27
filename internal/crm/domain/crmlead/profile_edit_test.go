@@ -33,6 +33,21 @@ func TestNewManual_NeedsAValidPincode(t *testing.T) {
 	}
 }
 
+// RG2-M3: a lead stores its name and place trimmed, so " Mahesh Agarwal" is found by "mah" (the
+// name key is the stored name) and shows without a stray space.
+func TestNewManual_StoresTheNameAndPlaceTrimmed(t *testing.T) {
+	t.Parallel()
+	l, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{
+		ContactName: "  Mahesh Agarwal ", PhoneE164: "+919876543210", City: " Indore ", District: "Indore\t", State: " Madhya Pradesh", Pincode: "452001",
+	}, ids.NewV7().String(), time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	p := l.Profile()
+	require.Equal(t, "Mahesh Agarwal", p.ContactName)
+	require.Equal(t, "Indore", p.City)
+	require.Equal(t, "Indore", p.District)
+	require.Equal(t, "Madhya Pradesh", p.State)
+}
+
 func TestUpdateProfile_ChangesOnlyWhatIsSentAndStampsWho(t *testing.T) {
 	t.Parallel()
 	l, now := handLead(t)

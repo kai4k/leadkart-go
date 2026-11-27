@@ -892,7 +892,6 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetPerson:                 query.NewGetPersonHandler(persons),
 				GetPersonByEmail:          query.NewGetPersonByEmailHandler(persons),
 				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons),
-				ListAllTenants:            query.NewListAllTenantsHandler(tenants),
 				ListTenantsPage:           query.NewListTenantsPageHandler(tenants),
 				ListImpersonationSessions: query.NewListImpersonationSessionsHandler(impersonationStore, tenants),
 				PlatformStats: query.NewCachedPlatformStatsHandler(
@@ -1053,7 +1052,7 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 			Holdings:  crmadapters.NewHoldingsReader(pool, tx),
 			Commands: crmapp.Commands{
 				IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
-				CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, now, newCrmLeadID, newHistoryID),
+				CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, tree, now, newCrmLeadID, newHistoryID),
 				UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
 				AssignLead:            assignLead,
 				BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
@@ -1199,6 +1198,8 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now),
 		now, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })}
 	newID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
+	// a note names its order (Orders' number) and the order's customer (CRM's name), batched per read (RW2-2)
+	noteNames := dispatchquery.WithNames(ordersadapters.NewOrderNumbers(pool, tx), crmadapters.NewLeadDirectory(pool, tx))
 
 	var notes consignmentnote.Repository = repo
 	if hooks.notes != nil {
@@ -1226,10 +1227,10 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 			MarkFailed:            dispatchcommand.NewMarkFailedHandler(repo, now),
 		},
 		Queries: dispatchapp.Queries{
-			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo),
-			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo),
+			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo, noteNames),
+			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo, noteNames),
 			ListConsignmentNotes: dispatchquery.NewListConsignmentNotesPageHandler(
-				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), ordersOfLeads{tx: tx}),
+				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), noteNames),
 		},
 	}
 }
@@ -1250,6 +1251,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// the customer's name and phone on every order and quotation, and the customer-name search, come
 	// from CRM's lead directory (Orders keeps only the lead id)
 	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
+	businessDay := ordersquery.WithPolicy(ordersadapters.NewPolicyReplicaRepository(pool, tx)) // placed_from / placed_to in the company's day
 	enqueuer := ordersadapters.NewOutboxEnqueuer()
 	// Inventory knows which batches an order holds and when they expire; this module
 	// cannot read its schema, so the composition root binds the pack gate to an
@@ -1288,8 +1290,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
-			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
 			GetInvoiceByOrder:      ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
 			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),

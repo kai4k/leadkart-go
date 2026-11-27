@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -119,6 +120,24 @@ func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (str
 		return "", fmt.Errorf("pgtest: explain execute: %w", err)
 	}
 	return string(raw), nil
+}
+
+var planIndexName = regexp.MustCompile(`"Index Name": "([^"]+)"`)
+
+// IndexNames returns the distinct indexes an EXPLAIN (FORMAT JSON) plan reads, sorted, so a gate can
+// require a statement's own index EXACTLY (no other index, no sequential scan standing in beside it)
+// instead of a prefix that any index of the table satisfies.
+func IndexNames(plan string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, m := range planIndexName.FindAllStringSubmatch(plan, -1) {
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			out = append(out, m[1])
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func literal(v any) string {

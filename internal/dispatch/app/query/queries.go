@@ -24,6 +24,9 @@ type ConsignmentNoteView struct {
 	ID                    string
 	TenantID              string
 	OrderID               string
+	CustomerLeadID        string // the order's customer lead (RG2-I2)
+	OrderNumberDisplay    string // SO-0412, named by Orders (RW2-2); "" when unknown
+	CustomerName          string // the lead's contact name (RW2-2); "" when the lead is gone
 	Status                string
 	CarrierName           string
 	DocketNumber          string
@@ -42,15 +45,11 @@ type ConsignmentNoteView struct {
 // NewConsignmentNoteView projects an aggregate into its read model; the list reader uses it too, so
 // the list and the single read can never disagree on a field.
 func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNoteView {
-	return newConsignmentNoteView(cn)
-}
-
-// newConsignmentNoteView projects an aggregate into its read model.
-func newConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNoteView {
 	return ConsignmentNoteView{
 		ID:                    cn.ID().String(),
 		TenantID:              cn.TenantID().String(),
 		OrderID:               cn.OrderID().String(),
+		CustomerLeadID:        cn.CustomerLeadID().String(),
 		Status:                cn.Status().String(),
 		CarrierName:           cn.CarrierName(),
 		DocketNumber:          cn.DocketNumber(),
@@ -78,14 +77,15 @@ type GetConsignmentNoteQuery struct {
 // GetConsignmentNoteHandler runs the by-id read.
 type GetConsignmentNoteHandler struct {
 	notes consignmentnote.Repository
+	names noteNames
 }
 
-// NewGetConsignmentNoteHandler wires the handler.
-func NewGetConsignmentNoteHandler(notes consignmentnote.Repository) GetConsignmentNoteHandler {
+// NewGetConsignmentNoteHandler wires the handler; [WithNames] names the note's order and customer.
+func NewGetConsignmentNoteHandler(notes consignmentnote.Repository, opts ...Option) GetConsignmentNoteHandler {
 	if notes == nil {
 		panic("query: NewGetConsignmentNoteHandler notes required")
 	}
-	return GetConsignmentNoteHandler{notes: notes}
+	return GetConsignmentNoteHandler{notes: notes, names: newNoteNames(opts)}
 }
 
 // Handle returns the read model or [ErrConsignmentNoteNotFound].
@@ -103,8 +103,11 @@ func (h GetConsignmentNoteHandler) Handle(ctx context.Context, q GetConsignmentN
 		}
 		return nil, fmt.Errorf("dispatch get_consignment_note: %w", err)
 	}
-	view := newConsignmentNoteView(cn)
-	return &view, nil
+	views := []ConsignmentNoteView{NewConsignmentNoteView(cn)}
+	if err := h.names.fill(ctx, q.TenantID, views); err != nil {
+		return nil, fmt.Errorf("dispatch get_consignment_note: %w", err)
+	}
+	return &views[0], nil
 }
 
 // ----- GetConsignmentNoteByOrder -------------------------------------------
@@ -119,14 +122,15 @@ type GetConsignmentNoteByOrderQuery struct {
 // GetConsignmentNoteByOrderHandler runs the by-order read.
 type GetConsignmentNoteByOrderHandler struct {
 	notes consignmentnote.Repository
+	names noteNames
 }
 
-// NewGetConsignmentNoteByOrderHandler wires the handler.
-func NewGetConsignmentNoteByOrderHandler(notes consignmentnote.Repository) GetConsignmentNoteByOrderHandler {
+// NewGetConsignmentNoteByOrderHandler wires the handler; [WithNames] names the note's order and customer.
+func NewGetConsignmentNoteByOrderHandler(notes consignmentnote.Repository, opts ...Option) GetConsignmentNoteByOrderHandler {
 	if notes == nil {
 		panic("query: NewGetConsignmentNoteByOrderHandler notes required")
 	}
-	return GetConsignmentNoteByOrderHandler{notes: notes}
+	return GetConsignmentNoteByOrderHandler{notes: notes, names: newNoteNames(opts)}
 }
 
 // Handle returns the read model or [ErrConsignmentNoteNotFound].
@@ -144,6 +148,9 @@ func (h GetConsignmentNoteByOrderHandler) Handle(ctx context.Context, q GetConsi
 		}
 		return nil, fmt.Errorf("dispatch get_consignment_note_by_order: %w", err)
 	}
-	view := newConsignmentNoteView(cn)
-	return &view, nil
+	views := []ConsignmentNoteView{NewConsignmentNoteView(cn)}
+	if err := h.names.fill(ctx, q.TenantID, views); err != nil {
+		return nil, fmt.Errorf("dispatch get_consignment_note_by_order: %w", err)
+	}
+	return &views[0], nil
 }

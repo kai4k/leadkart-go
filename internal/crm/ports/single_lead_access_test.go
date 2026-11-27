@@ -90,7 +90,7 @@ func newAccessWorld(t *testing.T) *accessWorld {
 		Commands: app.Commands{
 			BulkAssignLeads:       command.NewBulkAssignLeadsHandler(assign, w.leads, inlineUoW{}, uuid.NewString),
 			AssignLead:            command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
-			CreateLead:            command.NewCreateLeadHandler(w.leads, w.leads, history, crmleadtest.InlineTenantUoW{}, now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
+			CreateLead:            command.NewCreateLeadHandler(w.leads, w.leads, history, crmleadtest.InlineTenantUoW{}, fakeDirectory{}, now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
 			UpdateLeadProfile:     command.NewUpdateLeadProfileHandler(w.leads, w.leads, crmleadtest.InlineTenantUoW{}, now),
 			ChangeLeadStage:       command.NewChangeLeadStageHandler(w.leads, now),
 			ChangeLeadTemperature: command.NewChangeLeadTemperatureHandler(w.leads, now),

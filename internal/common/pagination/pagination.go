@@ -34,6 +34,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Page is the canonical wire shape for a paginated list response.
@@ -89,7 +91,27 @@ func Encode(c Cursor) string {
 //
 // Any decode error returns ErrInvalidCursor (wrapped) — HTTP handlers
 // branch via errors.Is to return 400.
+//
+// The shape is checked here, once, for every list: a cursor that decodes but is not one this API
+// issued (an id that is not a canonical UUID, or a sort value without an id) is ErrInvalidCursor,
+// so no reader ever turns a tampered cursor into a 500 (review G5 RG2-M6).
 func Decode(s string) (Cursor, error) {
+	return decode(s, func(id string) bool {
+		u, err := uuid.Parse(id)
+		return err == nil && u.String() == id
+	})
+}
+
+// DecodeSequence is [Decode] for a list keyed by a version number instead of a UUID (the company
+// settings history): the id must be a positive integer.
+func DecodeSequence(s string) (Cursor, error) {
+	return decode(s, func(id string) bool {
+		n, err := strconv.ParseInt(id, 10, 64)
+		return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
+	})
+}
+
+func decode(s string, validID func(string) bool) (Cursor, error) {
 	if s == "" {
 		return Cursor{}, nil
 	}
@@ -100,6 +122,14 @@ func Decode(s string) (Cursor, error) {
 	var c Cursor
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return Cursor{}, fmt.Errorf("%w: json: %w", ErrInvalidCursor, err)
+	}
+	switch {
+	case c.ID == "" && c.SortValue.IsZero():
+		return Cursor{}, nil // "{}": the first page, as an empty cursor
+	case c.ID == "":
+		return Cursor{}, fmt.Errorf("%w: a sort value without an id", ErrInvalidCursor)
+	case !validID(c.ID):
+		return Cursor{}, fmt.Errorf("%w: id", ErrInvalidCursor)
 	}
 	return c, nil
 }

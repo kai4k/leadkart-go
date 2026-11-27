@@ -15,6 +15,24 @@ func utc(y int, m time.Month, d, h, mi, s int) time.Time {
 	return time.Date(y, m, d, h, mi, s, 0, time.UTC)
 }
 
+// DayStart is BusinessDay's inverse: the first instant of the day is that day, the instant before it
+// the day before.
+func TestDayStart_IsTheFirstInstantOfTheBusinessDay(t *testing.T) {
+	t.Parallel()
+	for _, off := range []int{330, 0, -300, 840, -720} {
+		start := expiry.DayStart(day(2027, 3, 1), off)
+		if got := expiry.BusinessDay(start, off); !got.Equal(day(2027, 3, 1)) {
+			t.Errorf("offset %d: BusinessDay(DayStart) = %v, want 2027-03-01", off, got)
+		}
+		if got := expiry.BusinessDay(start.Add(-time.Nanosecond), off); !got.Equal(day(2027, 2, 28)) {
+			t.Errorf("offset %d: the instant before = %v, want 2027-02-28", off, got)
+		}
+	}
+	if got := expiry.DayStart(day(2027, 3, 1), 330); !got.Equal(utc(2027, 2, 28, 18, 30, 0)) {
+		t.Errorf("IST 1 Mar starts at %v, want 2027-02-28T18:30Z", got)
+	}
+}
+
 func TestBusinessDay_TheDayFlipsAtLocalMidnightNotAt0530(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

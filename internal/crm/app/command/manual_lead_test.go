@@ -7,6 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -22,8 +25,33 @@ func manualProfile() crmlead.Profile {
 	return crmlead.Profile{ContactName: "Mahesh Agarwal", PhoneE164: "+919876543210", City: "Indore", Pincode: "452001"}
 }
 
+// activeMembers is a command.ActiveMemberChecker over a set of active member ids.
+type activeMembers map[string]bool
+
+func (a activeMembers) IsActiveMember(_ context.Context, _ tenancy.ID, m string) (bool, error) {
+	return a[m], nil
+}
+
+type teamOf map[string][]string
+
+func (t teamOf) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
+	out := []hierarchy.Node{}
+	for _, id := range t[m] {
+		out = append(out, hierarchy.Node{ID: id, Active: true})
+	}
+	return out, nil
+}
+
 func newCreateLead(leads *crmleadtest.FakeRepository, history *assignmenthistorytest.FakeRepository) command.CreateLeadHandler {
-	return command.NewCreateLeadHandler(leads, leads, history, crmleadtest.InlineTenantUoW{}, fixedTime, newTestLeadID, newTestHistoryID)
+	return command.NewCreateLeadHandler(leads, leads, history, crmleadtest.InlineTenantUoW{}, activeMembers{creatorM: true, teammateM: true}, fixedTime, newTestLeadID, newTestHistoryID)
+}
+
+func TestNewCreateLeadHandler_NeedsTheMemberDirectory(t *testing.T) {
+	t.Parallel()
+	leads, history := newFakeLeads(), newFakeHistory()
+	require.Panics(t, func() {
+		command.NewCreateLeadHandler(leads, leads, history, crmleadtest.InlineTenantUoW{}, nil, fixedTime, newTestLeadID, newTestHistoryID)
+	}, "the W5 check is never optional: a missing directory is a wiring error, not an open door")
 }
 
 func TestCreateLead_StartsNewAndManualAndAssignedToTheCreator(t *testing.T) {
@@ -44,19 +72,33 @@ func TestCreateLead_StartsNewAndManualAndAssignedToTheCreator(t *testing.T) {
 	require.Equal(t, creatorM, rows[0].AssignedByMembershipID())
 }
 
+// RG2-M5: an explicit assignee is judged by the W5 rule inside the caller's scope, and the check fails
+// closed: the zero scope (never resolved) hands a lead to nobody.
 func TestCreateLead_AnExplicitAssigneeMustBeEligible(t *testing.T) {
 	t.Parallel()
+	resolve := func(in leadscope.Input) leadscope.Scope {
+		s, err := leadscope.Resolve(t.Context(), teamOf{creatorM: {teammateM}}, tenancy.ID(testTenantID), in)
+		require.NoError(t, err)
+		return s
+	}
 	for _, tc := range []struct {
 		name     string
-		eligible bool
+		scope    leadscope.Scope
+		assignee string
 		wantErr  error
-	}{{"eligible", true, nil}, {"not eligible", false, command.ErrAssigneeNotEligible}} {
+	}{
+		{"team scope, a teammate", resolve(leadscope.Input{MembershipID: creatorM, Team: true}), teammateM, nil},
+		{"all scope, an active member", leadscope.All(), teammateM, nil},
+		{"all scope, not an active member", leadscope.All(), "01923400-0000-7000-8000-cccccccc00c9", command.ErrAssigneeNotEligible},
+		{"own scope, someone else", resolve(leadscope.Input{MembershipID: creatorM}), teammateM, command.ErrAssigneeNotEligible},
+		{"the zero scope", leadscope.Scope{}, teammateM, command.ErrAssigneeNotEligible},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			leads, history := newFakeLeads(), newFakeHistory()
 			id, err := newCreateLead(leads, history).Handle(t.Context(), command.CreateLeadCommand{
-				TenantID: testTenantID, Profile: manualProfile(), CreatedByMembershipID: creatorM, AssigneeMembershipID: teammateM,
-				EligibleAssignee: func(_ context.Context, m string) (bool, error) { return tc.eligible && m == teammateM, nil },
+				TenantID: testTenantID, Profile: manualProfile(), CreatedByMembershipID: creatorM, AssigneeMembershipID: tc.assignee,
+				Scope: tc.scope,
 			})
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)

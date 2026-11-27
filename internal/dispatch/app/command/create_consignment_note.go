@@ -27,8 +27,12 @@ import (
 // (one slot per packed order) but also reachable via a manual HTTP
 // route for operator-driven creation.
 type CreateConsignmentNoteCommand struct {
-	TenantID              tenant.ID
-	OrderID               consignmentnote.OrderID
+	TenantID tenant.ID
+	OrderID  consignmentnote.OrderID
+	// CustomerLeadID is the order's customer lead: the packed event carries it, and the HTTP route
+	// reads it with the order lookup it already makes. The note keeps it so its lead scope is its own
+	// column (ADR 0076 N-9, RG2-I2).
+	CustomerLeadID        consignmentnote.LeadID
 	CarrierName           string
 	BoxCount              int32
 	WeightGrams           int64
@@ -105,6 +109,7 @@ func (h CreateConsignmentNoteHandler) Handle(
 			ID:                    h.newID(),
 			TenantID:              cmd.TenantID,
 			OrderID:               cmd.OrderID,
+			CustomerLeadID:        cmd.CustomerLeadID,
 			CarrierName:           cmd.CarrierName,
 			BoxCount:              cmd.BoxCount,
 			WeightGrams:           cmd.WeightGrams,
