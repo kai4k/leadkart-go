@@ -40,14 +40,16 @@ LIMIT  sqlc.arg('limit');
 -- name: ListMovementsByProductPage :many
 -- The ledger of a WHOLE product across its batches (C-5), newest first, keyset on (occurred_at, id) DESC
 -- per ADR 0038, each row carrying the number of its batch (one join, never a lookup per line). The
--- batch join is on the composite key the ledger's own foreign key uses. type '' = every type.
+-- batch join is on the composite key the ledger's own foreign key uses, and names the product too (a
+-- movement's batch is its product's batch), so the planner reads only this product's batches, never the
+-- company's (G5 review gate: the join walked idx_batches_tenant_expiry). type '' = every type.
 -- Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
        m.occurred_at, b.batch_number
 FROM   inventory.stock_movements m
-JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id
+JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id AND b.product_id = m.product_id
 WHERE  m.tenant_id = sqlc.arg('tenant_id')
 AND    m.product_id = sqlc.arg('product_id')
 AND    (sqlc.arg('type')::text = '' OR m.type = sqlc.arg('type'))

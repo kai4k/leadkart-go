@@ -3,7 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:parallel-safe — the seeds use their own md5-derived tenants, so no other test sees them.
 // arch-test:raw-sql-justified — seeds tens of thousands of rows in a few statements as the schema owner and
 // reads the plans of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
 // aggregate at a time.
@@ -11,6 +10,8 @@
 package adapters_test
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,41 +24,101 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
-func requirePlans(t *testing.T, tenantID uuid.UUID, st pgtest.Statement, args []any, mustUse ...string) {
+// The indexes the C-7 plans read, exactly (measured on the seeds below; a change is a plan change to judge):
+// both start from the partial index over the batches holding units back.
+var (
+	quarantinedCustom  = []string{"idx_batches_tenant_quarantined", "idx_products_tenant_active", "uq_batches_product_number"}
+	quarantinedGeneric = []string{"idx_batches_tenant_quarantined", "idx_products_tenant_created_keyset", "uq_batches_product_number"}
+)
+
+// exactly requires the plan to read the indexes named (sorted), no other.
+func exactly(want []string) func(*testing.T, string, []string) {
+	return func(t *testing.T, mode string, got []string) {
+		t.Helper()
+		require.Equal(t, want, got, "%s plan reads other indexes than its own", mode)
+	}
+}
+
+// requirePlans plans st under a custom and a generic plan, hands each plan's indexes to check, and
+// refuses a sequential scan.
+func requirePlans(t *testing.T, tenantID uuid.UUID, st pgtest.Statement, args []any, custom, generic func(*testing.T, string, []string)) {
 	t.Helper()
 	ctx := t.Context()
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+	for _, p := range []struct {
+		mode  string
+		check func(*testing.T, string, []string)
+		plan  func(pgx.Tx) (string, error)
+	}{
+		{"custom", custom, func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) }},
+		{"generic", generic, func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) }},
 	} {
 		tx, err := sharedPG.Pool().Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
-		got, err := plan(tx)
+		got, err := p.plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
-		for _, idx := range mustUse {
-			require.Contains(t, got, idx, "%s plan does not use %s:\n%s", mode, idx, got)
-		}
-		require.NotContains(t, got, "Seq Scan", "%s plan scans a whole table:\n%s", mode, got)
+		p.check(t, p.mode, pgtest.IndexNames(got))
+		require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s plan scans a whole table:\n%s", p.mode, got)
 	}
+}
+
+// ledgerIndexes: the product's own keyset index, and each line's batch read by its key or by the
+// product (the join names both, and the planner prices the batch's equivalent keys alike, so any of
+// them is the statement's own), never a walk of the company's batches (idx_batches_tenant_expiry).
+func ledgerIndexes(t *testing.T, mode string, got []string) {
+	t.Helper()
+	require.Len(t, got, 2, "%s plan: %v", mode, got)
+	require.Contains(t, got, "idx_movements_product_keyset", "%s plan does not walk the product's ledger index: %v", mode, got)
+	batch := got[0]
+	if batch == "idx_movements_product_keyset" {
+		batch = got[1]
+	}
+	require.Contains(t, []string{"batches_pkey", "uq_batches_id_tenant", "uq_batches_product_number", "idx_batches_product"}, batch,
+		"%s plan joins the batch by %s, not by its key or its product", mode, batch)
+}
+
+// seedOwner opens the owner connection a plan gate seeds through, and deletes what it seeded (matched by
+// tenant) when the test ends, then gathers the statistics again: the rows land in the package's shared
+// tables, whose statistics every later gate reads (RG2-M9).
+func seedOwner(t *testing.T, tenantSeed string, tables ...string) *pgx.Conn {
+	t.Helper()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		for _, table := range tables {
+			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id IN (SELECT md5($1 || g)::uuid FROM generate_series(0, 5) g)`, tenantSeed)
+		}
+		for _, table := range tables {
+			_, _ = owner.Exec(done, `ANALYZE `+table)
+		}
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	return owner
 }
 
 // C-5: a product's ledger is a short walk of its own index, not a scan of the company's movements, under
 // a custom and a generic plan.
 func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
+	owner := seedOwner(t, "lt", "inventory.stock_movements", "inventory.batches")
 	// 6 companies x 10 products x 1,000 movements, 3 batches per product
-	_, err = owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
+	_, err := owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
 			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at)
 		SELECT md5('lb' || g)::uuid, md5('lp' || (g / 3))::uuid, md5('lt' || ((g / 3) % 6))::uuid, 'LOT-' || g,
 		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now()
 		FROM generate_series(0, 179) g`)
+	require.NoError(t, err)
+	// and 1,000 more batches per company with no movement: a company's batch table is not tiny
+	_, err = owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at)
+		SELECT md5('lb' || g)::uuid, md5('lp' || (g / 3))::uuid, md5('lt' || ((g / 3) % 6))::uuid, 'LOT-' || g,
+		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now()
+		FROM generate_series(180, 6179) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO inventory.stock_movements (id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after,
 			reason, actor_membership_id, occurred_at)
@@ -77,22 +138,19 @@ func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testi
 				"tenant_id": tenantID, "product_id": productID, "type": typ,
 				"cursor_occurred_at": pagination.FirstPageSortValue().Add(0 * time.Second), "cursor_id": uuid.Max, "row_limit": 51,
 			})
-			requirePlans(t, tenantID, st, args, "idx_movements_product_keyset")
+			requirePlans(t, tenantID, st, args, ledgerIndexes, ledgerIndexes)
 		})
 	}
 }
 
-// C-7: "which products hold stock back" starts from the partial index over the few batches with quarantined
-// units; under both plan modes the product list never scans the company's batches from the start.
-func TestQuarantinedProductsRead_UsesThePartialIndexUnderACustomPlan(t *testing.T) {
+// C-7: "which products hold stock back" starts from the partial index over the few batches with
+// quarantined units under a custom AND a generic plan (RG2-M10: the gate planned only the custom one),
+// never a scan of the company's batches from the start.
+func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
+	owner := seedOwner(t, "qt", "inventory.batches", "inventory.products")
 	// 6 companies x 2,000 products with one batch each; one product in 100 holds quarantined units
-	_, err = owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at)
+	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at)
 		SELECT md5('qp' || g)::uuid, md5('qt' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 1200,
 		       now() - (g || ' minutes')::interval, now()
 		FROM generate_series(1, 12000) g`)
@@ -115,12 +173,5 @@ func TestQuarantinedProductsRead_UsesThePartialIndexUnderACustomPlan(t *testing.
 		"expiring_filter": false, "expiring_upper": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
 		"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max, "limit": 51,
 	})
-	ctx2 := t.Context()
-	tx, err := sharedPG.Pool().Begin(ctx2)
-	require.NoError(t, err)
-	rlstest.SetSessionTenant(t, ctx2, tx, tenantID.String())
-	got, err := st.Plan(ctx2, tx, args...)
-	require.NoError(t, tx.Rollback(ctx2))
-	require.NoError(t, err)
-	require.Contains(t, got, "idx_batches_tenant_quarantined", "the held-back list does not start from the partial index:\n%s", got)
+	requirePlans(t, tenantID, st, args, exactly(quarantinedCustom), exactly(quarantinedGeneric))
 }
