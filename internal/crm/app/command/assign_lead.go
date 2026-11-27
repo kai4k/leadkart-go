@@ -69,7 +69,7 @@ type ActiveMemberChecker interface {
 // AssigneeRule is THE W5 eligibility rule (ADR 0076): inside a restricted scope an active member of the
 // caller's team; for the whole company any active member of the company. The zero scope assigns to
 // nobody, and a nil members answers an error, never "eligible": the rule fails closed.
-func AssigneeRule(members ActiveMemberChecker,scope leadscope.Scope, tid tenant.ID) AssigneeEligibility {
+func AssigneeRule(members ActiveMemberChecker, scope leadscope.Scope, tid tenant.ID) AssigneeEligibility {
 	return func(ctx context.Context, member string) (bool, error) {
 		if !scope.Unrestricted() {
 			return scope.MayAssignTo(member), nil
