@@ -33,7 +33,7 @@ func handleGetUser(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parseUserIDPath(w, r)
@@ -45,7 +45,7 @@ func handleGetUser(log *slog.Logger, a app.Application) http.Handler {
 			writeUserReadError(w, log, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -79,11 +79,11 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 // writeUserReadError answers a failed GET /users/{id}.
 func writeUserReadError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	if errors.Is(err, membership.ErrNotFound) {
-		writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
 		return
 	}
 	log.ErrorContext(r.Context(), "get user failed", "err", err)
-	writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+	httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 }
 
 // answerUser is the shared answer for a user write (ADR 0074): the user as GET
@@ -104,7 +104,7 @@ func answerUser[T any](w http.ResponseWriter, log *slog.Logger, r *http.Request,
 			}
 			return mk(dto), nil
 		},
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -132,7 +132,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		// step; we read it back here from ctx for the query payload.
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 
@@ -142,7 +142,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		}
 		status, ok := membership.ParseStatusFilter(r.URL.Query().Get("status"))
 		if !ok {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter,
 				"status must be one of active, inactive, all")
 			return
 		}
@@ -169,7 +169,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list users failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -187,12 +187,12 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			counts, cerr := a.Queries.CountUsersByStatus.Handle(r.Context(), query.CountUsersByStatusQuery{TenantID: tenant.ID(tid)})
 			if cerr != nil {
 				log.ErrorContext(r.Context(), "count users by status failed", "err", cerr)
-				writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 				return
 			}
 			out.StatusCounts = &UserStatusCountsDto{Active: counts.Active, Inactive: counts.Inactive}
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -212,7 +212,7 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 	if v := q.Get("reports_to"); v != "" {
 		id, ok := authn.CanonicalID(v)
 		if !ok {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "reports_to must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "reports_to must be a UUID")
 			return f, false
 		}
 		f.ReportsTo = membership.ID(id)
@@ -220,24 +220,24 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 	if v := q.Get("role"); v != "" {
 		id, err := role.ParseID(v)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "role must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "role must be a UUID")
 			return f, false
 		}
 		f.RoleID = id
 	}
 	m, ok := membership.ParseManagerFilter(q.Get("manager"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "manager must be one of none, inactive")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "manager must be one of none, inactive")
 		return f, false
 	}
 	f.Manager = m
 	if raw := strings.TrimSpace(q.Get("q")); raw != "" {
 		switch n := utf8.RuneCountInString(raw); {
 		case n < 2:
-			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
 			return f, false
 		case n > 100:
-			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
 			return f, false
 		}
 		f.Query = raw
@@ -251,7 +251,7 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parseUserIDPath(w, r)
@@ -280,7 +280,7 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parseUserIDPath(w, r)
@@ -289,7 +289,7 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req DeactivateUserRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		err := a.Commands.DeactivateUser.Handle(r.Context(), command.DeactivateUserCommand{
@@ -308,7 +308,7 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parseUserIDPath(w, r)
@@ -330,7 +330,7 @@ func handleAssignUserRole(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		mid, ok := parseUserIDPath(w, r)
@@ -339,12 +339,12 @@ func handleAssignUserRole(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req AssignUserRoleRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		roleID, err := role.ParseID(req.RoleID)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidRoleID, "role_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidRoleID, "role_id must be a UUID")
 			return
 		}
 		err = a.Commands.AssignUserRole.Handle(r.Context(), command.AssignUserRoleCommand{
@@ -363,7 +363,7 @@ func handleRevokeUserRole(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		mid, ok := parseUserIDPath(w, r)
@@ -390,7 +390,7 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		mid, ok := parseUserIDPath(w, r)
@@ -406,8 +406,8 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 		// the overrides changed.
 		if strings.TrimSpace(req.OverridesVersion) == "" {
 			const msg = "required fields are missing: overrides_version"
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{
-				Type: problemType(ErrCodeInvalidBody), Title: http.StatusText(http.StatusBadRequest), Status: http.StatusBadRequest,
+			httpanswer.WriteJSON(w, http.StatusBadRequest, ErrorResponse{
+				Type: httpanswer.ProblemType(ErrCodeInvalidBody), Title: http.StatusText(http.StatusBadRequest), Status: http.StatusBadRequest,
 				Detail: msg, Error: ErrCodeInvalidBody, Message: msg,
 				Errors: map[string][]string{"overrides_version": {"required"}},
 			})
@@ -425,11 +425,11 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 		// The live overrides are not the ones this save was made from: nothing was
 		// written, the client reads the user again.
 		if errors.Is(err, command.ErrOverridesChanged) {
-			writeError(w, http.StatusConflict, ErrCodeOverridesChanged, "the permission overrides changed since they were read; read the user again")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeOverridesChanged, "the permission overrides changed since they were read; read the user again")
 			return
 		}
 		if errors.Is(err, command.ErrPermissionUnknown) {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePermissionUnknown, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePermissionUnknown, err.Error())
 			return
 		}
 		var conflict *command.OverridesConflictError
@@ -448,7 +448,7 @@ func handleAssignUserManager(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		mid, ok := parseUserIDPath(w, r)
@@ -457,12 +457,12 @@ func handleAssignUserManager(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req AssignUserManagerRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		managerID, err := membership.ParseID(req.ManagerID)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
 			return
 		}
 		err = a.Commands.AssignUserManager.Handle(r.Context(), command.AssignUserManagerCommand{
@@ -482,7 +482,7 @@ func handleRemoveUserManager(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		mid, ok := parseUserIDPath(w, r)
@@ -507,7 +507,7 @@ func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		from, ok := parseUserIDPath(w, r)
@@ -516,20 +516,20 @@ func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req TransferReportsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		var managerID membership.ID
 		if strings.TrimSpace(req.ManagerID) != "" {
 			id, err := membership.ParseID(req.ManagerID)
 			if err != nil {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
 				return
 			}
 			managerID = id
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeReasonRequired, "reason is required")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeReasonRequired, "reason is required")
 			return
 		}
 		res, err := a.Commands.TransferReports.Handle(r.Context(), command.TransferReportsCommand{
@@ -547,7 +547,7 @@ func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
 		for _, s := range res.Skipped {
 			out.Skipped = append(out.Skipped, SkippedReportDto{UserID: s.MembershipID.String(), Code: s.Code})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -561,12 +561,12 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		// nature of Membership creation.
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		var req CreateUserRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		addr, err := email.New(req.Email)
@@ -585,7 +585,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		if strings.TrimSpace(req.ManagerID) != "" {
 			id, perr := membership.ParseID(req.ManagerID)
 			if perr != nil {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidManagerID, "manager_id must be a UUID")
 				return
 			}
 			managerID = id
@@ -612,7 +612,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			writeTextRefusal(w, err)
 			return
 		case errors.Is(err, command.ErrEmailHasActiveMembership):
-			writeError(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
 				"this email already has an active membership in another tenant")
 			return
 		case errors.Is(err, membership.ErrInvalid), errors.Is(err, person.ErrInvalid):
@@ -621,7 +621,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "create user failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		answerUser(w, log, r, a, tenant.ID(tid), out.MembershipID, http.StatusCreated, nil,
@@ -637,13 +637,13 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 // over its limit, "<field>_invalid_characters" for one holding U+0000.
 func writeTextRefusal(w http.ResponseWriter, err error) {
 	te, _ := textlimit.Of(err)
-	writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 }
 
 func parseUserIDPath(w http.ResponseWriter, r *http.Request) (membership.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("userId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidUserID,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidUserID,
 			"userId path parameter must be a UUID")
 		return "", false
 	}
@@ -667,12 +667,12 @@ func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTextRefusal(w, err)
 	case errors.Is(err, command.ErrRoleNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
 	case errors.Is(err, membership.ErrNotFound),
 		errors.Is(err, command.ErrUserNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
 	case errors.Is(err, command.ErrPersonActiveElsewhere):
-		writeError(w, http.StatusConflict, ErrCodePersonActiveElsewhere, "this person already has an active membership in another company")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonActiveElsewhere, "this person already has an active membership in another company")
 	case errors.Is(err, membership.ErrInvalid):
 		writeInvalid(w, ErrCodeUserInvalid, err)
 	case errors.Is(err, person.ErrInvalid):
@@ -681,7 +681,7 @@ func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 		writeInvalid(w, ErrCodePersonInvalid, err)
 	default:
 		log.ErrorContext(r.Context(), "user mutation failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 	}
 }
 
@@ -725,7 +725,7 @@ func handleGetReportingHistory(log *slog.Logger, a app.Application) http.Handler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parseUserIDPath(w, r)
@@ -749,7 +749,7 @@ func handleGetReportingHistory(log *slog.Logger, a app.Application) http.Handler
 				BySupport: v.BySupport, Reason: v.Reason, BatchID: v.BatchID, ChangedAt: v.ChangedAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -761,7 +761,7 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		var asked []membership.ID
@@ -773,7 +773,7 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 				}
 				id, ok := authn.CanonicalID(part)
 				if !ok {
-					writeError(w, http.StatusBadRequest, ErrCodeInvalidIDs, "every entry of ids must be a UUID")
+					httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidIDs, "every entry of ids must be a UUID")
 					return
 				}
 				asked = append(asked, membership.ID(id))
@@ -782,21 +782,21 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 		names, err := a.Queries.ResolveMemberNames.Handle(r.Context(), query.ResolveMemberNamesQuery{TenantID: tenant.ID(tid), IDs: asked})
 		switch {
 		case errors.Is(err, query.ErrNoMemberIDs):
-			writeError(w, http.StatusBadRequest, ErrCodeIDsRequired, "ids is required")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeIDsRequired, "ids is required")
 			return
 		case errors.Is(err, query.ErrTooManyMemberIDs):
-			writeError(w, http.StatusBadRequest, ErrCodeTooManyIDs, "ids takes at most 100 ids")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeTooManyIDs, "ids takes at most 100 ids")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "member names failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := MemberNamesResponse{Names: make([]MemberNameDto, 0, len(names))}
 		for _, n := range names {
 			out.Names = append(out.Names, MemberNameDto{ID: n.ID, DisplayName: n.DisplayName, IsActive: n.IsActive})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -829,16 +829,16 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		purpose, known := purposes[cmp.Or(r.URL.Query().Get("for"), "leads")]
 		if !known {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidSearchPurpose, "for must be leads or tasks")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidSearchPurpose, "for must be leads or tasks")
 			return
 		}
 		if !authn.Satisfies(r.Context(), purpose.assign) {
-			writeError(w, http.StatusForbidden, ErrCodeForbidden, "")
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "")
 			return
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -847,20 +847,20 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tenant.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit, Reach: reach})
 		switch {
 		case errors.Is(err, query.ErrMemberSearchQueryTooShort):
-			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
 			return
 		case errors.Is(err, query.ErrMemberSearchQueryTooLong):
-			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "member search failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := SearchMembersResponse{Members: make([]MemberHitDto, 0, len(hits))}
 		for _, h := range hits {
 			out.Members = append(out.Members, MemberHitDto{MembershipID: h.MembershipID, DisplayName: h.DisplayName, Designation: h.Designation})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }

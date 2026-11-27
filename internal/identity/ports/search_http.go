@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -68,17 +69,17 @@ func handleSearch(log *slog.Logger, a app.Application) http.Handler {
 				}
 			}
 			if !wantPersons && !wantTenants {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidSearchInclude,
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidSearchInclude,
 					"at least one of include=persons|tenants is required")
 				return
 			}
 			if wantPersons && !mayPersons {
-				writeError(w, http.StatusForbidden, ErrCodeSearchCategoryForbidden,
+				httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSearchCategoryForbidden,
 					"include=persons requires "+permission.IdentityPermissions.Platform.UsersView)
 				return
 			}
 			if wantTenants && !mayTenants {
-				writeError(w, http.StatusForbidden, ErrCodeSearchCategoryForbidden,
+				httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSearchCategoryForbidden,
 					"include=tenants requires "+permission.IdentityPermissions.Platform.TenantsView)
 				return
 			}
@@ -86,7 +87,7 @@ func handleSearch(log *slog.Logger, a app.Application) http.Handler {
 		}
 		if !includePersons && !includeTenants {
 			// Unreachable behind the route gate (it needs one of the two); fail closed.
-			writeError(w, http.StatusForbidden, ErrCodeSearchCategoryForbidden, "no searchable category is authorised")
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSearchCategoryForbidden, "no searchable category is authorised")
 			return
 		}
 
@@ -97,13 +98,13 @@ func handleSearch(log *slog.Logger, a app.Application) http.Handler {
 			IncludeTenants:   includeTenants,
 		})
 		if errors.Is(err, query.ErrSearchQueryTooShort) {
-			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort,
 				"q parameter must be at least 2 characters")
 			return
 		}
 		if err != nil {
 			log.ErrorContext(r.Context(), "search failed", "err", err, "q_len", len(q))
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -134,7 +135,7 @@ func handleSearch(log *slog.Logger, a app.Application) http.Handler {
 				CreatedAt:   t.CreatedAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, resp)
+		httpanswer.WriteJSON(w, http.StatusOK, resp)
 	})
 }
 

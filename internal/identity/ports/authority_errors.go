@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -17,42 +18,42 @@ import (
 func writeAuthorityError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, authority.ErrSelfTarget):
-		writeError(w, http.StatusForbidden, ErrCodeSelfModificationForbidden, "callers cannot change their own roles, permissions, status or manager")
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSelfModificationForbidden, "callers cannot change their own roles, permissions, status or manager")
 	case errors.Is(err, authority.ErrInsufficientRank):
-		writeError(w, http.StatusForbidden, ErrCodeInsufficientRank, "the caller does not outrank the target")
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeInsufficientRank, "the caller does not outrank the target")
 	case errors.Is(err, authority.ErrGrantExceedsAuthority):
-		writeError(w, http.StatusForbidden, ErrCodeGrantExceedsAuthority, "the change confers or removes a permission beyond the caller's authority")
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeGrantExceedsAuthority, "the change confers or removes a permission beyond the caller's authority")
 	case errors.Is(err, authority.ErrAdminTierOnly):
-		writeError(w, http.StatusForbidden, ErrCodeAdminTierRequired, "only the Company Owner and Administrator tier, and platform operators, may add users; this permission cannot be held, requested or conferred below that tier")
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAdminTierRequired, "only the Company Owner and Administrator tier, and platform operators, may add users; this permission cannot be held, requested or conferred below that tier")
 	case errors.Is(err, authority.ErrOwnershipAuthorityRequired):
-		writeError(w, http.StatusForbidden, ErrCodeOwnershipAuthorityRequired, "changing a tenant's ownership from outside it needs platform.tenants.ownership")
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeOwnershipAuthorityRequired, "changing a tenant's ownership from outside it needs platform.tenants.ownership")
 	case errors.Is(err, authority.ErrImpersonationNotAllowed):
-		writeError(w, http.StatusForbidden, ErrCodeImpersonationNotAllowed, "not available during an impersonation session")
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeImpersonationNotAllowed, "not available during an impersonation session")
 	case errors.Is(err, authority.ErrNoAuthority), errors.Is(err, authority.ErrNotApprover):
 		// ErrNotApprover never reaches the wire from approve or deny (a caller who may
 		// not decide is answered 404 before the policy is asked about authority); if
 		// it ever did, it is the generic refusal, not a code of its own.
-		writeError(w, http.StatusForbidden, ErrCodeForbidden, "")
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "")
 	case errors.Is(err, authority.ErrLastOwnerProtected):
-		writeError(w, http.StatusConflict, ErrCodeLastOwnerProtected, "the tenant's last active owner cannot be deactivated or demoted")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLastOwnerProtected, "the tenant's last active owner cannot be deactivated or demoted")
 	case errors.Is(err, authority.ErrOwnerProtected):
-		writeError(w, http.StatusConflict, ErrCodeOwnerProtected, "tenant.admin cannot be revoked from an owner")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeOwnerProtected, "tenant.admin cannot be revoked from an owner")
 	case errors.Is(err, command.ErrPersonMembershipsChanging):
-		writeError(w, http.StatusConflict, ErrCodePersonMembershipsChanging, "the person's memberships changed while the change was checked; retry")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging, "the person's memberships changed while the change was checked; retry")
 	case errors.Is(err, command.ErrMemberRolesInconsistent):
-		writeError(w, http.StatusConflict, ErrCodeMemberRolesInconsistent, "the member's assigned roles cannot be loaded consistently")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeMemberRolesInconsistent, "the member's assigned roles cannot be loaded consistently")
 	case errors.Is(err, authority.ErrManagerNotEligible):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodeManagerNotEligible, "the manager must be an active member of this tenant, more senior than the member, and the reporting line must not form a cycle")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeManagerNotEligible, "the manager must be an active member of this tenant, more senior than the member, and the reporting line must not form a cycle")
 	case errors.Is(err, authority.ErrRoleLevelBreaksReporting):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleLevelBreaksReporting, "the new level would leave a member not strictly junior to their manager, or a direct report not strictly junior to them")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleLevelBreaksReporting, "the new level would leave a member not strictly junior to their manager, or a direct report not strictly junior to them")
 	case errors.Is(err, authority.ErrRoleParentNotEligible):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleParentNotEligible, "a parent role must be more senior than its child")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleParentNotEligible, "a parent role must be more senior than its child")
 	case errors.Is(err, role.ErrSystemDefault):
-		writeError(w, http.StatusConflict, ErrCodeRoleSystemDefault, "system-default roles cannot be changed")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRoleSystemDefault, "system-default roles cannot be changed")
 	case errors.Is(err, role.ErrInactive):
 		// An inactive role is readable but confers nothing, takes no holder and cannot be edited
 		// (ADR 0073); reactivate it first.
-		writeError(w, http.StatusConflict, ErrCodeRoleInactive, "the role is inactive; reactivate it first")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRoleInactive, "the role is inactive; reactivate it first")
 	default:
 		return false
 	}

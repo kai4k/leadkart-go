@@ -61,44 +61,44 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
 		var req CreateConsignmentNoteRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		orderID, ok := authn.CanonicalID(req.OrderID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")
 			return
 		}
 		// the order must exist for every caller, the all scope included (404 order_not_found)
 		leadID, exists, err := a.OrderLeads.LeadOfOrder(r.Context(), tenancy.ID(tid), orderID)
 		if err != nil {
 			log.ErrorContext(r.Context(), "dispatch: create consignment note: order lookup", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		if !exists {
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
 		}
 		visible, err := orderInScope(r.Context(), a, tid, orderID)
 		if err != nil {
 			log.ErrorContext(r.Context(), "dispatch: create consignment note: scope", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		if !visible {
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
 		}
 		out, err := a.Commands.CreateConsignmentNote.Handle(r.Context(), command.CreateConsignmentNoteCommand{
@@ -117,7 +117,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 			if out.AlreadyExisted {
 				status = http.StatusOK
 			}
-			writeJSON(w, status, CreateConsignmentNoteResponse{
+			httpanswer.WriteJSON(w, status, CreateConsignmentNoteResponse{
 				ConsignmentNoteID: out.ConsignmentNoteID.String(),
 				AlreadyExisted:    out.AlreadyExisted,
 			})
@@ -125,7 +125,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 			writeInvalid(w, err)
 		default:
 			log.ErrorContext(r.Context(), "dispatch: create consignment note", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		}
 	})
 }
@@ -134,7 +134,7 @@ func handleGet(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -145,12 +145,12 @@ func handleGet(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readNoteDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrConsignmentNoteNotFound):
-			writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 		case err != nil:
 			log.ErrorContext(r.Context(), "dispatch: get consignment note", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		default:
-			writeJSON(w, http.StatusOK, dto)
+			httpanswer.WriteJSON(w, http.StatusOK, dto)
 		}
 	})
 }
@@ -177,7 +177,7 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -189,23 +189,23 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 		// order_id answers ONE note; a list parameter beside it is a client mistake, shown, never dropped
 		for _, p := range []string{"status", "cursor", "page_size"} {
 			if r.URL.Query().Has(p) {
-				writeError(w, http.StatusBadRequest, errCodeInvalidFilter, "order_id cannot be combined with "+p+": it answers one note, not a list")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "order_id cannot be combined with "+p+": it answers one note, not a list")
 				return
 			}
 		}
 		orderID, ok := authn.CanonicalID(rawOrderID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")
 			return
 		}
 		visible, err := orderInScope(r.Context(), a, tid, orderID)
 		if err != nil {
 			log.ErrorContext(r.Context(), "dispatch: get consignment note by order: scope", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		if !visible {
-			writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 			return
 		}
 		got, err := a.Queries.GetConsignmentNoteByOrder.Handle(r.Context(), query.GetConsignmentNoteByOrderQuery{
@@ -213,12 +213,12 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, query.ErrConsignmentNoteNotFound):
-			writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 		case err != nil:
 			log.ErrorContext(r.Context(), "dispatch: get consignment note by order", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		default:
-			writeJSON(w, http.StatusOK, consignmentNoteToDto(*got))
+			httpanswer.WriteJSON(w, http.StatusOK, consignmentNoteToDto(*got))
 		}
 	})
 }
@@ -231,11 +231,11 @@ func handleMarkDispatched(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req MarkDispatchedRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		if strings.TrimSpace(req.DocketNumber) == "" {
-			writeError(w, http.StatusBadRequest, errCodeDocketRequired, "docket_number is required")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeDocketRequired, "docket_number is required")
 			return
 		}
 		if !requireNoteInScope(w, log, r, a, tid, id, "mark dispatched") {
@@ -292,11 +292,11 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req MarkFailedRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
 			return
 		}
 		if !requireNoteInScope(w, log, r, a, tid, id, "mark failed") {
@@ -321,12 +321,12 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 func actorTenantID(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, consignmentnote.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", "", false
 	}
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", "", false
 	}
 	tid := tenant.ID(effTenant)
@@ -340,7 +340,7 @@ func actorTenantID(w http.ResponseWriter, r *http.Request) (membership.ID, tenan
 func parseConsignmentNoteID(w http.ResponseWriter, r *http.Request) (consignmentnote.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("consignmentNoteId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidConsignmentID, "consignmentNoteId must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidConsignmentID, "consignmentNoteId must be a UUID")
 		return "", false
 	}
 	return consignmentnote.ID(id), true
@@ -352,14 +352,14 @@ func parseConsignmentNoteID(w http.ResponseWriter, r *http.Request) (consignment
 func writeInvalid(w http.ResponseWriter, err error) {
 	var pe *parcel.Error
 	if errors.As(err, &pe) {
-		writeError(w, http.StatusUnprocessableEntity, pe.Code, pe.Detail)
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, pe.Code, pe.Detail)
 		return
 	}
 	if te, ok := textlimit.Of(err); ok {
-		writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 		return
 	}
-	writeError(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
+	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
 }
 
 // writeNoteResult answers a consignment-note write (ADR 0074): the note as GET
@@ -376,7 +376,7 @@ func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a
 			return readNoteDto(ctx, a, tid, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrConsignmentNoteNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -384,24 +384,24 @@ func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
 	case errors.Is(err, consignmentnote.ErrNotFound):
-		writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 	case errors.Is(err, consignmentnote.ErrInvalidTransition):
-		writeError(w, http.StatusConflict, errCodeInvalidStatusTransition, err.Error())
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidStatusTransition, err.Error())
 	case errors.Is(err, command.ErrOrderNotDispatchable):
-		writeError(w, http.StatusConflict, errCodeOrderNotDispatchable, "the order is not in a state goods can leave from (it is cancelled or already past dispatch)")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotDispatchable, "the order is not in a state goods can leave from (it is cancelled or already past dispatch)")
 	case errors.Is(err, command.ErrStockExpired):
-		writeError(w, http.StatusConflict, errCodeOrderStockExpired, "the goods of the order are past their printed expiry; expired stock is never sold, cancel the order instead")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockExpired, "the goods of the order are past their printed expiry; expired stock is never sold, cancel the order instead")
 	case errors.Is(err, command.ErrStockMismatch):
-		writeError(w, http.StatusConflict, errCodeOrderStockMismatch, "the stock held for the order does not equal the quantity it confirmed (less or more); goods leave only for what was ordered")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockMismatch, "the stock held for the order does not equal the quantity it confirmed (less or more); goods leave only for what was ordered")
 	case errors.Is(err, command.ErrStockNotHeld):
-		writeError(w, http.StatusConflict, errCodeOrderStockNotHeld, "the order holds no stock to ship; goods never leave without a deduction")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockNotHeld, "the order holds no stock to ship; goods never leave without a deduction")
 	case errors.Is(err, command.ErrOrderNotInvoiced):
-		writeError(w, http.StatusConflict, errCodeOrderNotInvoiced, "the order has no tax invoice yet; goods are not dispatched without one")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotInvoiced, "the order has no tax invoice yet; goods are not dispatched without one")
 	case errors.Is(err, consignmentnote.ErrInvalid):
 		writeInvalid(w, err)
 	default:
 		log.ErrorContext(r.Context(), "dispatch: "+op, "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 }
 
@@ -426,21 +426,4 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		CreatedAt:             v.CreatedAt,
 		CreatedByMembershipID: v.CreatedByMembershipID,
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorResponse{
-		Type:    "https://leadkart.api/errors/" + code,
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
 }

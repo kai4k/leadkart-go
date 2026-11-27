@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -24,7 +25,7 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -34,21 +35,21 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req CreateReminderRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		assignedTo, ok := authn.CanonicalID(req.AssignedToMembershipID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assigned_to_membership_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assigned_to_membership_id must be a UUID")
 			return
 		}
 		if req.DueAt.IsZero() {
-			writeError(w, http.StatusUnprocessableEntity, errCodeInvalidDueAt, "due_at is required (RFC 3339)")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidDueAt, "due_at is required (RFC 3339)")
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -67,20 +68,20 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return
 		case errors.Is(err, reminder.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, errCodeInvalidDueAt, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidDueAt, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "crm: create reminder", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateReminderResponse{ReminderID: out.ReminderID.String()})
+		httpanswer.WriteJSON(w, http.StatusCreated, CreateReminderResponse{ReminderID: out.ReminderID.String()})
 	})
 }
 
@@ -92,31 +93,30 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
 		params := r.URL.Query()
 		cursor, err := pagination.Decode(params.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize, err := pagination.ParsePageSize(params.Get("page_size"))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+		if !ok {
 			return
 		}
 		filter := reminder.PendingFilter{}
 		if t := strings.TrimSpace(params.Get("type")); t != "" {
 			parsed, perr := reminder.ParseType(t)
 			if perr != nil {
-				writeError(w, http.StatusBadRequest, errCodeInvalidStage, perr.Error())
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStage, perr.Error())
 				return
 			}
 			filter.Type = parsed
@@ -124,7 +124,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if assignee := params.Get("assignee"); assignee != "" {
 			canon, ok := authn.CanonicalID(assignee)
 			if !ok {
-				writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee must be a UUID")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee must be a UUID")
 				return
 			}
 			filter.AssigneeMembershipID = canon
@@ -132,7 +132,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if leadParam := params.Get("lead_id"); leadParam != "" {
 			canon, ok := authn.CanonicalID(leadParam)
 			if !ok {
-				writeError(w, http.StatusBadRequest, errCodeInvalidLeadID, "lead_id must be a UUID")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidLeadID, "lead_id must be a UUID")
 				return
 			}
 			filter.LeadID = crmlead.ID(canon)
@@ -155,7 +155,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 				mine = canon
 			}
 		default:
-			writeError(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
 			return
 		}
 
@@ -168,7 +168,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list reminders", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListRemindersResponse{
@@ -179,7 +179,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		for _, rem := range page.Items {
 			out.Items = append(out.Items, reminderToDto(rem))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -188,7 +188,7 @@ func handleMarkReminderSent(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -198,7 +198,7 @@ func handleMarkReminderSent(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -218,7 +218,7 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -228,12 +228,12 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req CancelReminderRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		// a blank reason is the domain's 422, answered after the scope check (404 first, ADR 0076 W2)
@@ -254,7 +254,7 @@ func handleCancelReminder(log *slog.Logger, a app.Application) http.Handler {
 func parseReminderID(w http.ResponseWriter, r *http.Request) (reminder.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("reminderId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidReminderID, "reminderId path parameter must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidReminderID, "reminderId path parameter must be a UUID")
 		return "", false
 	}
 	return reminder.ID(id), true
@@ -265,16 +265,16 @@ func mapReminderMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Req
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, command.ErrReminderNotFound):
-		writeError(w, http.StatusNotFound, errCodeReminderNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeReminderNotFound, "")
 	case errors.Is(err, command.ErrReminderTerminal):
-		writeError(w, http.StatusConflict, errCodeReminderTerminal, "")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeReminderTerminal, "")
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
 	case errors.Is(err, reminder.ErrInvalid):
-		writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeReasonRequired, err.Error())
 	default:
 		log.ErrorContext(r.Context(), "crm: "+op, "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 }
 

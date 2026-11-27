@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
@@ -19,7 +20,7 @@ import (
 func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (tid tenant.ID, id crmlead.ID, cursor pagination.Cursor, pageSize int, ok bool) {
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", pagination.Cursor{}, 0, false
 	}
 	tid = tenant.ID(effTenant)
@@ -29,20 +30,19 @@ func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a 
 	params := r.URL.Query()
 	cursor, err := pagination.Decode(params.Get("cursor"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 		return "", "", pagination.Cursor{}, 0, false
 	}
-	if pageSize, err = pagination.ParsePageSize(params.Get("page_size")); err != nil {
-		writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+	if pageSize, ok = httpanswer.PageSize(w, params.Get("page_size")); !ok {
 		return "", "", pagination.Cursor{}, 0, false
 	}
 	// the lead's scope decides: a lead the caller cannot see is 404, before anything is read
 	if _, err := readLeadDto(r.Context(), a, tid, id); err != nil {
 		if errors.Is(err, query.ErrLeadNotFound) {
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 		} else {
 			log.ErrorContext(r.Context(), "crm: lead scope check", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		}
 		return "", "", pagination.Cursor{}, 0, false
 	}
@@ -61,7 +61,7 @@ func handleListLeadAssignments(log *slog.Logger, a app.Application) http.Handler
 		page, err := a.Queries.ListAssignmentHistory.Handle(r.Context(), query.ListAssignmentHistoryQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list lead assignments", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListLeadAssignmentsResponse{Items: make([]LeadAssignmentDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
@@ -71,7 +71,7 @@ func handleListLeadAssignments(log *slog.Logger, a app.Application) http.Handler
 				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -88,7 +88,7 @@ func handleListLeadReminderAssignments(log *slog.Logger, a app.Application) http
 		page, err := a.Queries.ListReminderAssignments.Handle(r.Context(), query.ListReminderAssignmentsQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list lead reminder assignments", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListLeadReminderAssignmentsResponse{Items: make([]LeadReminderAssignmentDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
@@ -98,7 +98,7 @@ func handleListLeadReminderAssignments(log *slog.Logger, a app.Application) http
 				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -114,14 +114,14 @@ func handleListLeadClosedReminders(log *slog.Logger, a app.Application) http.Han
 		page, err := a.Queries.ListClosedLeadReminders.Handle(r.Context(), query.ListClosedLeadRemindersQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list lead closed reminders", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListRemindersResponse{Items: make([]ReminderDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, reminderToDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -136,7 +136,7 @@ func handleListLeadCalls(log *slog.Logger, a app.Application) http.Handler {
 		page, err := a.Queries.ListCallLogs.Handle(r.Context(), query.ListCallLogsQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list lead calls", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListLeadCallsResponse{Items: make([]LeadCallDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
@@ -146,6 +146,6 @@ func handleListLeadCalls(log *slog.Logger, a app.Application) http.Handler {
 				CallbackWindowStartAt: v.CallbackWindowStart, CallbackWindowEndAt: v.CallbackWindowEnd,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }

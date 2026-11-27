@@ -2,7 +2,6 @@ package ports
 
 import (
 	"errors"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -24,9 +23,6 @@ const (
 	ruleRequired          = "required"
 	ruleInFuture          = "in_future"
 )
-
-// msgFieldsInvalid is the fixed message of a refusal that names its fields.
-const msgFieldsInvalid = "one or more fields are invalid; see errors"
 
 // fieldErrors collects errors{field:[code]} for one request.
 type fieldErrors map[string][]string
@@ -115,17 +111,4 @@ func productStockFilters(q url.Values, filter *query.ProductListFilter) map[stri
 		return nil
 	}
 	return errs
-}
-
-// writeFieldErrors emits a refusal that names the fields at fault.
-func writeFieldErrors(w http.ResponseWriter, status int, code string, errs map[string][]string) {
-	writeJSON(w, status, ErrorResponse{
-		Type:    problemType(code),
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  msgFieldsInvalid,
-		Error:   code,
-		Message: msgFieldsInvalid,
-		Errors:  errs,
-	})
 }

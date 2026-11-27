@@ -147,17 +147,3 @@ type LeadCreditBalanceResponse struct {
 	TenantID string `json:"tenant_id"`
 	Balance  int64  `json:"balance"`
 }
-
-// ----- Errors --------------------------------------------------------------
-
-// ErrorResponse is the platform-module error envelope. Mirror of
-// identity.ports.ErrorResponse (RFC 9457 Problem Details + legacy fields).
-type ErrorResponse struct {
-	Type    string              `json:"type,omitzero"`
-	Title   string              `json:"title,omitzero"`
-	Status  int                 `json:"status,omitzero"`
-	Detail  string              `json:"detail,omitzero"`
-	Error   string              `json:"error"`
-	Message string              `json:"message,omitzero"`
-	Errors  map[string][]string `json:"errors,omitzero"`
-}

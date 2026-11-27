@@ -33,12 +33,12 @@ import (
 func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", false
 	}
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", false
 	}
 	tid := tenant.ID(effTenant)
@@ -72,7 +72,7 @@ func actorTenantOrder(w http.ResponseWriter, r *http.Request) (membership.ID, te
 func parseQuotationID(w http.ResponseWriter, r *http.Request) (quotation.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("quotationId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidQuotationID, "quotationId must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidQuotationID, "quotationId must be a UUID")
 		return "", false
 	}
 	return quotation.ID(id), true
@@ -81,7 +81,7 @@ func parseQuotationID(w http.ResponseWriter, r *http.Request) (quotation.ID, boo
 func parseOrderID(w http.ResponseWriter, r *http.Request) (order.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("orderId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidOrderID, "orderId must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidOrderID, "orderId must be a UUID")
 		return "", false
 	}
 	return order.ID(id), true
@@ -90,7 +90,7 @@ func parseOrderID(w http.ResponseWriter, r *http.Request) (order.ID, bool) {
 // decode reads a JSON body, writing a 400 + returning false on malformed input.
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 		return false
 	}
 	return true
@@ -133,7 +133,7 @@ func requireOrderInScope(w http.ResponseWriter, log *slog.Logger, r *http.Reques
 	case err == nil:
 		return true
 	case errors.Is(err, query.ErrOrderNotFound):
-		writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 	default:
 		internal(w, log, r, op+": scope check", err)
 	}
@@ -152,7 +152,7 @@ func requireQuotationInScope(w http.ResponseWriter, log *slog.Logger, r *http.Re
 	case err == nil:
 		return true
 	case errors.Is(err, query.ErrQuotationNotFound):
-		writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 	default:
 		internal(w, log, r, op+": scope check", err)
 	}
@@ -195,7 +195,7 @@ func answerOrderChildWrite(w http.ResponseWriter, log *slog.Logger, r *http.Requ
 	_, err := readOrderDto(r.Context(), a, tid, id)
 	switch {
 	case err == nil:
-		writeJSON(w, status, body)
+		httpanswer.WriteJSON(w, status, body)
 	case errors.Is(err, query.ErrOrderNotFound):
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -218,7 +218,7 @@ func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 			return readQuotationDto(ctx, a, tid, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrQuotationNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -234,7 +234,7 @@ func writeOrderResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 			return readOrderDto(ctx, a, tid, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrOrderNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -242,14 +242,14 @@ func writeOrderResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
 	case errors.Is(err, quotation.ErrNotFound):
-		writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 	case errors.Is(err, quotation.ErrInvalidTransition):
-		writeError(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
-		writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 	case errors.Is(err, quotation.ErrInvalid):
-		writeError(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 	default:
 		internal(w, log, r, op, err)
 	}
@@ -259,24 +259,24 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
 	case errors.Is(err, order.ErrNotFound):
-		writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 	case errors.Is(err, order.ErrTokenAlreadyRecorded):
-		writeError(w, http.StatusConflict, errCodeTokenAlreadyPaid, "the token payment for this order was already recorded")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTokenAlreadyPaid, "the token payment for this order was already recorded")
 	case errors.Is(err, order.ErrStockExpired):
-		writeError(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
 	case errors.Is(err, order.ErrInvalidTransition):
-		writeError(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
-		writeError(w, http.StatusConflict, errCodePaymentConflict, "")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodePaymentConflict, "")
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
-		writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 	case errors.Is(err, parcel.ErrInvalid):
 		var pe *parcel.Error
 		errors.As(err, &pe)
-		writeError(w, http.StatusUnprocessableEntity, pe.Code, pe.Detail)
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, pe.Code, pe.Detail)
 	case errors.Is(err, order.ErrInvalid), errors.Is(err, payment.ErrInvalid):
-		writeError(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 	default:
 		internal(w, log, r, op, err)
 	}
@@ -284,7 +284,7 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 
 func internal(w http.ResponseWriter, log *slog.Logger, r *http.Request, op string, err error) {
 	log.ErrorContext(r.Context(), "orders: "+op, "err", err)
-	writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+	httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 }
 
 // ----- request/response mapping ---------------------------------------------
@@ -298,7 +298,7 @@ func canonicalBodyID(w http.ResponseWriter, field, raw string) (string, bool) {
 	}
 	id, ok := authn.CanonicalID(raw)
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidBody, field+" must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, field+" must be a UUID")
 		return "", false
 	}
 	return id, true
@@ -369,21 +369,4 @@ func paymentToDto(v query.PaymentView) PaymentDto {
 		ID: v.ID, OrderID: v.OrderID, Kind: v.Kind, Method: v.Method,
 		AmountPaise: v.AmountPaise, ExternalReference: v.ExternalReference, ReceivedAt: v.ReceivedAt,
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorResponse{
-		Type:    "https://leadkart.api/errors/" + code,
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
 }

@@ -1,12 +1,12 @@
 package ports
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -56,19 +56,18 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 		params := r.URL.Query()
 		cursor, err := pagination.Decode(params.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize, err := pagination.ParsePageSize(params.Get("page_size")) // the one rule of every list
-		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size")) // the one rule of every list
+		if !ok {
 			return
 		}
 		var filter notification.ListFilter
 		if s := strings.TrimSpace(params.Get("state")); s != "" {
 			st, perr := notification.ParseState(s)
 			if perr != nil {
-				writeError(w, http.StatusBadRequest, errCodeInvalidState, perr.Error())
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidState, perr.Error())
 				return
 			}
 			filter.State = st
@@ -76,7 +75,7 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 		if s := strings.TrimSpace(params.Get("category")); s != "" {
 			cat, perr := notification.ParseCategory(s)
 			if perr != nil {
-				writeError(w, http.StatusBadRequest, errCodeInvalidCategory, perr.Error())
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCategory, perr.Error())
 				return
 			}
 			filter.Category = cat
@@ -90,7 +89,7 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "notifications: list inbox", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListNotificationsResponse{
@@ -101,7 +100,7 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range page.Items {
 			out.Items = append(out.Items, viewToDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -117,10 +116,10 @@ func handleUnreadCount(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "notifications: unread count", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, UnreadCountResponse{UnreadCount: n})
+		httpanswer.WriteJSON(w, http.StatusOK, UnreadCountResponse{UnreadCount: n})
 	})
 }
 
@@ -174,10 +173,10 @@ func handleMarkAllRead(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "notifications: mark all read", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, MarkAllReadResponse{MarkedRead: res.MarkedRead})
+		httpanswer.WriteJSON(w, http.StatusOK, MarkAllReadResponse{MarkedRead: res.MarkedRead})
 	})
 }
 
@@ -189,12 +188,12 @@ func handleMarkAllRead(log *slog.Logger, a app.Application) http.Handler {
 func callerContext(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", false
 	}
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", false
 	}
 	tid := tenant.ID(effTenant)
@@ -204,7 +203,7 @@ func callerContext(w http.ResponseWriter, r *http.Request) (membership.ID, tenan
 func parseNotificationID(w http.ResponseWriter, r *http.Request) (notification.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("notificationId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidNotificationID, "notificationId must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidNotificationID, "notificationId must be a UUID")
 		return "", false
 	}
 	return notification.ID(id), true
@@ -215,12 +214,12 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, notification.ErrNotFound):
-		writeError(w, http.StatusNotFound, errCodeNotificationNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeNotificationNotFound, "")
 	case errors.Is(err, notification.ErrInvalidTransition):
-		writeError(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	default:
 		log.ErrorContext(r.Context(), "notifications: "+op, "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 }
 
@@ -239,21 +238,4 @@ func viewToDto(v query.NotificationView) NotificationDto {
 		ReadAt:           v.ReadAtUTC,
 		DismissedAt:      v.DismissedAtUTC,
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorResponse{
-		Type:    "https://leadkart.api/errors/" + code,
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -93,7 +94,7 @@ func handleListCreditNotes(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		id, ok := parseOrderID(w, r)
@@ -107,7 +108,7 @@ func handleListCreditNotes(log *slog.Logger, a app.Application) http.Handler {
 		}
 		vs, err := a.Queries.ListCreditNotesByOrder.Handle(r.Context(), query.ListCreditNotesByOrderQuery{TenantID: tenant.ID(effTenant), OrderID: id, Scope: scope})
 		if errors.Is(err, query.ErrOrderNotFound) {
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
 		}
 		if err != nil {
@@ -118,7 +119,7 @@ func handleListCreditNotes(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range vs {
 			out.CreditNotes = append(out.CreditNotes, CreditNoteDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -145,10 +146,10 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 		inv, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: orderID, Scope: scope})
 		switch {
 		case errors.Is(err, query.ErrOrderNotFound):
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
 		case errors.Is(err, query.ErrInvoiceNotFound):
-			writeError(w, http.StatusNotFound, errCodeInvoiceNotFound, "order has no invoice to credit")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeInvoiceNotFound, "order has no invoice to credit")
 			return
 		case err != nil:
 			internal(w, log, r, "mint credit note: load invoice", err)
@@ -164,16 +165,16 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, creditnote.ErrExceedsInvoice):
-			writeError(w, http.StatusUnprocessableEntity, errCodeCreditNoteExceedsInvoice, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteExceedsInvoice, err.Error())
 		case errors.Is(err, creditnote.ErrTooManyCreditNotes):
-			writeError(w, http.StatusUnprocessableEntity, errCodeCreditNoteLimitReached, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteLimitReached, err.Error())
 		case errors.Is(err, invoice.ErrNotFound):
-			writeError(w, http.StatusNotFound, errCodeInvoiceNotFound, "order has no invoice to credit")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeInvoiceNotFound, "order has no invoice to credit")
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
-			writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 		case errors.Is(err, creditnote.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, errCodeCreditNoteInvalid, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteInvalid, err.Error())
 		case err != nil:
 			internal(w, log, r, "mint credit note", err)
 		default:
@@ -225,7 +226,7 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 			visible = visible && found
 		}
 		if !visible {
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		}
 		id, err := a.Commands.CreateQuotation.Handle(r.Context(), command.CreateQuotationCommand{
@@ -234,12 +235,12 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case err == nil:
-			writeJSON(w, http.StatusCreated, CreateQuotationResponse{QuotationID: id.String()})
+			httpanswer.WriteJSON(w, http.StatusCreated, CreateQuotationResponse{QuotationID: id.String()})
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
-			writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 		case errors.Is(err, quotation.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 		default:
 			internal(w, log, r, "create quotation", err)
 		}
@@ -250,7 +251,7 @@ func handleGetQuotation(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -261,11 +262,11 @@ func handleGetQuotation(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readQuotationDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrQuotationNotFound):
-			writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 		case err != nil:
 			internal(w, log, r, "get quotation", err)
 		default:
-			writeJSON(w, http.StatusOK, dto)
+			httpanswer.WriteJSON(w, http.StatusOK, dto)
 		}
 	})
 }
@@ -308,13 +309,13 @@ func handleApproveQuotation(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case err == nil:
-			writeJSON(w, http.StatusOK, ApproveQuotationResponse{OrderID: res.OrderID.String()})
+			httpanswer.WriteJSON(w, http.StatusOK, ApproveQuotationResponse{OrderID: res.OrderID.String()})
 		case errors.Is(err, quotation.ErrNotFound):
-			writeError(w, http.StatusNotFound, errCodeQuotationNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 		case errors.Is(err, quotation.ErrInvalidTransition):
-			writeError(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 		case errors.Is(err, quotation.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 		default:
 			internal(w, log, r, "approve quotation", err)
 		}
@@ -332,7 +333,7 @@ func handleRejectQuotation(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
 			return
 		}
 		if !requireQuotationInScope(w, log, r, a, tid, id, "reject quotation") {
@@ -351,7 +352,7 @@ func handleGetOrder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -362,11 +363,11 @@ func handleGetOrder(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readOrderDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrOrderNotFound):
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case err != nil:
 			internal(w, log, r, "get order", err)
 		default:
-			writeJSON(w, http.StatusOK, dto)
+			httpanswer.WriteJSON(w, http.StatusOK, dto)
 		}
 	})
 }
@@ -446,13 +447,13 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 			answerOrderChildWrite(w, log, r, a, tid, id, "invoice order", http.StatusOK,
 				InvoiceOrderResponse{InvoiceID: res.InvoiceID.String(), NumberDisplay: res.NumberDisplay})
 		case errors.Is(err, order.ErrNotFound):
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, invoice.ErrAlreadyExistsForOrder):
-			writeError(w, http.StatusConflict, errCodeInvoiceConflict, "")
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvoiceConflict, "")
 		case errors.Is(err, order.ErrStockExpired):
-			writeError(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of invoicing it")
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of invoicing it")
 		case errors.Is(err, order.ErrInvalidTransition):
-			writeError(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 		default:
 			internal(w, log, r, "invoice order", err)
 		}
@@ -470,7 +471,7 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
 			return
 		}
 		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
@@ -503,7 +504,7 @@ func handleGetInvoice(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -519,13 +520,13 @@ func handleGetInvoice(log *slog.Logger, a app.Application) http.Handler {
 		v, err := a.Queries.GetInvoiceByOrder.Handle(r.Context(), query.GetInvoiceByOrderQuery{TenantID: tid, OrderID: id, Scope: scope})
 		switch {
 		case errors.Is(err, query.ErrOrderNotFound):
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, query.ErrInvoiceNotFound):
-			writeError(w, http.StatusNotFound, errCodeInvoiceNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeInvoiceNotFound, "")
 		case err != nil:
 			internal(w, log, r, "get invoice", err)
 		default:
-			writeJSON(w, http.StatusOK, invoiceToDto(*v))
+			httpanswer.WriteJSON(w, http.StatusOK, invoiceToDto(*v))
 		}
 	})
 }
@@ -534,7 +535,7 @@ func handleListPayments(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -549,7 +550,7 @@ func handleListPayments(log *slog.Logger, a app.Application) http.Handler {
 		}
 		vs, err := a.Queries.ListPaymentsByOrder.Handle(r.Context(), query.ListPaymentsByOrderQuery{TenantID: tid, OrderID: id, Scope: scope})
 		if errors.Is(err, query.ErrOrderNotFound) {
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
 		}
 		if err != nil {
@@ -560,7 +561,7 @@ func handleListPayments(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range vs {
 			out.Payments = append(out.Payments, paymentToDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -586,17 +587,17 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 			answerOrderChildWrite(w, log, r, a, tid, id, "record payment", http.StatusCreated,
 				RecordPaymentResponse{PaymentID: res.PaymentID.String()})
 		case errors.Is(err, order.ErrNotFound):
-			writeError(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
-			writeError(w, http.StatusConflict, errCodePaymentConflict, "")
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodePaymentConflict, "")
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
-			writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 		case errors.Is(err, command.ErrTokenPaymentRoute):
-			writeError(w, http.StatusUnprocessableEntity, errCodeTokenRoute,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeTokenRoute,
 				"a token payment must be recorded with POST /orders/{orderId}/token-payment, which also advances the order")
 		case errors.Is(err, payment.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 		default:
 			internal(w, log, r, "record payment", err)
 		}

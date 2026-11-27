@@ -29,7 +29,7 @@ func handleGetRole(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parseRoleIDPath(w, r)
@@ -39,14 +39,14 @@ func handleGetRole(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readRoleDto(r.Context(), a, tenant.ID(tid), id)
 		switch {
 		case errors.Is(err, role.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get role failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -99,7 +99,7 @@ func answerRole(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.
 			return readRoleDto(ctx, a, tid, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, role.ErrNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -109,12 +109,12 @@ func handleListRoles(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		status, ok := lifecycle.ParseStatusFilter(r.URL.Query().Get("status"))
 		if !ok {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter,
 				"status must be one of active, inactive, all")
 			return
 		}
@@ -124,7 +124,7 @@ func handleListRoles(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list roles failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		counts := res.Counts
@@ -138,10 +138,10 @@ func handleListRoles(log *slog.Logger, a app.Application) http.Handler {
 		}
 		if err := addMemberCounts(r.Context(), a, tenant.ID(tid), counted...); err != nil {
 			log.ErrorContext(r.Context(), "count role holders failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -151,7 +151,7 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		var req CreateRoleRequest
@@ -165,7 +165,7 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 		if req.ParentRoleID != "" {
 			canon, ok := authn.CanonicalID(req.ParentRoleID)
 			if !ok {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidRoleID,
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidRoleID,
 					"parent_role_id must be a UUID")
 				return
 			}
@@ -184,23 +184,23 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 		case writeAuthorityError(w, err):
 			return
 		case errors.Is(err, command.ErrRoleNameTaken):
-			writeError(w, http.StatusConflict, ErrCodeRoleNameTaken,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRoleNameTaken,
 				"a role with this name already exists")
 			return
 		case errors.Is(err, rolehierarchy.ErrCycle):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCycle,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCycle,
 				"parent_role_id creates a cycle in the role hierarchy")
 			return
 		case errors.Is(err, rolehierarchy.ErrCrossTenant):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCrossTenant,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCrossTenant,
 				"parent_role_id belongs to a different tenant")
 			return
 		case errors.Is(err, rolehierarchy.ErrSelfReference):
-			writeError(w, http.StatusBadRequest, ErrCodeRoleHierarchySelfReference,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeRoleHierarchySelfReference,
 				"a role cannot be its own parent")
 			return
 		case errors.Is(err, rolehierarchy.ErrEdgeAlreadyExists):
-			writeError(w, http.StatusConflict, ErrCodeRoleHierarchyEdgeExists,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRoleHierarchyEdgeExists,
 				"role already has an active parent edge")
 			return
 		case errors.Is(err, role.ErrInvalid):
@@ -208,7 +208,7 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "create role failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		answerRole(w, log, r, a, tenant.ID(tid), out.RoleID, http.StatusCreated, nil)
@@ -221,7 +221,7 @@ func handleSetRoleParent(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parseRoleIDPath(w, r)
@@ -236,7 +236,7 @@ func handleSetRoleParent(log *slog.Logger, a app.Application) http.Handler {
 		if req.ParentRoleID != nil && *req.ParentRoleID != "" {
 			parentID, pok := authn.CanonicalID(*req.ParentRoleID)
 			if !pok {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidRoleID,
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidRoleID,
 					"parent_role_id must be a UUID or null")
 				return
 			}
@@ -265,12 +265,12 @@ func handleUpdateRole(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req UpdateRoleRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		if req.Name == "" && req.HierarchyLevel == nil {
 			// {} , null or garbage: nothing the route recognises, so nothing to change.
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "the body must carry a name or a hierarchy_level")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "the body must carry a name or a hierarchy_level")
 			return
 		}
 		hl := -1
@@ -282,7 +282,7 @@ func handleUpdateRole(log *slog.Logger, a app.Application) http.Handler {
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		err := a.Commands.UpdateRole.Handle(r.Context(), command.UpdateRoleCommand{
@@ -312,7 +312,7 @@ func handleReplaceRolePermissions(log *slog.Logger, a app.Application) http.Hand
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		err := a.Commands.ReplaceRolePermissions.Handle(r.Context(),
@@ -336,12 +336,12 @@ func handleGrantRolePermission(log *slog.Logger, a app.Application) http.Handler
 		}
 		var req RolePermissionRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		err := a.Commands.GrantRolePermission.Handle(r.Context(),
@@ -365,12 +365,12 @@ func handleRevokeRolePermission(log *slog.Logger, a app.Application) http.Handle
 		}
 		var req RolePermissionRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		err := a.Commands.RevokeRolePermission.Handle(r.Context(),
@@ -397,12 +397,12 @@ func handleChangeRoleStatus(log *slog.Logger, a app.Application, reactivate bool
 		// ChangedBy comes from the JWT Subject claim: the caller's PersonID.
 		c, claimsOk := authn.ClaimsFromContext(r.Context())
 		if !claimsOk {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		tid, tidOk := tenancy.FromContext(r.Context())
 		if !tidOk || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		cmd := command.ChangeRoleStatusCommand{
@@ -428,7 +428,7 @@ func handleChangeRoleStatus(log *slog.Logger, a app.Application, reactivate bool
 // otherwise.
 func validRoleLevel(w http.ResponseWriter, level int) bool {
 	if level < role.HierarchyLevelOwner+1 || level > role.HierarchyLevelMax {
-		writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleInvalid, "hierarchy_level must be between 1 and 99")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleInvalid, "hierarchy_level must be between 1 and 99")
 		return false
 	}
 	return true
@@ -437,7 +437,7 @@ func validRoleLevel(w http.ResponseWriter, level int) bool {
 func parseRoleIDPath(w http.ResponseWriter, r *http.Request) (role.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("roleId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidRoleID,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidRoleID,
 			"roleId path parameter must be a UUID")
 		return "", false
 	}
@@ -471,44 +471,44 @@ func writeRoleMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 			holders, active, names = inUse.Holders, inUse.ActiveHolders, inUse.HolderNames
 		}
 		msg := "the role is still held by " + strconv.Itoa(holders) + " member(s), " + strconv.Itoa(active) + " of them active; take it off them first"
-		writeJSON(w, http.StatusConflict, ErrorResponse{
-			Type: problemType(ErrCodeRoleInUse), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+		httpanswer.WriteJSON(w, http.StatusConflict, ErrorResponse{
+			Type: httpanswer.ProblemType(ErrCodeRoleInUse), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
 			Detail: msg, Error: ErrCodeRoleInUse, Message: msg,
 			Errors:      map[string][]string{"active_holders": {strconv.Itoa(active)}},
 			Holders:     &holders,
 			HolderNames: names,
 		})
 	case errors.Is(err, command.ErrPermissionUnknown):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodePermissionUnknown, err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePermissionUnknown, err.Error())
 	case errors.Is(err, role.ErrNotFound),
 		errors.Is(err, command.ErrRoleNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
 	case errors.Is(err, role.ErrNameTaken),
 		errors.Is(err, command.ErrRoleNameTaken):
-		writeError(w, http.StatusConflict, ErrCodeRoleNameTaken,
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRoleNameTaken,
 			"a role with this name already exists")
 	case errors.Is(err, rolehierarchy.ErrCycle):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCycle,
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCycle,
 			"parent_role_id creates a cycle in the role hierarchy")
 	case errors.Is(err, rolehierarchy.ErrCrossTenant):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCrossTenant,
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyCrossTenant,
 			"parent_role_id belongs to a different tenant")
 	case errors.Is(err, rolehierarchy.ErrSelfReference):
-		writeError(w, http.StatusBadRequest, ErrCodeRoleHierarchySelfReference,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeRoleHierarchySelfReference,
 			"a role cannot be its own parent")
 	case errors.Is(err, rolehierarchy.ErrEdgeAlreadyExists):
-		writeError(w, http.StatusConflict, ErrCodeRoleHierarchyEdgeExists,
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRoleHierarchyEdgeExists,
 			"role already has an active parent edge")
 	case errors.Is(err, rolehierarchy.ErrInvalidReason) && errors.Is(err, humantext.ErrInvalidCharacters):
 		writeInvalid(w, ErrCodeRoleHierarchyInvalidReason, err)
 	case errors.Is(err, rolehierarchy.ErrInvalidReason):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyInvalidReason,
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleHierarchyInvalidReason,
 			"reason must be 10-1024 characters when supplied")
 	case errors.Is(err, role.ErrInvalid):
 		writeInvalid(w, ErrCodeRoleInvalid, err)
 	default:
 		log.ErrorContext(r.Context(), "role mutation failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 	}
 }
 

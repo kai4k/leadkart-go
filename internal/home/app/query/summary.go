@@ -387,9 +387,10 @@ func (n resolved) lead(id string) leadcontact.Contact { return n.leads[id] }
 // resolve names every customer lead and product the rows need, and reads the size of the orders
 // the waiting notes are about (inside the same lead restriction).
 func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, g gathered) (resolved, error) {
-	var out resolved
 	var products map[string]string
 	var members map[string]homefacts.MemberName
+	var leads map[string]leadcontact.Contact
+	var orders map[string]homefacts.OrderRow
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
 	if len(g.sellers) > 0 {
@@ -415,22 +416,21 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, r home
 	if leadIDs := g.leadIDs(); len(leadIDs) > 0 {
 		group.Go(func() error {
 			v, err := h.leads.Contacts(gctx, tenantID, leadIDs)
-			out.leads = v
+			leads = v
 			return wrap("lead names", err)
 		})
 	}
 	if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
 		group.Go(func() error {
 			v, err := h.orders.Customers(gctx, tenantID, r, orderIDs)
-			out.orders = v
+			orders = v
 			return wrap("order sizes", err)
 		})
 	}
 	if err := group.Wait(); err != nil {
 		return resolved{}, err
 	}
-	out.products, out.members = products, members
-	return out, nil
+	return resolved{leads: leads, products: products, members: members, orders: orders}, nil
 }
 
 func appendUnique(ids []string, id string) []string {

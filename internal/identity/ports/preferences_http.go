@@ -43,16 +43,16 @@ func handleGetPreferences(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			// RequireFreshStamp short-circuits before this; reaching here is a wiring bug.
 			log.ErrorContext(r.Context(), "preferences: missing claims in authenticated handler")
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		dto, err := readPreferencesDto(r.Context(), a, preference.PersonID(c.Subject))
 		if err != nil {
 			log.ErrorContext(r.Context(), "get preferences failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -66,7 +66,7 @@ func handlePutPreferences(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			// RequireFreshStamp short-circuits before this; reaching here is a wiring bug.
 			log.ErrorContext(r.Context(), "preferences: missing claims in authenticated handler")
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		var req PreferencesRequest
@@ -90,13 +90,13 @@ func handlePutPreferences(log *slog.Logger, a app.Application) http.Handler {
 					return
 				}
 				log.ErrorContext(r.Context(), "save preferences failed", "err", err)
-				writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			},
 			// the person's own look: no permission gates the GET beyond signing in
 			Read: func(ctx context.Context) (PreferencesDto, error) {
 				return readPreferencesDto(ctx, a, personID)
 			},
-			WriteJSON: writeJSON,
+			WriteJSON: httpanswer.WriteJSON,
 		})
 	})
 }

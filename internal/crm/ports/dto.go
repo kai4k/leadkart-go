@@ -291,7 +291,6 @@ const (
 	errCodeInvalidTemperature    = "invalid_temperature"
 	errCodeInvalidOutcome        = "invalid_outcome"
 	errCodeInvalidCursor         = "invalid_cursor"
-	errCodeInvalidPageSize       = "invalid_page_size"
 	errCodeLeadNotFound          = "lead_not_found"
 	errCodeAssigneeNotEligible   = "assignee_not_eligible"
 	errCodeInvalidResponsible    = "invalid_responsible"

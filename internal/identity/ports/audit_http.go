@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -37,7 +38,7 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			log.ErrorContext(r.Context(), "audit/me: missing claims in authenticated handler")
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -56,10 +57,10 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "audit/me failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, projectAuditEventsPage(page))
+		httpanswer.WriteJSON(w, http.StatusOK, projectAuditEventsPage(page))
 	})
 }
 
@@ -94,7 +95,7 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 		if v := q.Get("actor"); v != "" {
 			id, ok := authn.CanonicalID(v)
 			if !ok {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, "actor must be a membership id (UUID)")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "actor must be a membership id (UUID)")
 				return
 			}
 			actor = membership.ID(id)
@@ -104,7 +105,7 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 			if v := q.Get(name); v != "" {
 				at, err := time.Parse(time.RFC3339, v)
 				if err != nil {
-					writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be an RFC 3339 time")
+					httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be an RFC 3339 time")
 					return
 				}
 				*dst = at
@@ -121,10 +122,10 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "audit/tenant failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, projectAuditEventsPage(page))
+		httpanswer.WriteJSON(w, http.StatusOK, projectAuditEventsPage(page))
 	})
 }
 
@@ -140,13 +141,12 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 func parsePaginationParams(w http.ResponseWriter, r *http.Request) (pagination.Cursor, int, bool) {
 	cursor, err := pagination.Decode(r.URL.Query().Get("cursor"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor,
 			"cursor failed to decode; retry without it to fetch first page")
 		return pagination.Cursor{}, 0, false
 	}
-	pageSize, err := pagination.ParsePageSize(r.URL.Query().Get("page_size"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
+	pageSize, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+	if !ok {
 		return pagination.Cursor{}, 0, false
 	}
 	return cursor, pageSize, true
@@ -202,7 +202,7 @@ func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler 
 			if v := q.Get(name); v != "" {
 				id, err := uuid.Parse(v)
 				if err != nil {
-					writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be a UUID")
+					httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be a UUID")
 					return
 				}
 				*dst = id
@@ -212,7 +212,7 @@ func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler 
 			if v := q.Get(name); v != "" {
 				at, err := time.Parse(time.RFC3339, v)
 				if err != nil {
-					writeError(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be an RFC 3339 time")
+					httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, name+" must be an RFC 3339 time")
 					return
 				}
 				*dst = at
@@ -221,7 +221,7 @@ func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler 
 		page, err := a.Queries.ListPlatformAccess.Handle(r.Context(), query.ListPlatformAccessQuery{Filter: f, Cursor: cursor, PageSize: pageSize})
 		if err != nil {
 			log.ErrorContext(r.Context(), "audit/platform access failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := ListPlatformAccessResponse{Entries: make([]PlatformAccessDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
@@ -232,6 +232,6 @@ func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler 
 				OccurredAt: v.OccurredAt, DurationMs: v.DurationMs,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }

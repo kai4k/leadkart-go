@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 )
 
 // decodeFullBody decodes a FULL-REPLACE request body: every json-tagged field of
@@ -29,24 +31,24 @@ func decodeFullBody[T any](w http.ResponseWriter, r *http.Request, dst *T) bool 
 	var data json.RawMessage
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&data); err != nil {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 		return false
 	}
 	// Exactly one JSON value: anything after it is not part of this request.
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body must be a single JSON object")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body must be a single JSON object")
 		return false
 	}
 	// encoding/json matches keys case-insensitively and the last duplicate wins,
 	// so {"granted":[...],"Granted":null} would pass the presence check on one
 	// spelling and decode the other. A repeated key is ambiguous: refuse it.
 	if dup := duplicateKey(data); dup != "" {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body repeats the key "+dup+" (keys are matched case-insensitively)")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body repeats the key "+dup+" (keys are matched case-insensitively)")
 		return false
 	}
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err != nil || keys == nil {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 		return false
 	}
 	if missing := missingRequiredKeys(reflect.TypeFor[T](), keys, ""); len(missing) > 0 {
@@ -54,8 +56,8 @@ func decodeFullBody[T any](w http.ResponseWriter, r *http.Request, dst *T) bool 
 		for _, m := range missing {
 			fields[m] = []string{"required"}
 		}
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{
-			Type:    problemType(ErrCodeInvalidBody),
+		httpanswer.WriteJSON(w, http.StatusBadRequest, ErrorResponse{
+			Type:    httpanswer.ProblemType(ErrCodeInvalidBody),
 			Title:   http.StatusText(http.StatusBadRequest),
 			Status:  http.StatusBadRequest,
 			Detail:  "required fields are missing: " + strings.Join(missing, ", "),
@@ -69,14 +71,14 @@ func decodeFullBody[T any](w http.ResponseWriter, r *http.Request, dst *T) bool 
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) && typeErr.Field != "" {
 			msg := "field " + typeErr.Field + " must be of type " + typeErr.Type.String()
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{
-				Type: problemType(ErrCodeInvalidBody), Title: http.StatusText(http.StatusBadRequest), Status: http.StatusBadRequest,
+			httpanswer.WriteJSON(w, http.StatusBadRequest, ErrorResponse{
+				Type: httpanswer.ProblemType(ErrCodeInvalidBody), Title: http.StatusText(http.StatusBadRequest), Status: http.StatusBadRequest,
 				Detail: msg, Error: ErrCodeInvalidBody, Message: msg,
 				Errors: map[string][]string{typeErr.Field: {"invalid_type"}},
 			})
 			return false
 		}
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 		return false
 	}
 	return true
@@ -174,11 +176,11 @@ func decodeOptionalBody[T any](w http.ResponseWriter, r *http.Request, dst *T) b
 		if errors.Is(err, io.EOF) { // an empty body
 			return true
 		}
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON, or names a field this request does not take")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON, or names a field this request does not take")
 		return false
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body must be a single JSON object")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body must be a single JSON object")
 		return false
 	}
 	return true

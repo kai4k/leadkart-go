@@ -3,6 +3,10 @@
 // arch-test:no-timeout-needed — uses the shared pgtest container (per-package); package-level
 //   `task ci:test:int -timeout=15m` bounds execution.
 //
+// arch-test:raw-sql-justified — the plan gate bulk-seeds a realistic queue (thousands of rows) as the
+//   schema owner, set-based, and gathers its statistics as the owner does.
+// arch-test:serial — the subtest reads the rows the test seeded.
+//
 // Serial on purpose: the plan gate seeds a realistic queue and runs ANALYZE as the owner; rows are
 // isolated by row-level security, the planner statistics are not.
 
@@ -73,7 +77,7 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		}
 	})
 
-	t.Run("the repository answers the oldest window, whole company and one manager's reports", func(t *testing.T) {
+	t.Run("the repository answers the oldest window, whole company and one manager's reports", func(t *testing.T) { // arch-test:serial — reads the rows this test seeded
 		reqs := adapters.NewPermissionRequestRepository(pool, pg.NewTransactor(pool))
 		whole, err := reqs.ListOldestPending(ctx, tenant.ID(company.String()), "", 101)
 		require.NoError(t, err)

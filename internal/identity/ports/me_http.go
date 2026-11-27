@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -55,7 +56,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 			// Defensive — RequireFreshStamp should have short-circuited.
 			// Reaching here means a wiring bug; log + 500 to surface it.
 			log.ErrorContext(r.Context(), "capabilities: missing claims in authenticated handler")
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -124,7 +125,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 			dto.Roles = roles
 		}
 
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 

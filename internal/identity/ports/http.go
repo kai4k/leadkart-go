@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -336,7 +337,7 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req RegisterTenantRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		s, err := slug.New(req.Slug)
@@ -365,7 +366,7 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 		case writePasswordWorkRefusal(w, err):
 			return
 		case errors.Is(err, command.ErrEmailHasActiveMembership):
-			writeError(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
 				"this email already has an active membership in another tenant")
 			return
 		case registerFieldRefusal(err):
@@ -373,11 +374,11 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "register tenant failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
-		writeJSON(w, http.StatusCreated, RegisterTenantResponse{
+		httpanswer.WriteJSON(w, http.StatusCreated, RegisterTenantResponse{
 			TenantID:     out.TenantID.String(),
 			PersonID:     out.PersonID.String(),
 			MembershipID: out.MembershipID.String(),
@@ -421,8 +422,8 @@ func writePasswordPolicyError(w http.ResponseWriter, field string, err error) bo
 		return false
 	}
 	const detail = "password does not satisfy the tenant password policy"
-	writeJSON(w, http.StatusUnprocessableEntity, ErrorResponse{
-		Type:    problemType(ErrCodePasswordPolicyViolation),
+	httpanswer.WriteJSON(w, http.StatusUnprocessableEntity, ErrorResponse{
+		Type:    httpanswer.ProblemType(ErrCodePasswordPolicyViolation),
 		Title:   http.StatusText(http.StatusUnprocessableEntity),
 		Status:  http.StatusUnprocessableEntity,
 		Detail:  detail,
@@ -446,7 +447,7 @@ func writePasswordWorkRefusal(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, argon2.ErrBusy):
 		w.Header().Set("Retry-After", argonBusyRetryAfter)
-		writeError(w, http.StatusServiceUnavailable, ErrCodeServiceBusy, "")
+		httpanswer.WriteProblem(w, http.StatusServiceUnavailable, ErrCodeServiceBusy, "")
 		return true
 	case errors.As(err, &tooMany):
 		secs := int(math.Ceil(tooMany.RetryAfter.Seconds()))
@@ -454,7 +455,7 @@ func writePasswordWorkRefusal(w http.ResponseWriter, err error) bool {
 			secs = 1
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		writeError(w, http.StatusTooManyRequests, ErrCodeRateLimited, "")
+		httpanswer.WriteProblem(w, http.StatusTooManyRequests, ErrCodeRateLimited, "")
 		return true
 	}
 	return false
@@ -499,7 +500,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req LoginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		addr, err := email.New(req.Email)
@@ -534,23 +535,23 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case errors.Is(err, command.ErrAccountSuspended):
 			// The password was verified: naming the state tells a stranger nothing.
-			writeError(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
 			return
 		case errors.Is(err, command.ErrTenantSuspended):
 			// The password was verified: naming the suspension tells a stranger nothing.
-			writeError(w, http.StatusForbidden, ErrCodeTenantSuspended, "")
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantSuspended, "")
 			return
 		case errors.Is(err, command.ErrTenantNotActive):
 			// Same rule: only after the password was verified.
-			writeError(w, http.StatusForbidden, ErrCodeTenantNotActive, "")
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantNotActive, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "login failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
-		writeJSON(w, http.StatusOK, LoginResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
 			AccessToken:          out.AccessToken,
 			RefreshToken:         out.RefreshTokenPlain,
 			AccessTokenExpiresAt: out.AccessTokenExpiresAt,
@@ -565,8 +566,8 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 // handler's counters, so it is told the countdown of a first attempt: the same number
 // any address shows before its first failure, which says nothing about any account.
 func writeInvalidCredentials(w http.ResponseWriter, attemptsLeft int) {
-	writeJSON(w, http.StatusUnauthorized, ErrorResponse{
-		Type:         problemType(ErrCodeInvalidCredentials),
+	httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
+		Type:         httpanswer.ProblemType(ErrCodeInvalidCredentials),
 		Title:        http.StatusText(http.StatusUnauthorized),
 		Status:       http.StatusUnauthorized,
 		Error:        ErrCodeInvalidCredentials,
@@ -595,14 +596,14 @@ func writeLockoutErrorAt(w http.ResponseWriter, lockedUntil, now time.Time) {
 		retrySeconds = int((15 * time.Minute).Seconds())
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(retrySeconds))
-	writeError(w, http.StatusLocked, ErrCodeAccountLocked, "")
+	httpanswer.WriteProblem(w, http.StatusLocked, ErrCodeAccountLocked, "")
 }
 
 func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req RefreshRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 
@@ -611,8 +612,8 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, command.ErrSessionExpired):
-			writeJSON(w, http.StatusUnauthorized, ErrorResponse{
-				Type:   problemType(ErrCodeRefreshRejected),
+			httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
+				Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
 				Title:  http.StatusText(http.StatusUnauthorized),
 				Status: http.StatusUnauthorized,
 				Error:  ErrCodeRefreshRejected,
@@ -620,8 +621,8 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 			})
 			return
 		case errors.Is(err, command.ErrTenantSuspended):
-			writeJSON(w, http.StatusUnauthorized, ErrorResponse{
-				Type:   problemType(ErrCodeRefreshRejected),
+			httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
+				Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
 				Title:  http.StatusText(http.StatusUnauthorized),
 				Status: http.StatusUnauthorized,
 				Error:  ErrCodeRefreshRejected,
@@ -629,8 +630,8 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 			})
 			return
 		case errors.Is(err, command.ErrTenantNotActive):
-			writeJSON(w, http.StatusUnauthorized, ErrorResponse{
-				Type:   problemType(ErrCodeRefreshRejected),
+			httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
+				Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
 				Title:  http.StatusText(http.StatusUnauthorized),
 				Status: http.StatusUnauthorized,
 				Error:  ErrCodeRefreshRejected,
@@ -638,15 +639,15 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 			})
 			return
 		case errors.Is(err, command.ErrRefreshRejected):
-			writeError(w, http.StatusUnauthorized, ErrCodeRefreshRejected, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeRefreshRejected, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "refresh failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
-		writeJSON(w, http.StatusOK, LoginResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
 			AccessToken:          out.AccessToken,
 			RefreshToken:         out.RefreshTokenPlain,
 			AccessTokenExpiresAt: out.AccessTokenExpiresAt,
@@ -660,7 +661,7 @@ func handleLogout(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req LogoutRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		if err := a.Commands.Logout.Handle(r.Context(), command.LogoutCommand{
@@ -668,7 +669,7 @@ func handleLogout(log *slog.Logger, a app.Application) http.Handler {
 			Reason:            req.Reason,
 		}); err != nil {
 			log.ErrorContext(r.Context(), "logout failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -683,13 +684,13 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 		// is a wiring bug.
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 
 		var req ChangePasswordRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody,
 				"request body is not valid JSON")
 			return
 		}
@@ -712,14 +713,14 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 			// attacker holding a stolen access token can't distinguish
 			// "wrong current password" from "user disabled" via timing
 			// or response code.
-			writeError(w, http.StatusUnauthorized, ErrCodeIncorrectCurrentPassword, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeIncorrectCurrentPassword, "")
 			return
 		case errors.Is(err, command.ErrPasswordBreached):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
 				"this password appears in known breach databases; choose another")
 			return
 		case errors.Is(err, command.ErrPasswordSameAsCurrent):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,
 				"new password must differ from current password")
 			return
 		case errors.Is(err, command.ErrNewPasswordRequired) || errors.Is(err, command.ErrPersonIDRequired):
@@ -728,11 +729,11 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 			// guard above should have short-circuited), but treat it as
 			// invalid_body to avoid leaking server-state. Typed-sentinel
 			// match per Russ Cox "Working with Errors in Go 1.13".
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidPassword, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidPassword, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "change password failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -744,7 +745,7 @@ func handleListSessions(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		views, err := a.Queries.ListSessions.Handle(r.Context(), query.ListSessionsQuery{
@@ -753,7 +754,7 @@ func handleListSessions(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list sessions failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := ListSessionsResponse{Sessions: make([]SessionDto, 0, len(views))}
@@ -767,7 +768,7 @@ func handleListSessions(log *slog.Logger, a app.Application) http.Handler {
 				IsCurrent:   v.IsCurrent,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -775,7 +776,7 @@ func handleRevokeSession(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		familyID, ok := parseFamilyIDPath(w, r)
@@ -791,11 +792,11 @@ func handleRevokeSession(log *slog.Logger, a app.Application) http.Handler {
 			// 404 — collapses "wrong owner" + "doesn't exist" per security.md
 			// enumeration-safety rule. The caller's OWN already-revoked family is
 			// the idempotent 204 below (the command treats it as a no-op).
-			writeError(w, http.StatusNotFound, ErrCodeSessionNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeSessionNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "revoke session failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -807,7 +808,7 @@ func handleRevokeSession(log *slog.Logger, a app.Application) http.Handler {
 func parseFamilyIDPath(w http.ResponseWriter, r *http.Request) (refreshtoken.FamilyID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("familyId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidFamilyID,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFamilyID,
 			"familyId path parameter must be a UUID")
 		return "", false
 	}
@@ -818,7 +819,7 @@ func handleRevokeAllSessions(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 
@@ -839,7 +840,7 @@ func handleRevokeAllSessions(log *slog.Logger, a app.Application) http.Handler {
 			// current one, and "everything except the current one" must never quietly
 			// become "everything": refuse, and the client refreshes and retries.
 			if strings.TrimSpace(c.FamilyID) == "" {
-				writeError(w, http.StatusConflict, ErrCodeCurrentSessionUnknown,
+				httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeCurrentSessionUnknown,
 					"this access token does not name its session; refresh the token and retry")
 				return
 			}
@@ -853,10 +854,10 @@ func handleRevokeAllSessions(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "revoke all sessions failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, RevokeAllSessionsResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, RevokeAllSessionsResponse{
 			RevokedCount: out.RevokedCount,
 		})
 	})
@@ -883,7 +884,7 @@ func newRequestPasswordResetHandler(log *slog.Logger, a app.Application, floor h
 	return floor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req RequestPasswordResetRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		// Per Auth0/Okta canon: the EXISTENCE of the email is not
@@ -913,7 +914,7 @@ func handleResetPassword(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req ResetPasswordRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		err := a.Commands.ConfirmPasswordReset.Handle(r.Context(), command.ConfirmPasswordResetCommand{
@@ -926,23 +927,23 @@ func handleResetPassword(log *slog.Logger, a app.Application) http.Handler {
 		case writePasswordWorkRefusal(w, err):
 			return
 		case errors.Is(err, command.ErrResetTokenInvalid):
-			writeError(w, http.StatusBadRequest, ErrCodeResetTokenInvalid, "")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeResetTokenInvalid, "")
 			return
 		case errors.Is(err, command.ErrPasswordBreached):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
 				"this password appears in known breach databases; choose another")
 			return
 		case errors.Is(err, command.ErrPasswordSameAsCurrent):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,
 				"new password must differ from current password")
 			return
 		case errors.Is(err, command.ErrNewPasswordRequired):
 			// Typed-sentinel match per Russ Cox "Working with Errors in Go 1.13".
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidPassword, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidPassword, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "reset password failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -953,12 +954,12 @@ func handleRequestEmailChange(log *slog.Logger, a app.Application) http.Handler 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		var req RequestEmailChangeRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		newAddr, err := email.New(req.NewEmail)
@@ -1012,7 +1013,7 @@ func handleConfirmEmailChange(log *slog.Logger, a app.Application) http.Handler 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req ConfirmEmailChangeRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		err := a.Commands.ConfirmEmailChange.Handle(r.Context(), command.ConfirmEmailChangeCommand{
@@ -1020,11 +1021,11 @@ func handleConfirmEmailChange(log *slog.Logger, a app.Application) http.Handler 
 		})
 		switch {
 		case errors.Is(err, command.ErrEmailChangeTokenInvalid):
-			writeError(w, http.StatusBadRequest, ErrCodeEmailChangeTokenInvalid, "")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeEmailChangeTokenInvalid, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "confirm email change failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -1033,34 +1034,12 @@ func handleConfirmEmailChange(log *slog.Logger, a app.Application) http.Handler 
 
 // ----- Helpers ---------------------------------------------------------------
 
-// writeJSON encodes body to w with status code. Sets Content-Type +
-// best-effort-encodes; errors at this point are unrecoverable (partial
-// body already on the wire), so we log nothing.
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-// writeError emits the canonical error shape. message is optional —
-// many error paths return an empty string to avoid leaking details
-// (e.g. invalid_credentials NEVER says "wrong password" vs "no such
-// user"; ADR 0044 enumeration safety).
-//
-// The wire shape is RFC 9457 Problem Details + LeadKart legacy
-// fields. Title + Type are auto-derived from the code for HTTP-level
-// consistency; clients on the new shape can branch on `type`/`status`/
-// `errors`; clients on the legacy shape continue to branch on `error`.
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, ErrorResponse{
-		Type:    problemType(code),
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
-}
+// The canonical error shape is httpanswer.WriteProblem: message is optional — many error paths
+// return an empty string to avoid leaking details (e.g. invalid_credentials NEVER says "wrong
+// password" vs "no such user"; ADR 0044 enumeration safety). The wire shape is RFC 9457 Problem
+// Details + LeadKart legacy fields; Title + Type are derived from the code. A refusal with members
+// of its own (a retry count, holders, the stored version) composes [ErrorResponse], this module's
+// full envelope, and writes it with httpanswer.WriteJSON.
 
 // writeValidationError emits a 422 Unprocessable Entity with field-
 // level errors per RFC 9457 §3.1 extension fields.
@@ -1080,15 +1059,7 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 //
 //nolint:unused // RFC 9457 infrastructure; incremental per-handler adoption in follow-up PRs
 func writeValidationError(w http.ResponseWriter, detail string, fields map[string][]string) {
-	writeJSON(w, http.StatusUnprocessableEntity, ErrorResponse{
-		Type:    problemType(ErrCodeValidationFailed),
-		Title:   http.StatusText(http.StatusUnprocessableEntity),
-		Status:  http.StatusUnprocessableEntity,
-		Detail:  detail,
-		Error:   ErrCodeValidationFailed,
-		Message: detail,
-		Errors:  fields,
-	})
+	httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, detail, fields)
 }
 
 // writeBadField answers a 400 for a request field that failed its value-object
@@ -1096,15 +1067,7 @@ func writeValidationError(w http.ResponseWriter, detail string, fields map[strin
 // plus errors{<field>: [<code>]} so a form can mark the field. The message keeps
 // the parser's wording and never echoes the offending value.
 func writeBadField(w http.ResponseWriter, code, field string, err error) {
-	writeJSON(w, http.StatusBadRequest, ErrorResponse{
-		Type:    problemType(code),
-		Title:   http.StatusText(http.StatusBadRequest),
-		Status:  http.StatusBadRequest,
-		Detail:  err.Error(),
-		Error:   code,
-		Message: err.Error(),
-		Errors:  map[string][]string{field: {code}},
-	})
+	httpanswer.WriteFieldProblem(w, http.StatusBadRequest, code, err.Error(), map[string][]string{field: {code}})
 }
 
 // writeInvalid answers an aggregate-invariant refusal (an ErrInvalid-class error
@@ -1116,29 +1079,10 @@ func writeBadField(w http.ResponseWriter, code, field string, err error) {
 func writeInvalid(w http.ResponseWriter, code string, err error) {
 	var he *humantext.Error
 	if !errors.As(err, &he) {
-		writeError(w, http.StatusUnprocessableEntity, code, err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, code, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusUnprocessableEntity, ErrorResponse{
-		Type:    problemType(code),
-		Title:   http.StatusText(http.StatusUnprocessableEntity),
-		Status:  http.StatusUnprocessableEntity,
-		Detail:  he.Error(),
-		Error:   code,
-		Message: he.Error(),
-		Errors:  map[string][]string{he.Field: {he.WireCode()}},
-	})
-}
-
-// problemType returns the canonical Problem Details `type` URI for an
-// error code per RFC 9457 §3.1.1. Convention: opaque slug under the
-// LeadKart API base. Clients should treat the URI as an opaque
-// identifier; not a deref-able link in v0.2.
-func problemType(code string) string {
-	if code == "" {
-		return ""
-	}
-	return "https://leadkart.api/errors/" + code
+	httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, code, he.Error(), map[string][]string{he.Field: {he.WireCode()}})
 }
 
 // writeMutationResult is the canonical "mutation succeeded" response
@@ -1169,5 +1113,5 @@ func writeMutationResult(w http.ResponseWriter, body any) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, body)
+	httpanswer.WriteJSON(w, http.StatusOK, body)
 }

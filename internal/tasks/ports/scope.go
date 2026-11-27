@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -37,7 +38,7 @@ func scopeOr500(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.
 	scope, err := resolveScope(r.Context(), a)
 	if err != nil {
 		log.ErrorContext(r.Context(), "tasks: scope unresolved", "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		return leadscope.Scope{}, false
 	}
 	return scope, true

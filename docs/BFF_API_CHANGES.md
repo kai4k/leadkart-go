@@ -487,6 +487,16 @@ Corrections to 4r after the G5 review (RG2). The 4r rows above are corrected in 
 | `GET /home/summary` `collections`, every Home day and month window, `GET /orders/orders\|quotations` `placed_from` / `placed_to` | Nothing on the wire: the Home's days and the lists' placed days now go through the one business-day conversion (the company's commerce-policy offset). A payment and an order at the same instant fall on the same day in both. | | Nothing. |
 | `POST /crm/leads/{leadId}/assign`, `POST /crm/leads/bulk-assign` | Nothing on the wire: the W5 assignee check is now never skipped (it fails closed if a wiring forgets the member directory). Same answers (422 `assignee_not_eligible`). | | Nothing. |
 
+## 4v. G5 final review fix wave (branch `int/g5-fixwave`, after 4u)
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `GET /home/summary` `widgets.approvals` | The Home no longer reads the whole approver queue. It reads ONE window of the 100 longest-waiting pending requests (the caller's own queue rules, unchanged: the Admin tier the whole company, a manager only the members who report to them, never the caller's own) and answers the count of what the caller may decide in that window. `count` is therefore exact up to 100 and a floor beyond it; the new `count_capped` is `true` only then (absent otherwise). `items` are still the five longest waiting, oldest first. The `permission_requests` row of `today` follows the same window. | `200` | Show `count` as `100+` when `count_capped` is true (the full number is `GET /permission-requests?role=approver`). Add `count_capped?: boolean` to the widget type. |
+| `GET /home/summary` dispatch widgets | Nothing on the wire: a note's customer is read from the note's own `customer_lead_id`, not through its order. The OpenAPI text now says which widgets follow the caller's orders lead scope (the orders- and dispatch-fed ones) and which do not (stock alerts, the agenda, approvals, the member count). | | Nothing. |
+| every list's `400 invalid_page_size` | Nothing on the wire: the nine modules' own error writers are one (`internal/common/httpanswer`), which writes the same RFC 9457 body (`type`, `title`, `status`, `detail`, `error`, `message`, and `errors` where a refusal names fields). | | Nothing. |
+
+Pre-launch: migration `20261127200003` adds `dispatch.consignment_notes.customer_lead_id` NOT NULL with no backfill (it no longer reads `orders.orders`), so a development database that already holds consignment notes must be recreated, as 4r says for `20261126100030` to `100038`. `20261127200005` adds one partial index.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

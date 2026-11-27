@@ -72,44 +72,44 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
 		var req CreateWorkItemRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		taskType, err := workitem.ParseType(req.Type)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidType, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidType, err.Error())
 			return
 		}
 		priority, err := workitem.ParsePriority(req.Priority)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPriority, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPriority, err.Error())
 			return
 		}
 		assignedTo, ok := authn.CanonicalID(req.AssignedToMembershipID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assigned_to_membership_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assigned_to_membership_id must be a UUID")
 			return
 		}
 		var batchID string
 		if req.BatchID != "" {
 			if batchID, ok = authn.CanonicalID(req.BatchID); !ok {
-				writeError(w, http.StatusBadRequest, errCodeInvalidBody, "batch_id must be a UUID")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "batch_id must be a UUID")
 				return
 			}
 		}
 		if req.DueAt.IsZero() {
-			writeError(w, http.StatusBadRequest, errCodeInvalidDueAt, "due_at required")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidDueAt, "due_at required")
 			return
 		}
 		out, err := a.Commands.CreateWorkItem.Handle(r.Context(), command.CreateWorkItemCommand{
@@ -125,18 +125,18 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, command.ErrInvalidAssignee):
-			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeInactive,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeInactive,
 				"assignee membership is not active in this tenant")
 			return
 		case err != nil && errors.Is(err, workitem.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "tasks: create work item", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateWorkItemResponse{WorkItemID: out.WorkItemID.String()})
+		httpanswer.WriteJSON(w, http.StatusCreated, CreateWorkItemResponse{WorkItemID: out.WorkItemID.String()})
 	})
 }
 
@@ -144,29 +144,28 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
 		params := r.URL.Query()
 		cursor, err := pagination.Decode(params.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize, err := pagination.ParsePageSize(params.Get("page_size"))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+		if !ok {
 			return
 		}
 		filter, err := parseListFilter(params)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidState, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidState, err.Error())
 			return
 		}
 
@@ -178,7 +177,7 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 		selfFilter := scopeMembers(scope)
 		// Privilege-probe rejection (mirrors CRM H8 pattern).
 		if selfFilter != nil && filter.AssignedToMembershipID != "" && !scope.Allows(filter.AssignedToMembershipID) {
-			writeError(w, http.StatusForbidden, errCodeForbidden,
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden,
 				"?assignee must be the caller's own membership or, with tasks.work_items.read_team, one of their team")
 			return
 		}
@@ -192,7 +191,7 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: list work items", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListWorkItemsResponse{
@@ -203,7 +202,7 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 		for _, w := range page.Items {
 			out.Items = append(out.Items, workItemToDto(w))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -211,7 +210,7 @@ func handleGetWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -222,14 +221,14 @@ func handleGetWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readWorkItemDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrWorkItemNotFound):
-			writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "tasks: get work item", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -259,7 +258,7 @@ func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -269,7 +268,7 @@ func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		vis, ok := visibilityOr500(w, r, log, a, c.MembershipID)
@@ -287,7 +286,7 @@ func handleCompleteWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -297,7 +296,7 @@ func handleCompleteWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		vis, ok := visibilityOr500(w, r, log, a, c.MembershipID)
@@ -315,7 +314,7 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -325,12 +324,12 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req CancelWorkItemRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		// 400 body, then 404 scope, then 422 input (ADR 0076 W2): the command answers the last two in
@@ -343,7 +342,7 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, WorkItemID: id, ActorID: c.MembershipID, Reason: req.Reason, OnlyVisibleTo: vis,
 		})
 		if errors.Is(err, command.ErrReasonRequired) {
-			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for cancel")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for cancel")
 			return
 		}
 		writeWorkItemResult(w, log, r, a, tid, id, "cancel work item", err)
@@ -354,7 +353,7 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -364,17 +363,17 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req ReassignWorkItemRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		newAssignee, ok := authn.CanonicalID(req.NewAssigneeMembershipID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "new_assignee_membership_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "new_assignee_membership_id must be a UUID")
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -392,7 +391,7 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		switch {
 		// ADR 0076 W5: unknown, inactive and outside-the-scope targets are one answer
 		case errors.Is(err, command.ErrForbiddenReassign), errors.Is(err, command.ErrInvalidAssignee):
-			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible,
 				"the new assignee must be an active member inside your scope")
 		default:
 			writeWorkItemResult(w, log, r, a, tid, id, "reassign work item", err)
@@ -404,12 +403,12 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -417,7 +416,7 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 		p := permission.IdentityPermissions.Tasks.WorkItems
 		if includeTeam && !authn.CanActAcrossTenants(c) &&
 			!authn.Satisfies(r.Context(), p.ReadAll) && !authn.Satisfies(r.Context(), p.ReadTeam) {
-			writeError(w, http.StatusForbidden, errCodeForbidden,
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden,
 				"caller lacks tasks.work_items.read_team for team view")
 			return
 		}
@@ -440,10 +439,10 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: dashboard", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, DashboardResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, DashboardResponse{
 			Today:          counts.Today,
 			Upcoming:       counts.Upcoming,
 			Overdue:        counts.Overdue,
@@ -458,7 +457,7 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 func parseWorkItemID(w http.ResponseWriter, r *http.Request) (workitem.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("workItemId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidWorkItemID, "workItemId must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidWorkItemID, "workItemId must be a UUID")
 		return "", false
 	}
 	return workitem.ID(id), true
@@ -546,7 +545,7 @@ func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Reques
 			return readWorkItemDto(ctx, a, tid, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrWorkItemNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -554,25 +553,25 @@ func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Reques
 // 422 with the field-named code the web switches on.
 func writeTooLong(w http.ResponseWriter, err error) {
 	te, _ := textlimit.Of(err)
-	writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 }
 
 // mapMutationErr maps a failed work-item write (err is never nil); success is [writeWorkItemResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
 	case errors.Is(err, command.ErrWorkItemNotFound):
-		writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
 	case errors.Is(err, command.ErrWorkItemTerminal):
-		writeError(w, http.StatusConflict, errCodeWorkItemTerminal, "")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeWorkItemTerminal, "")
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
 	case errors.Is(err, workitem.ErrInvalid):
-		writeError(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
 	case errors.Is(err, workitem.ErrConflict):
-		writeError(w, http.StatusConflict, errCodeWorkItemTerminal, "")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeWorkItemTerminal, "")
 	default:
 		log.ErrorContext(r.Context(), "tasks: "+op, "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 }
 
@@ -599,21 +598,4 @@ func workItemToDto(v query.WorkItemView) WorkItemDto {
 		CreatedAt:              v.CreatedAt,
 		CreatedByMembershipID:  v.CreatedByMembershipID,
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorResponse{
-		Type:    "https://leadkart.api/errors/" + code,
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
 }

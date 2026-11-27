@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -46,31 +47,31 @@ func handleHandoverSummary(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		member, ok := authn.CanonicalID(r.URL.Query().Get("assignee"))
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee must be a UUID")
 			return
 		}
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		if !ls.Allows(member) {
-			writeError(w, http.StatusForbidden, errCodeForbidden, "assignee is outside your scope")
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, "assignee is outside your scope")
 			return
 		}
 		h, err := a.Holdings.HoldingsOf(r.Context(), tenant.ID(effTenant), member)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: handover summary", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, HandoverSummaryResponse{AssigneeMembershipID: member, LeadsByStage: h.LeadsByStage, PendingReminders: h.PendingReminders})
+		httpanswer.WriteJSON(w, http.StatusOK, HandoverSummaryResponse{AssigneeMembershipID: member, LeadsByStage: h.LeadsByStage, PendingReminders: h.PendingReminders})
 	})
 }
 
@@ -82,37 +83,37 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req BulkAssignLeadsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		cmd, parsed, bad := bulkCommand(req, tid, c.MembershipID)
 		if bad != nil {
-			writeError(w, bad.Status, bad.Code, bad.Message)
+			httpanswer.WriteProblem(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		if cmd.FromAssignee != "" && !ls.Allows(cmd.FromAssignee) {
-			writeError(w, http.StatusForbidden, errCodeForbidden, "from_assignee_membership_id is outside your scope")
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, "from_assignee_membership_id is outside your scope")
 			return
 		}
 		if bad := parsed.Validate(); bad != nil {
-			writeError(w, bad.Status, bad.Code, bad.Message)
+			httpanswer.WriteProblem(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		cmd.OnlyAssignedTo, cmd.Scope = scopeAssignees(ls), ls
@@ -120,23 +121,23 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 		out, err := a.Commands.BulkAssignLeads.Handle(r.Context(), cmd)
 		switch {
 		case errors.Is(err, command.ErrAssigneeNotEligible):
-			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
 			return
 		case errors.Is(err, command.ErrBulkSelection):
-			writeError(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "crm: bulk assign leads", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		resp := BulkAssignLeadsResponse{BatchID: out.BatchID, Assigned: out.Assigned, Skipped: make([]BulkAssignSkipped, 0, len(out.Skipped)), Remaining: out.Remaining}
 		for _, s := range out.Skipped {
 			resp.Skipped = append(resp.Skipped, BulkAssignSkipped{LeadID: s.ID.String(), Code: s.Code})
 		}
-		writeJSON(w, http.StatusOK, resp)
+		httpanswer.WriteJSON(w, http.StatusOK, resp)
 	})
 }

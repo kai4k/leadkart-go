@@ -67,14 +67,3 @@ type MarkDispatchedRequest struct {
 type MarkFailedRequest struct {
 	Reason string `json:"reason"`
 }
-
-// errorResponse is the wire shape for non-success responses.
-type errorResponse struct {
-	Type    string              `json:"type,omitzero"`
-	Title   string              `json:"title,omitzero"`
-	Status  int                 `json:"status,omitzero"`
-	Detail  string              `json:"detail,omitzero"`
-	Error   string              `json:"error"`
-	Message string              `json:"message,omitzero"`
-	Errors  map[string][]string `json:"errors,omitzero"`
-}

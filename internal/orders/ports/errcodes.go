@@ -26,7 +26,6 @@ const (
 	errCodeCreditNoteLimitReached   = "credit_note_limit_reached"   // creditnote.MaxCreditNotesPerInvoice (RG2-M11)
 	// List query errors (400): a bad filter or cursor names itself.
 	errCodeInvalidCursor       = "invalid_cursor"
-	errCodeInvalidPageSize     = "invalid_page_size"
 	errCodeInvalidStatusFilter = "invalid_status_filter"
 	errCodeInvalidCustomerLead = "invalid_customer_lead_id"
 	errCodeInvalidPlacedFrom   = "invalid_placed_from"

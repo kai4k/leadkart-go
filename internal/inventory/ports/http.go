@@ -2,11 +2,9 @@ package ports
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -105,7 +103,7 @@ func handleListProductMovements(log *slog.Logger, a app.Application) http.Handle
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		productID, ok := parsePathUUID(w, r, "productId")
@@ -115,10 +113,10 @@ func handleListProductMovements(log *slog.Logger, a app.Application) http.Handle
 		q := r.URL.Query()
 		cursor, err := pagination.Decode(q.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
-		size, ok := readPageSize(w, q)
+		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
 		if !ok {
 			return
 		}
@@ -131,21 +129,21 @@ func handleListProductMovements(log *slog.Logger, a app.Application) http.Handle
 		})
 		switch {
 		case errors.Is(err, product.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeProductNotFound, "product not found")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeProductNotFound, "product not found")
 			return
 		case errors.Is(err, stockmovement.ErrInvalid):
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "list product movements failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]ProductMovementDto, 0, len(page.Items))
 		for _, v := range page.Items {
 			items = append(items, ProductMovementDto{MovementDto: movementViewToDto(v.MovementView), BatchNumber: v.BatchNumber})
 		}
-		writeJSON(w, http.StatusOK, ListProductMovementsResponse{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor})
+		httpanswer.WriteJSON(w, http.StatusOK, ListProductMovementsResponse{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor})
 	})
 }
 
@@ -155,12 +153,12 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		var req CreateProductRequest
@@ -168,7 +166,7 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if errs := productFieldErrors(req.ProductCategory, req.ReorderLevel, req.ExpiryAlertThresholdDays); errs != nil {
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, errs)
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, errs)
 			return
 		}
 		out, err := a.Commands.CreateProduct.Handle(r.Context(), command.CreateProductCommand{
@@ -194,23 +192,23 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 		var refusal *command.FieldRefusal
 		switch {
 		case errors.As(err, &refusal):
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
 			return
 		case errors.Is(err, product.ErrSKUTakenByInactive):
-			writeError(w, http.StatusConflict, ErrCodeSKUTakenByInactive, "a deleted product used this SKU; pick another")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeSKUTakenByInactive, "a deleted product used this SKU; pick another")
 			return
 		case errors.Is(err, product.ErrSKUTaken):
-			writeError(w, http.StatusConflict, ErrCodeAlreadyExists, "sku already exists in this tenant")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyExists, "sku already exists in this tenant")
 			return
 		case errors.Is(err, product.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "create product failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateProductResponse{ProductID: out.ProductID.String()})
+		httpanswer.WriteJSON(w, http.StatusCreated, CreateProductResponse{ProductID: out.ProductID.String()})
 	})
 }
 
@@ -218,33 +216,33 @@ func handleListProducts(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		_, ok = authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		q := r.URL.Query()
 		cursor, err := pagination.Decode(q.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
-		pageSize, ok := readPageSize(w, q)
+		pageSize, ok := httpanswer.PageSize(w, q.Get("page_size"))
 		if !ok {
 			return
 		}
 		status, ok := lifecycle.ParseStatusFilter(q.Get("status"))
 		if !ok {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, inactive, all")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, inactive, all")
 			return
 		}
 		// A filter is text sent to PostgreSQL, which cannot take U+0000 (%00).
 		for _, name := range []string{"dosage_form", "manufacturer", "search"} {
 			if strings.IndexByte(q.Get(name), 0) >= 0 {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, name+" must not contain the NUL character")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, name+" must not contain the NUL character")
 				return
 			}
 		}
@@ -255,7 +253,7 @@ func handleListProducts(log *slog.Logger, a app.Application) http.Handler {
 			Search:       strings.TrimSpace(q.Get("search")),
 		}
 		if errs := productStockFilters(q, &filter); errs != nil {
-			writeFieldErrors(w, http.StatusBadRequest, ErrCodeInvalidQuery, errs)
+			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, ErrCodeInvalidQuery, errs)
 			return
 		}
 		page, err := a.Queries.ListProductsPage.Handle(r.Context(), query.ListProductsPageQuery{
@@ -266,7 +264,7 @@ func handleListProducts(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list products failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]ProductDto, 0, len(page.Items))
@@ -279,12 +277,12 @@ func handleListProducts(log *slog.Logger, a app.Application) http.Handler {
 			counts, cerr := a.Queries.CountProductsByStatus.Handle(r.Context(), query.CountProductsByStatusQuery{TenantID: tenant.ID(effTenant)})
 			if cerr != nil {
 				log.ErrorContext(r.Context(), "count products by status failed", "err", cerr)
-				writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 				return
 			}
 			out.StatusCounts = &counts
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -292,12 +290,12 @@ func handleGetProduct(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		_, ok = authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		id, ok := parsePathUUID(w, r, "productId")
@@ -307,14 +305,14 @@ func handleGetProduct(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readProductDto(r.Context(), a, tenant.ID(effTenant), product.ID(id.String()))
 		switch {
 		case errors.Is(err, product.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get product failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -322,12 +320,12 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		id, ok := parsePathUUID(w, r, "productId")
@@ -339,7 +337,7 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if errs := productFieldErrors(req.ProductCategory, req.ReorderLevel, req.ExpiryAlertThresholdDays); errs != nil {
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, errs)
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, errs)
 			return
 		}
 		err := a.Commands.UpdateProduct.Handle(r.Context(), command.UpdateProductCommand{
@@ -382,14 +380,14 @@ func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request
 			var refusal *command.FieldRefusal
 			switch {
 			case errors.As(err, &refusal):
-				writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
+				httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
 			case errors.Is(err, product.ErrNotFound):
-				writeError(w, http.StatusNotFound, ErrCodeNotFound, "")
+				httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 			case errors.Is(err, product.ErrInvalid):
-				writeError(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
+				httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
 			default:
 				log.ErrorContext(r.Context(), op+" failed", "err", err)
-				writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			}
 		},
 		MayRead: func(ctx context.Context) bool {
@@ -399,7 +397,7 @@ func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request
 			return readProductDto(ctx, a, tid, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, product.ErrNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -410,12 +408,12 @@ func handleChangeProductStatus(log *slog.Logger, a app.Application, reactivate b
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		id, ok := parsePathUUID(w, r, "productId")
@@ -443,20 +441,20 @@ func handleChangeProductStatus(log *slog.Logger, a app.Application, reactivate b
 func handleListProductCategories(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := authn.EffectiveTenantID(r.Context()); !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		views, err := a.Queries.ListProductCategories.Handle(r.Context(), query.ListProductCategoriesQuery{})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list product categories failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]ProductCategoryDto, 0, len(views))
 		for _, v := range views {
 			items = append(items, ProductCategoryDto{Category: v.Category})
 		}
-		writeJSON(w, http.StatusOK, ListProductCategoriesResponse{Items: items})
+		httpanswer.WriteJSON(w, http.StatusOK, ListProductCategoriesResponse{Items: items})
 	})
 }
 
@@ -464,12 +462,12 @@ func handleAddBatch(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		productID, ok := parsePathUUID(w, r, "productId")
@@ -481,7 +479,7 @@ func handleAddBatch(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if req.InitialQuantity != nil && *req.InitialQuantity < 0 {
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
 				map[string][]string{"initial_quantity": {ruleTooSmall}})
 			return
 		}
@@ -491,7 +489,7 @@ func handleAddBatch(log *slog.Logger, a app.Application) http.Handler {
 			if strings.TrimSpace(req.ExpiryMonth) == "" {
 				code = ruleRequired
 			}
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
 				map[string][]string{"expiry_month": {code}})
 			return
 		}
@@ -510,33 +508,33 @@ func handleAddBatch(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, product.ErrInactive):
-			writeError(w, http.StatusConflict, ErrCodeProductInactive, "the product is inactive; reactivate it before adding a batch")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeProductInactive, "the product is inactive; reactivate it before adding a batch")
 			return
 		case errors.Is(err, product.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeNotFound, "product not found")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "product not found")
 			return
 		case errors.Is(err, batch.ErrBatchNumberTaken):
-			writeError(w, http.StatusConflict, ErrCodeAlreadyExists, "batch_number already exists for this product")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyExists, "batch_number already exists for this product")
 			return
 		case errors.Is(err, batch.ErrExpired):
 			// Only reachable with initial_quantity: stock cannot be received
 			// into a batch that is already expired. Nothing was written.
-			writeError(w, http.StatusConflict, ErrCodeBatchExpired,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeBatchExpired,
 				"stock cannot be received into an expired batch; add the batch without initial_quantity")
 			return
 		case errors.Is(err, batch.ErrManufactureDateInFuture):
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
 				map[string][]string{"manufacture_date": {ruleInFuture}})
 			return
 		case errors.Is(err, batch.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "add batch failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, AddBatchResponse{BatchID: out.BatchID.String(), Warnings: nonNil(out.Warnings)})
+		httpanswer.WriteJSON(w, http.StatusCreated, AddBatchResponse{BatchID: out.BatchID.String(), Warnings: nonNil(out.Warnings)})
 	})
 }
 
@@ -544,12 +542,12 @@ func handleListBatchesForProduct(log *slog.Logger, a app.Application) http.Handl
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		_, ok = authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		productID, ok := parsePathUUID(w, r, "productId")
@@ -559,10 +557,10 @@ func handleListBatchesForProduct(log *slog.Logger, a app.Application) http.Handl
 		q := r.URL.Query()
 		cursor, err := pagination.Decode(q.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
-		size, ok := readPageSize(w, q)
+		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
 		if !ok {
 			return
 		}
@@ -575,14 +573,14 @@ func handleListBatchesForProduct(log *slog.Logger, a app.Application) http.Handl
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list batches failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]BatchDto, 0, len(page.Items))
 		for _, v := range page.Items {
 			items = append(items, batchViewToDto(v))
 		}
-		writeJSON(w, http.StatusOK, ListBatchesResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, ListBatchesResponse{
 			Items:      items,
 			HasMore:    page.HasMore,
 			NextCursor: page.NextCursor,
@@ -594,12 +592,12 @@ func handleGetBatch(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		_, ok = authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		id, ok := parsePathUUID(w, r, "batchId")
@@ -612,14 +610,14 @@ func handleGetBatch(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, batch.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get batch failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, batchViewToDto(v))
+		httpanswer.WriteJSON(w, http.StatusOK, batchViewToDto(v))
 	})
 }
 
@@ -627,12 +625,12 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		batchID, ok := parsePathUUID(w, r, "batchId")
@@ -647,7 +645,7 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 		// the order-event handlers; a person must not forge or drop an
 		// order's hold here. Only the three manual types are public.
 		if !isPublicMovementType(batch.MovementType(req.Type)) {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidMovementType,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidMovementType,
 				"type must be one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker")
 			return
 		}
@@ -662,36 +660,36 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 			SourceReference:   req.SourceReference,
 		})
 		if code := directionCode(err); code != "" { // the value object's typed refusals (C-6, RG2-M13)
-			writeError(w, http.StatusUnprocessableEntity, code, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, code, err.Error())
 			return
 		}
 		switch {
 		case errors.Is(err, batch.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeNotFound, "batch not found")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "batch not found")
 			return
 		case errors.Is(err, batch.ErrInsufficientStock), errors.Is(err, batch.ErrInsufficientFree):
-			writeError(w, http.StatusConflict, ErrCodeInsufficientStock, err.Error())
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeInsufficientStock, err.Error())
 			return
 		case errors.Is(err, batch.ErrInsufficientQuarantined):
-			writeError(w, http.StatusConflict, ErrCodeInsufficientQuarantined, err.Error())
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeInsufficientQuarantined, err.Error())
 			return
 		case errors.Is(err, batch.ErrExpired):
-			writeError(w, http.StatusConflict, ErrCodeBatchExpired, err.Error())
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeBatchExpired, err.Error())
 			return
 		case errors.Is(err, batch.ErrConcurrencyConflict):
-			writeError(w, http.StatusConflict, ErrCodeConcurrencyConflict,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeConcurrencyConflict,
 				"batch was modified concurrently; retry")
 			return
 		case errors.Is(err, batch.ErrInvalid),
 			errors.Is(err, stockmovement.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "log stock movement failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, LogMovementResponse{
+		httpanswer.WriteJSON(w, http.StatusCreated, LogMovementResponse{
 			MovementID:               out.MovementID.String(),
 			QuantityOnHandAfter:      out.QuantityOnHandAfter,
 			QuantityQuarantinedAfter: out.QuantityQuarantinedAfter,
@@ -704,12 +702,12 @@ func handleListBatchMovements(log *slog.Logger, a app.Application) http.Handler 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		_, ok = authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		batchID, ok := parsePathUUID(w, r, "batchId")
@@ -719,14 +717,14 @@ func handleListBatchMovements(log *slog.Logger, a app.Application) http.Handler 
 		q := r.URL.Query()
 		cursor, err := pagination.Decode(q.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
 		var filterType batch.MovementType
 		if t := strings.TrimSpace(q.Get("type")); t != "" {
 			filterType = batch.MovementType(t)
 		}
-		size, ok := readPageSize(w, q)
+		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
 		if !ok {
 			return
 		}
@@ -739,18 +737,18 @@ func handleListBatchMovements(log *slog.Logger, a app.Application) http.Handler 
 		})
 		switch {
 		case errors.Is(err, stockmovement.ErrInvalid):
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "list movements failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]MovementDto, 0, len(page.Items))
 		for _, v := range page.Items {
 			items = append(items, movementViewToDto(v))
 		}
-		writeJSON(w, http.StatusOK, ListMovementsResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, ListMovementsResponse{
 			Items:      items,
 			HasMore:    page.HasMore,
 			NextCursor: page.NextCursor,
@@ -762,12 +760,12 @@ func handleFefoBatches(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		_, ok = authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		productID, ok := parsePathUUID(w, r, "productId")
@@ -780,14 +778,14 @@ func handleFefoBatches(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "fefo batches failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]BatchDto, 0, len(batches))
 		for _, b := range batches {
 			items = append(items, batchViewToDto(b))
 		}
-		writeJSON(w, http.StatusOK, FefoBatchesResponse{Items: items})
+		httpanswer.WriteJSON(w, http.StatusOK, FefoBatchesResponse{Items: items})
 	})
 }
 
@@ -803,21 +801,9 @@ func parsePathUUID(w http.ResponseWriter, r *http.Request, name string) (uuid.UU
 			return id, true
 		}
 	}
-	writeError(w, http.StatusBadRequest, ErrCodeInvalidID,
+	httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidID,
 		name+" path parameter must be a UUID")
 	return uuid.Nil, false
-}
-
-// readPageSize parses ?page_size= by the one rule of every list (pagination.ParsePageSize): absent
-// is 0 (the query handler then clamps it to the default); anything but a positive integer answers
-// 400 invalid_page_size and false.
-func readPageSize(w http.ResponseWriter, q url.Values) (int, bool) {
-	n, err := pagination.ParsePageSize(q.Get("page_size"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
-		return 0, false
-	}
-	return n, true
 }
 
 // trimmed returns a pointer to the trimmed value, or nil when p is nil.
@@ -835,34 +821,6 @@ func derefOr[T comparable](p *T, fallback T) T {
 		return fallback
 	}
 	return *p
-}
-
-// writeJSON encodes body to w with status code.
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-// writeError emits the canonical RFC 9457 Problem Details + legacy
-// `error` / `message` shape per the rest of the LeadKart API.
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, ErrorResponse{
-		Type:    problemType(code),
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
-}
-
-// problemType returns the RFC 9457 `type` URI for an error code.
-func problemType(code string) string {
-	if code == "" {
-		return ""
-	}
-	return "https://leadkart.api/errors/" + code
 }
 
 // ----- Projections ----------------------------------------------------------

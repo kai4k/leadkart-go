@@ -55,12 +55,12 @@ func handleListTenantsByFilter(log *slog.Logger, a app.Application) http.Handler
 			// query intent. 400 (caller didn't say what they wanted).
 			// When other filters land, change this to an empty list +
 			// pagination.
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "slug query parameter required")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "slug query parameter required")
 			return
 		}
 		s, err := slug.New(slugParam)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidSlug, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidSlug, err.Error())
 			return
 		}
 
@@ -68,11 +68,11 @@ func handleListTenantsByFilter(log *slog.Logger, a app.Application) http.Handler
 		switch {
 		case errors.Is(err, tenant.ErrNotFound):
 			// No match → empty list (Stripe canon; NOT 404).
-			writeJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{}})
+			httpanswer.WriteJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{}})
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "list tenants by slug failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -80,16 +80,16 @@ func handleListTenantsByFilter(log *slog.Logger, a app.Application) http.Handler
 		_, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			log.ErrorContext(r.Context(), "list tenants: missing claims in authenticated handler")
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		if !authn.SatisfiesInTenant(r.Context(), tenancy.ID(view.ID), permission.IdentityPermissions.Tenants.View) {
 			// No access → empty list (NOT 200-with-result + NOT 404).
-			writeJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{}})
+			httpanswer.WriteJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{}})
 			return
 		}
 
-		writeJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{projectViewToDto(view)}})
+		httpanswer.WriteJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{projectViewToDto(view)}})
 	})
 }
 
@@ -131,7 +131,7 @@ func handleGetTenantBySlug(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s, err := slug.New(r.PathValue("slug"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidSlug, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidSlug, err.Error())
 			return
 		}
 
@@ -139,11 +139,11 @@ func handleGetTenantBySlug(log *slog.Logger, a app.Application) http.Handler {
 		switch {
 		case errors.Is(err, tenant.ErrNotFound):
 			// Real 404 — slug doesn't resolve to any tenant.
-			writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get tenant by slug failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -153,7 +153,7 @@ func handleGetTenantBySlug(log *slog.Logger, a app.Application) http.Handler {
 		_, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			log.ErrorContext(r.Context(), "get tenant by slug: missing claims in authenticated handler")
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -165,7 +165,7 @@ func handleGetTenantBySlug(log *slog.Logger, a app.Application) http.Handler {
 			// "slug doesn't exist" — enumeration-safe per ADR 0044.
 			// NOTE: NOT 403 — that would confirm "this slug is real,
 			// you just can't access it" to the attacker.
-			writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
 			return
 		}
 
@@ -175,7 +175,7 @@ func handleGetTenantBySlug(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
-		writeJSON(w, http.StatusOK, projectViewToDto(view))
+		httpanswer.WriteJSON(w, http.StatusOK, projectViewToDto(view))
 	})
 }
 
@@ -190,14 +190,14 @@ func handleGetTenant(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readTenantDto(r.Context(), a, id)
 		switch {
 		case errors.Is(err, tenant.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get tenant failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -344,7 +344,7 @@ func handleSuspendTenant(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req SuspendTenantRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		err := a.Commands.SuspendTenant.Handle(r.Context(), command.SuspendTenantCommand{
@@ -386,7 +386,7 @@ func writeTenantResult(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 			return readTenantDto(ctx, a, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, tenant.ErrNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -396,7 +396,7 @@ func writeTenantResult(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 func parseTenantIDPath(w http.ResponseWriter, r *http.Request) (tenant.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("tenantId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidTenantID,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidTenantID,
 			"tenantId path parameter must be a UUID")
 		return "", false
 	}
@@ -423,19 +423,19 @@ func writeTenantMutationError(w http.ResponseWriter, log *slog.Logger, r *http.R
 	switch {
 	case errors.Is(err, tenant.ErrNotFound),
 		errors.Is(err, command.ErrTenantNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
 	case errors.Is(err, tenant.ErrVersionConflict):
 		current := int64(0)
 		if vc, ok := errors.AsType[tenant.VersionConflictError](err); ok {
 			current = vc.Current
 		}
-		writeJSON(w, http.StatusConflict, ErrorResponse{
-			Type: problemType(ErrCodeTenantVersionConflict), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+		httpanswer.WriteJSON(w, http.StatusConflict, ErrorResponse{
+			Type: httpanswer.ProblemType(ErrCodeTenantVersionConflict), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
 			Detail: msgTenantVersionConflict, Error: ErrCodeTenantVersionConflict, Message: msgTenantVersionConflict,
 			CurrentVersion: &current,
 		})
 	case errors.Is(err, command.ErrPlatformTenantUndeletable):
-		writeError(w, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable,
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable,
 			"this tenant holds an active SuperAdmin role and cannot be suspended via the standard lifecycle API")
 	case errors.Is(err, tenant.ErrInvalid):
 		writeInvalid(w, ErrCodeTenantInvalid, err)
@@ -451,7 +451,7 @@ func writeTenantMutationError(w http.ResponseWriter, log *slog.Logger, r *http.R
 		writeAddressInvalid(w, err)
 	default:
 		log.ErrorContext(r.Context(), "tenant mutation failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 	}
 }
 
