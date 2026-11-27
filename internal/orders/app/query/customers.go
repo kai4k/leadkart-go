@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -89,35 +90,33 @@ func (c customerNames) nameQuotations(ctx context.Context, tid tenant.ID, rows [
 		})
 }
 
-// narrow applies a customer-name search to the scope's lead filter: the leads that match the name AND
-// are in scope. query "" leaves the filter as it is. The result is always restricted when a search
+// leadFilter is a list's lead filter: the scope's leads (restricted false = the whole company), narrowed
+// to the leads whose name starts with query when a search is typed. The search runs INSIDE the scope
+// (the scope's members are bound into the statement), so the [maxCustomerMatches] cap counts only the
+// leads the caller may see: a restricted caller is never refused because of leads outside their scope,
+// and the refusal tells them nothing about those leads. The result is always restricted when a search
 // ran (an empty list then means "nothing matches").
-func (c customerNames) narrow(ctx context.Context, tid tenant.ID, query string, scopeIDs []string, restricted bool) (ids []string, nowRestricted bool, err error) {
+func (c customerNames) leadFilter(ctx context.Context, tid tenant.ID, query string, scope leadscope.Scope, leads leadscope.LeadSource) (ids []string, restricted bool, err error) {
 	if query == "" {
-		return scopeIDs, restricted, nil
+		return scope.LeadFilter(ctx, leads, tenancy.ID(tid))
 	}
 	if c.dir == nil {
 		return nil, true, errors.New("customer search needs the lead directory wired")
 	}
-	matches, err := c.dir.SearchByName(ctx, tenancy.ID(tid), query, maxCustomerMatches+1)
+	var matches []string
+	switch {
+	case scope.Unrestricted():
+		matches, err = c.dir.SearchByName(ctx, tenancy.ID(tid), query, maxCustomerMatches+1)
+	case scope.MemberCount() == 0:
+		return nil, true, nil // the scope sees no lead: nothing to search
+	default:
+		matches, err = c.dir.SearchByNameAssignedTo(ctx, tenancy.ID(tid), query, scope.Members(), maxCustomerMatches+1)
+	}
 	if err != nil {
 		return nil, true, fmt.Errorf("customer search: %w", err)
 	}
 	if len(matches) > maxCustomerMatches {
 		return nil, true, ErrCustomerSearchTooBroad
 	}
-	if !restricted {
-		return matches, true, nil
-	}
-	inScope := make(map[string]struct{}, len(scopeIDs))
-	for _, id := range scopeIDs {
-		inScope[id] = struct{}{}
-	}
-	both := matches[:0:0]
-	for _, id := range matches {
-		if _, ok := inScope[id]; ok {
-			both = append(both, id)
-		}
-	}
-	return both, true, nil
+	return matches, true, nil
 }

@@ -759,6 +759,54 @@ func (q *Queries) SearchLeadIDsByName(ctx context.Context, arg SearchLeadIDsByNa
 	return items, nil
 }
 
+const searchLeadIDsByNameAssignedTo = `-- name: SearchLeadIDsByNameAssignedTo :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = ANY($2::uuid[])
+  AND  contact_name_key >= $3::text
+  AND  contact_name_key <  $4::text
+LIMIT  $5::int
+`
+
+type SearchLeadIDsByNameAssignedToParams struct {
+	TenantID  pgtype.UUID
+	Assignees []pgtype.UUID
+	KeyFrom   string
+	KeyTo     string
+	RowLimit  int32
+}
+
+// SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
+// one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
+// the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key: the company, then each
+// member, then the same name-key range, so the read touches only in-scope matches.
+func (q *Queries) SearchLeadIDsByNameAssignedTo(ctx context.Context, arg SearchLeadIDsByNameAssignedToParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByNameAssignedTo,
+		arg.TenantID,
+		arg.Assignees,
+		arg.KeyFrom,
+		arg.KeyTo,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateCrmLead = `-- name: UpdateCrmLead :exec
 UPDATE crm.crm_leads
 SET    stage                      = $2,

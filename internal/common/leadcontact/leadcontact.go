@@ -31,4 +31,9 @@ type Directory interface {
 	// range is what stays indexed at any company size. The caller asks for one more than it accepts to
 	// learn that a search was too broad.
 	SearchByName(ctx context.Context, tenantID tenancy.ID, query string, limit int) ([]string, error)
+	// SearchByNameAssignedTo is [Directory.SearchByName] inside a restricted lead scope: only the leads
+	// whose current assignee is one of assignees (the members of a restricted lead scope), at most limit of
+	// them. The scope is applied in the read itself, so a caller's cap counts only the leads they may
+	// see and a "too broad" answer says nothing about the rest of the company.
+	SearchByNameAssignedTo(ctx context.Context, tenantID tenancy.ID, query string, assignees []string, limit int) ([]string, error)
 }

@@ -12,7 +12,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -167,11 +166,8 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 		return pagination.Page[OrderView]{}, errors.New("orders list_orders: tenant id required")
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads)
 	if err != nil {
-		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
-	}
-	if leadIDs, restricted, err = h.customers.narrow(ctx, q.TenantID, q.Filter.Customer, leadIDs, restricted); err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	if restricted && len(leadIDs) == 0 {
@@ -232,11 +228,8 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 		return pagination.Page[QuotationView]{}, errors.New("orders list_quotations: tenant id required")
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads)
 	if err != nil {
-		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
-	}
-	if leadIDs, restricted, err = h.customers.narrow(ctx, q.TenantID, q.Filter.Customer, leadIDs, restricted); err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	if restricted && len(leadIDs) == 0 {

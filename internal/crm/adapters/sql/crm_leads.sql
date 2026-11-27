@@ -148,6 +148,19 @@ WHERE  tenant_id = $1
 ORDER  BY contact_name_key, id
 LIMIT  sqlc.arg('row_limit')::int;
 
+-- name: SearchLeadIDsByNameAssignedTo :many
+-- SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
+-- one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
+-- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key: the company, then each
+-- member, then the same name-key range, so the read touches only in-scope matches.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
+  AND  contact_name_key >= sqlc.arg('key_from')::text
+  AND  contact_name_key <  sqlc.arg('key_to')::text
+LIMIT  sqlc.arg('row_limit')::int;
+
 -- name: FindLeadHoldingPhone :one
 -- The company's lead that already holds a phone, the oldest first, other than `except` (the lead being
 -- edited; NULL when creating). Served by idx_crm_leads_tenant_phone.

@@ -93,6 +93,43 @@ func (d *LeadDirectory) SearchByName(ctx context.Context, tenantID tenancy.ID, q
 	return out, nil
 }
 
+// SearchByNameAssignedTo satisfies [leadcontact.Directory]: the same range, inside the scope's members.
+func (d *LeadDirectory) SearchByNameAssignedTo(ctx context.Context, tenantID tenancy.ID, query string, assignees []string, limit int) ([]string, error) {
+	tid, err := uuid.Parse(string(tenantID))
+	if err != nil {
+		return nil, fmt.Errorf("crm lead directory: parse tenant id %q: %w", tenantID, err)
+	}
+	members := make([]pgtype.UUID, 0, len(assignees)) // never nil: NULL would make "= ANY" match nothing by accident
+	for _, s := range assignees {
+		id, perr := uuid.Parse(s)
+		if perr != nil {
+			return nil, fmt.Errorf("crm lead directory: parse assignee id %q: %w", s, perr)
+		}
+		members = append(members, pgconv.PgUUID(id))
+	}
+	out := []string{}
+	if len(members) == 0 {
+		return out, nil
+	}
+	err = d.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		from, to := nameKeyRange(query)
+		rows, qerr := d.q.WithTx(tx).SearchLeadIDsByNameAssignedTo(ctx, db.SearchLeadIDsByNameAssignedToParams{
+			TenantID: pgconv.PgUUID(tid), Assignees: members, KeyFrom: from, KeyTo: to, RowLimit: int32(limit), //nolint:gosec // the caller's cap, a few thousand at most
+		})
+		if qerr != nil {
+			return fmt.Errorf("crm lead directory: scoped search: %w", qerr)
+		}
+		for _, id := range rows {
+			out = append(out, pgconv.UUIDFromPg(id).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // nameKeyRange is the half-open range [from, to) of lower-cased names that start with query: the
 // lower-cased text, and the same text with its last character raised by one. Plain characters, so a
 // person typing "50%" or "a_b" searches for exactly those (there are no wildcards in a range).
