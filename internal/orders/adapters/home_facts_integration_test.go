@@ -319,7 +319,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			"restrict_leads": restricted, "lead_ids": leads, "row_limit": int32(4), "order_ids": someOrders,
 			"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
 			"due_cutoff": newest.AddDate(0, 0, -30), "cut_16": newest.AddDate(0, 0, -16), "cut_31": newest.AddDate(0, 0, -31), "cut_61": newest.AddDate(0, 0, -61),
-			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "offset_minutes": int32(330),
+			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": newest.AddDate(0, 0, -7),
 		}
 	}
 	// Each statement must be served by its own index, exactly, for the whole company AND for a rep's

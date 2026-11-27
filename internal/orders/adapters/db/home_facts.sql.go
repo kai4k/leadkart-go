@@ -12,7 +12,7 @@ import (
 )
 
 const homeCollectedByDay = `-- name: HomeCollectedByDay :many
-SELECT (((p.received_at AT TIME ZONE 'UTC') + make_interval(mins => $1::int))::date)::date AS day,
+SELECT (floor(extract(epoch FROM (p.received_at - $1::timestamptz)) / 86400))::int AS day_index,
        sum(p.amount_paise)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = $2
@@ -28,7 +28,7 @@ ORDER  BY 1
 `
 
 type HomeCollectedByDayParams struct {
-	OffsetMinutes int32
+	DayZero       pgtype.Timestamptz
 	TenantID      pgtype.UUID
 	ReceivedFrom  pgtype.Timestamptz
 	ReceivedTo    pgtype.Timestamptz
@@ -37,19 +37,20 @@ type HomeCollectedByDayParams struct {
 }
 
 type HomeCollectedByDayRow struct {
-	Day   pgtype.Date
-	Paise int64
+	DayIndex int32
+	Paise    int64
 }
 
 // What came in per business day over [received_from, received_to): the payments window
 // is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
-// The business day is the instant read as UTC wall time plus the company's offset (its
-// commerce policy's business-day offset, the clock every Home window runs on), so the
-// date never depends on the database session's TimeZone (review RG1-I5): a timestamptz
-// cast to date would use it.
+// The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
+// the commerce policy's offset, the conversion of the orders list's placed days too):
+// day_zero is the first instant of a business day, and a payment's day is the whole days
+// since it (a fixed UTC offset has 24-hour days). No timestamptz is cast to a date, so the
+// database session's TimeZone never matters (review RG1-I5).
 func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDayParams) ([]HomeCollectedByDayRow, error) {
 	rows, err := q.db.Query(ctx, homeCollectedByDay,
-		arg.OffsetMinutes,
+		arg.DayZero,
 		arg.TenantID,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
@@ -63,7 +64,7 @@ func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDay
 	var items []HomeCollectedByDayRow
 	for rows.Next() {
 		var i HomeCollectedByDayRow
-		if err := rows.Scan(&i.Day, &i.Paise); err != nil {
+		if err := rows.Scan(&i.DayIndex, &i.Paise); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

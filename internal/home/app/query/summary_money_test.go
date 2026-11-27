@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
@@ -52,6 +53,10 @@ func TestCollections_LaysTheWeekOutOldestFirst_QuietDaysAreZero(t *testing.T) {
 	// The week is the company's: six business days back to the end of today (+05:30).
 	require.Equal(t, time.Date(2026, 11, 17, 18, 30, 0, 0, time.UTC), o.gotFrom)
 	require.Equal(t, time.Date(2026, 11, 24, 18, 30, 0, 0, time.UTC), o.gotTo)
+	// ... by the one business-day conversion the orders list's placed days use (integration todo 2).
+	today := expiry.BusinessDay(now, 330)
+	require.Equal(t, expiry.DayStart(today.AddDate(0, 0, -6), 330), o.gotFrom)
+	require.Equal(t, expiry.DayStart(today.AddDate(0, 0, 1), 330), o.gotTo)
 }
 
 func TestPaymentReminders_NameTheOverdueInvoices_DueIsIssuedPlusTerms(t *testing.T) {

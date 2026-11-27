@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -199,13 +200,15 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 }
 
 // CollectedByDay satisfies [homefacts.OrdersFacts]: the days with payments, oldest first
-// (the Home fills the quiet days in).
+// (the Home fills the quiet days in). The business day is the one conversion of the module
+// (expiry.BusinessDay / expiry.DayStart, the orders list's placed days use it too): the
+// statement counts whole days from the first instant of the business day `from` falls in.
 func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, offsetMinutes int) ([]homefacts.DayAmount, error) {
+	first := expiry.BusinessDay(from, offsetMinutes)
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayAmount, error) {
 		rows, err := q.HomeCollectedByDay(ctx, db.HomeCollectedByDayParams{
-			//nolint:gosec // a UTC offset in minutes is within +-1440
-			OffsetMinutes: int32(offsetMinutes),
-			TenantID:      s.tenant, ReceivedFrom: pgconv.PgRequiredTimestamp(from), ReceivedTo: pgconv.PgRequiredTimestamp(to),
+			DayZero:  pgconv.PgRequiredTimestamp(expiry.DayStart(first, offsetMinutes)),
+			TenantID: s.tenant, ReceivedFrom: pgconv.PgRequiredTimestamp(from), ReceivedTo: pgconv.PgRequiredTimestamp(to),
 			RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 		})
 		if err != nil {
@@ -213,7 +216,7 @@ func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r h
 		}
 		out := make([]homefacts.DayAmount, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, homefacts.DayAmount{Date: row.Day.Time.Format(time.DateOnly), Paise: row.Paise})
+			out = append(out, homefacts.DayAmount{Date: first.AddDate(0, 0, int(row.DayIndex)).Format(time.DateOnly), Paise: row.Paise})
 		}
 		return out, nil
 	})

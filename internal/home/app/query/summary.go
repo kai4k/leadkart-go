@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
@@ -158,16 +159,20 @@ type clock struct {
 	policy homefacts.BusinessPolicy
 }
 
+// newClock lays the business day over started through the one conversion the orders lists'
+// placed days use too (expiry.BusinessDay / expiry.DayStart at the commerce policy's offset):
+// the Home's "today" and a list's "placed today" are the same instants.
 func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
-	loc := time.FixedZone("business", p.OffsetMinutes*60)
-	local := started.In(loc)
-	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	month := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc)
+	off := p.OffsetMinutes
+	loc := time.FixedZone("business", off*60)
+	today := expiry.BusinessDay(started, off)
+	at := func(day time.Time) time.Time { return expiry.DayStart(day, off).In(loc) }
+	month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
 	return clock{
 		started: started, loc: loc, policy: p,
-		monthStart: month, monthEnd: month.AddDate(0, 1, 0),
-		dayStart: day, dayEnd: day.AddDate(0, 0, 1), weekStart: day.AddDate(0, 0, -6),
-		cutoff: started.AddDate(0, 0, -1), today: time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC),
+		monthStart: at(month), monthEnd: at(month.AddDate(0, 1, 0)),
+		dayStart: at(today), dayEnd: at(today.AddDate(0, 0, 1)), weekStart: at(today.AddDate(0, 0, -6)),
+		cutoff: started.AddDate(0, 0, -1), today: today,
 	}
 }
 
