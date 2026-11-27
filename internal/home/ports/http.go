@@ -2,9 +2,10 @@
 //
 //	GET /api/v1/home/summary?kind=owner|office|rep|accounts
 //
-// The route needs a signed-in member of a company and nothing more: every widget
-// carries the permission of its own app, and a widget the caller may not see is
-// absent from the answer (never null, never a placeholder).
+// The route needs a signed-in member of a company and nothing more (a member who may
+// see no widget gets a 200 with none): every widget carries the permission of its own
+// app, and a widget the caller may not see is absent from the answer (never null,
+// never a placeholder).
 package ports
 
 import (
@@ -31,14 +32,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, tea
 	if verifier == nil || stampValidator == nil {
 		return
 	}
-	// The route needs at least one permission some widget needs; each widget then checks
-	// its own. A member who holds none has no Home widget to show and is told 403.
-	p := permission.IdentityPermissions
-	anyWidget := authn.RequireAnyPermission(verifier, stampValidator,
-		p.Orders.Orders.ReadAll, p.Orders.Orders.Read, p.Orders.Invoices.Read, p.Orders.Payments.Read,
-		p.Users.View, p.Inventory.Stock.Read, p.Inventory.Catalog.Read, p.Dispatch.ConsignmentNotes.Read,
-		p.Crm.Leads.Read, p.Roles.Approve)
-	mux.Handle("GET /api/v1/home/summary", anyWidget(handleSummary(log, h, team)))
+	// The Home is every member's landing page (web review RW1-I1): the route needs a
+	// signed-in member with a fresh session and nothing more, and each widget checks its
+	// own permission in the handler (authn.Satisfies). A member who may see no widget
+	// gets a 200 with none in it. It is the caller's OWN company's Home: an operator's
+	// X-Tenant-Id scope is refused (403 tenant_scope_not_supported), as on the other
+	// routes whose authority is decided inline.
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
+	mux.Handle("GET /api/v1/home/summary", authn.RejectTenantScope(signedIn(handleSummary(log, h, team))))
 }
 
 func handleSummary(log *slog.Logger, h query.SummaryHandler, team leadscope.TeamReader) http.Handler {

@@ -4732,8 +4732,9 @@ paths:
         One call per Home. `kind` is the Home the web renders (`owner`, `office`, `rep` or
         `accounts`); an unknown kind is `400 invalid_kind`. Go answers only that kind's widgets, and
         only the ones the caller may see: a widget the caller lacks the permission for is ABSENT from
-        `widgets` (never `null`, never a locked placeholder). The route itself needs any one of the
-        permissions a widget needs (`x-required-permissions`), else 403.
+        `widgets` (never `null`, never a locked placeholder). The Home is every member's landing
+        page: the route needs only a signed-in member, and a member who may see no widget gets a
+        `200` whose `widgets` is `{}` (never a `403`).
 
         `scope` is the widest of `own`, `team`, `all` the caller's orders permissions grant
         (`orders.orders.read_all` is `all`, `read_team` is `team`), resolved ONCE per request; every
@@ -4757,19 +4758,18 @@ paths:
         is the customer's name, `state` Go's order state.
         `invoices_to_raise` (accounts, `orders.invoices.read`): packed orders waiting for an invoice,
         oldest first, at most four, `flag` `over_24h` when waiting longer than a day; `id` is the order id.
-      x-required-permissions: [orders.orders.read_all, orders.orders.read, orders.invoices.read, orders.payments.read, identity.users.view, inventory.stock.read, inventory.catalog.read, dispatch.consignment_notes.read, crm.leads.read, identity.roles.approve]
       parameters:
         - $ref: '#/components/parameters/XTenantId'
         - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
       responses:
         '200':
-          description: The Home's widgets
+          description: The Home's widgets (`{}` when the caller may see none)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HomeSummary' }
         '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { description: "`tenant_scope_not_supported` only: the Home is the caller's own company's; an operator's `X-Tenant-Id` scope is refused. Never for missing permissions.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders:
