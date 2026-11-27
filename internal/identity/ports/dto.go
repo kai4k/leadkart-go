@@ -150,6 +150,11 @@ type AuditEventDto struct {
 	ID      string `json:"id"`
 	Action  string `json:"action"`
 	ActorID string `json:"actor_id,omitzero"`
+	// ActorMembershipID and ActorName (C4-2) say which member of the company did it: the membership
+	// id the actor= filter and GET /users/names speak, and the display name (a member who has left
+	// keeps theirs). Both are omitted for a system event and for a support row.
+	ActorMembershipID string `json:"actor_membership_id,omitzero"`
+	ActorName         string `json:"actor_name,omitzero"`
 	// ChangedBySupport is true when LeadKart support acted in an impersonation session;
 	// the operator person id is then not shown on the tenant feed.
 	ChangedBySupport bool            `json:"changed_by_support,omitzero"`
@@ -176,8 +181,11 @@ type PlatformAccessDto struct {
 	ID               string `json:"id"`
 	Kind             string `json:"kind"` // "read" or "write"
 	OperatorPersonID string `json:"operator_person_id"`
-	TenantID         string `json:"tenant_id"`
-	Method           string `json:"method"`
+	// OperatorName is the staff member's display name (C4-2); omitted when none is on file. Only
+	// this platform trail names staff: a company feed shows that support acted, never who.
+	OperatorName string `json:"operator_name,omitzero"`
+	TenantID     string `json:"tenant_id"`
+	Method       string `json:"method"`
 	// Route is the matched pattern, e.g. "GET /api/v1/users/{userId}", never the raw path.
 	Route      string            `json:"route"`
 	PathIDs    map[string]string `json:"path_ids,omitzero"`
@@ -492,6 +500,18 @@ type ListPersonMembershipsResponse struct {
 // Cross-tenant operator dashboard listing.
 type ListAllTenantsResponse struct {
 	Tenants []TenantDto `json:"tenants"`
+	// HasMore / NextCursor are the keyset envelope of the page (ADR 0038, C3-3).
+	HasMore    bool   `json:"has_more"`
+	NextCursor string `json:"next_cursor,omitzero"`
+	// StatusCounts are the whole platform's per status, whatever the filter is; first page only.
+	StatusCounts *TenantStatusCountsDto `json:"status_counts,omitzero"`
+}
+
+// TenantStatusCountsDto is the number of companies per status (the chips of the operator's list).
+type TenantStatusCountsDto struct {
+	Active    int64 `json:"active"`
+	Suspended int64 `json:"suspended"`
+	Pending   int64 `json:"pending"`
 }
 
 // ListTenantsResponse — GET /api/v1/tenants?slug=acme. Canonical slug
@@ -586,6 +606,9 @@ type RoleDto struct {
 	// IsActive is false for an inactive role: it confers nothing, takes no new holder and cannot
 	// be edited until it is reactivated (ADR 0073). A role is never deleted.
 	IsActive bool `json:"is_active"`
+	// MemberCount is how many ACTIVE members hold the role (C4-1). Absent when the caller lacks
+	// identity.users.view, the rule the roster read has; 0 is a real answer, so it is a pointer.
+	MemberCount *int `json:"member_count,omitzero"`
 }
 
 // ListRolesResponse — GET /api/v1/roles. ?status=active|inactive|all (default active).
@@ -662,6 +685,9 @@ type TenantDto struct {
 	TimeZone          string            `json:"time_zone,omitzero"`
 	DateFormat        string            `json:"date_format,omitzero"`
 	Currency          string            `json:"currency,omitzero"`
+	// Version counts the section edits that changed the company (C5-1; 0 when never edited): send it
+	// back as expected_version on a section PATCH.
+	Version int64 `json:"version"`
 }
 
 // AdminAddressDto is the postal-address slice of [TenantDto].
@@ -689,6 +715,10 @@ type PasswordPolicyDto struct {
 type UpdateTenantProfileRequest struct {
 	LegalName   string `json:"legal_name"`
 	DisplayName string `json:"display_name"`
+	// ExpectedVersion is the TenantDto.version the form was loaded at (C5-1, optional on all five
+	// section PATCHes): a stale one is 409 tenant_version_conflict and nothing changes; absent keeps
+	// last-write-wins.
+	ExpectedVersion *int64 `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantStatutoryRequest — PATCH /api/v1/tenants/{tenantId}/statutory.
@@ -698,17 +728,20 @@ type UpdateTenantStatutoryRequest struct {
 	GSTNumber         string `json:"gst_number"`
 	PANNumber         string `json:"pan_number"`
 	DrugLicenceNumber string `json:"drug_licence_number"`
+	ExpectedVersion   *int64 `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantAdminContactRequest — PATCH .../admin-contact.
 type UpdateTenantAdminContactRequest struct {
-	Phone   string          `json:"phone"`
-	Address AdminAddressDto `json:"address"`
+	Phone           string          `json:"phone"`
+	Address         AdminAddressDto `json:"address"`
+	ExpectedVersion *int64          `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantSettingsRequest — PATCH .../settings.
 type UpdateTenantSettingsRequest struct {
-	PasswordPolicy PasswordPolicyDto `json:"password_policy"`
+	PasswordPolicy  PasswordPolicyDto `json:"password_policy"`
+	ExpectedVersion *int64            `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantDisplayPreferencesRequest — PATCH .../display-preferences.
@@ -717,6 +750,8 @@ type UpdateTenantDisplayPreferencesRequest struct {
 	TimeZone   string `json:"time_zone"`
 	DateFormat string `json:"date_format"`
 	Currency   string `json:"currency"`
+	// ExpectedVersion: see UpdateTenantProfileRequest.
+	ExpectedVersion *int64 `json:"expected_version" optional:"true"`
 }
 
 // SuspendTenantRequest — POST .../suspend. Reason required (data-retention.md audit).
@@ -877,6 +912,10 @@ type ErrorResponse struct {
 	// extension; only 409 role_in_use carries it). HolderNames are up to five of their display names.
 	Holders     *int     `json:"holders,omitzero"`
 	HolderNames []string `json:"holder_names,omitzero"`
+
+	// CurrentVersion is the version a company is at now (RFC 9457 extension; only 409
+	// tenant_version_conflict carries it, C5-1). A pointer so version 0 is still sent.
+	CurrentVersion *int64 `json:"current_version,omitzero"`
 }
 
 // UserPermissionOverridesDto is a member's live permission overrides: the

@@ -16,7 +16,7 @@ func ownerScenario() deps {
 		offset: 330, terms: 30,
 		queues: map[string]homefacts.WaitingOrders{
 			"confirmed": {Total: 7, OverCutoff: 1, Oldest: []homefacts.OrderRow{{ID: "o0", CustomerLeadID: "l1", Items: 2, At: now.Add(-3 * time.Hour)}}},
-			"packed":    {Total: 4, OverCutoff: 2, Oldest: []homefacts.OrderRow{{ID: "o1", CustomerLeadID: "l1", Items: 3, At: now.Add(-30 * time.Hour)}}},
+			"packed":    {Total: 4, OverCutoff: 2, Oldest: []homefacts.OrderRow{{ID: "o1", Number: "SO-0412", CustomerLeadID: "l1", Items: 3, At: now.Add(-30 * time.Hour)}}},
 			"invoiced":  {Total: 2},
 		},
 		counts: []homefacts.StateCount{{State: "quotation_approved", Count: 5}, {State: "confirmed", Count: 3}, {State: "cancelled", Count: 2}},
@@ -100,7 +100,7 @@ func TestToday_EachKindTheCallerMaySee_WithItsFirstRecord_AndNoKindWithNothingTo
 	t.Parallel()
 	s := askAs(t, ownerScenario(), query.KindOwner, everything...)
 	require.Equal(t, &query.Today{Count: 5, Items: []query.Row{
-		{ID: "o1", Kind: "orders_wait_for_invoice", Flag: new("over_24h"), Subject: query.Subject{Name: "Sai Medicals", Minutes: new(int64(1800)), Items: new(int64(4))}},
+		{ID: "o1", Kind: "orders_wait_for_invoice", Flag: new("over_24h"), Subject: query.Subject{Name: "Sai Medicals", Ref: "SO-0412", Minutes: new(int64(1800)), Items: new(int64(4))}},
 		{ID: "i1", Kind: "overdue_to_collect", Flag: new("overdue"), Subject: query.Subject{Name: "Samarth Agencies", Ref: "INV-1", Days: new(int64(38)), Items: new(int64(3))}, AmountPaise: new(int64(18000000))},
 		{ID: "c1", Kind: "late_deliveries", Flag: new("late"), Subject: query.Subject{Name: "Sanjivani Medicals", Place: "Latur", Days: new(int64(2)), Items: new(int64(2))}},
 		{ID: "b1", Kind: "batch_expiring", Flag: new("expiring"), Subject: query.Subject{Product: "Azee 250", Batch: "B7", Days: new(int64(37)), Items: new(int64(2))}},

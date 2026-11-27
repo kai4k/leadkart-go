@@ -11,6 +11,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countTenantsByStatus = `-- name: CountTenantsByStatus :many
+SELECT status, count(*)::bigint AS total
+FROM   identity.tenants
+GROUP  BY status
+`
+
+type CountTenantsByStatusRow struct {
+	Status string
+	Total  int64
+}
+
+// The status chips: one grouped read of the whole table.
+func (q *Queries) CountTenantsByStatus(ctx context.Context) ([]CountTenantsByStatusRow, error) {
+	rows, err := q.db.Query(ctx, countTenantsByStatus)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountTenantsByStatusRow
+	for rows.Next() {
+		var i CountTenantsByStatusRow
+		if err := rows.Scan(&i.Status, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getTenantByID = `-- name: GetTenantByID :one
 SELECT id, slug, legal_name, display_name, status,
        created_at, activated_at, suspended_at,
@@ -21,7 +53,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 WHERE  id = $1
 `
@@ -59,6 +91,63 @@ func (q *Queries) GetTenantByID(ctx context.Context, id pgtype.UUID) (IdentityTe
 		&i.TimeZone,
 		&i.DateFormat,
 		&i.Currency,
+		&i.Version,
+	)
+	return i, err
+}
+
+const getTenantByIDForUpdate = `-- name: GetTenantByIDForUpdate :one
+SELECT id, slug, legal_name, display_name, status,
+       created_at, activated_at, suspended_at,
+       gst_number, pan_number, drug_licence_number,
+       admin_phone, admin_address_street, admin_address_city,
+       admin_address_district, admin_address_state, admin_address_state_code,
+       admin_address_pincode,
+       password_min_length, password_require_uppercase, password_require_lowercase,
+       password_require_digit, password_require_symbol,
+       password_max_failed_attempts, password_lockout_minutes,
+       locale, time_zone, date_format, currency, version
+FROM   identity.tenants
+WHERE  id = $1
+FOR UPDATE
+`
+
+// UpdateByID's load: locks the row until the transaction ends, so two section edits of one company
+// serialise and the version check of the second sees the first's commit (C5-1).
+func (q *Queries) GetTenantByIDForUpdate(ctx context.Context, id pgtype.UUID) (IdentityTenant, error) {
+	row := q.db.QueryRow(ctx, getTenantByIDForUpdate, id)
+	var i IdentityTenant
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.LegalName,
+		&i.DisplayName,
+		&i.Status,
+		&i.CreatedAt,
+		&i.ActivatedAt,
+		&i.SuspendedAt,
+		&i.GstNumber,
+		&i.PanNumber,
+		&i.DrugLicenceNumber,
+		&i.AdminPhone,
+		&i.AdminAddressStreet,
+		&i.AdminAddressCity,
+		&i.AdminAddressDistrict,
+		&i.AdminAddressState,
+		&i.AdminAddressStateCode,
+		&i.AdminAddressPincode,
+		&i.PasswordMinLength,
+		&i.PasswordRequireUppercase,
+		&i.PasswordRequireLowercase,
+		&i.PasswordRequireDigit,
+		&i.PasswordRequireSymbol,
+		&i.PasswordMaxFailedAttempts,
+		&i.PasswordLockoutMinutes,
+		&i.Locale,
+		&i.TimeZone,
+		&i.DateFormat,
+		&i.Currency,
+		&i.Version,
 	)
 	return i, err
 }
@@ -73,7 +162,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 WHERE  slug = $1
 `
@@ -111,6 +200,7 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (IdentityTen
 		&i.TimeZone,
 		&i.DateFormat,
 		&i.Currency,
+		&i.Version,
 	)
 	return i, err
 }
@@ -216,7 +306,7 @@ SELECT id, slug, legal_name, display_name, status,
        password_min_length, password_require_uppercase, password_require_lowercase,
        password_require_digit, password_require_symbol,
        password_max_failed_attempts, password_lockout_minutes,
-       locale, time_zone, date_format, currency
+       locale, time_zone, date_format, currency, version
 FROM   identity.tenants
 ORDER  BY created_at DESC
 `
@@ -264,6 +354,99 @@ func (q *Queries) ListAllTenants(ctx context.Context) ([]IdentityTenant, error) 
 			&i.TimeZone,
 			&i.DateFormat,
 			&i.Currency,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantsPage = `-- name: ListTenantsPage :many
+SELECT id, slug, legal_name, display_name, status,
+       created_at, activated_at, suspended_at,
+       gst_number, pan_number, drug_licence_number,
+       admin_phone, admin_address_street, admin_address_city,
+       admin_address_district, admin_address_state, admin_address_state_code,
+       admin_address_pincode,
+       password_min_length, password_require_uppercase, password_require_lowercase,
+       password_require_digit, password_require_symbol,
+       password_max_failed_attempts, password_lockout_minutes,
+       locale, time_zone, date_format, currency, version
+FROM   identity.tenants
+WHERE  slug <> $1::text
+  AND  ($2::text = '' OR status = $2::text)
+  AND  ($3::text = ''
+        OR (lower(slug) || ' ' || lower(legal_name) || ' ' || lower(display_name)) ILIKE $3::text)
+  AND  (created_at, id) < ($4::timestamptz, $5::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $6
+`
+
+type ListTenantsPageParams struct {
+	ExcludeSlug     string
+	Status          string
+	Pattern         string
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.UUID
+	RowLimit        int32
+}
+
+// The operator's companies list (C3-3): newest first, keyset on (created_at, id) DESC, optionally of
+// one status and/or whose names contain the search. The platform company is not in it (the list puts it
+// first itself). The table is not behind RLS, so the trigram expression below is the one of
+// idx_tenants_search_trgm and that index serves the search; status ” / search ” = off.
+func (q *Queries) ListTenantsPage(ctx context.Context, arg ListTenantsPageParams) ([]IdentityTenant, error) {
+	rows, err := q.db.Query(ctx, listTenantsPage,
+		arg.ExcludeSlug,
+		arg.Status,
+		arg.Pattern,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityTenant
+	for rows.Next() {
+		var i IdentityTenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.Slug,
+			&i.LegalName,
+			&i.DisplayName,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ActivatedAt,
+			&i.SuspendedAt,
+			&i.GstNumber,
+			&i.PanNumber,
+			&i.DrugLicenceNumber,
+			&i.AdminPhone,
+			&i.AdminAddressStreet,
+			&i.AdminAddressCity,
+			&i.AdminAddressDistrict,
+			&i.AdminAddressState,
+			&i.AdminAddressStateCode,
+			&i.AdminAddressPincode,
+			&i.PasswordMinLength,
+			&i.PasswordRequireUppercase,
+			&i.PasswordRequireLowercase,
+			&i.PasswordRequireDigit,
+			&i.PasswordRequireSymbol,
+			&i.PasswordMaxFailedAttempts,
+			&i.PasswordLockoutMinutes,
+			&i.Locale,
+			&i.TimeZone,
+			&i.DateFormat,
+			&i.Currency,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -366,7 +549,8 @@ SET    legal_name                  = $2,
        locale                       = $24,
        time_zone                    = $25,
        date_format                  = $26,
-       currency                     = $27
+       currency                     = $27,
+       version                      = $28
 WHERE  id = $1
 `
 
@@ -398,6 +582,7 @@ type UpdateTenantParams struct {
 	TimeZone                  string
 	DateFormat                string
 	Currency                  string
+	Version                   int64
 }
 
 // General-purpose update covering UpdateProfile + UpdateStatutory +
@@ -435,6 +620,7 @@ func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) erro
 		arg.TimeZone,
 		arg.DateFormat,
 		arg.Currency,
+		arg.Version,
 	)
 	return err
 }

@@ -277,6 +277,7 @@ type MyOrders struct {
 // OrderLine is one order of MyOrders.
 type OrderLine struct {
 	ID         string `json:"id"`
+	Ref        string `json:"ref"` // the order's human number, SO-0412
 	Name       string `json:"name"`
 	TotalPaise int64  `json:"total_paise"`
 	State      string `json:"state"`
@@ -303,7 +304,9 @@ type InvoicesToRaise struct {
 
 // InvoiceToRaise is one packed order waiting for its invoice, oldest first.
 type InvoiceToRaise struct {
-	ID          string  `json:"id"`
+	ID  string `json:"id"`
+	Ref string `json:"ref"` // the order's human number, SO-0412
+
 	Name        string  `json:"name"`
 	Place       string  `json:"place"`
 	Items       int64   `json:"items"`

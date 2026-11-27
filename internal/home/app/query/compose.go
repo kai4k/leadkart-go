@@ -217,7 +217,7 @@ func ordersMonth(clk clock, g gathered) *OrdersMonth {
 func myOrders(rows []homefacts.OrderRow, nm resolved) *MyOrders {
 	out := &MyOrders{Items: make([]OrderLine, 0, len(rows))}
 	for _, r := range rows {
-		out.Items = append(out.Items, OrderLine{ID: r.ID, Name: nm.lead(r.CustomerLeadID).Name, TotalPaise: r.TotalPaise, State: r.State})
+		out.Items = append(out.Items, OrderLine{ID: r.ID, Ref: r.Number, Name: nm.lead(r.CustomerLeadID).Name, TotalPaise: r.TotalPaise, State: r.State})
 	}
 	return out
 }
@@ -227,7 +227,7 @@ func invoicesToRaise(clk clock, w homefacts.WaitingOrders, nm resolved) *Invoice
 	out := &InvoicesToRaise{Count: w.Total, Items: make([]InvoiceToRaise, 0, len(w.Oldest))}
 	for _, r := range w.Oldest {
 		n := nm.lead(r.CustomerLeadID)
-		it := InvoiceToRaise{ID: r.ID, Name: n.Name, Place: n.City, Items: r.Items, AmountPaise: r.TotalPaise}
+		it := InvoiceToRaise{ID: r.ID, Ref: r.Number, Name: n.Name, Place: n.City, Items: r.Items, AmountPaise: r.TotalPaise}
 		if r.At.Before(cutoff) {
 			it.Flag = new(flagOver24h)
 		}

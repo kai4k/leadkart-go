@@ -90,6 +90,8 @@ func newAccessWorld(t *testing.T) *accessWorld {
 		Commands: app.Commands{
 			BulkAssignLeads:       command.NewBulkAssignLeadsHandler(assign, w.leads, inlineUoW{}, uuid.NewString),
 			AssignLead:            command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
+			CreateLead:            command.NewCreateLeadHandler(w.leads, w.leads, history, crmleadtest.InlineTenantUoW{}, now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
+			UpdateLeadProfile:     command.NewUpdateLeadProfileHandler(w.leads, w.leads, crmleadtest.InlineTenantUoW{}, now),
 			ChangeLeadStage:       command.NewChangeLeadStageHandler(w.leads, now),
 			ChangeLeadTemperature: command.NewChangeLeadTemperatureHandler(w.leads, now),
 			LogCall:               command.NewLogCallHandler(w.leads, calls, crmleadtest.InlineTenantUoW{}, now, func() calllog.ID { return calllog.ID(uuid.NewString()) }),
@@ -166,6 +168,9 @@ func accessRoutes() []accessRoute {
 			func(t *testing.T, w *accessWorld) bool { return w.reminder(t).State() == reminder.StateSent }},
 		{"cancel reminder", func(w *accessWorld) http.Handler { return handleCancelReminder(log, w.app) }, `{"reason":"no longer needed"}`, "reminderId", http.StatusNoContent,
 			func(t *testing.T, w *accessWorld) bool { return w.reminder(t).State() == reminder.StateCancelled }},
+		// appended, not inserted: a test above addresses "mark reminder sent" by its index
+		{"update profile", func(w *accessWorld) http.Handler { return handleUpdateLead(log, w.app) }, `{"city":"Ujjain"}`, "leadId", http.StatusOK,
+			func(t *testing.T, w *accessWorld) bool { return w.lead(t).Profile().City == "Ujjain" }},
 	}
 }
 

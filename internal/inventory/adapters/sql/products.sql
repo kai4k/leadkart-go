@@ -134,6 +134,9 @@ WHERE  p.id = sqlc.arg('id');
 --   manufacturer         ''   exact, case-insensitive
 --   low_stock            false; true = reorder_level > 0 AND sellable stock <
 --                        reorder_level (the reorder scan's rule)
+--   quarantined          false; true = at least one batch with units set apart
+--                        (quantity_quarantined > 0), found through the partial index
+--                        idx_batches_tenant_quarantined (C-7)
 --   expiring_filter      false; true = a sellable batch with stock whose LAST
 --                        SELLABLE DAY is on or before the window's end:
 --                        expiry_date <= expiring_upper
@@ -188,6 +191,11 @@ AND    (
 AND    (
         NOT sqlc.arg('expiring_filter')::boolean
         OR s.earliest_expiry <= sqlc.arg('expiring_upper')::date
+       )
+AND    (
+        NOT sqlc.arg('quarantined')::boolean
+        OR EXISTS (SELECT 1 FROM inventory.batches qb
+                   WHERE  qb.tenant_id = p.tenant_id AND qb.product_id = p.id AND qb.quantity_quarantined > 0)
        )
 AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY p.created_at DESC, p.id DESC

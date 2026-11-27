@@ -296,6 +296,17 @@ JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
   AND  m.id = ANY(sqlc.arg(ids)::uuid[]);
 
+-- name: ListActorsInTenantByPersons :many
+-- C4-2: names the people behind a page of audit rows, one read for the page: the member of ONE
+-- tenant for each person asked, any status (a leaver still has a name). One membership per person
+-- per tenant (uq_memberships_person_tenant), so a primary-key-sized probe per person. Nothing but
+-- the display-name parts is selected.
+SELECT m.id AS membership_id, m.person_id, p.first_name, p.last_name
+FROM   identity.tenant_memberships m
+JOIN   identity.persons p ON p.id = m.person_id
+WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  m.person_id = ANY(sqlc.arg(person_ids)::uuid[]);
+
 -- name: ListInactiveMembershipsInTenantPage :many
 -- Keyset-paginated INACTIVE listing (the ?status=inactive form of the users
 -- list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's
@@ -332,18 +343,30 @@ SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
        m.created_by_membership_id
 FROM   identity.tenant_memberships m
-WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
-  AND  (sqlc.arg(status_filter)::text = 'all' OR m.status = sqlc.arg(status_filter)::text)
-  AND  (sqlc.narg(reports_to)::uuid IS NULL OR m.reports_to = sqlc.narg(reports_to)::uuid)
-  AND  (sqlc.arg(manager_filter)::text = ''
-        OR (sqlc.arg(manager_filter)::text = 'none' AND m.reports_to IS NULL)
-        OR (sqlc.arg(manager_filter)::text = 'inactive' AND EXISTS (
+JOIN   identity.persons p ON p.id = m.person_id
+WHERE  m.tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  (sqlc.arg('status_filter')::text = 'all' OR m.status = sqlc.arg('status_filter')::text)
+  AND  (sqlc.narg('reports_to')::uuid IS NULL OR m.reports_to = sqlc.narg('reports_to')::uuid)
+  AND  (sqlc.arg('manager_filter')::text = ''
+        OR (sqlc.arg('manager_filter')::text = 'none' AND m.reports_to IS NULL)
+        OR (sqlc.arg('manager_filter')::text = 'inactive' AND EXISTS (
               SELECT 1 FROM identity.tenant_memberships mgr
               WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'inactive')))
-  AND  (sqlc.narg(role_id)::uuid IS NULL OR EXISTS (
+  AND  (sqlc.narg('role_id')::uuid IS NULL OR EXISTS (
               SELECT 1 FROM identity.role_assignments ra
-              WHERE  ra.membership_id = m.id AND ra.role_id = sqlc.narg(role_id)::uuid))
-  AND  (m.joined_at, m.id) < (sqlc.arg(before_joined_at)::timestamptz, sqlc.arg(before_id)::uuid)
+              WHERE  ra.membership_id = m.id AND ra.role_id = sqlc.narg('role_id')::uuid))
+  -- the directory search (C3-2): `search_pattern` is a LIKE pattern, '' = no search; it matches the
+  -- person's name (first and last), the email, the member's designation or department. Behind
+  -- row-level security Postgres cannot serve a LIKE or a trigram operator from an index (they are not
+  -- leakproof: proleakproof is false for textlike, texticlike and lower(text), measured), so the walk
+  -- is bounded another way: the tenant's own members (idx_memberships_tenant) and a primary-key probe
+  -- of the person per candidate. A company is thousands of members, never the whole platform.
+  AND  (sqlc.arg('search_pattern')::text = ''
+        OR m.designation ILIKE sqlc.arg('search_pattern')::text
+        OR m.department  ILIKE sqlc.arg('search_pattern')::text
+        OR (p.first_name || ' ' || p.last_name) ILIKE sqlc.arg('search_pattern')::text
+        OR p.email ILIKE sqlc.arg('search_pattern')::text)
+  AND  (m.joined_at, m.id) < (sqlc.arg('before_joined_at')::timestamptz, sqlc.arg('before_id')::uuid)
 ORDER  BY m.joined_at DESC, m.id DESC
 LIMIT  sqlc.arg('limit');
 

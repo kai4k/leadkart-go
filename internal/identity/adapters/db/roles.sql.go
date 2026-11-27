@@ -11,6 +11,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countActiveHoldersByRole = `-- name: CountActiveHoldersByRole :many
+SELECT ra.role_id, count(*) AS holders
+FROM   identity.role_assignments   ra
+JOIN   identity.tenant_memberships m ON m.id = ra.membership_id
+WHERE  ra.tenant_id = $1
+  AND  m.tenant_id  = $1
+  AND  m.status     = 'active'
+GROUP  BY ra.role_id
+`
+
+type CountActiveHoldersByRoleRow struct {
+	RoleID  pgtype.UUID
+	Holders int64
+}
+
+// C4-1: how many ACTIVE members of the tenant hold each role, one grouped read for the whole
+// catalog. Both sides are bound to the tenant (idx_role_assignments_tenant, idx_memberships_tenant), so
+// no other company's rows are read; a member who left no longer counts. A role nobody holds has no row.
+func (q *Queries) CountActiveHoldersByRole(ctx context.Context, tenantID pgtype.UUID) ([]CountActiveHoldersByRoleRow, error) {
+	rows, err := q.db.Query(ctx, countActiveHoldersByRole, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountActiveHoldersByRoleRow
+	for rows.Next() {
+		var i CountActiveHoldersByRoleRow
+		if err := rows.Scan(&i.RoleID, &i.Holders); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getRoleByID = `-- name: GetRoleByID :one
 SELECT id, tenant_id, name, is_system_default, is_super_admin,
        hierarchy_level, permissions, created_at,

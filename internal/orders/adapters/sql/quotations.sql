@@ -6,20 +6,20 @@ INSERT INTO orders.quotations (
     id, tenant_id, customer_lead_id, state, revisions,
     approved_at, approved_by_membership_id,
     rejected_at, rejected_by_membership_id, rejection_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id, number_seq
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
     $8, $9, $10,
-    $11, $12
+    $11, $12, $13
 );
 
 -- name: GetQuotationByID :one
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id
-FROM   orders.quotations
+       created_at, created_by_membership_id, number_seq
+FROM  orders.quotations
 WHERE  id = $1;
 
 -- name: GetQuotationByIDForUpdate :one
@@ -28,8 +28,8 @@ WHERE  id = $1;
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id
-FROM   orders.quotations
+       created_at, created_by_membership_id, number_seq
+FROM  orders.quotations
 WHERE  id = $1
 FOR UPDATE;
 
@@ -53,8 +53,8 @@ WHERE id = $1;
 SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id
-FROM   orders.quotations
+       created_at, created_by_membership_id, number_seq
+FROM  orders.quotations
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))

@@ -44,6 +44,7 @@ func sampleItems() []quotation.LineItem {
 func sampleNewInput(t *testing.T) order.NewInput {
 	t.Helper()
 	return order.NewInput{
+		NumberSeq:             1,
 		ID:                    order.ID(ids.NewV7().String()),
 		TenantID:              tenant.ID(ids.NewV7().String()),
 		ApprovedQuotationID:   quotation.ID(ids.NewV7().String()),

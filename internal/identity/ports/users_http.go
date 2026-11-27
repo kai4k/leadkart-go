@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -168,6 +169,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			ReportsTo: filters.ReportsTo,
 			Manager:   filters.Manager,
 			RoleID:    filters.RoleID,
+			Query:     filters.Query,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list users failed", "err", err)
@@ -203,6 +205,7 @@ type userListFilters struct {
 	ReportsTo membership.ID
 	Manager   membership.ManagerFilter
 	RoleID    role.ID
+	Query     string
 }
 
 // parseUserListFilters reads ?reports_to= (a member id), ?manager=none|inactive and ?role= (a role
@@ -232,6 +235,17 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 		return f, false
 	}
 	f.Manager = m
+	if raw := strings.TrimSpace(q.Get("q")); raw != "" {
+		switch n := utf8.RuneCountInString(raw); {
+		case n < 2:
+			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
+			return f, false
+		case n > 100:
+			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
+			return f, false
+		}
+		f.Query = raw
+	}
 	return f, true
 }
 

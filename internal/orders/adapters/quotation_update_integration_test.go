@@ -30,7 +30,7 @@ func TestQuotationRepository_UpdateByID_ReviseApproveReject(t *testing.T) {
 	actor := membership.ID(uuid.NewString())
 
 	newQuote := func() quotation.ID {
-		q, err := quotation.New(quotation.NewInput{
+		q, err := quotation.New(quotation.NewInput{NumberSeq: nextDocSeq(),
 			ID:                    quotation.ID(uuid.NewString()),
 			TenantID:              tid,
 			CustomerLeadID:        quotation.CustomerLeadID(uuid.NewString()),

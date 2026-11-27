@@ -222,7 +222,7 @@ func TestScopeIsResolvedOnce_AndEveryWidgetReadsInsideIt(t *testing.T) {
 	t.Parallel()
 	team, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
 	require.NoError(t, err)
-	o := &fakeOrders{recent: []homefacts.OrderRow{{ID: "o1", CustomerLeadID: "l1", State: "packing", TotalPaise: 1290000}}}
+	o := &fakeOrders{recent: []homefacts.OrderRow{{ID: "o1", Number: "SO-0007", CustomerLeadID: "l1", State: "packing", TotalPaise: 1290000}}}
 	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Dr. Kulkarni Clinic", City: "Pune"}}}
 	a := &fakeAssigned{ids: []string{"l1", "l2"}}
 	s, err := handler(o, l, a).Handle(t.Context(), query.Query{
@@ -232,7 +232,7 @@ func TestScopeIsResolvedOnce_AndEveryWidgetReadsInsideIt(t *testing.T) {
 	require.EqualValues(t, 1, a.calls.Load(), "the lead ids are read once per request")
 	require.Equal(t, []homefacts.LeadRestriction{{Restricted: true, LeadIDs: []string{"l1", "l2"}}}, o.gotR)
 	require.Equal(t, "own", s.Scope)
-	require.Equal(t, []query.OrderLine{{ID: "o1", Name: "Dr. Kulkarni Clinic", TotalPaise: 1290000, State: "packing"}}, s.Widgets.MyOrders.Items)
+	require.Equal(t, []query.OrderLine{{ID: "o1", Ref: "SO-0007", Name: "Dr. Kulkarni Clinic", TotalPaise: 1290000, State: "packing"}}, s.Widgets.MyOrders.Items)
 }
 
 func TestTheZeroScopeSeesNothing_NotEverything(t *testing.T) {
@@ -248,8 +248,8 @@ func TestTheZeroScopeSeesNothing_NotEverything(t *testing.T) {
 func TestAccountsHome_InvoiceQueue_FlagsTheOnesPastTheCutoff_AndNamesThemInOneCall(t *testing.T) {
 	t.Parallel()
 	o := &fakeOrders{queues: map[string]homefacts.WaitingOrders{"packed": {Total: 11, OverCutoff: 1, Oldest: []homefacts.OrderRow{
-		{ID: "o1", CustomerLeadID: "l1", Items: 6, TotalPaise: 4230000, At: now.Add(-30 * time.Hour)},
-		{ID: "o2", CustomerLeadID: "l1", Items: 2, TotalPaise: 100, At: now.Add(-2 * time.Hour)},
+		{ID: "o1", Number: "SO-0100", CustomerLeadID: "l1", Items: 6, TotalPaise: 4230000, At: now.Add(-30 * time.Hour)},
+		{ID: "o2", Number: "SO-0101", CustomerLeadID: "l1", Items: 2, TotalPaise: 100, At: now.Add(-2 * time.Hour)},
 	}}}}
 	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Sai Medicals", City: "Pune"}}}
 	s, err := handler(o, l, &fakeAssigned{}).Handle(t.Context(), query.Query{
@@ -261,8 +261,8 @@ func TestAccountsHome_InvoiceQueue_FlagsTheOnesPastTheCutoff_AndNamesThemInOneCa
 	w := s.Widgets.InvoicesToRaise
 	require.EqualValues(t, 11, w.Count)
 	require.Equal(t, []query.InvoiceToRaise{
-		{ID: "o1", Name: "Sai Medicals", Place: "Pune", Items: 6, Flag: new("over_24h"), AmountPaise: 4230000},
-		{ID: "o2", Name: "Sai Medicals", Place: "Pune", Items: 2, AmountPaise: 100},
+		{ID: "o1", Ref: "SO-0100", Name: "Sai Medicals", Place: "Pune", Items: 6, Flag: new("over_24h"), AmountPaise: 4230000},
+		{ID: "o2", Ref: "SO-0101", Name: "Sai Medicals", Place: "Pune", Items: 2, AmountPaise: 100},
 	}, w.Items)
 }
 

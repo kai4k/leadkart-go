@@ -172,6 +172,80 @@ func (q *Queries) InsertConsignmentNote(ctx context.Context, arg InsertConsignme
 	return err
 }
 
+const listConsignmentNotesPage = `-- name: ListConsignmentNotesPage :many
+SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
+       box_count, weight_grams, expected_delivery_at,
+       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
+       created_at, created_by_membership_id
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = $1
+AND    ($2::text = '' OR status = $2)
+AND    (NOT $3::boolean OR order_id = ANY($4::uuid[]))
+AND    (created_at, id) < ($5::timestamptz, $6::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $7
+`
+
+type ListConsignmentNotesPageParams struct {
+	TenantID        pgtype.UUID
+	Status          string
+	RestrictOrders  bool
+	OrderIds        []pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+// The note list (C-3), newest first, keyset on (created_at, id) DESC per ADR 0038. Filters are off at
+// their neutral value: status ” = every status; restrict_orders false = every order of the company
+// (a restricted caller binds the orders of the leads they see). The optional filters stay catch-all
+// terms, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs
+// the shipped text under both plan modes and pins that the tenant's own keyset indexes serve it.
+func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignmentNotesPageParams) ([]DispatchConsignmentNote, error) {
+	rows, err := q.db.Query(ctx, listConsignmentNotesPage,
+		arg.TenantID,
+		arg.Status,
+		arg.RestrictOrders,
+		arg.OrderIds,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DispatchConsignmentNote
+	for rows.Next() {
+		var i DispatchConsignmentNote
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.OrderID,
+			&i.Status,
+			&i.CarrierName,
+			&i.DocketNumber,
+			&i.BoxCount,
+			&i.WeightGrams,
+			&i.ExpectedDeliveryAt,
+			&i.DispatchedAt,
+			&i.InTransitAt,
+			&i.DeliveredAt,
+			&i.FailedAt,
+			&i.FailureReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateConsignmentNoteState = `-- name: UpdateConsignmentNoteState :exec
 UPDATE dispatch.consignment_notes SET
     status         = $2,

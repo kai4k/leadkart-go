@@ -234,7 +234,7 @@ func queueRow(kind string, q homefacts.WaitingOrders, clk clock, nm resolved) (R
 	cutoff := clk.started.AddDate(0, 0, -1)
 	o := q.Oldest[0]
 	row := Row{ID: o.ID, Kind: kind, Subject: Subject{
-		Name: nm.lead(o.CustomerLeadID).Name, Minutes: new(int64(clk.started.Sub(o.At).Minutes())), Items: new(q.Total),
+		Name: nm.lead(o.CustomerLeadID).Name, Ref: o.Number, Minutes: new(int64(clk.started.Sub(o.At).Minutes())), Items: new(q.Total),
 	}}
 	if o.At.Before(cutoff) {
 		row.Flag = new(flagOver24h)

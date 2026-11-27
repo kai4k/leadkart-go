@@ -32,6 +32,7 @@ func sampleItem() quotation.LineItem {
 func sampleNewInput(t *testing.T) quotation.NewInput {
 	t.Helper()
 	return quotation.NewInput{
+		NumberSeq:             1,
 		ID:                    quotation.ID(ids.NewV7().String()),
 		TenantID:              tenant.ID(ids.NewV7().String()),
 		CustomerLeadID:        quotation.CustomerLeadID(ids.NewV7().String()),

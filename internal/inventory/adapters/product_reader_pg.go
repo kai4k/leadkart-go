@@ -104,6 +104,7 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, fi
 			DosageForm:      filter.DosageForm,
 			Manufacturer:    filter.Manufacturer,
 			LowStock:        filter.LowStock,
+			Quarantined:     filter.Quarantined,
 			ExpiringFilter:  expiringFilter,
 			ExpiringUpper:   pgconv.PgDate(expiringUpper),
 			CursorCreatedAt: pgconv.PgRequiredTimestamp(cursorCreatedAt),

@@ -57,7 +57,29 @@ func readRoleDto(ctx context.Context, a app.Application, tid tenant.ID, id role.
 	if err != nil {
 		return RoleDto{}, err
 	}
-	return projectRoleViewToDto(view), nil
+	dto := projectRoleViewToDto(view)
+	if err := addMemberCounts(ctx, a, tid, &dto); err != nil {
+		return RoleDto{}, err
+	}
+	return dto, nil
+}
+
+// addMemberCounts sets MemberCount on each role for a caller who may read the roster (C4-1: the
+// roster rule, identity.users.view); to anyone else it leaves the field absent and reads nothing.
+// One grouped read serves any number of roles.
+func addMemberCounts(ctx context.Context, a app.Application, tid tenant.ID, dtos ...*RoleDto) error {
+	if len(dtos) == 0 || !authn.Satisfies(ctx, permission.IdentityPermissions.Users.View) {
+		return nil
+	}
+	counts, err := a.Queries.CountRoleHolders.Handle(ctx, tid)
+	if err != nil {
+		return err
+	}
+	for _, d := range dtos {
+		n := counts[role.ID(d.ID)]
+		d.MemberCount = &n
+	}
+	return nil
 }
 
 // answerRole is the shared answer for a role write (ADR 0074): the role as GET
@@ -105,6 +127,15 @@ func handleListRoles(log *slog.Logger, a app.Application) http.Handler {
 		out := ListRolesResponse{Roles: make([]RoleDto, 0, len(res.Roles)), StatusCounts: &counts}
 		for _, v := range res.Roles {
 			out.Roles = append(out.Roles, projectRoleViewToDto(v))
+		}
+		counted := make([]*RoleDto, len(out.Roles))
+		for i := range out.Roles {
+			counted[i] = &out.Roles[i]
+		}
+		if err := addMemberCounts(r.Context(), a, tenant.ID(tid), counted...); err != nil {
+			log.ErrorContext(r.Context(), "count role holders failed", "err", err)
+			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
 		}
 		writeJSON(w, http.StatusOK, out)
 	})

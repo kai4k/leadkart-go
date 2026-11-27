@@ -95,6 +95,54 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockManage(handleLogStockMovement(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches/{batchId}/movements",
 		stockRead(handleListBatchMovements(log, a)))
+	mux.Handle("GET /api/v1/inventory/products/{productId}/movements",
+		stockRead(handleListProductMovements(log, a)))
+}
+
+// handleListProductMovements is GET /inventory/products/{productId}/movements (C-5): the ledger of a
+// whole product across its batches, newest first, each row naming its batch.
+func handleListProductMovements(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			return
+		}
+		productID, ok := parsePathUUID(w, r, "productId")
+		if !ok {
+			return
+		}
+		q := r.URL.Query()
+		cursor, err := pagination.Decode(q.Get("cursor"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			return
+		}
+		page, err := a.Queries.ListProductMovementsPage.Handle(r.Context(), query.ListProductMovementsPageQuery{
+			TenantID:  tenant.ID(effTenant),
+			ProductID: product.ID(productID.String()),
+			Cursor:    cursor,
+			PageSize:  parsePageSize(q.Get("page_size")),
+			Type:      batch.MovementType(strings.TrimSpace(q.Get("type"))),
+		})
+		switch {
+		case errors.Is(err, product.ErrNotFound):
+			writeError(w, http.StatusNotFound, ErrCodeProductNotFound, "product not found")
+			return
+		case errors.Is(err, stockmovement.ErrInvalid):
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, err.Error())
+			return
+		case err != nil:
+			log.ErrorContext(r.Context(), "list product movements failed", "err", err)
+			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		items := make([]ProductMovementDto, 0, len(page.Items))
+		for _, v := range page.Items {
+			items = append(items, ProductMovementDto{MovementDto: movementViewToDto(v.MovementView), BatchNumber: v.BatchNumber})
+		}
+		writeJSON(w, http.StatusOK, ListProductMovementsResponse{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor})
+	})
 }
 
 // ----- Handlers --------------------------------------------------------------
@@ -592,11 +640,16 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 				"type must be one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker")
 			return
 		}
+		if code, msg := directionRefusal(batch.MovementType(req.Type), req.Direction); code != "" {
+			writeError(w, http.StatusUnprocessableEntity, code, msg)
+			return
+		}
 		out, err := a.Commands.LogStockMovement.Handle(r.Context(), command.LogStockMovementCommand{
 			TenantID:          tenant.ID(effTenant),
 			BatchID:           batch.ID(batchID.String()),
 			ActorMembershipID: membership.ID(c.MembershipID),
 			Type:              batch.MovementType(req.Type),
+			Direction:         command.AdjustmentDirection(req.Direction),
 			Quantity:          req.Quantity,
 			Reason:            req.Reason,
 			SourceReference:   req.SourceReference,
@@ -868,9 +921,36 @@ func batchViewToDto(v query.BatchView) BatchDto {
 	}
 }
 
+// directionRefusal is the 422 an adjustment's direction earns: required (and up or down) for an
+// adjustment, refused for every other type (their sign is fixed by the type). "" code = fine.
+func directionRefusal(t batch.MovementType, direction string) (code, msg string) {
+	switch {
+	case t == batch.MovementAdjustment && direction == "":
+		return ErrCodeDirectionRequired, "an adjustment needs a direction: up or down"
+	case t == batch.MovementAdjustment && !command.AdjustmentDirection(direction).IsValid():
+		return ErrCodeInvalidDirection, "direction must be up or down"
+	case t != batch.MovementAdjustment && direction != "":
+		return ErrCodeDirectionNotAllowed, "a direction is for adjustments only"
+	}
+	return "", ""
+}
+
+// movementDirection is the way an adjustment row moved the batch, read off the sign of its ledger
+// quantity; absent for every other type.
+func movementDirection(v query.MovementView) string {
+	if v.Type != string(batch.MovementAdjustment) {
+		return ""
+	}
+	if v.Quantity < 0 {
+		return string(command.AdjustmentDown)
+	}
+	return string(command.AdjustmentUp)
+}
+
 // movementViewToDto maps the app-layer read View to the wire DTO (1:1).
 func movementViewToDto(v query.MovementView) MovementDto {
 	return MovementDto{
+		Direction:           movementDirection(v),
 		ID:                  v.ID,
 		BatchID:             v.BatchID,
 		ProductID:           v.ProductID,

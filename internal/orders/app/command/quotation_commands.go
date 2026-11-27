@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -37,40 +38,53 @@ type CreateQuotationCommand struct {
 
 // CreateQuotationHandler creates the draft.
 type CreateQuotationHandler struct {
+	uow        pg.UnitOfWork
 	quotations quotation.Repository
+	numbers    documentnumber.Allocator
 	now        func() time.Time
 	newID      func() quotation.ID
 }
 
-// NewCreateQuotationHandler wires the handler.
-func NewCreateQuotationHandler(quotations quotation.Repository, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
+// NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
+// transaction that stores it, so a create that fails gives its number back (LB-8).
+func NewCreateQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
 	if now == nil {
 		now = time.Now
 	}
-	return CreateQuotationHandler{quotations: quotations, now: now, newID: newID}
+	return CreateQuotationHandler{uow: uow, quotations: quotations, numbers: numbers, now: now, newID: newID}
 }
 
-// Handle creates + persists the quotation, returning its new ID.
+// Handle creates + persists the quotation, returning its new ID. The number is allocated and the
+// quotation stored in one transaction: a draft the domain refuses rolls its number back.
 func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationCommand) (quotation.ID, error) {
 	if cmd.TenantID == "" {
 		return "", errors.New("orders create_quotation: tenant id required")
 	}
-	q, err := quotation.New(quotation.NewInput{
-		ID:                    h.newID(),
-		TenantID:              cmd.TenantID,
-		CustomerLeadID:        quotation.CustomerLeadID(cmd.CustomerLeadID),
-		InitialItems:          toDomainLineItems(cmd.Items),
-		InitialNote:           cmd.Note,
-		CreatedByMembershipID: cmd.CreatedByMembershipID,
-		Now:                   h.now().UTC(),
+	id := h.newID()
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindQuotation)
+		if err != nil {
+			return fmt.Errorf("allocate number: %w", err)
+		}
+		q, err := quotation.New(quotation.NewInput{
+			ID:                    id,
+			TenantID:              cmd.TenantID,
+			CustomerLeadID:        quotation.CustomerLeadID(cmd.CustomerLeadID),
+			InitialItems:          toDomainLineItems(cmd.Items),
+			InitialNote:           cmd.Note,
+			CreatedByMembershipID: cmd.CreatedByMembershipID,
+			Now:                   h.now().UTC(),
+			NumberSeq:             seq,
+		})
+		if err != nil {
+			return err
+		}
+		return h.quotations.Add(ctx, q)
 	})
 	if err != nil {
 		return "", fmt.Errorf("orders create_quotation: %w", err)
 	}
-	if err := h.quotations.Add(ctx, q); err != nil {
-		return "", fmt.Errorf("orders create_quotation: %w", err)
-	}
-	return q.ID(), nil
+	return id, nil
 }
 
 // ----- ReviseQuotation ------------------------------------------------------
@@ -168,19 +182,21 @@ type ApproveQuotationHandler struct {
 	uow        pg.UnitOfWork
 	quotations quotation.Repository
 	orders     order.Repository
+	numbers    documentnumber.Allocator
 	now        func() time.Time
 	newOrderID func() order.ID
 }
 
-// NewApproveQuotationHandler wires the handler.
+// NewApproveQuotationHandler wires the handler. The order's human number is allocated in the same
+// transaction that approves the quotation and stores the order (LB-8).
 func NewApproveQuotationHandler(
-	uow pg.UnitOfWork, quotations quotation.Repository, orders order.Repository,
+	uow pg.UnitOfWork, quotations quotation.Repository, orders order.Repository, numbers documentnumber.Allocator,
 	now func() time.Time, newOrderID func() order.ID,
 ) ApproveQuotationHandler {
 	if now == nil {
 		now = time.Now
 	}
-	return ApproveQuotationHandler{uow: uow, quotations: quotations, orders: orders, now: now, newOrderID: newOrderID}
+	return ApproveQuotationHandler{uow: uow, quotations: quotations, orders: orders, numbers: numbers, now: now, newOrderID: newOrderID}
 }
 
 // Handle approves the quotation + creates the Order atomically.
@@ -204,7 +220,12 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 		}); err != nil {
 			return err
 		}
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindSalesOrder)
+		if err != nil {
+			return fmt.Errorf("allocate number: %w", err)
+		}
 		o, err := order.New(order.NewInput{
+			NumberSeq:             seq,
 			ID:                    h.newOrderID(),
 			TenantID:              cmd.TenantID,
 			ApprovedQuotationID:   cmd.QuotationID,

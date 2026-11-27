@@ -240,11 +240,13 @@ type FefoBatchesResponse struct {
 // which stores it as `*string` per ADR 0061. Empty-string semantics
 // differ from absent-pointer semantics on the JSON wire.
 type MovementDto struct {
-	ID                  string    `json:"id"`
-	BatchID             string    `json:"batch_id"`
-	ProductID           string    `json:"product_id"`
-	TenantID            string    `json:"tenant_id"`
-	Type                string    `json:"type"`
+	ID        string `json:"id"`
+	BatchID   string `json:"batch_id"`
+	ProductID string `json:"product_id"`
+	TenantID  string `json:"tenant_id"`
+	Type      string `json:"type"`
+	// Direction is up or down on an adjustment row (C-6), read off the sign of quantity; absent otherwise.
+	Direction           string    `json:"direction,omitzero"`
 	Quantity            int64     `json:"quantity"`
 	QuantityOnHandAfter int64     `json:"quantity_on_hand_after"`
 	Reason              string    `json:"reason"`
@@ -253,13 +255,29 @@ type MovementDto struct {
 	OccurredAt          time.Time `json:"occurred_at"`
 }
 
+// ProductMovementDto is a ledger row of a whole product (C-5): the movement plus the number of the
+// batch it moved, so a line names its batch without a lookup per line.
+type ProductMovementDto struct {
+	MovementDto
+	BatchNumber string `json:"batch_number"`
+}
+
+// ListProductMovementsResponse — GET /api/v1/inventory/products/{productId}/movements.
+type ListProductMovementsResponse struct {
+	Items      []ProductMovementDto `json:"items"`
+	HasMore    bool                 `json:"has_more"`
+	NextCursor string               `json:"next_cursor,omitzero"`
+}
+
 // LogMovementRequest — POST /api/v1/inventory/batches/{batchId}/movements.
 //
 // Quantity is the POSITIVE magnitude. Direction is implicit in Type
 // (Outbound subtracts; Adjustment up/down requires a future
 // `direction` field — slice 1 stores positive magnitude for Adjustment).
 type LogMovementRequest struct {
-	Type            string  `json:"type"`
+	Type string `json:"type"`
+	// Direction is up or down: required when Type is adjustment (C-6), refused for every other type.
+	Direction       string  `json:"direction,omitzero"`
 	Quantity        int64   `json:"quantity"`
 	Reason          string  `json:"reason"`
 	SourceReference *string `json:"source_reference,omitzero"`
@@ -307,6 +325,10 @@ const (
 	ErrCodeInvalidPayload      = "invalid_payload"
 	ErrCodeValidationFailed    = "validation_failed"
 	ErrCodeInvalidMovementType = "invalid_movement_type"
+	ErrCodeProductNotFound     = "product_not_found"
+	ErrCodeDirectionRequired   = "direction_required"
+	ErrCodeInvalidDirection    = "invalid_direction"
+	ErrCodeDirectionNotAllowed = "direction_not_allowed"
 	ErrCodeNotFound            = "not_found"
 	ErrCodeConflict            = "conflict"
 	ErrCodeAlreadyExists       = "already_exists"

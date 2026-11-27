@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -71,7 +72,7 @@ func (r *TenantRepository) UpdateByID(
 ) error {
 	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		t, err := loadTenant(ctx, q, id)
+		t, err := loadTenantForUpdate(ctx, q, id)
 		if err != nil {
 			return err
 		}
@@ -123,6 +124,58 @@ func (r *TenantRepository) ListAll(ctx context.Context) ([]*tenant.Tenant, error
 	return out, nil
 }
 
+// ListPage satisfies [tenant.Repository]: the keyset page of the operator's companies list (C3-3).
+func (r *TenantRepository) ListPage(ctx context.Context, f tenant.PageFilter, beforeCreatedAt time.Time, beforeID string, limit int) ([]*tenant.Tenant, error) {
+	before, err := uuid.Parse(beforeID)
+	if err != nil {
+		return nil, fmt.Errorf("tenant repo: list page: parse before id: %w", err)
+	}
+	status := ""
+	if f.Status != nil {
+		status = f.Status.String()
+	}
+	rows, err := r.q.ListTenantsPage(ctx, db.ListTenantsPageParams{
+		ExcludeSlug:     tenant.PlatformSlug,
+		Status:          status,
+		Pattern:         containsPattern(f.Query),
+		BeforeCreatedAt: pgconv.PgRequiredTimestamp(beforeCreatedAt),
+		BeforeID:        pgconv.PgUUID(before),
+		RowLimit:        int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("tenant repo: list page: %w", err)
+	}
+	out := make([]*tenant.Tenant, 0, len(rows))
+	for _, row := range rows {
+		t, herr := rowToTenant(row)
+		if herr != nil {
+			return nil, herr
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// CountByStatus satisfies [tenant.Repository].
+func (r *TenantRepository) CountByStatus(ctx context.Context) (tenant.StatusCounts, error) {
+	rows, err := r.q.CountTenantsByStatus(ctx)
+	if err != nil {
+		return tenant.StatusCounts{}, fmt.Errorf("tenant repo: count by status: %w", err)
+	}
+	var out tenant.StatusCounts
+	for _, row := range rows {
+		switch row.Status {
+		case tenant.StatusActive.String():
+			out.Active = row.Total
+		case tenant.StatusSuspended.String():
+			out.Suspended = row.Total
+		case tenant.StatusPending.String():
+			out.Pending = row.Total
+		}
+	}
+	return out, nil
+}
+
 // ----- Helpers ---------------------------------------------------------------
 
 func loadTenant(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenant, error) {
@@ -138,6 +191,22 @@ func loadTenant(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenan
 		return nil, fmt.Errorf("tenant repo: get by id: %w", err)
 	}
 	return rowToTenant(row)
+}
+
+// loadTenantForUpdate is [loadTenant] with the row locked until the transaction ends.
+func loadTenantForUpdate(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenant, error) {
+	uid, err := parseTenantID(id)
+	if err != nil {
+		return nil, err
+	}
+	row, err := q.GetTenantByIDForUpdate(ctx, pgconv.PgUUID(uid))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, tenant.ErrNotFound
+		}
+		return nil, fmt.Errorf("tenant repo: lock by id: %w", err)
+	}
+	return rowToTenant(db.IdentityTenant(row))
 }
 
 func insertTenantRow(ctx context.Context, q *db.Queries, t *tenant.Tenant) error {
@@ -227,6 +296,7 @@ func persistTenant(ctx context.Context, q *db.Queries, t *tenant.Tenant) error {
 		TimeZone:                  prefs.TimeZone(),
 		DateFormat:                prefs.DateFormat(),
 		Currency:                  prefs.Currency(),
+		Version:                   t.Version(),
 	})
 	if err != nil {
 		return fmt.Errorf("tenant repo: update: %w", err)
@@ -309,6 +379,7 @@ func rowToTenant(row db.IdentityTenant) (*tenant.Tenant, error) {
 		CreatedAt:          pgconv.TimeFromPg(row.CreatedAt),
 		ActivatedAt:        pgconv.TimeFromPg(row.ActivatedAt),
 		SuspendedAt:        pgconv.TimeFromPg(row.SuspendedAt),
+		Version:            row.Version,
 	}), nil
 }
 

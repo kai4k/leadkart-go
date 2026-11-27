@@ -28,9 +28,25 @@ type LogStockMovementCommand struct {
 	ActorMembershipID membership.ID
 	Type              batch.MovementType
 	Quantity          int64
-	Reason            string
-	SourceReference   *string
+	// Direction says which way an adjustment goes (C-6). Required for [batch.MovementAdjustment],
+	// refused for every other type: their sign is fixed by the type.
+	Direction       AdjustmentDirection
+	Reason          string
+	SourceReference *string
 }
+
+// AdjustmentDirection is the way a stock adjustment (a count correction) moves the batch: up adds the
+// quantity, down takes it away.
+type AdjustmentDirection string
+
+// Wire-stable values of the request's `direction`.
+const (
+	AdjustmentUp   AdjustmentDirection = "up"
+	AdjustmentDown AdjustmentDirection = "down"
+)
+
+// IsValid reports whether d is up or down.
+func (d AdjustmentDirection) IsValid() bool { return d == AdjustmentUp || d == AdjustmentDown }
 
 // LogStockMovementResult carries the new MovementID and the batch's
 // post-mutation quantity_on_hand (for SPA optimistic-update reconciliation).
@@ -97,6 +113,13 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 	if magnitude < 0 {
 		return LogStockMovementResult{}, fmt.Errorf("%w: quantity must be a positive magnitude (got %d)", batch.ErrInvalid, magnitude)
 	}
+	if cmd.Type == batch.MovementAdjustment {
+		if !cmd.Direction.IsValid() {
+			return LogStockMovementResult{}, fmt.Errorf("%w: an adjustment needs a direction, up or down (got %q)", batch.ErrInvalid, cmd.Direction)
+		}
+	} else if cmd.Direction != "" {
+		return LogStockMovementResult{}, fmt.Errorf("%w: a direction is for adjustments only (type %s)", batch.ErrInvalid, cmd.Type)
+	}
 	w, err := h.window.Resolve(ctx, cmd.TenantID)
 	if err != nil {
 		return LogStockMovementResult{}, fmt.Errorf("log stock movement: %w", err)
@@ -115,7 +138,7 @@ func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMoveme
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var loaded *batch.Batch
 		updateErr := h.batches.UpdateByID(ctx, cmd.TenantID, cmd.BatchID, func(b *batch.Batch) (bool, error) {
-			if err := b.ApplyMovement(cmd.Type, magnitude, now, w.Today); err != nil {
+			if err := b.ApplyMovement(cmd.Type, appliedQuantity(cmd, magnitude), now, w.Today); err != nil {
 				return false, err
 			}
 			if cmd.Type == batch.MovementInbound && !w.IsSellable(b.ExpiryDate()) {
@@ -131,7 +154,7 @@ func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMoveme
 		}
 		// Construct the StockMovement from the post-ApplyMovement state
 		// with the signed quantity and new on-hand snapshot.
-		signed := signedQuantityForType(cmd.Type, magnitude)
+		signed := signedQuantityForType(cmd.Type, appliedQuantity(cmd, magnitude))
 		m, err := stockmovement.New(h.newMovementID(), stockmovement.Spec{
 			BatchID:             loaded.ID(),
 			ProductID:           loaded.ProductID(),
@@ -163,11 +186,17 @@ func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMoveme
 	return result, nil
 }
 
+// appliedQuantity is the quantity handed to the batch: the positive magnitude, except an adjustment,
+// whose sign is its direction (a count-down is negative).
+func appliedQuantity(cmd LogStockMovementCommand, magnitude int64) int64 {
+	if cmd.Type == batch.MovementAdjustment && cmd.Direction == AdjustmentDown {
+		return -magnitude
+	}
+	return magnitude
+}
+
 // signedQuantityForType applies the ledger sign convention: Outbound, WriteOff and ReturnToMaker negate,
-// everything else keeps the positive magnitude.
-//
-// Adjustment direction (count-up vs shrinkage) is not disambiguated in Slice 1;
-// add a direction enum and branch here when product asks (ADR 0061 §"Deferred").
+// everything else keeps the quantity it is given (an adjustment arrives already signed by its direction).
 func signedQuantityForType(mt batch.MovementType, magnitude int64) int64 {
 	if mt == batch.MovementOutbound || mt == batch.MovementWriteOff || mt == batch.MovementReturnToMaker {
 		return -magnitude

@@ -32,6 +32,16 @@ func invAddBatch(t *testing.T, f e2eFixture, tok, productID, number string, expi
 }
 
 // invBatchWithStock adds a batch and moves qty units in with the given movement type.
+// invMovementBody is the movement-log body for a stock-adding test move: an adjustment says
+// which way it goes (C-6), so these helpers put stock in ("up"); every other type carries none.
+func invMovementBody(moveType string, qty int, reason string) map[string]any {
+	body := map[string]any{"type": moveType, "quantity": qty, "reason": reason}
+	if moveType == "adjustment" {
+		body["direction"] = "up"
+	}
+	return body
+}
+
 func invBatchWithStock(t *testing.T, f e2eFixture, tok, productID, number string, expiry time.Time, moveType string, qty int) string {
 	t.Helper()
 	resp := invAddBatch(t, f, tok, productID, number, expiry, nil)
@@ -39,8 +49,7 @@ func invBatchWithStock(t *testing.T, f e2eFixture, tok, productID, number string
 		t.Fatalf("add batch %s: status %d body %s", number, resp.status, resp.body)
 	}
 	id, _ := invObj(t, resp.body)["batch_id"].(string)
-	resp = f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+id+"/movements", tok,
-		map[string]any{"type": moveType, "quantity": qty, "reason": "test stock"})
+	resp = f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+id+"/movements", tok, invMovementBody(moveType, qty, "test stock"))
 	if resp.status != http.StatusCreated {
 		t.Fatalf("stock batch %s: status %d body %s", number, resp.status, resp.body)
 	}

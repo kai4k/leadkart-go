@@ -39,7 +39,7 @@ func (f e2eFixture) seedLeadAssignedTo(t *testing.T, tenantID, membershipID stri
 	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at)
-VALUES ($1, $2, 'new', 'warm', 'Scope Lead', '+919876543210', $3, now(), now())`, id, tenantID, membershipID)
+VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now())`, id, tenantID, membershipID, uniquePhone())
 		return err
 	})
 	if err != nil {

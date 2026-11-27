@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
@@ -50,6 +51,9 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 			UserID:   person.ID(c.Subject),
 			Cursor:   cursor,
 			PageSize: pageSize,
+			// the caller's membership in the company they are signed in to names them on its rows (C4-2)
+			CallerTenantID:     tenant.ID(c.TenantID),
+			CallerMembershipID: membership.ID(c.MembershipID),
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "audit/me failed", "err", err)
@@ -150,16 +154,18 @@ func projectAuditEventsPage(p pagination.Page[query.AuditEventView]) ListAuditEv
 	events := make([]AuditEventDto, 0, len(p.Items))
 	for _, v := range p.Items {
 		dto := AuditEventDto{
-			ID:               v.ID,
-			Action:           v.Action,
-			ActorID:          v.ActorID,
-			ChangedBySupport: v.BySupport,
-			TenantID:         v.TenantID,
-			CorrelationID:    v.CorrelationID,
-			OccurredAt:       v.OccurredAt,
-			DurationMs:       v.DurationMs,
-			Succeeded:        v.Succeeded,
-			FailureReason:    v.FailureReason,
+			ID:                v.ID,
+			Action:            v.Action,
+			ActorID:           v.ActorID,
+			ActorMembershipID: v.ActorMembershipID,
+			ActorName:         v.ActorName,
+			ChangedBySupport:  v.BySupport,
+			TenantID:          v.TenantID,
+			CorrelationID:     v.CorrelationID,
+			OccurredAt:        v.OccurredAt,
+			DurationMs:        v.DurationMs,
+			Succeeded:         v.Succeeded,
+			FailureReason:     v.FailureReason,
 		}
 		if len(v.PayloadRaw) > 0 {
 			// Payload is stored as jsonb in Postgres → returned by
@@ -218,7 +224,7 @@ func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler 
 		out := ListPlatformAccessResponse{Entries: make([]PlatformAccessDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for _, v := range page.Items {
 			out.Entries = append(out.Entries, PlatformAccessDto{
-				ID: v.ID, Kind: strings.TrimPrefix(v.Action, "platform.scope."), OperatorPersonID: v.OperatorPersonID, TenantID: v.TenantID,
+				ID: v.ID, Kind: strings.TrimPrefix(v.Action, "platform.scope."), OperatorPersonID: v.OperatorPersonID, OperatorName: v.OperatorName, TenantID: v.TenantID,
 				Method: v.Method, Route: v.Route, PathIDs: v.PathIDs, Status: v.Status, Reason: v.Reason,
 				OccurredAt: v.OccurredAt, DurationMs: v.DurationMs,
 			})

@@ -182,7 +182,7 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 		tid := tenant.ID(effTenant)
 		rawOrderID := r.URL.Query().Get("order_id")
 		if rawOrderID == "" {
-			writeError(w, http.StatusBadRequest, errCodeOrderIDRequired, "order_id query parameter is required")
+			listNotes(w, r, log, a, tid) // C-3: without order_id the same path is the list
 			return
 		}
 		orderID, ok := authn.CanonicalID(rawOrderID)

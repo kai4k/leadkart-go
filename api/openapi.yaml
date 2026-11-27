@@ -1154,6 +1154,11 @@ paths:
           required: false
           description: "Only the holders of this role (a role id)."
           schema: { type: string, format: uuid }
+        - name: q
+          in: query
+          required: false
+          description: "C3-2, the directory search: members whose first and last name, email, designation or department CONTAINS this text, ignoring case (a `%` or `_` typed is a character, not a wildcard). 2 to 100 characters after trim (400 `search_query_too_short` / `search_query_too_long`). Combines with `status`, `reports_to`, `manager`, `role` and the keyset: `has_more` and `next_cursor` describe the narrowed list, `status_counts` stay the whole company's. The search is a filter over the company's own members (Postgres cannot serve a LIKE or trigram operator from an index behind row-level security: those operators are not leakproof), so its cost is bounded by the company's member count, with the person read by primary key."
+          schema: { type: string, minLength: 2, maxLength: 100 }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -1162,7 +1167,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListUsersResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     post:
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -1990,16 +1995,29 @@ paths:
   /api/v1/platform/tenants:
     get:
       tags: [platform]
-      summary: List all tenants (operator dashboard)
+      summary: List the companies (operator dashboard), paged (C3-3)
       description: |
         Requires `platform.tenants.view` held by a platform-tenant operator; platform-tenant membership alone is refused with 403 `forbidden`.
+
+        A keyset page (ADR 0038), newest first on `(created_at, id)` DESC. The platform company itself rides on
+        top of the FIRST page (it does not count toward `page_size`, and is on no other page) when it matches the
+        filters. `status` keeps one lifecycle status; `q` keeps the companies whose slug, legal name or display
+        name contains it (case-insensitive, served by the trigram index: the table is not behind row-level
+        security). `status_counts` ride the first page only and are the whole platform's per status, whatever
+        the filters are (the status chips).
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [active, suspended, pending] }, description: 'Any other value is 400 `invalid_status_filter`.' }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 }, description: '2 to 100 characters after trim: 400 `search_query_too_short` / `search_query_too_long`.' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: Tenants
+          description: A page of companies
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListAllTenantsResponse' }
+        '400': { description: "`invalid_status_filter`, `invalid_cursor`, `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/v1/platform/persons/{personId}:
@@ -2901,6 +2919,11 @@ paths:
           required: false
           schema: { type: string, enum: ['true', 'false'] }
           description: "`true`: only products with `reorder_level` above 0 whose `stock_on_hand` is below it (the rule of the daily reorder alert; a product with `reorder_level` 0 is never low on stock). `false` or absent: no filter. Any other value: 400 `invalid_query`, `errors.low_stock: [invalid_type]`."
+        - name: quarantined
+          in: query
+          required: false
+          schema: { type: string, enum: ['true', 'false'] }
+          description: "C-7, the \"Held back\" view: `true` keeps only products with units set apart in quarantine (`stock_quarantined` above 0), filtered in SQL before the keyset page is cut and found through a partial index over the few batches that hold quarantined units. `false` or absent: no filter. Any other value: 400 `invalid_query`, `errors.quarantined: [invalid_type]`."
         - name: expiring_within_days
           in: query
           required: false
@@ -3049,6 +3072,35 @@ paths:
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+
+  /api/v1/inventory/products/{productId}/movements:
+    get:
+      tags: [inventory]
+      summary: The ledger of a whole product, across its batches (C-5)
+      description: |
+        "What happened to this medicine's stock": every movement of every batch of the product, newest
+        first (keyset on `(occurred_at, id)` DESC, ADR 0038, served by a (tenant, product, occurred_at,
+        id) index), each row with the `batch_number` of its batch (one join, never a lookup per line).
+        Optionally one movement `type`. The company's stock has no own/team/all scope (ADR 0076).
+        Gate `inventory.stock.read` or `.manage`, as the per-batch ledger.
+      parameters:
+        - { $ref: '#/components/parameters/ProductId' }
+        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker] }, description: 'Any other value is 400 `invalid_query`.' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: A page of the product's ledger
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListProductMovementsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`product_not_found`: the product is not in the company", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/inventory/products/{productId}/batches:
     post:
@@ -3250,6 +3302,41 @@ paths:
   # ===== CRM ============================================================
         '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/crm/leads:
+    post:
+      tags: [crm]
+      summary: Create a lead by hand (LB-3)
+      description: |
+        The lead starts in `new`, `source: manual`, assigned to its creator unless
+        `assignee_membership_id` names someone else; then the `assignee_not_eligible` rule of `/assign`
+        applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
+        already held by another lead of the company is 409 `duplicate_phone`; the body carries
+        `existing_lead_id` only when the caller may read that lead (holds `crm.leads.read` and has it in
+        scope), otherwise only the code. Gate `crm.leads.manage`. Retried with the same `X-Command-Id` it
+        replays the first `201`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateLeadRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The new lead's id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateLeadResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '409':
+          description: "`duplicate_phone`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`phone_invalid`, `pincode_invalid`, `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: List CRM leads (cursor-paginated, filterable)
@@ -3292,6 +3379,23 @@ paths:
             `inactive` is the handover queue (ADR 0076): the leads held by members who have
             left, within the caller's scope (every leaver of the company for an all-scope
             caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
+        - name: unassigned
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: |
+            `true` lists only leads with no assignee (the pool, LB-1), filtered in SQL before the
+            keyset page is cut, newest first. A caller without `crm.leads.read_unassigned` (or an
+            all-scope read) gets an empty page, never another member's leads. Cannot be combined
+            with `assignee` or `assignee_status` (400 `invalid_filter`); a value that is not a
+            boolean is 400 `invalid_filter`. `false` is no filter.
+        - name: source
+          in: query
+          required: false
+          schema: { type: string, enum: [purchased, manual] }
+          description: |
+            Where the lead came from (LB-2): `purchased` leads were minted from a marketplace
+            purchase, `manual` ones were entered by hand. Any other value is 400 `invalid_source`.
         - name: city
           in: query
           required: false
@@ -3340,6 +3444,45 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}:
+    patch:
+      tags: [crm]
+      summary: Edit a lead's contact and profile (LB-4)
+      description: |
+        A partial edit: any of `contact_name`, `phone_e164`, `city`, `district`, `state`, `pincode`,
+        `business_type`, `medicine_system`; a field that is absent stays, an optional text field is
+        cleared by sending `""`. Stage, temperature and owner keep their own routes; a body that names any
+        other field is 400 `invalid_body`, and so is an empty one. Allowed in every stage (a converted lead
+        is a customer whose phone still needs correcting). The edit is stamped with who and when
+        (`profile_updated_at`, `profile_updated_by_membership_id` on the lead). Single-lead access follows
+        the list rule: a lead outside the caller's scope is 404 `lead_not_found` before any 409 or 422.
+        A phone already held by another lead of the company is 409 `duplicate_phone`.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateLeadRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated lead, as `GET /crm/leads/{leadId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
+        '204': { description: "The write committed but the caller may not read the lead (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`duplicate_phone`: another lead of the company holds this phone; `existing_lead_id` names it only when the caller may read that lead"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`phone_invalid`, `pincode_invalid`, `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: Get one CRM lead by ID
@@ -4209,21 +4352,40 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [dispatch]
-      summary: Get the consignment note attached to an order
-      description: Returns the single note for the given `order_id`, or 404.
+      summary: Get the consignment note of an order, or list the notes (C-3)
+      description: |
+        With `order_id`: the single note of that order (404 `consignment_note_not_found` when it has
+        none, or when the order is outside the caller's orders scope).
+
+        Without `order_id`: the list of notes, newest first (keyset on `(created_at, id)` DESC,
+        ADR 0038), optionally of one `status`. A note follows its order's lead scope (ADR 0076 N-9):
+        `orders.orders.read_all` (dispatch, accounts, owners) lists every note of the company,
+        `read_team` the notes of the orders of the caller's team's leads, otherwise those of the
+        caller's own leads; a note outside the scope is not listed. A read, never `204`. Gate
+        `dispatch.consignment_notes.read`.
       parameters:
         - name: order_id
           in: query
-          required: true
+          required: false
           schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
+          description: "List only. Any other value is 400 `invalid_status_filter`."
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: Consignment note
+          description: "The consignment note of the order (with `order_id`), or the page of notes (without)"
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/ConsignmentNoteDto' }
+                  - { $ref: '#/components/schemas/ListConsignmentNotesResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
@@ -4427,6 +4589,7 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
         - { name: status, in: query, required: false, schema: { type: string, enum: [draft, approved, rejected] } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 }, description: "LB-10: quotations whose customer's name STARTS with this text (case-insensitive), inside the caller's scope, with the other filters. 3 to 100 characters (400 `customer_query_too_short` / `customer_query_too_long`); a start that matches more than 2000 leads is 400 `customer_query_too_broad` (type more of the name). A prefix, not 'contains': behind row-level security Postgres can serve only comparisons from an index, so a prefix range is what stays indexed at any company size." }
         - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: placed_to, in: query, required: false, schema: { type: string, format: date } }
       responses:
@@ -4630,6 +4793,7 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
         - { name: status, in: query, required: false, schema: { type: string, enum: [quotation_draft, quotation_approved, token_paid, confirmed, packed, invoiced, dispatched, delivered, complete, cancelled] } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 }, description: "LB-10: orders whose customer's name STARTS with this text; same rules and errors as on the quotation list." }
         - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: placed_to, in: query, required: false, schema: { type: string, format: date } }
       responses:
@@ -4933,6 +5097,28 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}/credit-notes:
+    get:
+      tags: [orders]
+      summary: List an order's credit notes (LB-9)
+      description: |
+        The credit notes minted against the order's invoice, oldest first. An order with no invoice
+        yet has none (an empty list). Follows the order's lead scope (ADR 0075): an order outside the
+        caller's scope, or that does not exist, is 404 `order_not_found`. Gate `orders.invoices.read`.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Credit notes, oldest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCreditNotesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     post:
       tags: [orders]
       summary: Mint an operator credit note against the order's invoice
@@ -5286,7 +5472,11 @@ paths:
       tags: [company]
       summary: Read the company commerce policy
       description: |
-        Requires `company_settings.read`. The company's versioned commerce policy:
+        Requires `company_settings.read`. A LeadKart operator reading INSIDE a company
+        (`X-Tenant-Id` read scope) is admitted by `platform.tenants.view` or
+        `platform.tenants.manage` (C5-2); no platform permission writes the policy
+        there (`manage` / `tax.manage` have no platform twin, and a write under the
+        scope header is 403 `tenant_scope_read_only`). The company's versioned commerce policy:
         every business rule a company may choose (expiry, shortage handling, pricing,
         tax and documents, payments and credit, drug schedule), the `version` the next
         save must send as `expected_version`, and the option metadata of every
@@ -6036,6 +6226,7 @@ components:
         detail: { type: string, description: 'RFC 9457 §3.1.4 — human-readable detail' }
         error:  { type: string, description: 'machine-parseable code (LeadKart legacy)' }
         message: { type: string, description: 'human-readable message (LeadKart legacy)' }
+        existing_lead_id: { type: string, format: uuid, description: 'Only on 409 `duplicate_phone`, and only to a caller who may read that lead: the lead that already holds the phone.' }
         holders: { type: integer, minimum: 0, description: 'Only on 409 `role_in_use`: how many members, active or inactive, still hold the role.' }
         holder_names: { type: array, maxItems: 5, items: { type: string }, description: 'Only on 409 `role_in_use`: display names of up to 5 of the holders.' }
         attempts_left:
@@ -6557,9 +6748,10 @@ components:
 
     TenantDto:
       type: object
-      required: [id, slug, legal_name, display_name, status, created_at, admin_address, password_policy]
+      required: [id, slug, legal_name, display_name, status, created_at, admin_address, password_policy, version]
       properties:
         id:           { type: string, format: uuid }
+        version:      { type: integer, format: int64, minimum: 0, description: "C5-1: how many section edits (profile, statutory, admin contact, settings, display preferences) have changed the company; 0 when never edited. Send it back as `expected_version` on a section PATCH." }
         slug:         { type: string }
         legal_name:   { type: string }
         display_name: { type: string }
@@ -6633,6 +6825,7 @@ components:
       properties:
         legal_name:   { type: string, maxLength: 200, description: "Trimmed first, then measured (1 to 200 bytes of UTF-8, not characters) and stored trimmed. A value re-sent unchanged is accepted even if it was stored with padding before names were trimmed." }
         display_name: { type: string, maxLength: 200, description: "Trimmed first, then measured (1 to 200 bytes of UTF-8, not characters) and stored trimmed." }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional on all five section PATCHes (C5-1): the `TenantDto.version` the form was loaded at. When sent and not the company's current version: 409 `tenant_version_conflict` with `current_version`, and nothing changes. A section edit that changes something moves the version by one; one that changes nothing leaves it. Absent: no check (last write wins, as before)." }
 
     UpdateTenantStatutoryRequest:
       type: object
@@ -6642,6 +6835,7 @@ components:
         gst_number:           { type: string }
         pan_number:           { type: string, description: "When `gst_number` is also sent, must equal the PAN embedded in it (characters 3 to 12), else 422 `tenant_invalid` with `errors{pan_number: [\"gstin_pan_mismatch\"]}`." }
         drug_licence_number:  { type: string }
+        expected_version:     { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     UpdateTenantAdminContactRequest:
       type: object
@@ -6650,6 +6844,7 @@ components:
       properties:
         phone:   { type: string }
         address: { $ref: '#/components/schemas/AdminAddressInput' }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     AdminAddressInput:
       type: object
@@ -6669,6 +6864,7 @@ components:
       required: [password_policy]
       properties:
         password_policy: { $ref: '#/components/schemas/PasswordPolicyDto' }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     UpdateTenantDisplayPreferencesRequest:
       type: object
@@ -6679,6 +6875,7 @@ components:
         time_zone:   { type: string }
         date_format: { type: string }
         currency:    { type: string }
+        expected_version: { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
 
     SuspendTenantRequest:
       type: object
@@ -6877,6 +7074,7 @@ components:
         id: { type: string, format: uuid }
         kind: { type: string, enum: [read, write] }
         operator_person_id: { type: string, format: uuid }
+        operator_name:  { type: string, description: 'C4-2: the LeadKart staff member''s display name. Omitted when none is on file. Only this platform trail names staff.' }
         tenant_id: { type: string, format: uuid }
         method: { type: string }
         route: { type: string, description: 'The matched pattern, e.g. `GET /api/v1/users/{userId}`; never the raw path' }
@@ -6954,6 +7152,7 @@ components:
           type: array
           items: { type: string }
         created_at:       { type: string, format: date-time }
+        member_count:     { type: integer, minimum: 0, description: 'C4-1: how many ACTIVE members of the company hold the role (one grouped read for a whole list). Omitted when the caller lacks identity.users.view, the roster rule; 0 is a real answer.' }
         parent_role_id:
           type: string
           format: uuid
@@ -7054,11 +7253,21 @@ components:
 
     ListAllTenantsResponse:
       type: object
-      required: [tenants]
+      required: [tenants, has_more]
       properties:
         tenants:
           type: array
           items: { $ref: '#/components/schemas/TenantDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        status_counts:
+          type: object
+          required: [active, suspended, pending]
+          description: 'First page only: the whole platform''s companies per status, whatever the filters are.'
+          properties:
+            active:    { type: integer, format: int64 }
+            suspended: { type: integer, format: int64 }
+            pending:   { type: integer, format: int64 }
 
     ListTenantsResponse:
       type: object
@@ -7194,6 +7403,8 @@ components:
         id:             { type: string, format: uuid }
         action:         { type: string }
         actor_id:       { type: string, format: uuid, description: 'The person who issued the command. ABSENT on the tenant feed when LeadKart support acted in an impersonation session (see `changed_by_support`): the tenant never sees the operator person id.' }
+        actor_membership_id: { type: string, format: uuid, description: 'C4-2: the member of the company who did it: the id the `actor=` filter and GET /users/names speak. Omitted for a system event and a support row. On GET /auth/me/activity it is the caller''s own membership, only on rows of the company they are signed in to.' }
+        actor_name:     { type: string, description: 'C4-2: the actor''s display name, as GET /users/names says it; a member who has left keeps theirs. Omitted for a system event and a support row (a company feed never names LeadKart staff).' }
         changed_by_support: { type: boolean, description: 'True when LeadKart support acted for the company in an impersonation session.' }
         tenant_id:      { type: string, format: uuid }
         correlation_id: { type: string, format: uuid }
@@ -7354,10 +7565,11 @@ components:
     # ===== CRM (ADR 0060) ==============================================
     CrmLeadDto:
       type: object
-      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, created_at]
+      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at]
       properties:
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
+        source:                      { type: string, enum: [purchased, manual], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), else `manual` (LB-2)' }
         stage:                       { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
         temperature:                 { type: string, enum: [hot, warm, cold, dead] }
         contact_name:                { type: string }
@@ -7390,6 +7602,42 @@ components:
         lost_reason:                 { type: string }
         created_at:                  { type: string, format: date-time }
         created_by_membership_id:    { type: string, format: uuid }
+        profile_updated_at:          { type: string, format: date-time, description: 'when the contact or profile was last edited by hand (LB-4); absent when never' }
+        profile_updated_by_membership_id: { type: string, format: uuid }
+
+    CreateLeadRequest:
+      type: object
+      required: [contact_name, phone_e164, pincode]
+      properties:
+        contact_name:           { type: string, maxLength: 200 }
+        phone_e164:             { type: string, description: '+91 followed by 10 digits' }
+        city:                   { type: string }
+        district:               { type: string }
+        state:                  { type: string }
+        pincode:                { type: string, description: 'India-Post, 6 digits, first digit 1-9' }
+        business_type:          { type: string, enum: [PCD, ThirdParty] }
+        medicine_system:        { type: string, enum: [Allopathic, Ayurvedic] }
+        assignee_membership_id: { type: string, format: uuid, description: 'defaults to the creator' }
+
+    CreateLeadResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    UpdateLeadRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        contact_name:    { type: string, maxLength: 200 }
+        phone_e164:      { type: string }
+        city:            { type: string }
+        district:        { type: string }
+        state:           { type: string }
+        pincode:         { type: string }
+        business_type:   { type: string, enum: ['', PCD, ThirdParty] }
+        medicine_system: { type: string, enum: ['', Allopathic, Ayurvedic] }
 
     ListLeadsResponse:
       type: object
@@ -7957,13 +8205,32 @@ components:
         actor_membership_id:      { type: string, format: uuid }
         source_reference:         { type: string, maxLength: 200, description: 'Optional opaque external reference (future OrderID, PurchaseOrderID).' }
         occurred_at:              { type: string, format: date-time }
+        direction:                { type: string, enum: [up, down], description: 'Only on an `adjustment` row (C-6): `up` when the count added stock, `down` when it took stock away (the sign of `quantity`). Absent on every other type.' }
+
+    ProductMovementDto:
+      description: 'A ledger row of a whole product (C-5): the movement plus the number of the batch it moved, so a line names its batch without a lookup per line.'
+      allOf:
+        - { $ref: '#/components/schemas/MovementDto' }
+        - type: object
+          required: [batch_number]
+          properties:
+            batch_number: { type: string }
+
+    ListProductMovementsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ProductMovementDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     LogMovementRequest:
       type: object
       required: [type, quantity, reason]
       properties:
         type:             { type: string, enum: [inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker], description: 'Request-only enum: the types a caller may log. `quarantine` sets free units apart as "Not for sale" (never available or shippable); `release_quarantine` returns them (refused once the printed expiry month is over); `write_off` and `return_to_maker` take quarantined units out of on hand (write-off: destroyed or disposed of; return to the maker: sent back to the manufacturer; both are state changes: the batch and every ledger row stay; 409 `insufficient_quarantined` when asked for more than is set apart; both are allowed past the printed expiry). `outbound` is refused once the batch is past its PRINTED expiry (409 `batch_expired`): expired stock is never shipped, whoever reserved it. `reservation` and `release` belong to the order saga; they appear in the movement ledger READ shape (`MovementDto.type`) but are refused here with 422 invalid_movement_type, like any other value.' }
-        quantity:         { type: integer, format: int64, minimum: 1, description: 'Positive magnitude; direction implicit in type.' }
+        quantity:         { type: integer, format: int64, minimum: 1, description: 'Positive magnitude; direction implicit in type, and explicit in `direction` for an adjustment.' }
+        direction:        { type: string, enum: [up, down], description: 'C-6: REQUIRED when `type` is `adjustment` (422 `direction_required`; any other value is 422 `invalid_direction`), refused for every other type (422 `direction_not_allowed`). `up` adds `quantity` to the batch, `down` takes it away under the same rule as stock out (409 `insufficient_stock` below the units held by reservations and quarantine).' }
         reason:           { type: string, minLength: 1, maxLength: 500 }
         source_reference: { type: string, maxLength: 200 }
 
@@ -8067,6 +8334,14 @@ components:
         overdue:         { type: integer, minimum: 0 }
         completed_today: { type: integer, minimum: 0 }
         total_pending:   { type: integer, minimum: 0 }
+
+    ListConsignmentNotesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ConsignmentNoteDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     ConsignmentNoteDto:
       type: object
@@ -8185,11 +8460,14 @@ components:
 
     QuotationDto:
       type: object
-      required: [id, tenant_id, customer_lead_id, state, revision_number, items, created_at]
+      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, created_at]
       properties:
         id:               { type: string, format: uuid }
         tenant_id:        { type: string, format: uuid }
+        number_display:   { type: string, example: 'QT-0935', description: 'LB-8: the company''s quotation number, gap-free, never reset' }
         customer_lead_id: { type: string, format: uuid }
+        customer_name:    { type: string, description: 'LB-7: the lead''s contact name; empty when the lead is gone' }
+        customer_phone_e164: { type: string }
         state:            { type: string, enum: [draft, approved, rejected] }
         revision_number:  { type: integer, format: int64 }
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
@@ -8233,9 +8511,10 @@ components:
                   maxItems: 4
                   items:
                     type: object
-                    required: [id, name, total_paise, state]
+                    required: [id, ref, name, total_paise, state]
                     properties:
                       id: { type: string, format: uuid }
+                      ref: { type: string, description: 'The order''s human number, SO-0412 (G5b LB-8).' }
                       name: { type: string }
                       total_paise: { type: integer, format: int64 }
                       state: { type: string }
@@ -8249,9 +8528,10 @@ components:
                   maxItems: 4
                   items:
                     type: object
-                    required: [id, name, place, items, flag, amount_paise]
+                    required: [id, ref, name, place, items, flag, amount_paise]
                     properties:
                       id: { type: string, format: uuid }
+                      ref: { type: string, description: 'The order''s human number, SO-0412 (G5b LB-8).' }
                       name: { type: string }
                       place: { type: string }
                       items: { type: integer, format: int64 }
@@ -8547,12 +8827,15 @@ components:
 
     OrderDto:
       type: object
-      required: [id, tenant_id, approved_quotation_id, customer_lead_id, state, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
+      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
       properties:
         id:                    { type: string, format: uuid }
         tenant_id:             { type: string, format: uuid }
+        number_display:        { type: string, example: 'SO-1042', description: 'LB-8: the company''s sales-order number, gap-free, never reset; its own sequence, not the quotation''s' }
         approved_quotation_id: { type: string, format: uuid }
         customer_lead_id:      { type: string, format: uuid }
+        customer_name:         { type: string, description: 'LB-7: the lead''s contact name; empty when the lead is gone' }
+        customer_phone_e164:   { type: string }
         state: { type: string, enum: [quotation_draft, quotation_approved, token_paid, confirmed, packed, invoiced, dispatched, delivered, complete, cancelled] }
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         subtotal_paise:      { type: integer, format: int64 }
@@ -8649,6 +8932,24 @@ components:
       required: [payments]
       properties:
         payments: { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
+
+    CreditNoteDto:
+      type: object
+      required: [id, order_id, invoice_id, number_display, reason, amount_paise, issued_at]
+      properties:
+        id:             { type: string, format: uuid }
+        order_id:       { type: string, format: uuid }
+        invoice_id:     { type: string, format: uuid }
+        number_display: { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
+        reason:         { type: string }
+        amount_paise:   { type: integer, format: int64 }
+        issued_at:      { type: string, format: date-time }
+
+    ListCreditNotesResponse:
+      type: object
+      required: [credit_notes]
+      properties:
+        credit_notes: { type: array, items: { $ref: '#/components/schemas/CreditNoteDto' } }
 
     InvoiceDto:
       type: object

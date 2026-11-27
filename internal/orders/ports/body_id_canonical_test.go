@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -20,9 +21,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
+
+// inlineUoW runs the closure on the same context: the fakes have no transaction.
+type inlineUoW struct{}
+
+func (inlineUoW) WithinTx(ctx context.Context, _ pg.TxScope, fn func(ctx context.Context) error) error {
+	return fn(ctx)
+}
 
 // Body ids (customer_lead_id, items[].product_id) are validated with the same
 // canonical rule as path ids: a malformed one is a 400 before any command runs
@@ -42,7 +51,7 @@ func newBodyIDWorld() *bodyIDWorld {
 		tid:  uuid.NewString(),
 		repo: repo,
 		app: app.Application{Leads: knownLeadSource{unusedLeadSource{}}, Commands: app.Commands{
-			CreateQuotation: command.NewCreateQuotationHandler(repo, now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
+			CreateQuotation: command.NewCreateQuotationHandler(inlineUoW{}, repo, documentnumbertest.NewFakeAllocator(), now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
 			ReviseQuotation: command.NewReviseQuotationHandler(repo, now),
 		}, Queries: app.Queries{
 			GetQuotation: query.NewGetQuotationHandler(repo, unusedLeadSource{}),

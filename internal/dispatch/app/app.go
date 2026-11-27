@@ -56,4 +56,6 @@ type Commands struct {
 type Queries struct {
 	GetConsignmentNote        query.GetConsignmentNoteHandler
 	GetConsignmentNoteByOrder query.GetConsignmentNoteByOrderHandler
+	// ListConsignmentNotes is the keyset list of notes under the orders' lead scope (C-3).
+	ListConsignmentNotes query.ListConsignmentNotesPageHandler
 }

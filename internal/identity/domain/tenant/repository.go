@@ -3,6 +3,7 @@ package tenant
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -46,6 +47,28 @@ type Repository interface {
 	// ListAll returns every Tenant ordered by created_at. Platform-operator
 	// path only; access gate lives in HTTP middleware.
 	ListAll(ctx context.Context) ([]*Tenant, error)
+
+	// ListPage is the keyset page of the operator's companies list (C3-3), newest first on
+	// (created_at, id) DESC after the before-cursor, at most limit rows. The platform company itself
+	// ([PlatformSlug]) is never in it: the list puts it first on its own. Platform-operator path only.
+	ListPage(ctx context.Context, f PageFilter, beforeCreatedAt time.Time, beforeID string, limit int) ([]*Tenant, error)
+
+	// CountByStatus is how many companies there are per status, the platform company included,
+	// whatever a filter says (the status chips).
+	CountByStatus(ctx context.Context) (StatusCounts, error)
+}
+
+// PageFilter narrows [Repository.ListPage]. Every field is off at its zero value.
+type PageFilter struct {
+	// Status keeps one lifecycle status (nil = every status).
+	Status *Status
+	// Query keeps the companies whose slug, legal name or display name contains it, ignoring case.
+	Query string
+}
+
+// StatusCounts is the number of companies per lifecycle status.
+type StatusCounts struct {
+	Active, Suspended, Pending int64
 }
 
 // Compile-time check that sentinel errors are wrapped-comparable.

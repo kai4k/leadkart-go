@@ -49,6 +49,10 @@ type TenantView struct {
 	TimeZone   string
 	DateFormat string
 	Currency   string
+
+	// Version counts the section edits that changed the company (C5-1); a section PATCH sends it back
+	// as expected_version.
+	Version int64
 }
 
 // AdminAddressView is the postal-address projection in TenantView.
@@ -180,5 +184,6 @@ func projectTenant(t *tenant.Tenant) TenantView {
 		TimeZone:   prefs.TimeZone(),
 		DateFormat: prefs.DateFormat(),
 		Currency:   prefs.Currency(),
+		Version:    t.Version(),
 	}
 }

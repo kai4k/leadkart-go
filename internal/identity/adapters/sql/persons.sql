@@ -321,3 +321,10 @@ AND    (lower(email) || ' ' || lower(first_name) || ' ' || lower(last_name))
        ILIKE '%' || lower(sqlc.arg(query)) || '%'
 ORDER  BY rank DESC, id DESC
 LIMIT  sqlc.arg('limit');
+
+-- name: ListPersonNamesByIDs :many
+-- C4-2: display-name parts of the people asked (LeadKart staff on the platform trail, the caller on
+-- their own feed), one primary-key probe each. persons is global, not behind row-level security.
+SELECT id, first_name, last_name
+FROM   identity.persons
+WHERE  id = ANY(sqlc.arg(person_ids)::uuid[]);

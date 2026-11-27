@@ -76,6 +76,10 @@ func TestPlatformEquivalents(t *testing.T) {
 		{p.Tenants.View, []string{p.Platform.TenantsView, p.Platform.TenantsManage}},
 		{p.Tenants.UpdateSettings, []string{p.Platform.TenantsManage}},
 		{p.Crm.Leads.Read, nil},
+		// C5-2: an operator reads a company's commerce policy under the company-view permissions, never writes it
+		{p.CompanySettings.Read, []string{p.Platform.TenantsView, p.Platform.TenantsManage}},
+		{p.CompanySettings.Manage, nil},
+		{p.CompanySettings.TaxManage, nil},
 		// Impersonation has no tenant-plane twin: no tenant permission maps onto it.
 		{p.Platform.ImpersonationManage, nil},
 		// Ownership has no tenant-plane twin either.

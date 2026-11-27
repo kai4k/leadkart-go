@@ -88,7 +88,7 @@ func newFixture(t *testing.T) *fixture {
 	f.cancelComp = subscribers.NewCancelCompensationSubscriber(compensate, silentLog())
 
 	// Seed an order at `packed` — the state at which the saga races begin.
-	o, err := order.New(order.NewInput{
+	o, err := order.New(order.NewInput{NumberSeq: 1,
 		ID:                  order.ID(uuid.NewString()),
 		TenantID:            f.tenantID,
 		ApprovedQuotationID: quotation.ID(uuid.NewString()),

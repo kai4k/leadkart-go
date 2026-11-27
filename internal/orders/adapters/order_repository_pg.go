@@ -177,6 +177,7 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 		CancellationReason:    o.CancellationReason(),
 		CreatedAt:             pgconv.PgRequiredTimestamp(o.CreatedAt()),
 		CreatedByMembershipID: pgconv.PgUUID(createdBy),
+		NumberSeq:             o.NumberSeq(),
 	}, nil
 }
 
@@ -228,6 +229,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CancellationReason:    row.CancellationReason,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		NumberSeq:             row.NumberSeq,
 	}), nil
 }
 

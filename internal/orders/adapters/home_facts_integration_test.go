@@ -86,6 +86,7 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 	require.Len(t, q.Oldest, 1)
 	require.Equal(t, oldPacked, q.Oldest[0].ID, "the oldest waits first")
 	require.EqualValues(t, 1, q.Oldest[0].Items)
+	require.Regexp(t, `^SO-\d{4,}$`, q.Oldest[0].Number, "the queue names the order by its human number")
 
 	empty, err := facts.Queues(t.Context(), tenancy.ID(tid), none, cutoff, []string{"packed"}, 4)
 	require.NoError(t, err)
@@ -96,6 +97,7 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 	require.Len(t, recent, 2)
 	require.True(t, recent[0].At.After(recent[1].At), "newest first")
 	require.Equal(t, mine, recent[0].CustomerLeadID)
+	require.Regexp(t, `^SO-\d{4,}$`, recent[0].Number, "the recent list names the order by its human number")
 }
 
 func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {
@@ -151,6 +153,12 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	// index serve the statement at all.
 	_, err = conn.Exec(t.Context(), "SET enable_seqscan = off")
 	require.NoError(t, err)
+	// The plans run on an owner connection (see beginPlanTx), which needs the same switch.
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, owner.Close(t.Context())) }()
+	_, err = owner.Exec(t.Context(), "SET enable_seqscan = off")
+	require.NoError(t, err)
 
 	now := base.AddDate(0, 3, 0)
 	named := map[string]any{
@@ -180,8 +188,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, st.Args(nil, named)...) },
 			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, st.Args(nil, named)...) },
 		} {
-			dbtx, err := conn.Begin(t.Context())
-			require.NoError(t, err)
+			dbtx := beginPlanTx(t, owner, tid.String())
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(t.Context()))
 			require.NoError(t, err)
@@ -189,4 +196,25 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}
 	}
+}
+
+// beginPlanTx opens a transaction that plans as the application role inside one company, without
+// the unique (tenant, number) index. At a few hundred rows the planner prices that narrow
+// tenant-prefixed index (its only job is to refuse a repeated number) as well as the indexes the
+// Home statements are written for, and picks it by size alone; on a production table it never
+// serves a month range, a state queue or a newest-first list. DDL is transactional, so the drop is
+// undone by the caller's rollback and no other test sees it.
+func beginPlanTx(t *testing.T, owner *pgx.Conn, tenantID string) pgx.Tx {
+	t.Helper()
+	tx, err := owner.Begin(t.Context())
+	require.NoError(t, err)
+	for _, stmt := range []string{
+		"DROP INDEX orders.uq_orders_orders_tenant_number",
+		"SET LOCAL ROLE leadkart_app",
+	} {
+		_, err = tx.Exec(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+	rlstest.SetSessionTenant(t, t.Context(), tx, tenantID)
+	return tx
 }

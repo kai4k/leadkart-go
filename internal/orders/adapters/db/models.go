@@ -184,7 +184,10 @@ type CrmCrmLead struct {
 	CreatedAt               pgtype.Timestamptz
 	CreatedByMembershipID   pgtype.UUID
 	// ADR 0076 W7 fencing token: +1 on every real assignment, under the lead row lock. Consumers order lead-assigned events by it.
-	AssignmentVersion int64
+	AssignmentVersion            int64
+	ProfileUpdatedAt             pgtype.Timestamptz
+	ProfileUpdatedByMembershipID pgtype.UUID
+	ContactNameKey               *string
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -452,6 +455,7 @@ type IdentityTenant struct {
 	TimeZone                  string
 	DateFormat                string
 	Currency                  string
+	Version                   int64
 }
 
 // Per-tenant junction (Person ↔ Tenant). Tenant-scoped, FORCE RLS. Single-Active-Membership invariant via partial unique index.
@@ -591,6 +595,13 @@ type OrdersCreditNote struct {
 	IssuedByMembershipID pgtype.UUID
 }
 
+// Gap-free QT-/SO- counters per (tenant, kind). The allocator upserts last_used + 1 inside the document's own transaction; rollback gives the number back (LB-8).
+type OrdersDocumentNumberSequence struct {
+	TenantID pgtype.UUID
+	Kind     string
+	LastUsed int64
+}
+
 // Invoice aggregate per BRD §A-014. Append-only — one per order; gapless number allocated via orders.invoice_number_sequences.
 type OrdersInvoice struct {
 	ID                   pgtype.UUID
@@ -640,6 +651,7 @@ type OrdersOrder struct {
 	CancellationReason    string
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	NumberSeq             int64
 }
 
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
@@ -679,6 +691,7 @@ type OrdersQuotation struct {
 	RejectionReason        string
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	NumberSeq              int64
 }
 
 // What customers owe, one row per invoice: billed, received (payments less refunds), credited and outstanding. A projection written in the transaction of the invoice, payment or credit note that changes it; read by the Home summary.

@@ -50,6 +50,10 @@ func projectMovement(m *stockmovement.Movement) MovementView {
 	}
 }
 
+// NewMovementView projects a movement aggregate into its read model; the product-ledger reader
+// uses it too, so the per-batch and per-product ledgers can never disagree on a field.
+func NewMovementView(m *stockmovement.Movement) MovementView { return projectMovement(m) }
+
 // ListBatchMovementsPageQuery — cursor-paginated per-batch ledger read.
 // Optionally filtered by movement Type per the route's ?type=&cursor=
 // query string.

@@ -336,7 +336,8 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 
 func quotationToDto(v query.QuotationView) QuotationDto {
 	return QuotationDto{
-		ID: v.ID, TenantID: v.TenantID, CustomerLeadID: v.CustomerLeadID, State: v.State,
+		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, CustomerLeadID: v.CustomerLeadID,
+		CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164, State: v.State,
 		RevisionNumber: v.RevisionNumber, Items: viewItemsToDto(v.Items),
 		RejectionReason: v.RejectionReason, CreatedAt: v.CreatedAt,
 	}
@@ -344,8 +345,9 @@ func quotationToDto(v query.QuotationView) QuotationDto {
 
 func orderToDto(v query.OrderView) OrderDto {
 	return OrderDto{
-		ID: v.ID, TenantID: v.TenantID, ApprovedQuotationID: v.ApprovedQuotationID,
-		CustomerLeadID: v.CustomerLeadID, State: v.State, Items: viewItemsToDto(v.Items),
+		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, ApprovedQuotationID: v.ApprovedQuotationID,
+		CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
+		State: v.State, Items: viewItemsToDto(v.Items),
 		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise,
 		InvoiceID: v.InvoiceID, ConsignmentNoteID: v.ConsignmentNoteID,
 		ConfirmedAt: v.ConfirmedAt, PackedAt: v.PackedAt, InvoicedAt: v.InvoicedAt,

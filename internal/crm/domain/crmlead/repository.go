@@ -71,6 +71,21 @@ type Repository interface {
 	ListPage(ctx context.Context, tenantID tenant.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*CrmLead], error)
 }
 
+// PhoneHolder is the lead that already holds a phone: its id and who it is assigned to ("" when it
+// sits in the pool), which is what a caller's scope needs to decide whether the id may be shown.
+type PhoneHolder struct {
+	LeadID               ID
+	AssigneeMembershipID string
+}
+
+// PhoneFinder answers "does a lead of the company already hold this phone" (LB-3 / LB-4). It is
+// apart from [Repository] because only the create and edit commands ask it.
+type PhoneFinder interface {
+	// FindByPhone returns the oldest lead of tenantID holding phone other than except (the lead being
+	// edited; "" when creating), or [ErrNotFound] when no lead holds it.
+	FindByPhone(ctx context.Context, tenantID tenant.ID, phone string, except ID) (PhoneHolder, error)
+}
+
 // ListFilter narrows the lead-list result set per BRD §6.3. All fields
 // are optional (zero value disables the filter). Multi-select fields
 // (ProductRanges, DosageForms) use AND semantics — the lead must contain
@@ -87,6 +102,12 @@ type ListFilter struct {
 	ProductRanges        []string
 	DosageForms          []string
 	NameQuery            string // pg_trgm partial-match search on contact_name
+
+	// UnassignedOnly narrows to leads with no assignee (LB-1, the pool). The app layer applies it
+	// only inside a scope that sees the pool; the list never widens a scope.
+	UnassignedOnly bool
+	// Source narrows to purchased or hand-entered leads ("" = both, LB-2).
+	Source Source
 
 	// SelfFilter constrains the result set to these assignees (ANDed with
 	// AssigneeMembershipID). Used by the app layer to enforce the caller's lead

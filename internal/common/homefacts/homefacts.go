@@ -35,7 +35,9 @@ type StateCount struct {
 // OrderRow is one order as a Home row shows it. Customer names are not here: the
 // order knows its customer lead, CRM knows the name ([LeadNamer]).
 type OrderRow struct {
-	ID             string
+	ID string
+	// Number is the order's human number as people say it (SO-0412).
+	Number         string
 	CustomerLeadID string
 	State          string
 	TotalPaise     int64

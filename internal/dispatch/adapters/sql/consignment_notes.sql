@@ -31,6 +31,24 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1;
 
+-- name: ListConsignmentNotesPage :many
+-- The note list (C-3), newest first, keyset on (created_at, id) DESC per ADR 0038. Filters are off at
+-- their neutral value: status '' = every status; restrict_orders false = every order of the company
+-- (a restricted caller binds the orders of the leads they see). The optional filters stay catch-all
+-- terms, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs
+-- the shipped text under both plan modes and pins that the tenant's own keyset indexes serve it.
+SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
+       box_count, weight_grams, expected_delivery_at,
+       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
+       created_at, created_by_membership_id
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status'))
+AND    (NOT sqlc.arg('restrict_orders')::boolean OR order_id = ANY(sqlc.arg('order_ids')::uuid[]))
+AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
 -- name: GetConsignmentNoteByIDForUpdate :one
 -- Row-locks the note for the UpdateFn transaction so concurrent status
 -- transitions serialise.

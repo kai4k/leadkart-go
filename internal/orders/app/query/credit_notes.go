@@ -1,0 +1,76 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+)
+
+// CreditNoteView is the read projection of a credit note (LB-9).
+type CreditNoteView struct {
+	ID            string
+	OrderID       string
+	InvoiceID     string
+	NumberDisplay string
+	Reason        string
+	AmountPaise   int64
+	IssuedAt      time.Time
+}
+
+// ListCreditNotesByOrderQuery selects the credit notes of an order. Scope is the caller's lead scope
+// for the order, as for [GetInvoiceByOrderQuery].
+type ListCreditNotesByOrderQuery struct {
+	TenantID tenant.ID
+	OrderID  order.ID
+	Scope    leadscope.Scope
+}
+
+// ListCreditNotesByOrderHandler runs the credit-notes read of one order.
+type ListCreditNotesByOrderHandler struct {
+	orders   order.Repository
+	invoices invoice.Repository
+	notes    creditnote.Repository
+	leads    leadscope.LeadSource
+}
+
+// NewListCreditNotesByOrderHandler wires the handler.
+func NewListCreditNotesByOrderHandler(orders order.Repository, invoices invoice.Repository, notes creditnote.Repository, leads leadscope.LeadSource) ListCreditNotesByOrderHandler {
+	if orders == nil || invoices == nil || notes == nil || leads == nil {
+		panic("query: NewListCreditNotesByOrderHandler orders, invoices, notes and leads required")
+	}
+	return ListCreditNotesByOrderHandler{orders: orders, invoices: invoices, notes: notes, leads: leads}
+}
+
+// Handle returns the order's credit notes, oldest first. An order with no invoice yet has none (an
+// empty list); an order that does not exist or is outside the scope is [ErrOrderNotFound].
+func (h ListCreditNotesByOrderHandler) Handle(ctx context.Context, q ListCreditNotesByOrderQuery) ([]CreditNoteView, error) {
+	if err := orderVisible(ctx, h.orders, h.leads, q.TenantID, q.OrderID, q.Scope); err != nil {
+		return nil, err
+	}
+	inv, err := h.invoices.GetByOrderID(ctx, q.TenantID, q.OrderID)
+	if errors.Is(err, invoice.ErrNotFound) {
+		return []CreditNoteView{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("orders list_credit_notes: %w", err)
+	}
+	notes, err := h.notes.ListByInvoice(ctx, q.TenantID, inv.ID())
+	if err != nil {
+		return nil, fmt.Errorf("orders list_credit_notes: %w", err)
+	}
+	out := make([]CreditNoteView, 0, len(notes))
+	for _, n := range notes {
+		out = append(out, CreditNoteView{
+			ID: n.ID().String(), OrderID: q.OrderID.String(), InvoiceID: n.InvoiceID().String(),
+			NumberDisplay: n.Number().String(), Reason: n.Reason(), AmountPaise: n.AmountPaise(), IssuedAt: n.IssuedAt(),
+		})
+	}
+	return out, nil
+}

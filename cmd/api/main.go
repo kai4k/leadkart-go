@@ -696,6 +696,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	// adapters/). [audit.Reader] is declared in internal/common/audit/
 	// next to its writer counterpart.
 	var auditReader audit.Reader = adapters.NewAuditReaderPG(pool, tx)
+	actorDirectory := adapters.NewActorDirectoryPG(pool, tx) // names the people behind audit rows (C4-2)
 	var searchIndex query.SearchIndex = adapters.NewSearchIndexPG(pool, tx)
 	var statsReader query.PlatformStatsReader = adapters.NewPlatformStatsReaderPG(pool, tx)
 
@@ -887,10 +888,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				CountUsersByStatus:        query.NewCountUsersByStatusHandler(memberships),
 				GetRole:                   query.NewGetRoleHandler(roles, roleHierarchyEdges),
 				ListRoles:                 query.NewListRolesHandler(roles, roleHierarchyEdges),
+				CountRoleHolders:          query.NewCountRoleHoldersHandler(adapters.NewRoleHoldersPG(pool, tx)),
 				GetPerson:                 query.NewGetPersonHandler(persons),
 				GetPersonByEmail:          query.NewGetPersonByEmailHandler(persons),
 				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons),
 				ListAllTenants:            query.NewListAllTenantsHandler(tenants),
+				ListTenantsPage:           query.NewListTenantsPageHandler(tenants),
 				ListImpersonationSessions: query.NewListImpersonationSessionsHandler(impersonationStore, tenants),
 				PlatformStats: query.NewCachedPlatformStatsHandler(
 					query.NewPlatformStatsHandler(statsReader),
@@ -900,9 +903,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 					query.NewSearchHandler(searchIndex),
 					hybridCache,
 				),
-				ListAuditEventsByTenant: query.NewListAuditEventsByTenantHandler(auditReader),
-				ListPlatformAccess:      query.NewListPlatformAccessHandler(auditReader),
-				ListAuditEventsByUser:   query.NewListAuditEventsByUserHandler(auditReader),
+				ListAuditEventsByTenant: query.NewListAuditEventsByTenantHandler(auditReader, query.WithActors(actorDirectory)),
+				ListPlatformAccess:      query.NewListPlatformAccessHandler(auditReader, query.WithActors(actorDirectory)),
+				ListAuditEventsByUser:   query.NewListAuditEventsByUserHandler(auditReader, query.WithActors(actorDirectory)),
 
 				// Permission-elevation approval workflow (ADR 0055).
 				GetPermissionRequest:     query.NewGetPermissionRequestHandler(permissionRequests),
@@ -999,16 +1002,17 @@ func buildInventoryApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache) inven
 			LogStockMovement:  inventorycommand.NewLogStockMovementHandler(tx, batches, movements, window, time.Now, newMovementID),
 		},
 		Queries: inventoryapp.Queries{
-			GetProduct:             inventoryquery.NewGetProductHandler(productReader, window),
-			ListProductsPage:       inventoryquery.NewListProductsPageHandler(productReader, window),
-			CountProductsByStatus:  inventoryquery.NewCountProductsByStatusHandler(productReader),
-			GetBatch:               inventoryquery.NewGetBatchHandler(batches, window),
-			ListBatchesByProduct:   inventoryquery.NewListBatchesByProductHandler(batches, window),
-			ListBatchMovementsPage: inventoryquery.NewListBatchMovementsPageHandler(movements),
-			FefoBatches:            inventoryquery.NewFefoBatchesHandler(batches, window),
-			ListProductCategories:  inventoryquery.NewListProductCategoriesHandler(inventoryadapters.NewProductCategoryReader(gstDefaults)),
-			ScheduleUsage:          inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
-			GetPolicy:              inventoryquery.NewGetPolicyHandler(policyReplica),
+			GetProduct:               inventoryquery.NewGetProductHandler(productReader, window),
+			ListProductsPage:         inventoryquery.NewListProductsPageHandler(productReader, window),
+			CountProductsByStatus:    inventoryquery.NewCountProductsByStatusHandler(productReader),
+			GetBatch:                 inventoryquery.NewGetBatchHandler(batches, window),
+			ListBatchesByProduct:     inventoryquery.NewListBatchesByProductHandler(batches, window),
+			ListBatchMovementsPage:   inventoryquery.NewListBatchMovementsPageHandler(movements),
+			ListProductMovementsPage: inventoryquery.NewListProductMovementsPageHandler(inventoryadapters.NewProductMovementReader(pool, tx)),
+			FefoBatches:              inventoryquery.NewFefoBatchesHandler(batches, window),
+			ListProductCategories:    inventoryquery.NewListProductCategoriesHandler(inventoryadapters.NewProductCategoryReader(gstDefaults)),
+			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
+			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 		},
 	}
 }
@@ -1049,6 +1053,8 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 			Holdings:  crmadapters.NewHoldingsReader(pool, tx),
 			Commands: crmapp.Commands{
 				IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
+				CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, now, newCrmLeadID, newHistoryID),
+				UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
 				AssignLead:            assignLead,
 				BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
 				ChangeLeadStage:       crmcommand.NewChangeLeadStageHandler(leads, now),
@@ -1222,6 +1228,8 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 		Queries: dispatchapp.Queries{
 			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo),
 			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo),
+			ListConsignmentNotes: dispatchquery.NewListConsignmentNotesPageHandler(
+				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), ordersOfLeads{tx: tx}),
 		},
 	}
 }
@@ -1238,6 +1246,10 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	creditNotes := ordersadapters.NewCreditNoteRepository(pool, tx)
 	payments := ordersadapters.NewPaymentRepository(pool, tx)
 	allocator := ordersadapters.NewInvoiceNumberAllocator(pool)
+	documentNumbers := ordersadapters.NewDocumentNumberAllocator(pool)
+	// the customer's name and phone on every order and quotation, and the customer-name search, come
+	// from CRM's lead directory (Orders keeps only the lead id)
+	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
 	enqueuer := ordersadapters.NewOutboxEnqueuer()
 	// Inventory knows which batches an order holds and when they expire; this module
 	// cannot read its schema, so the composition root binds the pack gate to an
@@ -1259,9 +1271,9 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		LeadTeam: newProductionHierarchyReader(tx),
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
-			CreateQuotation:    orderscommand.NewCreateQuotationHandler(quotations, now, newQuotationID),
+			CreateQuotation:    orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, now, newQuotationID),
 			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
-			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, now, newOrderID),
+			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, now, newOrderID),
 			RejectQuotation:    orderscommand.NewRejectQuotationHandler(quotations, now),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, enqueuer, now),
@@ -1275,13 +1287,14 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
 		},
 		Queries: ordersapp.Queries{
-			GetOrder:            ordersquery.NewGetOrderHandler(orders, leadAssignments),
-			ListOrdersPage:      ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:  ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			GetQuotation:        ordersquery.NewGetQuotationHandler(quotations, leadAssignments),
-			GetInvoiceByOrder:   ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
-			ListPaymentsByOrder: ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
-			GetPolicy:           ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
+			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
+			GetInvoiceByOrder:      ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
+			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
+			ListCreditNotesByOrder: ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
+			GetPolicy:              ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
 		},
 	}
 }

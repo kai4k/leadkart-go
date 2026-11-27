@@ -163,6 +163,7 @@ func insertQuotationParams(q *quotation.Quotation) (db.InsertQuotationParams, er
 		RejectionReason:        q.RejectionReason(),
 		CreatedAt:              pgconv.PgRequiredTimestamp(q.CreatedAt()),
 		CreatedByMembershipID:  pgconv.PgUUID(createdBy),
+		NumberSeq:              q.NumberSeq(),
 	}, nil
 }
 
@@ -205,6 +206,7 @@ func quotationRowToAggregate(row db.OrdersQuotation) (*quotation.Quotation, erro
 		RejectionReason:        row.RejectionReason,
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID:  membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		NumberSeq:              row.NumberSeq,
 	}), nil
 }
 

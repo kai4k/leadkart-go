@@ -66,6 +66,10 @@ var platformEquivalents = func() map[string][]string {
 		p.Users.View:             {p.Platform.UsersView, p.Platform.UsersManage},
 		p.Users.Create:           {p.Platform.UsersCreate, p.Platform.UsersManage},
 		p.Roles.View:             {p.Platform.RolesView, p.Platform.RolesManage},
+		// C5-2: a platform operator who may view a company may read its commerce policy read-only
+		// (inside the company under X-Tenant-Id the platform plane never writes it: the scope rule refuses
+		// a write with tenant_scope_read_only, and manage / tax.manage have no platform twin).
+		p.CompanySettings.Read: {p.Platform.TenantsView, p.Platform.TenantsManage},
 	}
 	for _, n := range []string{p.Users.Update, p.Users.Deactivate, p.Users.Reactivate, p.Users.Unlock, p.Users.UpdatePermissions} {
 		m[n] = []string{p.Platform.UsersManage}

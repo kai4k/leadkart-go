@@ -240,16 +240,16 @@ func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueRec
 }
 
 const homeQueues = `-- name: HomeQueues :many
-SELECT id, customer_lead_id, state, grand_total_paise, item_count, at, total, over_cutoff
+SELECT id, number_seq, customer_lead_id, state, grand_total_paise, item_count, at, total, over_cutoff
 FROM (
-    SELECT id, customer_lead_id, state, grand_total_paise,
+    SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
            jsonb_array_length(confirmed_items)::bigint AS item_count,
            at,
            (count(*) OVER (PARTITION BY state))::bigint AS total,
            (count(*) FILTER (WHERE at < $1::timestamptz) OVER (PARTITION BY state))::bigint AS over_cutoff,
            row_number() OVER (PARTITION BY state ORDER BY at, id) AS rn
     FROM (
-        SELECT id, customer_lead_id, state, grand_total_paise, confirmed_items,
+        SELECT id, number_seq, customer_lead_id, state, grand_total_paise, confirmed_items,
                (CASE state
                     WHEN 'confirmed'  THEN COALESCE(confirmed_at, created_at)
                     WHEN 'packed'     THEN COALESCE(packed_at, created_at)
@@ -278,6 +278,7 @@ type HomeQueuesParams struct {
 
 type HomeQueuesRow struct {
 	ID              pgtype.UUID
+	NumberSeq       int64
 	CustomerLeadID  pgtype.UUID
 	State           string
 	GrandTotalPaise int64
@@ -309,6 +310,7 @@ func (q *Queries) HomeQueues(ctx context.Context, arg HomeQueuesParams) ([]HomeQ
 		var i HomeQueuesRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.NumberSeq,
 			&i.CustomerLeadID,
 			&i.State,
 			&i.GrandTotalPaise,
@@ -398,7 +400,7 @@ func (q *Queries) HomeReceivablesTotals(ctx context.Context, arg HomeReceivables
 }
 
 const homeRecentOrders = `-- name: HomeRecentOrders :many
-SELECT id, customer_lead_id, state, grand_total_paise,
+SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
        jsonb_array_length(confirmed_items)::bigint AS item_count,
        created_at
 FROM   orders.orders
@@ -417,6 +419,7 @@ type HomeRecentOrdersParams struct {
 
 type HomeRecentOrdersRow struct {
 	ID              pgtype.UUID
+	NumberSeq       int64
 	CustomerLeadID  pgtype.UUID
 	State           string
 	GrandTotalPaise int64
@@ -441,6 +444,7 @@ func (q *Queries) HomeRecentOrders(ctx context.Context, arg HomeRecentOrdersPara
 		var i HomeRecentOrdersRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.NumberSeq,
 			&i.CustomerLeadID,
 			&i.State,
 			&i.GrandTotalPaise,

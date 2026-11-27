@@ -224,9 +224,10 @@ func handleUpdateTenantProfile(log *slog.Logger, a app.Application) http.Handler
 			return
 		}
 		err := a.Commands.UpdateTenantProfile.Handle(r.Context(), command.UpdateTenantProfileCommand{
-			TenantID:    id,
-			LegalName:   req.LegalName,
-			DisplayName: req.DisplayName,
+			ExpectedVersion: req.ExpectedVersion,
+			TenantID:        id,
+			LegalName:       req.LegalName,
+			DisplayName:     req.DisplayName,
 		})
 		writeTenantResult(w, log, r, a, id, err)
 	})
@@ -245,6 +246,7 @@ func handleUpdateTenantStatutory(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 		err := a.Commands.UpdateTenantStatutory.Handle(r.Context(), command.UpdateTenantStatutoryCommand{
+			ExpectedVersion:   req.ExpectedVersion,
 			TenantID:          id,
 			GSTNumber:         req.GSTNumber,
 			PANNumber:         req.PANNumber,
@@ -267,6 +269,7 @@ func handleUpdateTenantAdminContact(log *slog.Logger, a app.Application) http.Ha
 			return
 		}
 		err := a.Commands.UpdateTenantAdminContact.Handle(r.Context(), command.UpdateTenantAdminContactCommand{
+			ExpectedVersion:  req.ExpectedVersion,
 			TenantID:         id,
 			Phone:            req.Phone,
 			AddressStreet:    req.Address.Street,
@@ -293,6 +296,7 @@ func handleUpdateTenantSettings(log *slog.Logger, a app.Application) http.Handle
 			return
 		}
 		err := a.Commands.UpdateTenantSettings.Handle(r.Context(), command.UpdateTenantSettingsCommand{
+			ExpectedVersion:   req.ExpectedVersion,
 			TenantID:          id,
 			MinLength:         req.PasswordPolicy.MinLength,
 			RequireUppercase:  req.PasswordPolicy.RequireUppercase,
@@ -319,11 +323,12 @@ func handleUpdateTenantDisplayPreferences(log *slog.Logger, a app.Application) h
 			return
 		}
 		err := a.Commands.UpdateTenantDisplayPreferences.Handle(r.Context(), command.UpdateTenantDisplayPreferencesCommand{
-			TenantID:   id,
-			Locale:     req.Locale,
-			TimeZone:   req.TimeZone,
-			DateFormat: req.DateFormat,
-			Currency:   req.Currency,
+			ExpectedVersion: req.ExpectedVersion,
+			TenantID:        id,
+			Locale:          req.Locale,
+			TimeZone:        req.TimeZone,
+			DateFormat:      req.DateFormat,
+			Currency:        req.Currency,
 		})
 		writeTenantResult(w, log, r, a, id, err)
 	})
@@ -419,6 +424,16 @@ func writeTenantMutationError(w http.ResponseWriter, log *slog.Logger, r *http.R
 	case errors.Is(err, tenant.ErrNotFound),
 		errors.Is(err, command.ErrTenantNotFound):
 		writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
+	case errors.Is(err, tenant.ErrVersionConflict):
+		current := int64(0)
+		if vc, ok := errors.AsType[tenant.VersionConflictError](err); ok {
+			current = vc.Current
+		}
+		writeJSON(w, http.StatusConflict, ErrorResponse{
+			Type: problemType(ErrCodeTenantVersionConflict), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+			Detail: msgTenantVersionConflict, Error: ErrCodeTenantVersionConflict, Message: msgTenantVersionConflict,
+			CurrentVersion: &current,
+		})
 	case errors.Is(err, command.ErrPlatformTenantUndeletable):
 		writeError(w, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable,
 			"this tenant holds an active SuperAdmin role and cannot be suspended via the standard lifecycle API")
@@ -497,5 +512,6 @@ func projectViewToDto(v query.TenantView) TenantDto {
 		TimeZone:   v.TimeZone,
 		DateFormat: v.DateFormat,
 		Currency:   v.Currency,
+		Version:    v.Version,
 	}
 }

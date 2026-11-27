@@ -1,0 +1,115 @@
+package crmlead
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// The refusals of a hand-entered or edited profile, one per field the web marks. Each is wrapped
+// together with [ErrInvalid], so a caller can branch on the field or on the family.
+var (
+	ErrContactNameRequired   = errors.New("contact name required")
+	ErrPhoneInvalid          = errors.New("phone invalid")
+	ErrPincodeInvalid        = errors.New("pincode invalid")
+	ErrBusinessTypeInvalid   = errors.New("business type invalid")
+	ErrMedicineSystemInvalid = errors.New("medicine system invalid")
+)
+
+// ErrPhoneTaken is returned when a hand-entered lead's phone is already held by another lead of the
+// company and the database's own guard caught it (two creates racing). The command-side check
+// answers with the holder; this is the same refusal without one.
+var ErrPhoneTaken = errors.New("crm lead: phone already held by another lead")
+
+// ProfilePatch is a partial edit of a lead's contact and profile (LB-4). A nil field is left as it
+// is; a non-nil one is set, so an optional text field can be cleared by sending "".
+type ProfilePatch struct {
+	ContactName    *string
+	PhoneE164      *string
+	City           *string
+	District       *string
+	State          *string
+	Pincode        *string
+	BusinessType   *BusinessType
+	MedicineSystem *MedicineSystem
+}
+
+// IsEmpty reports whether the patch names no field at all.
+func (p ProfilePatch) IsEmpty() bool { return p == ProfilePatch{} }
+
+// NewManual constructs a lead a person typed in (LB-3): [New] plus the rule that a hand-entered lead
+// has a valid pincode, which the web needs to place it on the route. Purchased leads may arrive with
+// a partial profile; a hand-entered one may not.
+func NewManual(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
+	if !pincodePattern.MatchString(p.Pincode) {
+		return nil, fmt.Errorf("%w: %w: pincode %q must match %s", ErrInvalid, ErrPincodeInvalid, p.Pincode, pincodeRegex)
+	}
+	return New(id, tenantID, p, createdByMembershipID, now)
+}
+
+// UpdateProfile applies a partial edit to the lead's contact and profile and reports whether
+// anything changed. An unchanged lead is not stamped. Allowed in every stage: a converted lead is a
+// customer whose phone still needs correcting, and stage and temperature have their own transitions.
+// A refused edit changes nothing.
+func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (bool, error) {
+	if err := validateUUIDString("changed-by membership id", strings.TrimSpace(by)); err != nil {
+		return false, err
+	}
+	next := l.profile
+	if patch.ContactName != nil {
+		next.ContactName = strings.TrimSpace(*patch.ContactName)
+	}
+	if patch.PhoneE164 != nil {
+		next.PhoneE164 = *patch.PhoneE164
+	}
+	if patch.City != nil {
+		next.City = *patch.City
+	}
+	if patch.District != nil {
+		next.District = *patch.District
+	}
+	if patch.State != nil {
+		next.State = *patch.State
+	}
+	if patch.Pincode != nil {
+		next.Pincode = *patch.Pincode
+	}
+	if patch.BusinessType != nil {
+		next.BusinessType = *patch.BusinessType
+	}
+	if patch.MedicineSystem != nil {
+		next.MedicineSystem = *patch.MedicineSystem
+	}
+	if err := validateProfile(next); err != nil {
+		return false, err
+	}
+	if patch.Pincode != nil && next.Pincode == "" && l.profile.Pincode != "" {
+		return false, fmt.Errorf("%w: %w: a lead keeps its pincode", ErrInvalid, ErrPincodeInvalid)
+	}
+	if sameProfile(next, l.profile) {
+		return false, nil
+	}
+	if now.IsZero() {
+		return false, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	l.profile = next
+	l.profileUpdatedAt = now
+	l.profileUpdatedByMembershipID = by
+	return true, nil
+}
+
+// sameProfile compares the fields a patch can touch.
+func sameProfile(a, b Profile) bool {
+	return a.ContactName == b.ContactName && a.PhoneE164 == b.PhoneE164 && a.City == b.City &&
+		a.District == b.District && a.State == b.State && a.Pincode == b.Pincode &&
+		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem
+}
+
+// ProfileUpdatedAt is when the contact or profile was last edited by hand; zero when never.
+func (l *CrmLead) ProfileUpdatedAt() time.Time { return l.profileUpdatedAt }
+
+// ProfileUpdatedByMembershipID is who made that edit; empty when never edited.
+func (l *CrmLead) ProfileUpdatedByMembershipID() string { return l.profileUpdatedByMembershipID }

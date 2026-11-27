@@ -21,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
 // HomeFacts is the pgx/sqlc-backed [homefacts.OrdersFacts].
@@ -115,7 +116,8 @@ func (h *HomeFacts) Queues(ctx context.Context, tenantID tenancy.ID, r homefacts
 			w := out[row.State]
 			w.Total, w.OverCutoff = row.Total, row.OverCutoff // the same on every row of a state
 			w.Oldest = append(w.Oldest, homefacts.OrderRow{
-				ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), State: row.State,
+				ID: id(row.ID), Number: documentnumber.Format(documentnumber.KindSalesOrder, row.NumberSeq),
+				CustomerLeadID: id(row.CustomerLeadID), State: row.State,
 				TotalPaise: row.GrandTotalPaise, Items: row.ItemCount, At: row.At.Time,
 			})
 			out[row.State] = w
@@ -138,7 +140,8 @@ func (h *HomeFacts) Recent(ctx context.Context, tenantID tenancy.ID, r homefacts
 		out := make([]homefacts.OrderRow, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, homefacts.OrderRow{
-				ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), State: row.State,
+				ID: id(row.ID), Number: documentnumber.Format(documentnumber.KindSalesOrder, row.NumberSeq),
+				CustomerLeadID: id(row.CustomerLeadID), State: row.State,
 				TotalPaise: row.GrandTotalPaise, Items: row.ItemCount, At: row.CreatedAt.Time,
 			})
 		}

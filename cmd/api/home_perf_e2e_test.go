@@ -63,12 +63,12 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		          'Acme', 'ML-1', 1000, 500, CASE WHEN (p.rn + k) % 4 = 0 THEN 0 ELSE 50 END, CASE WHEN (p.rn + k) % 60 = 0 AND (p.rn + k) % 4 <> 0 THEN 10 ELSE 0 END,
 		          timestamptz '2025-05-01', timestamptz '2025-05-01'
 		   FROM perf_products p CROSS JOIN generate_series(1, 5) k`,
-		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
 		                                confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id)
 		     SELECT gen_random_uuid(), $1::uuid, gen_random_uuid(), l.id, s.state,
 		            (SELECT jsonb_agg(jsonb_build_object('product_id', pr.id, 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 1200))
 		               FROM generate_series(1, 5) k JOIN perf_products pr ON pr.rn = 1 + ((g * k) % 300)),
-		            (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000),
+		            (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000), g,
 		            CASE WHEN s.rank >= 3 THEN c.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN c.at + interval '2 hours' END,
 		            CASE WHEN s.rank >= 5 THEN c.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN c.at + interval '1 day' END,
 		            CASE WHEN s.rank >= 7 THEN c.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN c.at + interval '3 days' END,

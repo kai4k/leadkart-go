@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
@@ -75,14 +76,15 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	uow := fakeUoW{}
 
 	// Create + approve quotation → order seeded.
-	createQuote := command.NewCreateQuotationHandler(quotes, now, qID)
+	numbers := documentnumbertest.NewFakeAllocator()
+	createQuote := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID)
 	quoteID, err := createQuote.Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(),
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
 
-	approve := command.NewApproveQuotationHandler(uow, quotes, orders, now, oID)
+	approve := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, now, oID)
 	appr, err := approve.Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
@@ -161,12 +163,13 @@ func TestCancelOrder(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	uow := fakeUoW{}
 
-	quoteID, err := command.NewCreateQuotationHandler(quotes, now, qID).Handle(ctx, command.CreateQuotationCommand{
+	numbers := documentnumbertest.NewFakeAllocator()
+	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID).Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(),
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
-	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, now, oID).Handle(ctx, command.ApproveQuotationCommand{
+	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)

@@ -6,11 +6,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -80,15 +83,47 @@ func handleGetPersonByEmail(log *slog.Logger, a app.Application) http.Handler {
 
 func handleListAllTenants(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		views, err := a.Queries.ListAllTenants.Handle(r.Context(), query.ListAllTenantsQuery{})
+		q := r.URL.Query()
+		cursor, err := pagination.Decode(q.Get("cursor"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor, "cursor failed to decode; retry without it to fetch first page")
+			return
+		}
+		var status *tenant.Status
+		if raw := strings.TrimSpace(q.Get("status")); raw != "" {
+			s, perr := tenant.ParseStatus(raw)
+			if perr != nil {
+				writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, suspended, pending")
+				return
+			}
+			status = &s
+		}
+		search := strings.TrimSpace(q.Get("q"))
+		switch n := utf8.RuneCountInString(search); {
+		case search != "" && n < 2:
+			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
+			return
+		case n > 100:
+			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
+			return
+		}
+		pageSize, _ := strconv.Atoi(q.Get("page_size"))
+		view, err := a.Queries.ListTenantsPage.Handle(r.Context(), query.ListTenantsPageQuery{
+			Cursor: cursor, PageSize: pageSize, Status: status, Query: search,
+		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list all tenants failed", "err", err)
 			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		out := ListAllTenantsResponse{Tenants: make([]TenantDto, 0, len(views))}
-		for _, v := range views {
+		out := ListAllTenantsResponse{
+			Tenants: make([]TenantDto, 0, len(view.Page.Items)), HasMore: view.Page.HasMore, NextCursor: view.Page.NextCursor,
+		}
+		for _, v := range view.Page.Items {
 			out.Tenants = append(out.Tenants, projectViewToDto(v))
+		}
+		if view.Counts != nil {
+			out.StatusCounts = &TenantStatusCountsDto{Active: view.Counts.Active, Suspended: view.Counts.Suspended, Pending: view.Counts.Pending}
 		}
 		writeJSON(w, http.StatusOK, out)
 	})

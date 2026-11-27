@@ -82,6 +82,9 @@ type ProductListFilter struct {
 	// LowStock keeps products with a reorder level above 0 whose StockOnHand
 	// is below it (the rule the daily reorder scan alerts on).
 	LowStock bool
+	// Quarantined keeps only the products that hold quarantined stock: a batch with units set apart
+	// (C-7, the "Held back" view).
+	Quarantined bool
 	// ExpiringWithinDays, when set, keeps products whose EarliestExpiry is
 	// on or before today plus that many days.
 	ExpiringWithinDays *int

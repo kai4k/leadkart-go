@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -51,6 +52,7 @@ type LeadView struct {
 	ExtraProfile            map[string]any
 	AssigneeMembershipID    string
 	AssignedAt              time.Time
+	Source                  string
 	SourcePurchaseID        string
 	SourcePlatformLeadID    string
 	ConvertedAt             time.Time
@@ -60,6 +62,9 @@ type LeadView struct {
 	LostReason              string
 	CreatedAt               time.Time
 	CreatedByMembershipID   string
+
+	ProfileUpdatedAt             time.Time
+	ProfileUpdatedByMembershipID string
 }
 
 // projectLead maps the write aggregate to the flat read View. This is
@@ -112,6 +117,7 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		ExtraProfile:            extra,
 		AssigneeMembershipID:    l.AssigneeMembershipID(),
 		AssignedAt:              l.AssignedAt(),
+		Source:                  l.Source().String(),
 		SourcePurchaseID:        l.SourcePurchaseID(),
 		SourcePlatformLeadID:    l.SourcePlatformLeadID(),
 		ConvertedAt:             l.ConvertedAt(),
@@ -121,6 +127,9 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		LostReason:              l.LostReason(),
 		CreatedAt:               l.CreatedAt(),
 		CreatedByMembershipID:   l.CreatedByMembershipID(),
+
+		ProfileUpdatedAt:             l.ProfileUpdatedAt(),
+		ProfileUpdatedByMembershipID: l.ProfileUpdatedByMembershipID(),
 	}
 }
 
@@ -206,6 +215,10 @@ func (h ListLeadsHandler) Handle(ctx context.Context, q ListLeadsQuery) (paginat
 	filter := q.Filter
 	if q.SelfFilter != nil {
 		filter.SelfFilter = q.SelfFilter
+	}
+	if filter.UnassignedOnly && filter.SelfFilter != nil && !slices.Contains(filter.SelfFilter, crmlead.UnassignedPool) {
+		// the pool is outside this caller's scope: the filter finds nothing, never someone else's leads
+		return pagination.Page[LeadView]{Items: []LeadView{}}, nil
 	}
 	page, err := h.leads.ListPage(ctx, q.TenantID, filter, q.Cursor, pagination.ClampPageSize(q.PageSize))
 	if err != nil {

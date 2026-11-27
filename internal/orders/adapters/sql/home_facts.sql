@@ -20,16 +20,16 @@ GROUP  BY state;
 -- asked state its size, how many are older than the cut-off, and its oldest per_state
 -- orders, in ONE statement. Served by idx_orders_orders_tenant_state_created (one range
 -- per state); the open pipeline is small by nature (an order leaves it when it completes).
-SELECT id, customer_lead_id, state, grand_total_paise, item_count, at, total, over_cutoff
+SELECT id, number_seq, customer_lead_id, state, grand_total_paise, item_count, at, total, over_cutoff
 FROM (
-    SELECT id, customer_lead_id, state, grand_total_paise,
+    SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
            jsonb_array_length(confirmed_items)::bigint AS item_count,
            at,
            (count(*) OVER (PARTITION BY state))::bigint AS total,
            (count(*) FILTER (WHERE at < sqlc.arg('cutoff')::timestamptz) OVER (PARTITION BY state))::bigint AS over_cutoff,
            row_number() OVER (PARTITION BY state ORDER BY at, id) AS rn
     FROM (
-        SELECT id, customer_lead_id, state, grand_total_paise, confirmed_items,
+        SELECT id, number_seq, customer_lead_id, state, grand_total_paise, confirmed_items,
                (CASE state
                     WHEN 'confirmed'  THEN COALESCE(confirmed_at, created_at)
                     WHEN 'packed'     THEN COALESCE(packed_at, created_at)
@@ -158,7 +158,7 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentOrders :many
 -- The newest orders placed: served by idx_orders_orders_tenant_created, newest first.
-SELECT id, customer_lead_id, state, grand_total_paise,
+SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
        jsonb_array_length(confirmed_items)::bigint AS item_count,
        created_at
 FROM   orders.orders

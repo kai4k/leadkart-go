@@ -30,7 +30,7 @@ func writeRoutes() []accessRoute {
 	var out []accessRoute
 	for _, rt := range accessRoutes() {
 		switch rt.name {
-		case "change stage", "change temperature", "convert", "lose":
+		case "change stage", "change temperature", "convert", "lose", "update profile":
 			out = append(out, rt)
 		}
 	}

@@ -1,0 +1,89 @@
+package query_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+)
+
+const (
+	cnInvoiceID = "0190a000-0000-7000-8000-0000000000f1"
+	cnLead      = "0190a000-0000-7000-8000-0000000000a1"
+)
+
+// invoiceWithNotes seeds an invoice on the order and credit notes of the given amounts, issued one hour
+// apart in the order given (so "oldest first" is the order of the slice).
+func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoicetest.FakeRepository, *creditnotetest.FakeRepository) {
+	t.Helper()
+	invoices, notes := invoicetest.NewFakeRepository(), creditnotetest.NewFakeRepository()
+	issued := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	no, err := invoicenumber.New(invoicenumber.KindInvoice, "2026-27", 1)
+	require.NoError(t, err)
+	inv, err := invoice.New(invoice.NewInput{
+		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no, LineItems: scopeItems(),
+		SubtotalPaise: 10000, TaxPaise: 1200, GrandTotalPaise: 11200, IssuedAt: issued, IssuedByMembershipID: scopeMe,
+	})
+	require.NoError(t, err)
+	require.NoError(t, invoices.Add(t.Context(), inv))
+	for i, amount := range amounts {
+		n, err := invoicenumber.New(invoicenumber.KindCreditNote, "2026-27", int64(i+1))
+		require.NoError(t, err)
+		cn, err := creditnote.New(creditnote.NewInput{
+			ID: creditnote.ID("0190a000-0000-7000-8000-00000000c0" + string(rune('1'+i))), TenantID: scopeTenant, InvoiceID: inv.ID(), Number: n,
+			Kind: invoicenumber.KindCreditNote, Reason: "damaged in transit", AmountPaise: amount,
+			IssuedAt: issued.Add(time.Duration(i+1) * time.Hour), IssuedByMembership: scopeMe,
+		})
+		require.NoError(t, err)
+		require.NoError(t, notes.Add(t.Context(), cn))
+	}
+	return invoices, notes
+}
+
+// LB-9: the credit notes of an order, oldest first, inside the order's lead scope.
+func TestListCreditNotesByOrder(t *testing.T) {
+	t.Parallel()
+	orders, orderID := newScopedOrder(t, cnLead)
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	invoices, notes := invoiceWithNotes(t, orderID, 1000, 2500)
+	h := query.NewListCreditNotesByOrderHandler(orders, invoices, notes, leads)
+	inScope := scopeOf(t, leadscope.Input{MembershipID: scopeReport})
+
+	got, err := h.Handle(t.Context(), query.ListCreditNotesByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: inScope})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.EqualValues(t, 1000, got[0].AmountPaise, "oldest first")
+	require.EqualValues(t, 2500, got[1].AmountPaise)
+	require.Equal(t, orderID.String(), got[0].OrderID)
+	require.Equal(t, cnInvoiceID, got[0].InvoiceID)
+	require.Equal(t, "CDN/2026-27/00001", got[0].NumberDisplay)
+	require.Equal(t, "damaged in transit", got[0].Reason)
+
+	for name, scope := range map[string]leadscope.Scope{"a peer": scopeOf(t, leadscope.Input{MembershipID: scopePeer}), "the zero scope": {}} {
+		_, err := h.Handle(t.Context(), query.ListCreditNotesByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: scope})
+		require.ErrorIs(t, err, query.ErrOrderNotFound, name)
+	}
+	_, err = h.Handle(t.Context(), query.ListCreditNotesByOrderQuery{TenantID: scopeTenant, OrderID: "0190a000-0000-7000-8000-0000000000ee", Scope: inScope})
+	require.ErrorIs(t, err, query.ErrOrderNotFound)
+}
+
+// An order with no invoice yet has no credit notes: an empty list, not a 404.
+func TestListCreditNotesByOrder_NoInvoiceIsAnEmptyList(t *testing.T) {
+	t.Parallel()
+	orders, orderID := newScopedOrder(t, cnLead)
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	h := query.NewListCreditNotesByOrderHandler(orders, invoicetest.NewFakeRepository(), creditnotetest.NewFakeRepository(), leads)
+	got, err := h.Handle(t.Context(), query.ListCreditNotesByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})})
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Empty(t, got)
+}

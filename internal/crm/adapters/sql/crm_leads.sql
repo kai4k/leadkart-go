@@ -25,7 +25,8 @@ INSERT INTO crm.crm_leads (
     assignee_membership_id, assigned_at,
     converted_at, converted_by_membership_id,
     lost_at, lost_by_membership_id, lost_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id,
+    assignment_version
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -36,7 +37,8 @@ INSERT INTO crm.crm_leads (
     $23, $24,
     $25, $26,
     $27, $28, $29,
-    $30, $31
+    $30, $31,
+    $32
 );
 
 -- name: GetCrmLeadByID :one
@@ -49,7 +51,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -65,7 +68,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -83,7 +87,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -117,8 +122,42 @@ SET    stage                      = $2,
        gst_verified               = $24,
        product_ranges             = $25,
        dosage_forms               = $26,
-       assignment_version         = $27
+       assignment_version         = $27,
+       profile_updated_at         = $28,
+       profile_updated_by_membership_id = $29
 WHERE  id = $1;
+
+-- name: ListLeadContactsByIDs :many
+-- The contact of each lead of a page of orders or quotations, in one read (LB-7): primary-key lookups.
+SELECT id, contact_name, phone_e164
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = ANY(sqlc.arg('lead_ids')::uuid[]);
+
+-- name: SearchLeadIDsByName :many
+-- Leads whose name STARTS with the typed text, case-insensitively, returning ids only (LB-10). A range
+-- over the stored lower-cased key, [from, to): the bounds are computed by the caller (the lower-cased
+-- text and the same text with its last character raised), so the predicate is two plain comparisons
+-- that Postgres lets an index serve behind row-level security (see migration 20261126100033) and that
+-- plan identically with the bounds as parameters. Served by idx_crm_leads_tenant_name_key.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  contact_name_key >= sqlc.arg('key_from')::text
+  AND  contact_name_key <  sqlc.arg('key_to')::text
+ORDER  BY contact_name_key, id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: FindLeadHoldingPhone :one
+-- The company's lead that already holds a phone, the oldest first, other than `except` (the lead being
+-- edited; NULL when creating). Served by idx_crm_leads_tenant_phone.
+SELECT id, assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_e164 = $2
+  AND  (sqlc.narg('except')::uuid IS NULL OR id <> sqlc.narg('except')::uuid)
+ORDER  BY created_at, id
+LIMIT  1;
 
 -- name: CountCrmLeadsByStageForAssignee :many
 -- The handover summary (ADR 0076 section 5.2): what one member holds, by stage.
@@ -156,7 +195,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        assignee_membership_id, assigned_at,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
@@ -174,6 +214,43 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('source')::text IS NULL OR (sqlc.narg('source')::text = 'purchased') = (source_purchase_id IS NOT NULL))
+  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
+        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListUnassignedCrmLeadsPage :many
+-- The pool (LB-1): leads with no assignee, newest first, keyset on (created_at, id) DESC. A statement
+-- of its own because the predicate must be a literal for the partial index
+-- idx_crm_leads_tenant_unassigned_created to serve it under a generic plan too; behind a
+-- "$n OR assignee IS NULL" switch only a custom plan could. The assignee filters are absent: the pool
+-- is who holds no lead, so they cannot apply (the port refuses the combination).
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, state, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id IS NULL
+  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
+  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
+  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
+  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
+  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
+  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
+  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
+  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('source')::text IS NULL OR (sqlc.narg('source')::text = 'purchased') = (source_purchase_id IS NOT NULL))
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC
