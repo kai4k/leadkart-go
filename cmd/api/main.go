@@ -1250,6 +1250,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// the customer's name and phone on every order and quotation, and the customer-name search, come
 	// from CRM's lead directory (Orders keeps only the lead id)
 	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
+	businessDay := ordersquery.WithPolicy(ordersadapters.NewPolicyReplicaRepository(pool, tx)) // placed_from / placed_to in the company's day
 	enqueuer := ordersadapters.NewOutboxEnqueuer()
 	// Inventory knows which batches an order holds and when they expire; this module
 	// cannot read its schema, so the composition root binds the pack gate to an
@@ -1288,8 +1289,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
-			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
 			GetInvoiceByOrder:      ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
 			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),

@@ -42,6 +42,14 @@ func BusinessDay(now time.Time, offsetMinutes int) time.Time {
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 }
 
+// DayStart is the inverse of [BusinessDay]: the UTC instant at which the business day `day` (a
+// date-only value; only its year, month and day are read) begins in the zone offset minutes east of
+// UTC. A day's instants are [DayStart(day), DayStart(day+1)). The one conversion every "placed on",
+// "collected on" or "due on" business-day filter uses (RW2-3).
+func DayStart(day time.Time, offsetMinutes int) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC).Add(-time.Duration(offsetMinutes) * time.Minute)
+}
+
 // MonthEnd returns the last day of the given month as a date-only value.
 func MonthEnd(year int, month time.Month) time.Time {
 	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC)

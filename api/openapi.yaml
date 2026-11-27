@@ -4581,9 +4581,11 @@ paths:
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (`draft`, `approved`, `rejected`; anything else is 400 `invalid_status_filter`),
         `customer_lead_id` (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to`
-        (UTC dates, `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`,
-        `invalid_placed_to`, or `invalid_placed_range` when from is after to). A bad `cursor` is
-        400 `invalid_cursor`. Each item is the same shape as `GET /orders/quotations/{quotationId}`.
+        (calendar days, `YYYY-MM-DD`, of the company's business day: its UTC offset in the commerce
+        policy, `expiry.business_day_utc_offset_minutes`, +05:30 by default; each inclusive of its
+        day; 400 `invalid_placed_from`, `invalid_placed_to`, or `invalid_placed_range` when from is
+        after to). A bad `cursor` is 400 `invalid_cursor`, a `page_size` that is not a positive
+        integer 400 `invalid_page_size`. Each item is the same shape as `GET /orders/quotations/{quotationId}`.
       x-required-permissions: [orders.quotations.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -4784,10 +4786,12 @@ paths:
 
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (an order state; anything else is 400 `invalid_status_filter`), `customer_lead_id`
-        (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (UTC dates,
-        `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`, `invalid_placed_to`, or
-        `invalid_placed_range` when from is after to). A bad `cursor` is 400 `invalid_cursor`. Each
-        item is the same shape as `GET /orders/orders/{orderId}`.
+        (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (calendar days,
+        `YYYY-MM-DD`, of the company's business day: its UTC offset in the commerce policy,
+        `expiry.business_day_utc_offset_minutes`, +05:30 by default; each inclusive of its day; 400
+        `invalid_placed_from`, `invalid_placed_to`, or `invalid_placed_range` when from is after to).
+        A bad `cursor` is 400 `invalid_cursor`, a `page_size` that is not a positive integer 400
+        `invalid_page_size`. Each item is the same shape as `GET /orders/orders/{orderId}`.
       x-required-permissions: [orders.orders.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'

@@ -25,6 +25,14 @@ const maxCustomerMatches = 2000
 type settings struct {
 	scopedListLog
 	customers leadcontact.Directory
+	policy    PolicyReader
+}
+
+// WithPolicy wires Orders' replica of the commerce policy, the source of the company's business day
+// (its UTC offset) the lists' placed-date filters are read in (RW2-3). Without it a placed-date filter
+// is refused, never read as UTC.
+func WithPolicy(policy PolicyReader) Option {
+	return func(s *settings) { s.policy = policy }
 }
 
 // Option configures a query handler.
