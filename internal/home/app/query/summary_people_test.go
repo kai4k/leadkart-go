@@ -133,7 +133,10 @@ func TestTeamPerformance_IsWhatEachMemberSold_NamedInOneCall_WithoutTargets(t *t
 	t.Parallel()
 	o := &fakeOrders{offset: 330, sellers: []homefacts.SellerSale{{MembershipID: "m1", SoldPaise: 69000000}, {MembershipID: "m2", SoldPaise: 100}, {MembershipID: "m3", SoldPaise: 5}}}
 	i := &fakeIdentity{names: map[string]homefacts.MemberName{"m1": {PersonID: "p1", Name: "Priya Nair"}, "m2": {PersonID: "p2", Name: "Amit Deshmukh"}}}
-	s := askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view")
+	// Review RG1-I1: the numbers are orders data, the names identity's: both permissions.
+	require.Nil(t, askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view").Widgets.TeamPerformance, "no orders permission, absent")
+	require.Nil(t, askAs(t, deps{o: o, id: i}, query.KindOwner, "orders.orders.read").Widgets.TeamPerformance, "no users permission, absent")
+	s := askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view", "orders.orders.read")
 	require.Equal(t, &query.TeamPerformance{Period: "2026-11", Items: []query.TeamMember{
 		{PersonID: "p1", Name: "Priya Nair", SoldPaise: 69000000}, {PersonID: "p2", Name: "Amit Deshmukh", SoldPaise: 100},
 	}}, s.Widgets.TeamPerformance, "a seller with no resolvable name is left out")

@@ -72,8 +72,10 @@ func (w *wanted) ownerWidgets(has func(string) bool) {
 	w.campus = anyOf(has, permLeadsRead, permOrdersRead, permStockRead, permDispatchRead, permUsersView, permPaymentsRead)
 	w.ordersMonth = has(permOrdersReadAll)
 	w.paymentsAge = has(permPaymentsRead)
-	w.activity = has(permUsersView)
-	w.teamPerf = has(permUsersView)
+	// The activity is the payments received; the team numbers are orders data named by
+	// identity (review RG1-I1): each follows the permission of the list it summarises.
+	w.activity = has(permPaymentsRead)
+	w.teamPerf = has(permUsersView) && has(permOrdersRead)
 	w.topProducts = has(permCatalogRead) && has(permOrdersReadAll)
 	w.approvals = has(permRolesApprove)
 }
