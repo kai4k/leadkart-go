@@ -131,6 +131,35 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 	require.Len(t, named, len(ids))
 }
 
+// Review RG1-M9: the owner Home's two "sold" numbers are one measure, the value of the lines
+// before tax, so the top-products bars and the team numbers of a month add up to the same.
+func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewOrderRepository(pool, tx)
+	facts := adapters.NewHomeFacts(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	a := seedOrderAt(t, repo, tid, uuid.NewString(), time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC))
+	b := seedOrderAt(t, repo, tid, uuid.NewString(), time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC))
+	require.Greater(t, a.GrandTotalPaise(), a.SubtotalPaise(), "setup: the lines carry GST")
+	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	top, err := facts.TopProducts(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	require.NoError(t, err)
+	sellers, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	require.NoError(t, err)
+	var byProduct, bySeller int64
+	for _, p := range top {
+		byProduct += p.SoldPaise
+	}
+	for _, s := range sellers {
+		bySeller += s.SoldPaise
+	}
+	want := a.SubtotalPaise() + b.SubtotalPaise()
+	require.Equal(t, want, byProduct, "top products: the lines' value before tax")
+	require.Equal(t, want, bySeller, "sales by seller: the same measure, never the tax-included grand total")
+}
+
 // Review RG1-I5: a payment's business day is its instant at the company's offset, whatever the
 // database session's TimeZone (a managed Postgres in India often defaults to Asia/Kolkata).
 func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTimeZone(t *testing.T) {

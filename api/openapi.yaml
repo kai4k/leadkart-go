@@ -8645,7 +8645,7 @@ components:
                       requester_name: { type: string }
             top_products:
               type: object
-              description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers by quantity times sale price, at most five, best first; `of_paise` is null.'
+              description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers, at most five, best first; `value_paise` is what was sold, measured as the value of the lines before tax (quantity times sale price), the same measure as `team_performance.sold_paise`; `of_paise` is null.'
               required: [period, items]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8662,7 +8662,7 @@ components:
                       of_paise: { type: [integer, 'null'] }
             team_performance:
               type: object
-              description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member''s orders sold this month, at most five. There is NO `target_paise`: Go stores no sales targets.'
+              description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member''s orders sold this month, at most five; `sold_paise` is the value of the lines before tax (the orders'' subtotal), the same measure as `top_products.value_paise`, so the two compare. There is NO `target_paise`: Go stores no sales targets.'
               required: [period, items]
               properties:
                 period: { type: string, example: '2026-11' }

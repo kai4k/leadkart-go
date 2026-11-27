@@ -150,19 +150,28 @@ LIMIT  sqlc.arg('row_limit');
 -- The customer and size of the given orders (the few a Dispatch list names): a primary-key
 -- lookup per id (orders_pkey), never one call per row. Under a restricted scope an order
 -- outside the caller's leads is left out (review RG1-C2, defence in depth: the Dispatch
--- rows are read inside the scope already); the lead check is a filter on the few rows
--- the primary key found, so both plan shapes probe the same index.
-SELECT id, customer_lead_id, state, grand_total_paise,
-       jsonb_array_length(confirmed_items)::bigint AS item_count,
-       created_at
-FROM   orders.orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    id = ANY(sqlc.arg('order_ids')::uuid[])
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
+-- rows are read inside the scope already); the lead check is a filter on the one row the
+-- primary key found. Driven by the ids, one probe each (the LIMIT keeps the planner from
+-- flattening the probe): as `id = ANY($ids)` the generic plan sometimes walked the
+-- company's idx_orders_orders_tenant_created instead (review RG1-I4).
+SELECT o.id, o.customer_lead_id, o.state, o.grand_total_paise, o.item_count, o.created_at
+FROM   unnest(sqlc.arg('order_ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, customer_lead_id, state, grand_total_paise,
+           jsonb_array_length(confirmed_items)::bigint AS item_count,
+           created_at
+    FROM   orders.orders
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    id = x.id
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    LIMIT  1
+) o;
 
 -- name: HomeSalesBySeller :many
--- What each team member's orders of the month sold for, best first.
-SELECT created_by_membership_id, (sum(grand_total_paise))::bigint AS sold_paise
+-- What each team member's orders of the month sold for, best first: the value of the lines
+-- before tax (subtotal_paise = quantity x sale price summed), the measure HomeTopProducts uses,
+-- so the team numbers and the top-products bars of one month compare (review RG1-M9).
+SELECT created_by_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    created_at >= sqlc.arg('placed_from')::timestamptz
