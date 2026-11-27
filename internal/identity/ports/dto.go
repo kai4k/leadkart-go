@@ -913,8 +913,9 @@ type ErrorResponse struct {
 	Holders     *int     `json:"holders,omitzero"`
 	HolderNames []string `json:"holder_names,omitzero"`
 
-	// CurrentVersion is the version a company is at now (RFC 9457 extension; only 409
-	// tenant_version_conflict carries it, C5-1). A pointer so version 0 is still sent.
+	// CurrentVersion is the version a company is at now (RFC 9457 extension; of this module's
+	// answers only 409 tenant_version_conflict carries it, C5-1; companysettings' 409
+	// settings_version_conflict carries the same member). A pointer so version 0 is still sent.
 	CurrentVersion *int64 `json:"current_version,omitzero"`
 }
 

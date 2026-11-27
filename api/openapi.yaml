@@ -6246,7 +6246,7 @@ components:
         current_version:
           type: integer
           format: int64
-          description: 'Present only on `409 settings_version_conflict`: the stored policy version to reload.'
+          description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`). Absent everywhere else.'
         errors:
           type: object
           description: 'Field-level errors (RFC 9457 §3.1 extension). Key = JSON field name; value = list of error strings.'
