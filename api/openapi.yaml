@@ -7799,7 +7799,7 @@ components:
       required: [batch_id, assigned, skipped, remaining]
       properties:
         batch_id:  { type: string, format: uuid }
-        assigned:  { type: integer, description: Tasks now with the target, including ones it already held }
+        assigned:  { type: integer, description: 'Tasks now with the target, including ones it already held' }
         skipped:
           type: array
           items:
@@ -8535,7 +8535,11 @@ components:
                       name: { type: string }
                       place: { type: string }
                       items: { type: integer, format: int64 }
-                      flag: { type: [string, 'null'], enum: [over_24h, null] }
+                      flag:
+                        description: '`over_24h` when the order has waited more than a day for its invoice; null otherwise.'
+                        anyOf:
+                          - { type: string, enum: [over_24h] }
+                          - { type: 'null' }
                       amount_paise: { type: integer, format: int64 }
             campus:
               type: object
@@ -8809,7 +8813,11 @@ components:
       properties:
         id: { type: string }
         kind: { type: string }
-        flag: { type: [string, 'null'], enum: [overdue, expiring, expired, late, over_24h, held, low, null] }
+        flag:
+          description: 'What makes the row stand out; null when nothing does.'
+          anyOf:
+            - { type: string, enum: [overdue, expiring, expired, late, over_24h, held, low] }
+            - { type: 'null' }
         subject: { $ref: '#/components/schemas/HomeSubject' }
         amount_paise: { type: [integer, 'null'], format: int64 }
 
