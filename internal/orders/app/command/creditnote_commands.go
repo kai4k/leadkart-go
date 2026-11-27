@@ -187,6 +187,11 @@ func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCom
 		if err := creditnote.CheckWithinInvoice(inv.GrandTotalPaise(), existing, cmd.AmountPaise); err != nil {
 			return err
 		}
+		if kind == invoicenumber.KindCreditNote {
+			if err := creditnote.CheckCreditNoteCount(existing); err != nil {
+				return err
+			}
+		}
 		num, err := h.allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), kind)
 		if err != nil {
 			return fmt.Errorf("allocate number: %w", err)

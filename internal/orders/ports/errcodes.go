@@ -23,6 +23,7 @@ const (
 	errCodeStockExpired = "order_stock_expired"
 	// errCodeCreditNoteExceedsInvoice: the notes would add up to more than the invoice (422).
 	errCodeCreditNoteExceedsInvoice = "credit_note_exceeds_invoice" //nolint:gosec // G101: error code, not a credential
+	errCodeCreditNoteLimitReached   = "credit_note_limit_reached"   // creditnote.MaxCreditNotesPerInvoice (RG2-M11)
 	// List query errors (400): a bad filter or cursor names itself.
 	errCodeInvalidCursor       = "invalid_cursor"
 	errCodeInvalidPageSize     = "invalid_page_size"

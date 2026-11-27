@@ -136,6 +136,27 @@ func TestFakeRepository_CancellationUniquenessPerInvoice(t *testing.T) {
 	}
 }
 
+// RG2-M11: an invoice carries at most MaxCreditNotesPerInvoice credit notes, a real bound on the rows
+// of its list (the money cap alone bounds the sum, not the count).
+func TestCheckCreditNoteCount(t *testing.T) {
+	t.Parallel()
+	inv := invoice.ID(ids.NewV7().String())
+	notes := make([]*creditnote.CreditNote, 0, creditnote.MaxCreditNotesPerInvoice)
+	for i := range creditnote.MaxCreditNotesPerInvoice {
+		notes = append(notes, sampleCDN(t, tenant.ID(ids.NewV7().String()), inv, invoicenumber.KindCreditNote, int64(i+1)))
+	}
+	if err := creditnote.CheckCreditNoteCount(notes[:creditnote.MaxCreditNotesPerInvoice-1]); err != nil {
+		t.Fatalf("one below the cap: %v", err)
+	}
+	if err := creditnote.CheckCreditNoteCount(notes); !errors.Is(err, creditnote.ErrTooManyCreditNotes) {
+		t.Fatalf("at the cap: %v, want ErrTooManyCreditNotes", err)
+	}
+	cancel := sampleCDN(t, tenant.ID(ids.NewV7().String()), inv, invoicenumber.KindCancellationNote, 99)
+	if err := creditnote.CheckCreditNoteCount(append(notes[:creditnote.MaxCreditNotesPerInvoice-1:creditnote.MaxCreditNotesPerInvoice-1], cancel)); err != nil {
+		t.Fatalf("the cancellation note does not count toward the credit-note cap: %v", err)
+	}
+}
+
 // C12: the notes on one invoice never add up to more than its total.
 func TestCheckWithinInvoice(t *testing.T) {
 	t.Parallel()

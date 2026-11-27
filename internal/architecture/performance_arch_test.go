@@ -369,10 +369,10 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 		// Bounded by domain: payments per order are a tiny set (token +
 		// balance/full + optional refund — typically 1-3) per BRD §6.4.
 		"handleListPayments": "payments per order bounded by domain invariant (token + balance + optional refund)",
-		// Bounded by domain: the credit notes of ONE order's single invoice are operator-issued
-		// post-delivery returns whose sum may never pass the invoice total (CheckWithinInvoice,
-		// checked under the invoice row lock), a handful in practice; the web shows them in one section.
-		"handleListCreditNotes": "credit notes of one invoice, capped in sum by the invoice total, issued by hand (LB-9)",
+		// Bounded by domain: ONE order's single invoice carries at most
+		// creditnote.MaxCreditNotesPerInvoice (50) credit notes plus its one cancellation note (a unique
+		// index), checked under the invoice row lock (CheckCreditNoteCount); the web shows them in one section.
+		"handleListCreditNotes": "credit notes of one invoice: at most creditnote.MaxCreditNotesPerInvoice (50) plus one cancellation note (LB-9, RG2-M11)",
 		// Bounded by the reference table: one row per product category
 		// (nine seeded, BRD Appendix C.5), written only by migrations: there
 		// is no write endpoint, and no tenant can add a row.

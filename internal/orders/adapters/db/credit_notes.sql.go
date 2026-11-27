@@ -93,12 +93,21 @@ SELECT id, tenant_id, invoice_id,
        reason, amount_paise,
        issued_at, issued_by_membership_id
 FROM   orders.credit_notes
-WHERE  invoice_id = $1
+WHERE  tenant_id = $1
+  AND  invoice_id = $2
 ORDER  BY issued_at, id
 `
 
-func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, invoiceID pgtype.UUID) ([]OrdersCreditNote, error) {
-	rows, err := q.db.Query(ctx, listCreditNotesByInvoice, invoiceID)
+type ListCreditNotesByInvoiceParams struct {
+	TenantID  pgtype.UUID
+	InvoiceID pgtype.UUID
+}
+
+// The notes of one invoice, oldest first (LB-9 and the mint's cap check): at most
+// creditnote.MaxCreditNotesPerInvoice credit notes plus one cancellation note. Names its company
+// (RG2-M11), served by idx_orders_credit_notes_tenant_invoice.
+func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNotesByInvoiceParams) ([]OrdersCreditNote, error) {
+	rows, err := q.db.Query(ctx, listCreditNotesByInvoice, arg.TenantID, arg.InvoiceID)
 	if err != nil {
 		return nil, err
 	}

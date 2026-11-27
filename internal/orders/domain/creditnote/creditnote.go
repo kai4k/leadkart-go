@@ -49,6 +49,31 @@ var ErrInvalid = errors.New("creditnote: invalid")
 // add up to more than the invoice's grand total. Map to HTTP 422.
 var ErrExceedsInvoice = errors.New("creditnote: notes would exceed the invoice total")
 
+// MaxCreditNotesPerInvoice caps the credit notes one invoice may carry (RG2-M11). Credit notes are
+// post-delivery returns issued by hand, a handful per invoice; the cap is a real bound on the rows the
+// order's credit-note list answers (the money cap bounds their sum, not their count). The one
+// cancellation note an invoice may also carry (a unique index) does not count toward it.
+const MaxCreditNotesPerInvoice = 50
+
+// ErrTooManyCreditNotes — the invoice already carries [MaxCreditNotesPerInvoice] credit notes. Map to
+// HTTP 422.
+var ErrTooManyCreditNotes = errors.New("creditnote: the invoice already carries the most credit notes allowed")
+
+// CheckCreditNoteCount returns [ErrTooManyCreditNotes] when existing already holds
+// [MaxCreditNotesPerInvoice] credit notes.
+func CheckCreditNoteCount(existing []*CreditNote) error {
+	n := 0
+	for _, c := range existing {
+		if c.Kind() == invoicenumber.KindCreditNote {
+			n++
+		}
+	}
+	if n >= MaxCreditNotesPerInvoice {
+		return fmt.Errorf("%w: %d of %d", ErrTooManyCreditNotes, n, MaxCreditNotesPerInvoice)
+	}
+	return nil
+}
+
 // RemainingPaise is what may still be credited against an invoice of
 // invoiceTotalPaise that already carries the existing notes; never negative.
 func RemainingPaise(invoiceTotalPaise int64, existing []*CreditNote) int64 {
