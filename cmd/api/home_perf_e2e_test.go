@@ -11,7 +11,9 @@
 // open, 19,000 invoices with their payments and the receivables projection (about 15% still
 // owed), 5,000 consignment notes (a few dozen open), 2,000 customers, 300 products with 1,500
 // batches, 3,000 reminders of the owner (about 150 pending). Every Home kind is read many
-// times over real HTTP, real auth and the real routes, sequentially, after a warm-up.
+// times over real HTTP, real auth and the real routes, sequentially, after a warm-up, by the
+// owner (the whole company) and by a rep (the own scope over 80 customers, review RG1-I3).
+// The 150 ms target is logged; the test fails only at five times it (review RG1-M10).
 
 package main
 
@@ -32,11 +34,19 @@ import (
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
-const perfBudget = 150 * time.Millisecond
+// perfBudget is the owner's target for the Home's p95 (logged); perfCeiling, five times it, is
+// what fails the test (review RG1-M10: the measured p95 is about 20 ms, so only an order-of-
+// magnitude regression crosses it, never a busy shared runner).
+const (
+	perfBudget  = 150 * time.Millisecond
+	perfCeiling = 5 * perfBudget
+)
 
 // The Home runs on the real clock here, so the data is seeded relative to now(): the newest
 // order was placed a moment ago and the year of orders before it is spaced 21 minutes apart,
@@ -236,27 +246,53 @@ func TestE2E_HomeSummary_P95OnARealisticCompany(t *testing.T) {
 	logNaiveReceivables(t, f, owner.TenantID)
 	logFactTimings(t, f, owner.TenantID, owner.MembershipID)
 
-	for _, kind := range []string{"owner", "office", "rep", "accounts"} {
+	// A rep (review RG1-I3): the own orders scope over 80 of the 2,000 customers (about 800 orders),
+	// with the dispatch permission so the office Home's notes are read inside the scope too.
+	rep := f.createMember(t, owner, "perfrep")
+	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	f.grantOverrides(t, owner.AccessToken, rep.membershipID, []string{permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read}, nil)
+	require.NoError(t, pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = $2::uuid, assigned_at = now()
+			WHERE tenant_id = $1::uuid AND id IN (SELECT id FROM crm.crm_leads WHERE tenant_id = $1::uuid ORDER BY id LIMIT 80)`, owner.TenantID, rep.membershipID)
+		return err
+	}))
+	analyzeAsOwner(t, f, "crm.crm_leads")
+	repTok := f.loginToken(t, rep.email, rep.password)
+
+	for _, c := range []struct{ who, tok, kind string }{
+		{"owner", owner.AccessToken, "owner"}, {"owner", owner.AccessToken, "office"}, {"owner", owner.AccessToken, "rep"}, {"owner", owner.AccessToken, "accounts"},
+		{"rep", repTok, "rep"}, {"rep", repTok, "office"},
+	} {
 		var samples []time.Duration
 		var bytes int
 		for i := range 220 {
 			start := time.Now()
-			st, body := f.homeSummary(t, owner.AccessToken, kind)
+			st, body := f.homeSummary(t, c.tok, c.kind)
 			took := time.Since(start)
 			require.Equal(t, http.StatusOK, st, string(body))
 			if i >= 20 { // warm-up: plans, pool, caches
 				samples = append(samples, took)
 				bytes = len(body)
 			}
-			if i == 0 && kind == "owner" { // the answer is the real one, not an empty Home
+			if i == 0 && c.who == "owner" && c.kind == "owner" { // the answer is the real one, not an empty Home
 				for _, want := range []string{`"top_products"`, `"label":"Product `, `"payments_age"`, `"campus"`, `"orders_month"`} {
 					require.Contains(t, string(body), want)
 				}
 			}
+			if i == 0 && c.who == "rep" && c.kind == "rep" {
+				require.Contains(t, string(body), `"my_orders":{"items":[{`, "the rep's own orders are found")
+				require.Contains(t, string(body), `"scope":"own"`)
+			}
 		}
 		slices.Sort(samples)
 		p50, p95, p99 := percentile(samples, 0.50), percentile(samples, 0.95), percentile(samples, 0.99)
-		t.Logf("PERF kind=%-8s n=%d bytes=%d p50=%v p95=%v p99=%v max=%v", kind, len(samples), bytes, p50, p95, p99, samples[len(samples)-1])
-		require.Less(t, p95, perfBudget, "%s Home p95", kind)
+		t.Logf("PERF who=%-5s kind=%-8s n=%d bytes=%d p50=%v p95=%v p99=%v max=%v", c.who, c.kind, len(samples), bytes, p50, p95, p99, samples[len(samples)-1])
+		// Review RG1-M10: a wall-clock gate on a shared runner is noise. The owner's 150 ms target is
+		// logged; the test fails only far past it (perfCeiling), where a missing index or an unbounded
+		// read shows up as an order of magnitude, not as a noisy neighbour.
+		if p95 >= perfBudget {
+			t.Logf("PERF who=%s kind=%s p95 %v is over the %v target (gated at %v)", c.who, c.kind, p95, perfBudget, perfCeiling)
+		}
+		require.Less(t, p95, perfCeiling, "%s %s Home p95", c.who, c.kind)
 	}
 }

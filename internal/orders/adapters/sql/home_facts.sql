@@ -106,15 +106,24 @@ ORDER  BY p.received_at DESC, p.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentPaymentsOfLeads :many
--- The same list for a restricted scope: the orders of the caller's customer leads
--- (idx_orders_orders_tenant_lead_created), then their payments (idx_orders_payments_tenant_order_received).
-SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
-FROM   orders.orders o
-JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
-WHERE  o.tenant_id = sqlc.arg('tenant_id')
-AND    o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
-AND    p.kind <> 'refund'
-ORDER  BY p.received_at DESC, p.id DESC
+-- The same list for a restricted scope: for each of the caller's customer leads, its orders
+-- (idx_orders_orders_tenant_lead_created) and their payments
+-- (idx_orders_payments_tenant_order_received), its newest row_limit; then the newest row_limit
+-- of those. Per lead, so the planner can never trade it for a walk of the company's newest
+-- payments filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders.
+SELECT x.id, x.customer_lead_id, x.amount_paise, x.received_at
+FROM   unnest(sqlc.arg('lead_ids')::uuid[]) AS l(id)
+CROSS  JOIN LATERAL (
+    SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+    FROM   orders.orders o
+    JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+    WHERE  o.tenant_id = sqlc.arg('tenant_id')
+    AND    o.customer_lead_id = l.id
+    AND    p.kind <> 'refund'
+    ORDER  BY p.received_at DESC, p.id DESC
+    LIMIT  sqlc.arg('row_limit')
+) x
+ORDER  BY x.received_at DESC, x.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeTopProducts :many
@@ -161,12 +170,33 @@ ORDER  BY sold_paise DESC, created_by_membership_id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentOrders :many
--- The newest orders placed: served by idx_orders_orders_tenant_created, newest first.
+-- The newest orders placed in the whole company: idx_orders_orders_tenant_created, newest
+-- first (the walk stops at the limit).
 SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
        jsonb_array_length(confirmed_items)::bigint AS item_count,
        created_at
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeRecentOrdersOfLeads :many
+-- The same list for a restricted scope (review RG1-I3): for each of the caller's customer
+-- leads its newest row_limit orders through idx_orders_orders_tenant_lead_created (a short
+-- ordered walk per lead), then the newest row_limit of those. Never a walk of the company's
+-- newest orders filtered row by row: a rep with few or no recent orders would read the whole
+-- history to find them. At most leads x row_limit rows are read, whatever the company's size.
+SELECT o.id, o.number_seq, o.customer_lead_id, o.state, o.grand_total_paise, o.item_count, o.created_at
+FROM   unnest(sqlc.arg('lead_ids')::uuid[]) AS l(id)
+CROSS  JOIN LATERAL (
+    SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
+           jsonb_array_length(confirmed_items)::bigint AS item_count,
+           created_at
+    FROM   orders.orders
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    customer_lead_id = l.id
+    ORDER  BY created_at DESC, id DESC
+    LIMIT  sqlc.arg('row_limit')
+) o
+ORDER  BY o.created_at DESC, o.id DESC
 LIMIT  sqlc.arg('row_limit');
