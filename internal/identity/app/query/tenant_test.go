@@ -208,11 +208,4 @@ func TestGetTenant_FreshTenantReportsTheDefaultPasswordPolicy(t *testing.T) {
 	if diff := cmp.Diff(want, bySlug.PasswordPolicy); diff != "" {
 		t.Errorf("GetTenantBySlug policy (-want +got):\n%s", diff)
 	}
-	all, err := query.NewListAllTenantsHandler(repo).Handle(t.Context(), query.ListAllTenantsQuery{})
-	if err != nil || len(all) != 1 {
-		t.Fatalf("ListAllTenants = %d, %v", len(all), err)
-	}
-	if diff := cmp.Diff(want, all[0].PasswordPolicy); diff != "" {
-		t.Errorf("ListAllTenants policy (-want +got):\n%s", diff)
-	}
 }

@@ -892,7 +892,6 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetPerson:                 query.NewGetPersonHandler(persons),
 				GetPersonByEmail:          query.NewGetPersonByEmailHandler(persons),
 				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons),
-				ListAllTenants:            query.NewListAllTenantsHandler(tenants),
 				ListTenantsPage:           query.NewListTenantsPageHandler(tenants),
 				ListImpersonationSessions: query.NewListImpersonationSessionsHandler(impersonationStore, tenants),
 				PlatformStats: query.NewCachedPlatformStatsHandler(

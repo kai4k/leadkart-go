@@ -105,7 +105,7 @@ type ListOrdersPageQuery struct {
 
 // WithListMeasure wires the scoped-list measurement (ADR 0076 F3): two histograms on meter and a
 // Debug line on log. Either may be nil; the default records nothing.
-func WithListMeasure(meter metric.Meter, log *slog.Logger) ListOption {
+func WithListMeasure(meter metric.Meter, log *slog.Logger) Option {
 	return func(s *settings) {
 		l := &s.scopedListLog
 		if log != nil {

@@ -38,9 +38,6 @@ func WithPolicy(policy PolicyReader) Option {
 // Option configures a query handler.
 type Option func(*settings)
 
-// ListOption configures a list handler (the name the list constructors have always taken).
-type ListOption = Option
-
 // WithCustomers wires the lead-contact directory, the source of every customer name and phone an
 // order or quotation shows (LB-7) and of the customer-name search of the lists (LB-10). Without it a
 // view carries no customer and a search is refused as unavailable.

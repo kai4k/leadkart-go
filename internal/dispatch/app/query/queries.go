@@ -45,11 +45,6 @@ type ConsignmentNoteView struct {
 // NewConsignmentNoteView projects an aggregate into its read model; the list reader uses it too, so
 // the list and the single read can never disagree on a field.
 func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNoteView {
-	return newConsignmentNoteView(cn)
-}
-
-// newConsignmentNoteView projects an aggregate into its read model.
-func newConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNoteView {
 	return ConsignmentNoteView{
 		ID:                    cn.ID().String(),
 		TenantID:              cn.TenantID().String(),
@@ -108,7 +103,7 @@ func (h GetConsignmentNoteHandler) Handle(ctx context.Context, q GetConsignmentN
 		}
 		return nil, fmt.Errorf("dispatch get_consignment_note: %w", err)
 	}
-	views := []ConsignmentNoteView{newConsignmentNoteView(cn)}
+	views := []ConsignmentNoteView{NewConsignmentNoteView(cn)}
 	if err := h.names.fill(ctx, q.TenantID, views); err != nil {
 		return nil, fmt.Errorf("dispatch get_consignment_note: %w", err)
 	}
@@ -153,7 +148,7 @@ func (h GetConsignmentNoteByOrderHandler) Handle(ctx context.Context, q GetConsi
 		}
 		return nil, fmt.Errorf("dispatch get_consignment_note_by_order: %w", err)
 	}
-	views := []ConsignmentNoteView{newConsignmentNoteView(cn)}
+	views := []ConsignmentNoteView{NewConsignmentNoteView(cn)}
 	if err := h.names.fill(ctx, q.TenantID, views); err != nil {
 		return nil, fmt.Errorf("dispatch get_consignment_note_by_order: %w", err)
 	}
