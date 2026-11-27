@@ -155,18 +155,6 @@ func scopeAssignees(scope leadscope.Scope) []string {
 	return members
 }
 
-// assigneeEligibility is ADR 0076 W5 as the command's predicate: a restricted caller may hand a
-// lead to an active member of their own team (the scope knows who that is); an all-scope caller
-// to any ACTIVE member of the company, which the hierarchy reader confirms (it answers nothing
-// for an id that is not a member here, and the member's status when it is).
-func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID) command.AssigneeEligibility {
-	var members command.ActiveMemberChecker
-	if a.Directory != nil {
-		members = a.Directory
-	}
-	return command.AssigneeRule(members, scope, tid)
-}
-
 // inactiveInScope lists the members who have left and whose leads the caller may see: every
 // leaver of the company for an all-scope caller, the leavers inside the team otherwise. The list is
 // non-nil even when empty, so "nobody" is never mistaken for "no filter".
@@ -397,8 +385,7 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 		out, err := a.Commands.AssignLead.Handle(r.Context(), command.AssignLeadCommand{
 			TenantID: tid, LeadID: id, AssigneeMembershipID: assignee,
 			AssignedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo:   scopeAssignees(ls),
-			EligibleAssignee: assigneeEligibility(a, ls, tid),
+			OnlyAssignedTo: scopeAssignees(ls), Scope: ls,
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):

@@ -1041,8 +1041,8 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 
-	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, now, newHistoryID)
 	tree := newProductionHierarchyReader(tx)
+	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, tree, now, newHistoryID)
 	return crmWiringResult{
 		App: crmapp.Application{
 			// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same

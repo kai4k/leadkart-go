@@ -115,8 +115,7 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
-		cmd.OnlyAssignedTo = scopeAssignees(ls)
-		cmd.EligibleAssignee = assigneeEligibility(a, ls, tid)
+		cmd.OnlyAssignedTo, cmd.Scope = scopeAssignees(ls), ls
 
 		out, err := a.Commands.BulkAssignLeads.Handle(r.Context(), cmd)
 		switch {

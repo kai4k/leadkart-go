@@ -85,11 +85,11 @@ func newAccessWorld(t *testing.T) *accessWorld {
 	w.remID = rem.ID().String()
 	calls := calllogtest.NewFakeRepository()
 	history := assignmenthistorytest.NewFakeRepository()
-	assign := command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) })
+	assign := command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, fakeDirectory{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) })
 	w.app = app.Application{
 		Commands: app.Commands{
 			BulkAssignLeads:       command.NewBulkAssignLeadsHandler(assign, w.leads, inlineUoW{}, uuid.NewString),
-			AssignLead:            command.NewAssignLeadHandler(w.leads, history, w.reminders, inlineUoW{}, now, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
+			AssignLead:            assign,
 			CreateLead:            command.NewCreateLeadHandler(w.leads, w.leads, history, crmleadtest.InlineTenantUoW{}, fakeDirectory{}, now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
 			UpdateLeadProfile:     command.NewUpdateLeadProfileHandler(w.leads, w.leads, crmleadtest.InlineTenantUoW{}, now),
 			ChangeLeadStage:       command.NewChangeLeadStageHandler(w.leads, now),
@@ -106,6 +106,14 @@ func newAccessWorld(t *testing.T) *accessWorld {
 		Directory: fakeDirectory{}, // an all-scope caller's target is one point lookup
 	}
 	return w
+}
+
+// useDirectory wires the member directory d the way the composition root does: into the
+// Application AND into the assignment handler, which holds it from construction (W5 never skipped).
+func (w *accessWorld) useDirectory(d fakeDirectory) {
+	w.app.Directory = d
+	w.app.Commands.AssignLead = command.NewAssignLeadHandler(w.leads, assignmenthistorytest.NewFakeRepository(), w.reminders, inlineUoW{}, d, time.Now,
+		func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) })
 }
 
 func (w *accessWorld) claims(membership string, perms ...string) *jwt.Claims {
@@ -415,7 +423,7 @@ func TestAssignLead_TargetMustBeActiveAndInScope(t *testing.T) {
 				active: map[string]bool{w.owner: true, w.other: true, ids["inactive"]: false, ids["outsider"]: true},
 				under:  map[string][]string{w.owner: {w.other, ids["inactive"]}},
 			}
-			w.app.Directory = fakeDirectory{members: []string{w.owner, w.other, ids["inactive"], ids["outsider"]}, inactive: []string{ids["inactive"]}}
+			w.useDirectory(fakeDirectory{members: []string{w.owner, w.other, ids["inactive"], ids["outsider"]}, inactive: []string{ids["inactive"]}})
 			target := ids[tc.target]
 			body := `{"assignee_membership_id":"` + target + `","reason":"handover"}`
 			r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner, tc.perms...)), http.MethodPost, "/", strings.NewReader(body))

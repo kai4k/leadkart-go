@@ -45,11 +45,11 @@ type AssignLeadCommand struct {
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
 	// (read_all callers, operators, system callers).
 	OnlyAssignedTo []string
-	// EligibleAssignee decides whether the target may receive the lead (ADR 0076 W5:
-	// active and inside the actor's scope). It runs after the lead's own scope check, so
-	// an out-of-scope lead answers ErrLeadNotFound before a bad target answers
-	// ErrAssigneeNotEligible (W2). nil skips the check (system callers).
-	EligibleAssignee AssigneeEligibility
+	// Scope is the caller's lead scope: the target must pass [assigneeRule] inside it (ADR 0076
+	// W5: active and inside the actor's scope). The check runs after the lead's own scope check,
+	// so an out-of-scope lead answers ErrLeadNotFound before a bad target answers
+	// ErrAssigneeNotEligible (W2). It is never skipped: the zero Scope assigns to nobody.
+	Scope leadscope.Scope
 	// BatchID, when set, stamps the history row with the bulk call that wrote it (L6).
 	BatchID string
 	// ExpectedAssignee, when set, is who the caller selected the lead from (the bulk call's
@@ -57,8 +57,8 @@ type AssignLeadCommand struct {
 	ExpectedAssignee string
 }
 
-// AssigneeEligibility answers whether member may receive a lead from the caller.
-type AssigneeEligibility func(ctx context.Context, member string) (bool, error)
+// assigneeEligibility answers whether member may receive a lead from the caller.
+type assigneeEligibility func(ctx context.Context, member string) (bool, error)
 
 // ActiveMemberChecker answers whether a member is an active member of the company: the half of the W5
 // rule the whole-company scope needs (the scope does not enumerate the company).
@@ -66,10 +66,10 @@ type ActiveMemberChecker interface {
 	IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
 }
 
-// AssigneeRule is THE W5 eligibility rule (ADR 0076): inside a restricted scope an active member of the
+// assigneeRule is THE W5 eligibility rule (ADR 0076): inside a restricted scope an active member of the
 // caller's team; for the whole company any active member of the company. The zero scope assigns to
 // nobody, and a nil members answers an error, never "eligible": the rule fails closed.
-func AssigneeRule(members ActiveMemberChecker, scope leadscope.Scope, tid tenant.ID) AssigneeEligibility {
+func assigneeRule(members ActiveMemberChecker, scope leadscope.Scope, tid tenant.ID) assigneeEligibility {
 	return func(ctx context.Context, member string) (bool, error) {
 		if !scope.Unrestricted() {
 			return scope.MayAssignTo(member), nil
@@ -104,18 +104,20 @@ type AssignLeadHandler struct {
 	history   assignmenthistory.Repository
 	reminders reminder.Repository
 	uow       pg.UnitOfWork
+	members   ActiveMemberChecker
 	now       func() time.Time
 	newHistID func() assignmenthistory.ID
 }
 
 // NewAssignLeadHandler wires the handler against domain interfaces +
-// the UoW primitive.
+// the UoW primitive. members is required: the W5 check on the target is never optional
+// (integration todo 3, the shape of RG2-M5's create).
 //
 // newHistID is the assignment-history ID factory per the
 // `TestArch_HandlersInjectIDFactory` discipline. Production passes
 // `func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }`;
 // tests inject a deterministic counter so the minted ID is pinnable.
-func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Repository, reminders reminder.Repository, uow pg.UnitOfWork, now func() time.Time, newHistID func() assignmenthistory.ID) AssignLeadHandler {
+func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Repository, reminders reminder.Repository, uow pg.UnitOfWork, members ActiveMemberChecker, now func() time.Time, newHistID func() assignmenthistory.ID) AssignLeadHandler {
 	if leads == nil {
 		panic("command: NewAssignLeadHandler leads repository required")
 	}
@@ -128,13 +130,16 @@ func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Re
 	if uow == nil {
 		panic("command: NewAssignLeadHandler uow required")
 	}
+	if members == nil {
+		panic("command: NewAssignLeadHandler members required")
+	}
 	if newHistID == nil {
 		panic("command: NewAssignLeadHandler newHistID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return AssignLeadHandler{leads: leads, history: history, reminders: reminders, uow: uow, now: now, newHistID: newHistID}
+	return AssignLeadHandler{leads: leads, history: history, reminders: reminders, uow: uow, members: members, now: now, newHistID: newHistID}
 }
 
 func validateAssign(cmd AssignLeadCommand) error {
@@ -159,10 +164,11 @@ func (h AssignLeadHandler) Handle(ctx context.Context, cmd AssignLeadCommand) (A
 		return AssignLeadResult{}, err
 	}
 	now := h.now()
+	eligible := assigneeRule(h.members, cmd.Scope, cmd.TenantID)
 	var out AssignLeadResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var err error
-		out, err = h.assignWithinTx(ctx, cmd, now)
+		out, err = h.assignWithinTx(ctx, cmd, eligible, now)
 		return err
 	})
 	return out, mapAssignError(err)
@@ -179,10 +185,11 @@ func mapAssignError(err error) error {
 	}
 }
 
-// assignWithinTx is the one assignment: scope check, target check, the lead, its history row
-// and its pending reminders. It must run inside a tenant transaction; the bulk call runs it
-// once per lead inside its own single transaction.
-func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCommand, now time.Time) (AssignLeadResult, error) {
+// assignWithinTx is the one assignment: scope check, target check (eligible, never nil), the
+// lead, its history row and its pending reminders. It must run inside a tenant transaction; the
+// bulk call runs it once per lead inside its own single transaction, with the target already
+// checked once for the whole call.
+func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCommand, eligible assigneeEligibility, now time.Time) (AssignLeadResult, error) {
 	var captured struct {
 		previous string
 		noop     bool
@@ -195,8 +202,8 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 		if cmd.ExpectedAssignee != "" && captured.previous != cmd.ExpectedAssignee {
 			return false, ErrLeadMoved
 		}
-		if cmd.EligibleAssignee != nil && l.AssigneeMembershipID() != cmd.AssigneeMembershipID {
-			ok, err := cmd.EligibleAssignee(ctx, cmd.AssigneeMembershipID)
+		if l.AssigneeMembershipID() != cmd.AssigneeMembershipID {
+			ok, err := eligible(ctx, cmd.AssigneeMembershipID)
 			if err != nil {
 				return false, fmt.Errorf("crm assign: assignee eligibility: %w", err)
 			}

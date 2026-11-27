@@ -56,7 +56,7 @@ type CreateLeadCommand struct {
 	Profile               crmlead.Profile
 	CreatedByMembershipID string
 	// AssigneeMembershipID, when set to someone other than the creator, is who receives the lead; it
-	// must pass [AssigneeRule] inside Scope (the same rule as POST /assign, ADR 0076 W5). The port has
+	// must pass [assigneeRule] inside Scope (the same rule as POST /assign, ADR 0076 W5). The port has
 	// already required crm.leads.assign for it.
 	AssigneeMembershipID string
 	// Scope is the caller's lead scope; the zero Scope hands a lead to nobody but the creator.
@@ -109,7 +109,7 @@ func (h CreateLeadHandler) Handle(ctx context.Context, cmd CreateLeadCommand) (c
 	if assignee == "" {
 		assignee = cmd.CreatedByMembershipID
 	} else if assignee != cmd.CreatedByMembershipID {
-		ok, err := AssigneeRule(h.members, cmd.Scope, cmd.TenantID)(ctx, assignee)
+		ok, err := assigneeRule(h.members, cmd.Scope, cmd.TenantID)(ctx, assignee)
 		if err != nil {
 			return "", fmt.Errorf("crm create_lead: assignee eligibility: %w", err)
 		}
