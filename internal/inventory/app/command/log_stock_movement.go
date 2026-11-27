@@ -29,24 +29,11 @@ type LogStockMovementCommand struct {
 	Type              batch.MovementType
 	Quantity          int64
 	// Direction says which way an adjustment goes (C-6). Required for [batch.MovementAdjustment],
-	// refused for every other type: their sign is fixed by the type.
-	Direction       AdjustmentDirection
+	// refused for every other type (batch.Direction.CheckFor): their sign is fixed by the type.
+	Direction       batch.Direction
 	Reason          string
 	SourceReference *string
 }
-
-// AdjustmentDirection is the way a stock adjustment (a count correction) moves the batch: up adds the
-// quantity, down takes it away.
-type AdjustmentDirection string
-
-// Wire-stable values of the request's `direction`.
-const (
-	AdjustmentUp   AdjustmentDirection = "up"
-	AdjustmentDown AdjustmentDirection = "down"
-)
-
-// IsValid reports whether d is up or down.
-func (d AdjustmentDirection) IsValid() bool { return d == AdjustmentUp || d == AdjustmentDown }
 
 // LogStockMovementResult carries the new MovementID and the batch's
 // post-mutation quantity_on_hand (for SPA optimistic-update reconciliation).
@@ -113,12 +100,8 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 	if magnitude < 0 {
 		return LogStockMovementResult{}, fmt.Errorf("%w: quantity must be a positive magnitude (got %d)", batch.ErrInvalid, magnitude)
 	}
-	if cmd.Type == batch.MovementAdjustment {
-		if !cmd.Direction.IsValid() {
-			return LogStockMovementResult{}, fmt.Errorf("%w: an adjustment needs a direction, up or down (got %q)", batch.ErrInvalid, cmd.Direction)
-		}
-	} else if cmd.Direction != "" {
-		return LogStockMovementResult{}, fmt.Errorf("%w: a direction is for adjustments only (type %s)", batch.ErrInvalid, cmd.Type)
+	if err := cmd.Direction.CheckFor(cmd.Type); err != nil {
+		return LogStockMovementResult{}, err
 	}
 	w, err := h.window.Resolve(ctx, cmd.TenantID)
 	if err != nil {
@@ -189,8 +172,8 @@ func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMoveme
 // appliedQuantity is the quantity handed to the batch: the positive magnitude, except an adjustment,
 // whose sign is its direction (a count-down is negative).
 func appliedQuantity(cmd LogStockMovementCommand, magnitude int64) int64 {
-	if cmd.Type == batch.MovementAdjustment && cmd.Direction == AdjustmentDown {
-		return -magnitude
+	if cmd.Type == batch.MovementAdjustment {
+		return cmd.Direction.Signed(magnitude)
 	}
 	return magnitude
 }

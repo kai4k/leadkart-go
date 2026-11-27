@@ -640,20 +640,20 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 				"type must be one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker")
 			return
 		}
-		if code, msg := directionRefusal(batch.MovementType(req.Type), req.Direction); code != "" {
-			writeError(w, http.StatusUnprocessableEntity, code, msg)
-			return
-		}
 		out, err := a.Commands.LogStockMovement.Handle(r.Context(), command.LogStockMovementCommand{
 			TenantID:          tenant.ID(effTenant),
 			BatchID:           batch.ID(batchID.String()),
 			ActorMembershipID: membership.ID(c.MembershipID),
 			Type:              batch.MovementType(req.Type),
-			Direction:         command.AdjustmentDirection(req.Direction),
+			Direction:         batch.Direction(req.Direction),
 			Quantity:          req.Quantity,
 			Reason:            req.Reason,
 			SourceReference:   req.SourceReference,
 		})
+		if code := directionCode(err); code != "" { // the value object's typed refusals (C-6, RG2-M13)
+			writeError(w, http.StatusUnprocessableEntity, code, err.Error())
+			return
+		}
 		switch {
 		case errors.Is(err, batch.ErrNotFound):
 			writeError(w, http.StatusNotFound, ErrCodeNotFound, "batch not found")
@@ -921,30 +921,24 @@ func batchViewToDto(v query.BatchView) BatchDto {
 	}
 }
 
-// directionRefusal is the 422 an adjustment's direction earns: required (and up or down) for an
-// adjustment, refused for every other type (their sign is fixed by the type). "" code = fine.
-func directionRefusal(t batch.MovementType, direction string) (code, msg string) {
+// directionCode maps the direction value object's refusals (batch.Direction.CheckFor) to their wire
+// codes; "" for any other error.
+func directionCode(err error) string {
 	switch {
-	case t == batch.MovementAdjustment && direction == "":
-		return ErrCodeDirectionRequired, "an adjustment needs a direction: up or down"
-	case t == batch.MovementAdjustment && !command.AdjustmentDirection(direction).IsValid():
-		return ErrCodeInvalidDirection, "direction must be up or down"
-	case t != batch.MovementAdjustment && direction != "":
-		return ErrCodeDirectionNotAllowed, "a direction is for adjustments only"
+	case errors.Is(err, batch.ErrDirectionRequired):
+		return ErrCodeDirectionRequired
+	case errors.Is(err, batch.ErrDirectionInvalid):
+		return ErrCodeInvalidDirection
+	case errors.Is(err, batch.ErrDirectionNotAllowed):
+		return ErrCodeDirectionNotAllowed
 	}
-	return "", ""
+	return ""
 }
 
-// movementDirection is the way an adjustment row moved the batch, read off the sign of its ledger
-// quantity; absent for every other type.
+// movementDirection is the way an adjustment row moved the batch (batch.DirectionOfLedger); absent for
+// every other type.
 func movementDirection(v query.MovementView) string {
-	if v.Type != string(batch.MovementAdjustment) {
-		return ""
-	}
-	if v.Quantity < 0 {
-		return string(command.AdjustmentDown)
-	}
-	return string(command.AdjustmentUp)
+	return string(batch.DirectionOfLedger(batch.MovementType(v.Type), v.Quantity))
 }
 
 // movementViewToDto maps the app-layer read View to the wire DTO (1:1).
