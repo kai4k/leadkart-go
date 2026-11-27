@@ -207,11 +207,18 @@ func TestLogin_AttemptsLeft_IsTheSameCountdownOnEveryBranch(t *testing.T) {
 	for n := person.MaxFailedLogins - 1; n >= 1; n-- {
 		want = append(want, n)
 	}
-	countdown := func(t *testing.T, h command.LoginHandler, addr email.Address) []int {
+	// countdown sends MaxFailedLogins-1 attempts; when right is set, the 4th carries the
+	// right password (review RG1-C1: for a person who may not sign in it must count like
+	// a wrong one and leave the countdown unbroken).
+	countdown := func(t *testing.T, h command.LoginHandler, addr email.Address, right ...string) []int {
 		t.Helper()
 		got := make([]int, 0, len(want))
-		for range person.MaxFailedLogins - 1 {
-			_, err := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "WRONG-password"})
+		for i := range person.MaxFailedLogins - 1 {
+			password := "WRONG-password"
+			if len(right) > 0 && i == 3 {
+				password = right[0]
+			}
+			_, err := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: password})
 			left, ok := command.AttemptsLeftFromError(err)
 			if !ok || !errors.Is(err, command.ErrInvalidCredentials) {
 				t.Fatalf("err = %v, want ErrInvalidCredentials carrying the tries left", err)
@@ -233,6 +240,10 @@ func TestLogin_AttemptsLeft_IsTheSameCountdownOnEveryBranch(t *testing.T) {
 		"no active membership": func(t *testing.T) []int {
 			return countdown(t, loginHandlerForFailurePaths(t, routerFor(noMembership, nil), seedPersonRepo(t, noMembership)), noMembership.Email())
 		},
+		"no active membership, right password on the 4th try": func(t *testing.T) []int {
+			p := newPersonWithPassword(t, "the-real-password")
+			return countdown(t, loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p)), p.Email(), "the-real-password")
+		},
 		"deactivated": func(t *testing.T) []int {
 			p := newPersonInactive(t, "pw")
 			return countdown(t, loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p)), p.Email())
@@ -249,6 +260,61 @@ func TestLogin_AttemptsLeft_IsTheSameCountdownOnEveryBranch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Review RG1-C1: a person who may sign in but has no active membership must not learn
+// whether a password was right. The right password counts like a wrong one (no reset of
+// the counter), so the countdown runs on unbroken, and on the attempt that crosses the
+// threshold a right password answers exactly what a wrong one does: 423 with the same
+// lock end.
+func TestLogin_NoActiveMembership_RightPasswordCountsLikeAWrongOne(t *testing.T) {
+	t.Parallel()
+	const plain = "the-real-password"
+	answer := func(t *testing.T, h command.LoginHandler, addr email.Address, password string) (outcome, int, time.Time) {
+		t.Helper()
+		_, err := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: password})
+		o := classify(t, err)
+		left, _ := command.AttemptsLeftFromError(err)
+		return o, left, command.LockedUntilFromError(err)
+	}
+	t.Run("countdown never resets", func(t *testing.T) {
+		t.Parallel()
+		p := newPersonWithPassword(t, plain)
+		h := loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p))
+		got := make([]int, 0, 5)
+		for _, pw := range []string{"WRONG-1", "WRONG-2", "WRONG-3", plain, "WRONG-4"} {
+			o, left, _ := answer(t, h, p.Email(), pw)
+			if o != outcomeInvalid {
+				t.Fatalf("password %q answered %v, want invalid_credentials", pw, o)
+			}
+			got = append(got, left)
+		}
+		if want := []int{9, 8, 7, 6, 5}; !slices.Equal(got, want) {
+			t.Fatalf("tries left = %v, want %v (a right password must not reset the count)", got, want)
+		}
+		if p.FailedLoginCount() != 5 {
+			t.Fatalf("failed_login_count = %d, want 5", p.FailedLoginCount())
+		}
+	})
+	t.Run("the threshold attempt answers the same for right and wrong", func(t *testing.T) {
+		t.Parallel()
+		tenth := func(t *testing.T, password string) (outcome, time.Time) {
+			p := newPersonWithPassword(t, plain)
+			h := loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p))
+			attempts(t, h, p.Email(), person.MaxFailedLogins-1)
+			o, _, until := answer(t, h, p.Email(), password)
+			if !p.IsLocked(testNow) {
+				t.Fatalf("password %q on the threshold attempt left the account unlocked", password)
+			}
+			return o, until
+		}
+		wrongO, wrongUntil := tenth(t, "WRONG-password")
+		rightO, rightUntil := tenth(t, plain)
+		if wrongO != outcomeLocked || rightO != wrongO || !rightUntil.Equal(wrongUntil) {
+			t.Fatalf("10th try: right = (%v, %v), wrong = (%v, %v), want both locked with one lock end",
+				rightO, rightUntil, wrongO, wrongUntil)
+		}
+	})
 }
 
 func TestLogin_InactiveAndSuspendedPersons_LockLikeAnUnknownEmail(t *testing.T) {

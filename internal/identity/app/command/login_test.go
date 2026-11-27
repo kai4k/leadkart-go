@@ -847,7 +847,8 @@ func TestLogin_NoActiveMembership_WrongPassword_BumpsCounter(t *testing.T) {
 }
 
 // TestLogin_NoActiveMembership_CorrectPassword_StillRejects — m == nil + correct
-// password: still ErrInvalidCredentials, no counter bump.
+// password: still ErrInvalidCredentials, and the attempt counts exactly like a wrong
+// one (review RG1-C1: a reset would tell a guesser the password was right).
 func TestLogin_NoActiveMembership_CorrectPassword_StillRejects(t *testing.T) {
 	t.Parallel()
 	const plain = "real-pw"
@@ -867,8 +868,8 @@ func TestLogin_NoActiveMembership_CorrectPassword_StillRejects(t *testing.T) {
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("got %v, want ErrInvalidCredentials", err)
 	}
-	if p.FailedLoginCount() != priorFailed {
-		t.Errorf("FailedLoginCount = %d, want %d (correct-pw + m==nil must not bump)", p.FailedLoginCount(), priorFailed)
+	if p.FailedLoginCount() != priorFailed+1 {
+		t.Errorf("FailedLoginCount = %d, want %d (correct-pw + m==nil counts like a wrong one)", p.FailedLoginCount(), priorFailed+1)
 	}
 }
 

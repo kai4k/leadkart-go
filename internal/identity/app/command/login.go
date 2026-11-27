@@ -727,23 +727,26 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		return verifiedLogin{}, fmt.Errorf("login: verify password: %w", verifyErr)
 	}
 
-	// The password is right: clear the attempt's own count, never a lock. A person
-	// with no active membership (off-boarded, mid-re-onboarding) proves it is not a
-	// brute-force probe and must not accrue lockout, so this runs for it as well.
+	if m == nil {
+		// The password is right but no session can be issued (no active membership:
+		// off-boarded, mid-re-onboarding). The attempt is answered EXACTLY like a wrong
+		// password and its registration stands: the counter is not cleared, so neither
+		// the next countdown nor the threshold attempt (423 here, as for a wrong one)
+		// tells a guesser the password was right (review RG1-C1; OWASP Authentication
+		// Cheat Sheet enumeration-safety). Only an attempt that opens a session clears.
+		if out.JustLocked {
+			return verifiedLogin{}, newLockedError(out.LockedUntil)
+		}
+		return verifiedLogin{}, newInvalidCredentials(out.FailedCount)
+	}
+	// The password is right and a session follows: clear the attempt's own count,
+	// never a lock.
 	cleared, err := h.persons.UpdateAfterSuccessfulLogin(ctx, p.ID(), h.now(), ownLock)
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: clear attempt: %w", err)
 	}
 	if !cleared.Cleared {
 		return verifiedLogin{}, newLockedError(cleared.LockedUntil)
-	}
-	if m == nil {
-		// Same surface as unknown email per OWASP "Authentication Cheat Sheet"
-		// enumeration-safety; the real verify above kept this branch's timing on the
-		// wrong-password path. The countdown is the one the attempt registered, exactly
-		// what a wrong password shows (a reset to "every try left" would tell a guesser
-		// the password was right).
-		return verifiedLogin{}, newInvalidCredentials(out.FailedCount)
 	}
 	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash}, nil
 }
