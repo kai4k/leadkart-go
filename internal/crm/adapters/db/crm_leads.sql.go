@@ -432,7 +432,7 @@ WHERE  tenant_id = $1
   AND  ($13::text[] IS NULL OR product_ranges @> $13::text[])
   AND  ($14::text[] IS NULL OR dosage_forms @> $14::text[])
   AND  ($15::text IS NULL OR contact_name ILIKE $15::text)
-  AND  ($16::text IS NULL OR ($16::text = 'purchased') = (source_purchase_id IS NOT NULL))
+  AND  (NOT $16::bool OR source_purchase_id IS NOT NULL)
   AND  ($17::timestamptz IS NULL OR
         (created_at, id) < ($17::timestamptz, $18::uuid))
 ORDER  BY created_at DESC, id DESC
@@ -455,7 +455,7 @@ type ListCrmLeadsPageParams struct {
 	ProductRanges   []string
 	DosageForms     []string
 	NameQuery       *string
-	Source          *string
+	PurchasedOnly   bool
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	PageSize        int32
@@ -487,7 +487,7 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 		arg.ProductRanges,
 		arg.DosageForms,
 		arg.NameQuery,
-		arg.Source,
+		arg.PurchasedOnly,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.PageSize,
@@ -592,6 +592,144 @@ func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContact
 	return items, nil
 }
 
+const listManualCrmLeadsPage = `-- name: ListManualCrmLeadsPage :many
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, state, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  source_purchase_id IS NULL
+  AND  ($2::text IS NULL OR stage = $2::text)
+  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
+  AND  ($4::text IS NULL OR temperature = $4::text)
+  AND  ($5::uuid IS NULL OR assignee_membership_id = $5::uuid)
+  AND  ($6::uuid[] IS NULL
+        OR assignee_membership_id = ANY($6::uuid[])
+        OR ($7::bool AND assignee_membership_id IS NULL))
+  AND  ($8::uuid[] IS NULL OR assignee_membership_id = ANY($8::uuid[]))
+  AND  ($9::text IS NULL OR city = $9::text)
+  AND  ($10::text IS NULL OR pincode = $10::text)
+  AND  ($11::text IS NULL OR business_type = $11::text)
+  AND  ($12::text IS NULL OR medicine_system = $12::text)
+  AND  ($13::text[] IS NULL OR product_ranges @> $13::text[])
+  AND  ($14::text[] IS NULL OR dosage_forms @> $14::text[])
+  AND  ($15::text IS NULL OR contact_name ILIKE $15::text)
+  AND  ($16::timestamptz IS NULL OR
+        (created_at, id) < ($16::timestamptz, $17::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  $18::int
+`
+
+type ListManualCrmLeadsPageParams struct {
+	TenantID        pgtype.UUID
+	Stage           *string
+	Stages          []string
+	Temperature     *string
+	Assignee        pgtype.UUID
+	SelfAssignees   []pgtype.UUID
+	SelfUnassigned  bool
+	AssigneeIn      []pgtype.UUID
+	City            *string
+	Pincode         *string
+	BusinessType    *string
+	MedicineSystem  *string
+	ProductRanges   []string
+	DosageForms     []string
+	NameQuery       *string
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	PageSize        int32
+}
+
+// ?source=manual (LB-2, RG2-M14): the leads typed in by hand, a small slice of a company that buys its
+// leads. A statement of its own so `source_purchase_id IS NULL` is a literal and the partial index
+// idx_crm_leads_tenant_manual_created serves it under a generic plan too; inside ListCrmLeadsPage the
+// source could only be a switch no index can serve, and a page walked the whole company. Otherwise the
+// same filters, keyset and order as ListCrmLeadsPage. (?source=purchased stays in ListCrmLeadsPage:
+// purchased leads are the bulk of a company, so its keyset walk fills a page at once.)
+func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmLeadsPageParams) ([]CrmCrmLead, error) {
+	rows, err := q.db.Query(ctx, listManualCrmLeadsPage,
+		arg.TenantID,
+		arg.Stage,
+		arg.Stages,
+		arg.Temperature,
+		arg.Assignee,
+		arg.SelfAssignees,
+		arg.SelfUnassigned,
+		arg.AssigneeIn,
+		arg.City,
+		arg.Pincode,
+		arg.BusinessType,
+		arg.MedicineSystem,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.NameQuery,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmCrmLead
+	for rows.Next() {
+		var i CrmCrmLead
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SourcePurchaseID,
+			&i.SourcePlatformLeadID,
+			&i.Stage,
+			&i.Temperature,
+			&i.ContactName,
+			&i.PhoneE164,
+			&i.City,
+			&i.District,
+			&i.State,
+			&i.Pincode,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstVerified,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.ExtraProfile,
+			&i.AssigneeMembershipID,
+			&i.AssignedAt,
+			&i.ConvertedAt,
+			&i.ConvertedByMembershipID,
+			&i.LostAt,
+			&i.LostByMembershipID,
+			&i.LostReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnassignedCrmLeadsPage = `-- name: ListUnassignedCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
@@ -617,11 +755,12 @@ WHERE  tenant_id = $1
   AND  ($9::text[] IS NULL OR product_ranges @> $9::text[])
   AND  ($10::text[] IS NULL OR dosage_forms @> $10::text[])
   AND  ($11::text IS NULL OR contact_name ILIKE $11::text)
-  AND  ($12::text IS NULL OR ($12::text = 'purchased') = (source_purchase_id IS NOT NULL))
-  AND  ($13::timestamptz IS NULL OR
-        (created_at, id) < ($13::timestamptz, $14::uuid))
+  AND  (NOT $12::bool OR source_purchase_id IS NOT NULL)
+  AND  (NOT $13::bool OR source_purchase_id IS NULL)
+  AND  ($14::timestamptz IS NULL OR
+        (created_at, id) < ($14::timestamptz, $15::uuid))
 ORDER  BY created_at DESC, id DESC
-LIMIT  $15::int
+LIMIT  $16::int
 `
 
 type ListUnassignedCrmLeadsPageParams struct {
@@ -636,7 +775,8 @@ type ListUnassignedCrmLeadsPageParams struct {
 	ProductRanges   []string
 	DosageForms     []string
 	NameQuery       *string
-	Source          *string
+	PurchasedOnly   bool
+	ManualOnly      bool
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	PageSize        int32
@@ -660,7 +800,8 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 		arg.ProductRanges,
 		arg.DosageForms,
 		arg.NameQuery,
-		arg.Source,
+		arg.PurchasedOnly,
+		arg.ManualOnly,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.PageSize,

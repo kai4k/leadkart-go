@@ -146,12 +146,8 @@ func TestCreateLead_ConcurrentSamePhone(t *testing.T) {
 // generic plan.
 func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
+	owner := crmSeedOwner(t, "ph") // deletes the seed and re-analyses when the test ends (RG2-M9)
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
 		SELECT gen_random_uuid(), md5('ph' || (g % 6))::uuid, 'new', 'warm', 'Phone Lead ' || g,
 		       '+9198' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
