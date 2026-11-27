@@ -33,8 +33,10 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		var req CreateLeadRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields() // a field the route does not take is refused, never silently dropped
+		if err := dec.Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON, or names a field this route does not take")
 			return
 		}
 		assignee := ""

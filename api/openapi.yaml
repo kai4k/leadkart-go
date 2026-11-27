@@ -7609,6 +7609,8 @@ components:
     CreateLeadRequest:
       type: object
       required: [contact_name, phone_e164, pincode]
+      additionalProperties: false
+      description: An unknown field is 400 `invalid_body`. contact_name, city, district and state are stored trimmed.
       properties:
         contact_name:           { type: string, maxLength: 200 }
         phone_e164:             { type: string, description: '+91 followed by 10 digits' }

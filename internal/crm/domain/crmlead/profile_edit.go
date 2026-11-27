@@ -66,13 +66,13 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		next.PhoneE164 = *patch.PhoneE164
 	}
 	if patch.City != nil {
-		next.City = *patch.City
+		next.City = strings.TrimSpace(*patch.City)
 	}
 	if patch.District != nil {
-		next.District = *patch.District
+		next.District = strings.TrimSpace(*patch.District)
 	}
 	if patch.State != nil {
-		next.State = *patch.State
+		next.State = strings.TrimSpace(*patch.State)
 	}
 	if patch.Pincode != nil {
 		next.Pincode = *patch.Pincode
