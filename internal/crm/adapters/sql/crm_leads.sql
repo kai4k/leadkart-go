@@ -136,15 +136,17 @@ WHERE  tenant_id = $1
 
 -- name: SearchLeadIDsByName :many
 -- Leads whose name STARTS with the typed text, case-insensitively, returning ids only (LB-10). A range
--- over the stored lower-cased key, [from, to): the bounds are computed by the caller (the lower-cased
--- text and the same text with its last character raised), so the predicate is two plain comparisons
--- that Postgres lets an index serve behind row-level security (see migration 20261126100033) and that
--- plan identically with the bounds as parameters. Served by idx_crm_leads_tenant_name_key.
+-- over the stored key lower(btrim(contact_name)), [lower(q), lower(q) || U+10FFFF): both bounds are
+-- lower-cased here, by the same lower() as the key (migration 20261127200002), and the key is
+-- COLLATE "C" (byte order), so the range is exactly "starts with q". Two plain comparisons of the
+-- column against parameter expressions, which Postgres lets an index serve behind row-level security
+-- (see migration 20261126100033) and which plan the same as parameters. The caller never sends an
+-- empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key.
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
-  AND  contact_name_key >= sqlc.arg('key_from')::text
-  AND  contact_name_key <  sqlc.arg('key_to')::text
+  AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
+  AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
 ORDER  BY contact_name_key, id
 LIMIT  sqlc.arg('row_limit')::int;
 
@@ -157,8 +159,8 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
-  AND  contact_name_key >= sqlc.arg('key_from')::text
-  AND  contact_name_key <  sqlc.arg('key_to')::text
+  AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
+  AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
 LIMIT  sqlc.arg('row_limit')::int;
 
 -- name: FindLeadHoldingPhone :one

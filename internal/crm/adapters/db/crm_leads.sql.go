@@ -716,31 +716,27 @@ const searchLeadIDsByName = `-- name: SearchLeadIDsByName :many
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
-  AND  contact_name_key >= $2::text
-  AND  contact_name_key <  $3::text
+  AND  contact_name_key >= lower($2::text)
+  AND  contact_name_key <  (lower($2::text) || chr(1114111))
 ORDER  BY contact_name_key, id
-LIMIT  $4::int
+LIMIT  $3::int
 `
 
 type SearchLeadIDsByNameParams struct {
-	TenantID pgtype.UUID
-	KeyFrom  string
-	KeyTo    string
-	RowLimit int32
+	TenantID   pgtype.UUID
+	NamePrefix string
+	RowLimit   int32
 }
 
 // Leads whose name STARTS with the typed text, case-insensitively, returning ids only (LB-10). A range
-// over the stored lower-cased key, [from, to): the bounds are computed by the caller (the lower-cased
-// text and the same text with its last character raised), so the predicate is two plain comparisons
-// that Postgres lets an index serve behind row-level security (see migration 20261126100033) and that
-// plan identically with the bounds as parameters. Served by idx_crm_leads_tenant_name_key.
+// over the stored key lower(btrim(contact_name)), [lower(q), lower(q) || U+10FFFF): both bounds are
+// lower-cased here, by the same lower() as the key (migration 20261127200002), and the key is
+// COLLATE "C" (byte order), so the range is exactly "starts with q". Two plain comparisons of the
+// column against parameter expressions, which Postgres lets an index serve behind row-level security
+// (see migration 20261126100033) and which plan the same as parameters. The caller never sends an
+// empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key.
 func (q *Queries) SearchLeadIDsByName(ctx context.Context, arg SearchLeadIDsByNameParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, searchLeadIDsByName,
-		arg.TenantID,
-		arg.KeyFrom,
-		arg.KeyTo,
-		arg.RowLimit,
-	)
+	rows, err := q.db.Query(ctx, searchLeadIDsByName, arg.TenantID, arg.NamePrefix, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -764,17 +760,16 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id = ANY($2::uuid[])
-  AND  contact_name_key >= $3::text
-  AND  contact_name_key <  $4::text
-LIMIT  $5::int
+  AND  contact_name_key >= lower($3::text)
+  AND  contact_name_key <  (lower($3::text) || chr(1114111))
+LIMIT  $4::int
 `
 
 type SearchLeadIDsByNameAssignedToParams struct {
-	TenantID  pgtype.UUID
-	Assignees []pgtype.UUID
-	KeyFrom   string
-	KeyTo     string
-	RowLimit  int32
+	TenantID   pgtype.UUID
+	Assignees  []pgtype.UUID
+	NamePrefix string
+	RowLimit   int32
 }
 
 // SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
@@ -785,8 +780,7 @@ func (q *Queries) SearchLeadIDsByNameAssignedTo(ctx context.Context, arg SearchL
 	rows, err := q.db.Query(ctx, searchLeadIDsByNameAssignedTo,
 		arg.TenantID,
 		arg.Assignees,
-		arg.KeyFrom,
-		arg.KeyTo,
+		arg.NamePrefix,
 		arg.RowLimit,
 	)
 	if err != nil {

@@ -74,10 +74,13 @@ func (d *LeadDirectory) SearchByName(ctx context.Context, tenantID tenancy.ID, q
 		return nil, fmt.Errorf("crm lead directory: parse tenant id %q: %w", tenantID, err)
 	}
 	out := []string{}
+	prefix := strings.TrimSpace(query)
+	if prefix == "" {
+		return out, nil // an empty prefix would range over every lead
+	}
 	err = d.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		from, to := nameKeyRange(query)
 		rows, qerr := d.q.WithTx(tx).SearchLeadIDsByName(ctx, db.SearchLeadIDsByNameParams{
-			TenantID: pgconv.PgUUID(tid), KeyFrom: from, KeyTo: to, RowLimit: int32(limit), //nolint:gosec // the caller's cap, a few thousand at most
+			TenantID: pgconv.PgUUID(tid), NamePrefix: prefix, RowLimit: int32(limit), //nolint:gosec // the caller's cap, a few thousand at most
 		})
 		if qerr != nil {
 			return fmt.Errorf("crm lead directory: search: %w", qerr)
@@ -108,13 +111,13 @@ func (d *LeadDirectory) SearchByNameAssignedTo(ctx context.Context, tenantID ten
 		members = append(members, pgconv.PgUUID(id))
 	}
 	out := []string{}
-	if len(members) == 0 {
+	prefix := strings.TrimSpace(query)
+	if len(members) == 0 || prefix == "" {
 		return out, nil
 	}
 	err = d.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		from, to := nameKeyRange(query)
 		rows, qerr := d.q.WithTx(tx).SearchLeadIDsByNameAssignedTo(ctx, db.SearchLeadIDsByNameAssignedToParams{
-			TenantID: pgconv.PgUUID(tid), Assignees: members, KeyFrom: from, KeyTo: to, RowLimit: int32(limit), //nolint:gosec // the caller's cap, a few thousand at most
+			TenantID: pgconv.PgUUID(tid), Assignees: members, NamePrefix: prefix, RowLimit: int32(limit), //nolint:gosec // the caller's cap, a few thousand at most
 		})
 		if qerr != nil {
 			return fmt.Errorf("crm lead directory: scoped search: %w", qerr)
@@ -128,17 +131,4 @@ func (d *LeadDirectory) SearchByNameAssignedTo(ctx context.Context, tenantID ten
 		return nil, err
 	}
 	return out, nil
-}
-
-// nameKeyRange is the half-open range [from, to) of lower-cased names that start with query: the
-// lower-cased text, and the same text with its last character raised by one. Plain characters, so a
-// person typing "50%" or "a_b" searches for exactly those (there are no wildcards in a range).
-func nameKeyRange(query string) (from, to string) {
-	from = strings.ToLower(strings.TrimSpace(query))
-	runes := []rune(from)
-	if len(runes) == 0 {
-		return from, from
-	}
-	runes[len(runes)-1]++
-	return from, string(runes)
 }

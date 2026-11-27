@@ -90,6 +90,37 @@ func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
 	require.Empty(t, two, "an empty query matches nothing (the port refuses it before)")
 }
 
+// RG2-M4: the name key and the search bounds are lower-cased by the same function (Postgres lower(), in
+// the statement), the stored key ignores the spaces around a name, and a typed name that ends in the
+// last character before the surrogates (U+D7FF) does not widen into a range of unrelated names.
+func TestLeadDirectory_SearchKeyAndBoundsAgree(t *testing.T) {
+	pool := crmRepoFixture(t)
+	ctx := t.Context()
+	dir := adapters.NewLeadDirectory(pool, pg.NewTransactor(pool))
+	tid := ids.NewV7().String()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	add := func(name string) string {
+		id := ids.NewV7().String()
+		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
+			VALUES ($1, $2, 'new', 'warm', $3, '+9198' || lpad((floor(random() * 1e8))::bigint::text, 8, '0'), now())`, id, tid, name)
+		require.NoError(t, err)
+		return id
+	}
+	padded := add("  Mahesh Agarwal ")
+	edge := add("Ram퟿")
+	add("Ram Traders") // sorts after U+D7FF + anything, before U+FFFD: never in "ram퟿..."
+	tctx := tenancy.WithID(ctx, tenancy.ID(tid))
+	found := func(q string) []string {
+		out, err := dir.SearchByName(tctx, tenancy.ID(tid), q, 10)
+		require.NoError(t, err)
+		return out
+	}
+	require.ElementsMatch(t, []string{padded}, found("mah"), "the key is the trimmed name: spaces around it never hide it")
+	require.ElementsMatch(t, []string{edge}, found("ram퟿"), "the range is the typed text and what follows it, nothing else")
+}
+
 // The batched contact read is a point lookup, and the name search is a range over the (tenant, name key)
 // index: both under a custom and a generic plan, never a scan of the leads of a company or of every
 // company. A trigram index could not serve this behind row-level security (lower() and LIKE are not
@@ -129,7 +160,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	contacts := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadContactsByIDs")
 	search := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByName")
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
-	byName := map[string]any{"key_from": "store a", "key_to": "store b", "row_limit": 2001}
+	byName := map[string]any{"name_prefix": "Store A", "row_limit": 2001}
 	withMembers := func(members []string) map[string]any {
 		named := maps.Clone(byName)
 		named["assignees"] = members
