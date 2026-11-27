@@ -119,8 +119,13 @@ func TestE2E_PendingTenant_MembersCannotSignInOrRefresh_ActivationBringsThemBack
 	if got := f.familyCount(t, m.personID); got != before {
 		t.Fatalf("families %d -> %d: a refused login must not open one", before, got)
 	}
+	// The refused right password above opened no session, so it counted like a wrong one
+	// (review RG1-C1 ruling: no reset unless a session is issued); the unknown address is
+	// compared at the same point of its own countdown (its second attempt).
 	wrong := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
-	unknown := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: "nobody-" + ids.NewV7().String()[24:] + "@e2e.test", Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
+	nobody := "nobody-" + ids.NewV7().String()[24:] + "@e2e.test"
+	f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: nobody, Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
+	unknown := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: nobody, Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
 	if wrong.status != http.StatusUnauthorized || surfaceOf(wrong) != surfaceOf(unknown) {
 		t.Fatalf("wrong password for a pending member %+v differs from unknown email %+v: the status leaks", surfaceOf(wrong), surfaceOf(unknown))
 	}
@@ -172,9 +177,13 @@ func TestE2E_SuspendedTenant_RequestPathsRefuseOnTheirOwn_AndReactivationRestore
 	}
 
 	// Wrong password, and an unknown email: the ordinary 401, byte-identical to each
-	// other (the distinct answer exists only after the password was verified).
+	// other (the distinct answer exists only after the password was verified). The refused
+	// right password above counted like a wrong one (review RG1-C1 ruling), so the unknown
+	// address is compared at the same point of its own countdown (its second attempt).
 	wrong := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
-	unknown := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: "nobody-" + ids.NewV7().String()[24:] + "@e2e.test", Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
+	nobody := "nobody-" + ids.NewV7().String()[24:] + "@e2e.test"
+	f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: nobody, Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
+	unknown := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: nobody, Password: "Wrong-Pass-2026!zzzzz", DeviceLabel: "d"})
 	if wrong.status != http.StatusUnauthorized || decodeError(t, wrong.body).Error != ports.ErrCodeInvalidCredentials {
 		t.Fatalf("wrong password for a suspended tenant's member: %d %s, want 401 invalid_credentials", wrong.status, wrong.body)
 	}
