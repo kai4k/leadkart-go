@@ -18,14 +18,14 @@ func TestWriteFieldProblem(t *testing.T) {
 	httpanswer.WriteFieldProblem(rec, http.StatusUnprocessableEntity, "validation_failed", "one or more fields are invalid; see errors",
 		map[string][]string{"name": {"required"}})
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
-	require.Equal(t, `{"type":"https://leadkart.api/errors/validation_failed","title":"Unprocessable Entity","status":422,"detail":"one or more fields are invalid; see errors","error":"validation_failed","message":"one or more fields are invalid; see errors","errors":{"name":["required"]}}`+"\n", rec.Body.String())
+	require.JSONEq(t, `{"type":"https://leadkart.api/errors/validation_failed","title":"Unprocessable Entity","status":422,"detail":"one or more fields are invalid; see errors","error":"validation_failed","message":"one or more fields are invalid; see errors","errors":{"name":["required"]}}`, rec.Body.String())
 }
 
 func TestWriteFieldErrors_UsesTheFixedMessage(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
 	httpanswer.WriteFieldErrors(rec, http.StatusBadRequest, "invalid_query", map[string][]string{"page_size": {"invalid"}})
-	require.Equal(t, `{"type":"https://leadkart.api/errors/invalid_query","title":"Bad Request","status":400,"detail":"`+httpanswer.MessageFieldsInvalid+`","error":"invalid_query","message":"`+httpanswer.MessageFieldsInvalid+`","errors":{"page_size":["invalid"]}}`+"\n", rec.Body.String())
+	require.JSONEq(t, `{"type":"https://leadkart.api/errors/invalid_query","title":"Bad Request","status":400,"detail":"`+httpanswer.MessageFieldsInvalid+`","error":"invalid_query","message":"`+httpanswer.MessageFieldsInvalid+`","errors":{"page_size":["invalid"]}}`, rec.Body.String())
 }
 
 func TestProblemType(t *testing.T) {
