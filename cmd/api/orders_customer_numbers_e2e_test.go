@@ -10,17 +10,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -130,18 +125,16 @@ func TestE2E_CustomerSearch_StaysInsideTheCallersScope(t *testing.T) {
 	exec := f.createMember(t, owner, "exec")
 	f.assignRole(t, owner.AccessToken, exec.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	colleague := f.createMember(t, owner, "colleague")
-	lead := func(name, assignee string) string {
+	lead := func(name, assignee string) string { // the owner hands each new lead to its member (needs assign)
 		t.Helper()
-		id := uuid.NewString()
-		err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at)
-				VALUES ($1, $2, 'new', 'warm', $3, $4, $5, now(), now())`, id, owner.TenantID, name, uniquePhone(), assignee)
-			return err
+		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken, crmports.CreateLeadRequest{
+			ContactName: name, PhoneE164: uniquePhone(), Pincode: "452001", AssigneeMembershipID: assignee,
 		})
-		if err != nil {
-			t.Fatalf("seed lead %q: %v", name, err)
+		var c crmports.CreateLeadResponse
+		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
+			t.Fatalf("create lead %q: %d %s", name, r.status, r.body)
 		}
-		return id
+		return c.ID
 	}
 	mine, theirs := lead("Sharma Medical", exec.membershipID), lead("Sharma Pharma", colleague.membershipID)
 	myQuote, _ := f.quoteAndOrder(t, owner.AccessToken, mine)
