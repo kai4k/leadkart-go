@@ -9,11 +9,11 @@
 package ports
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
@@ -52,12 +52,12 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team leadscope.Team
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenantID, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		kind, err := query.ParseKind(r.URL.Query().Get("kind"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidKind, "kind must be owner, office, rep or accounts")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidKind, "kind must be owner, office, rep or accounts")
 			return
 		}
 		p := permission.IdentityPermissions.Orders.Orders
@@ -79,7 +79,7 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team leadscope.Team
 			internal(w, log, r, "summary", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toDTO(s))
+		httpanswer.WriteJSON(w, http.StatusOK, toDTO(s))
 	})
 }
 
@@ -97,27 +97,5 @@ func tier(scope leadscope.Scope, readsTeam bool) string {
 
 func internal(w http.ResponseWriter, log *slog.Logger, r *http.Request, op string, err error) {
 	log.ErrorContext(r.Context(), "home: "+op, "err", err)
-	writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
-}
-
-type errorResponse struct {
-	Type    string `json:"type"`
-	Title   string `json:"title"`
-	Status  int    `json:"status"`
-	Detail  string `json:"detail,omitzero"`
-	Error   string `json:"error"`
-	Message string `json:"message,omitzero"`
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorResponse{
-		Type: "https://leadkart.api/errors/" + code, Title: http.StatusText(status), Status: status,
-		Detail: message, Error: code, Message: message,
-	})
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 }
