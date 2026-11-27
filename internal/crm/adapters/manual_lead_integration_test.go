@@ -11,6 +11,7 @@
 package adapters_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -25,12 +26,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
+
+// everyoneActive is a command.ActiveMemberChecker for which every member is active (these tests hand no
+// lead to anyone but its creator).
+type everyoneActive struct{}
+
+func (everyoneActive) IsActiveMember(context.Context, tenancy.ID, string) (bool, error) {
+	return true, nil
+}
 
 type manualLeadWorld struct {
 	leads   *adapters.CrmLeadRepository
@@ -52,7 +62,7 @@ func newManualLeadWorld(t *testing.T) manualLeadWorld {
 		now:     time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
 	}
 	clock := func() time.Time { return w.now }
-	w.create = command.NewCreateLeadHandler(w.leads, w.leads, w.history, tx, clock,
+	w.create = command.NewCreateLeadHandler(w.leads, w.leads, w.history, tx, everyoneActive{}, clock,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) },
 		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
 	w.update = command.NewUpdateLeadProfileHandler(w.leads, w.leads, tx, clock)

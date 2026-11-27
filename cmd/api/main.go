@@ -1053,7 +1053,7 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 			Holdings:  crmadapters.NewHoldingsReader(pool, tx),
 			Commands: crmapp.Commands{
 				IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
-				CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, now, newCrmLeadID, newHistoryID),
+				CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, tree, now, newCrmLeadID, newHistoryID),
 				UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
 				AssignLead:            assignLead,
 				BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),

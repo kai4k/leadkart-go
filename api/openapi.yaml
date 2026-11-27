@@ -3307,8 +3307,9 @@ paths:
       summary: Create a lead by hand (LB-3)
       description: |
         The lead starts in `new`, `source: manual`, assigned to its creator unless
-        `assignee_membership_id` names someone else; then the `assignee_not_eligible` rule of `/assign`
-        applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
+        `assignee_membership_id` names someone else; that is an assignment, so it also needs
+        `crm.leads.assign` (403 `forbidden` without it, as `/assign`), and then the
+        `assignee_not_eligible` rule of `/assign` applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
         already held by another lead of the company is 409 `duplicate_phone`; the body carries
         `existing_lead_id` only when the caller may read that lead (holds `crm.leads.read` and has it in
         scope), otherwise only the code. Gate `crm.leads.manage`. Retried with the same `X-Command-Id` it

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -57,6 +59,31 @@ type AssignLeadCommand struct {
 
 // AssigneeEligibility answers whether member may receive a lead from the caller.
 type AssigneeEligibility func(ctx context.Context, member string) (bool, error)
+
+// ActiveMemberChecker answers whether a member is an active member of the company: the half of the W5
+// rule the whole-company scope needs (the scope does not enumerate the company).
+type ActiveMemberChecker interface {
+	IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
+}
+
+// AssigneeRule is THE W5 eligibility rule (ADR 0076): inside a restricted scope an active member of the
+// caller's team; for the whole company any active member of the company. The zero scope assigns to
+// nobody, and a nil members answers an error, never "eligible": the rule fails closed.
+func AssigneeRule(members ActiveMemberChecker,scope leadscope.Scope, tid tenant.ID) AssigneeEligibility {
+	return func(ctx context.Context, member string) (bool, error) {
+		if !scope.Unrestricted() {
+			return scope.MayAssignTo(member), nil
+		}
+		if members == nil {
+			return false, errors.New("crm: no member directory wired")
+		}
+		active, err := members.IsActiveMember(ctx, tenancy.ID(tid), member)
+		if err != nil {
+			return false, fmt.Errorf("crm: look up assignee: %w", err)
+		}
+		return active, nil
+	}
+}
 
 // ErrAssigneeNotEligible surfaces when the target is unknown, inactive or outside the
 // actor's scope: one answer for all three (ADR 0076 W5), so nothing leaks.

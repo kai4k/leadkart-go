@@ -80,11 +80,27 @@ func TestCreateLead_RefusalsCarryTheCodeTheWebShowsOnTheField(t *testing.T) {
 func TestCreateLead_AssigneeOutsideTheCallersScopeIs422(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
-	// an own-scope caller may not hand a new lead to someone else (ADR 0076 W5)
+	// an own-scope caller may not hand a new lead to someone else (ADR 0076 W5), even holding assign
 	body := `{"contact_name":"A","phone_e164":"+919876543210","pincode":"452001","assignee_membership_id":"` + w.owner + `"}`
-	rec := w.post(t, w.claims(w.other, permission.IdentityPermissions.Crm.Leads.Manage), body)
+	rec := w.post(t, w.claims(w.other, permission.IdentityPermissions.Crm.Leads.Manage, permission.IdentityPermissions.Crm.Leads.Assign), body)
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	require.Contains(t, rec.Body.String(), `"error":"assignee_not_eligible"`)
+}
+
+// RG2-M5: handing the new lead to someone else is an assignment, so it needs crm.leads.assign like
+// POST /assign; naming oneself needs nothing more than manage.
+func TestCreateLead_AnotherAssigneeNeedsTheAssignPermission(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Crm.Leads
+	w := newAccessWorld(t)
+	other := `{"contact_name":"A","phone_e164":"+919876543210","pincode":"452001","assignee_membership_id":"` + w.owner + `"}`
+	rec := w.post(t, w.claims(w.other, p.Manage, p.ReadAll), other)
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"error":"forbidden"`)
+	require.Equal(t, http.StatusCreated, w.post(t, w.claims(w.other, p.Manage, p.ReadAll, p.Assign), other).Code, "with assign the same call is allowed")
+
+	self := `{"contact_name":"B","phone_e164":"+919876543211","pincode":"452001","assignee_membership_id":"` + w.other + `"}`
+	require.Equal(t, http.StatusCreated, w.post(t, w.claims(w.other, p.Manage), self).Code, "naming oneself is not an assignment to someone else")
 }
 
 func TestCreateLead_DuplicatePhoneNamesTheLeadOnlyToACallerWhoMaySeeIt(t *testing.T) {
