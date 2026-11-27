@@ -48,7 +48,7 @@ func TestWriteNoteResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 	tid, noteID := uuid.NewString(), uuid.NewString()
 	repo := consignmentnotetest.NewFakeRepository()
 	note, err := consignmentnote.New(consignmentnote.NewInput{
-		ID: consignmentnote.ID(noteID), TenantID: tenant.ID(tid), OrderID: consignmentnote.OrderID(uuid.NewString()),
+		ID: consignmentnote.ID(noteID), TenantID: tenant.ID(tid), OrderID: consignmentnote.OrderID(uuid.NewString()), CustomerLeadID: consignmentnote.LeadID(uuid.NewString()),
 		CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, CreatedByMembershipID: "0190a000-0000-7000-8000-0000000000aa",
 		Now: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC),
 	})

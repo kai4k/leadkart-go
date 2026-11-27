@@ -1229,7 +1229,7 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo),
 			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo),
 			ListConsignmentNotes: dispatchquery.NewListConsignmentNotesPageHandler(
-				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), ordersOfLeads{tx: tx}),
+				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx)),
 		},
 	}
 }

@@ -32,6 +32,7 @@ func sampleCreateCmd() command.CreateConsignmentNoteCommand {
 	return command.CreateConsignmentNoteCommand{
 		TenantID:              tenant.ID(ids.NewV7().String()),
 		OrderID:               consignmentnote.OrderID(ids.NewV7().String()),
+		CustomerLeadID:        consignmentnote.LeadID(ids.NewV7().String()),
 		CarrierName:           "BlueDart",
 		BoxCount:              3,
 		WeightGrams:           7500,
@@ -73,6 +74,7 @@ func TestCreateConsignmentNoteHandler_HappyPath(t *testing.T) {
 	if stored.CarrierName() != "BlueDart" {
 		t.Errorf("carrier=%s", stored.CarrierName())
 	}
+	require.Equal(t, cmd.CustomerLeadID, stored.CustomerLeadID(), "the note records its order's customer lead (RG2-I2)")
 }
 
 func TestCreateConsignmentNoteHandler_IdempotentOnReplay(t *testing.T) {

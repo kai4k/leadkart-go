@@ -55,7 +55,7 @@ func TestNotes_OutsideTheOrdersScopeAreNotFoundAndNoCommandRuns(t *testing.T) {
 	tid, noteID, orderID, lead, caller := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	repo := consignmentnotetest.NewFakeRepository()
 	note, err := consignmentnote.New(consignmentnote.NewInput{
-		ID: consignmentnote.ID(noteID), TenantID: tenant.ID(tid), OrderID: consignmentnote.OrderID(orderID),
+		ID: consignmentnote.ID(noteID), TenantID: tenant.ID(tid), OrderID: consignmentnote.OrderID(orderID), CustomerLeadID: consignmentnote.LeadID(lead),
 		CarrierName: "c", BoxCount: 1, WeightGrams: 1, CreatedByMembershipID: "0190a000-0000-7000-8000-0000000000aa",
 		Now: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC),
 	})

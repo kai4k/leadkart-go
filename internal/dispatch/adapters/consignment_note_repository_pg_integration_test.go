@@ -32,6 +32,7 @@ func newNote(t *testing.T, tenantID tenant.ID, orderID consignmentnote.OrderID) 
 		ID:                    consignmentnote.ID(ids.NewV7().String()),
 		TenantID:              tenantID,
 		OrderID:               orderID,
+		CustomerLeadID:        consignmentnote.LeadID(ids.NewV7().String()),
 		CarrierName:           "BlueDart",
 		BoxCount:              3,
 		WeightGrams:           4500,
@@ -60,8 +61,8 @@ func TestConsignmentNoteRepository_AddGetRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get by id: %v", err)
 	}
-	if byID.OrderID() != orderID || byID.Status() != consignmentnote.StatusPending {
-		t.Errorf("round-trip mismatch: order=%q status=%q", byID.OrderID(), byID.Status())
+	if byID.OrderID() != orderID || byID.Status() != consignmentnote.StatusPending || byID.CustomerLeadID() != cn.CustomerLeadID() {
+		t.Errorf("round-trip mismatch: order=%q status=%q lead=%q", byID.OrderID(), byID.Status(), byID.CustomerLeadID())
 	}
 	byOrder, err := repo.GetByOrderID(t.Context(), tenantID, orderID)
 	if err != nil {

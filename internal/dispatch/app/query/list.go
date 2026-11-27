@@ -11,14 +11,34 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
+// LeadFilter is the lead scope of a note read (ADR 0076 N-9: a note follows its order's lead, which the
+// note keeps as customer_lead_id). Restricted false = the whole company; otherwise only the notes whose
+// customer lead is one of IDs (possibly none). Built from [leadscope.Scope.LeadFilter] by notesLeadFilter,
+// so every lead-scoped note read (the C-3 list, the Home dispatch widgets) binds the same ids.
+type LeadFilter struct {
+	Restricted bool
+	IDs        []string
+}
+
+// notesLeadFilter resolves the caller's ORDERS scope into the [LeadFilter] of a note read. A restricted
+// filter with no id means the caller sees no note: the read can answer empty without running.
+func notesLeadFilter(ctx context.Context, scope leadscope.Scope, leads leadscope.LeadSource, tenantID tenant.ID) (LeadFilter, error) {
+	ids, restricted, err := scope.LeadFilter(ctx, leads, tenancy.ID(tenantID))
+	if err != nil {
+		return LeadFilter{}, fmt.Errorf("notes lead filter: %w", err)
+	}
+	return LeadFilter{Restricted: restricted, IDs: ids}, nil
+}
+
+// SeesNothing reports a restricted filter that holds no lead.
+func (f LeadFilter) SeesNothing() bool { return f.Restricted && len(f.IDs) == 0 }
+
 // NoteListFilter narrows the consignment-note list. Every field is off at its zero value.
 type NoteListFilter struct {
 	// Status is an exact status ("" = every status). The port validates it.
 	Status string
-	// RestrictToOrders limits the list to the notes of OrderIDs (possibly none). The handler sets it
-	// from the caller's orders scope (ADR 0076 N-9); the port never does.
-	RestrictToOrders bool
-	OrderIDs         []string
+	// Leads limits the list to the caller's orders scope. The handler sets it; the port never does.
+	Leads LeadFilter
 }
 
 // NoteReader is the read side of the note list, declared with its consumer; the implementation lives
@@ -26,12 +46,6 @@ type NoteListFilter struct {
 // most limit.
 type NoteReader interface {
 	ListNotes(ctx context.Context, tenantID tenant.ID, filter NoteListFilter, cursor pagination.Cursor, limit int) ([]ConsignmentNoteView, error)
-}
-
-// OrderLister answers which orders belong to a set of leads. The orders are Orders' data, so the
-// composition root binds this (a note follows the lead scope of its order, ADR 0076 N-9).
-type OrderLister interface {
-	OrderIDsOfLeads(ctx context.Context, tenantID tenancy.ID, leadIDs []string) ([]string, error)
 }
 
 // ListConsignmentNotesPageQuery is the cursor-paginated note list under tenant scope.
@@ -46,43 +60,33 @@ type ListConsignmentNotesPageQuery struct {
 
 // ListConsignmentNotesPageHandler returns a keyset-paginated page of notes (C-3).
 type ListConsignmentNotesPageHandler struct {
-	notes  NoteReader
-	leads  leadscope.LeadSource
-	orders OrderLister
+	notes NoteReader
+	leads leadscope.LeadSource
 }
 
 // NewListConsignmentNotesPageHandler wires the handler.
-func NewListConsignmentNotesPageHandler(notes NoteReader, leads leadscope.LeadSource, orders OrderLister) ListConsignmentNotesPageHandler {
-	if notes == nil || leads == nil || orders == nil {
-		panic("query: NewListConsignmentNotesPageHandler notes, leads and orders required")
+func NewListConsignmentNotesPageHandler(notes NoteReader, leads leadscope.LeadSource) ListConsignmentNotesPageHandler {
+	if notes == nil || leads == nil {
+		panic("query: NewListConsignmentNotesPageHandler notes and leads required")
 	}
-	return ListConsignmentNotesPageHandler{notes: notes, leads: leads, orders: orders}
+	return ListConsignmentNotesPageHandler{notes: notes, leads: leads}
 }
 
 // Handle asks the reader for one row more than the page holds. A whole-company scope (dispatch, accounts)
-// reads with no order filter; a restricted one is bound to the orders of the leads it sees, and a scope
-// that sees no order answers an empty page without reading.
+// reads with no lead filter; a restricted one is bound to the leads it sees (the same ids the orders
+// lists bind), and a scope that sees no lead answers an empty page without reading.
 func (h ListConsignmentNotesPageHandler) Handle(ctx context.Context, q ListConsignmentNotesPageQuery) (pagination.Page[ConsignmentNoteView], error) {
 	if q.TenantID == "" {
 		return pagination.Page[ConsignmentNoteView]{}, errors.New("dispatch list_consignment_notes: tenant id required")
 	}
-	filter := NoteListFilter{Status: q.Status}
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	leads, err := notesLeadFilter(ctx, q.Scope, h.leads, q.TenantID)
 	if err != nil {
 		return pagination.Page[ConsignmentNoteView]{}, fmt.Errorf("dispatch list_consignment_notes: %w", err)
 	}
-	if restricted {
-		orderIDs := []string{}
-		if len(leadIDs) > 0 {
-			if orderIDs, err = h.orders.OrderIDsOfLeads(ctx, tenancy.ID(q.TenantID), leadIDs); err != nil {
-				return pagination.Page[ConsignmentNoteView]{}, fmt.Errorf("dispatch list_consignment_notes: %w", err)
-			}
-		}
-		if len(orderIDs) == 0 {
-			return pagination.Page[ConsignmentNoteView]{Items: []ConsignmentNoteView{}}, nil
-		}
-		filter.RestrictToOrders, filter.OrderIDs = true, orderIDs
+	if leads.SeesNothing() {
+		return pagination.Page[ConsignmentNoteView]{Items: []ConsignmentNoteView{}}, nil
 	}
+	filter := NoteListFilter{Status: q.Status, Leads: leads}
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.notes.ListNotes(ctx, q.TenantID, filter, q.Cursor, size+1)
 	if err != nil {

@@ -15,7 +15,7 @@ const getConsignmentNoteByID = `-- name: GetConsignmentNoteByID :one
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 `
@@ -40,6 +40,7 @@ func (q *Queries) GetConsignmentNoteByID(ctx context.Context, id pgtype.UUID) (D
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.CustomerLeadID,
 	)
 	return i, err
 }
@@ -48,7 +49,7 @@ const getConsignmentNoteByIDForUpdate = `-- name: GetConsignmentNoteByIDForUpdat
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE
@@ -76,6 +77,7 @@ func (q *Queries) GetConsignmentNoteByIDForUpdate(ctx context.Context, id pgtype
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.CustomerLeadID,
 	)
 	return i, err
 }
@@ -84,7 +86,7 @@ const getConsignmentNoteByOrderID = `-- name: GetConsignmentNoteByOrderID :one
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1
 `
@@ -109,6 +111,7 @@ func (q *Queries) GetConsignmentNoteByOrderID(ctx context.Context, orderID pgtyp
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.CustomerLeadID,
 	)
 	return i, err
 }
@@ -119,12 +122,12 @@ INSERT INTO dispatch.consignment_notes (
     id, tenant_id, order_id, status, carrier_name, docket_number,
     box_count, weight_grams, expected_delivery_at,
     dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-    created_at, created_by_membership_id
+    created_at, created_by_membership_id, customer_lead_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9,
     $10, $11, $12, $13, $14,
-    $15, $16
+    $15, $16, $17
 )
 `
 
@@ -145,6 +148,7 @@ type InsertConsignmentNoteParams struct {
 	FailureReason         string
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	CustomerLeadID        pgtype.UUID
 }
 
 // Dispatch module — ConsignmentNote queries. Per ADR 0063.
@@ -168,6 +172,7 @@ func (q *Queries) InsertConsignmentNote(ctx context.Context, arg InsertConsignme
 		arg.FailureReason,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
+		arg.CustomerLeadID,
 	)
 	return err
 }
@@ -176,37 +181,31 @@ const listConsignmentNotesPage = `-- name: ListConsignmentNotesPage :many
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id
+       created_at, created_by_membership_id, customer_lead_id
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR status = $2)
-AND    (NOT $3::boolean OR order_id = ANY($4::uuid[]))
-AND    (created_at, id) < ($5::timestamptz, $6::uuid)
+AND    (created_at, id) < ($3::timestamptz, $4::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $7
+LIMIT  $5
 `
 
 type ListConsignmentNotesPageParams struct {
 	TenantID        pgtype.UUID
 	Status          string
-	RestrictOrders  bool
-	OrderIds        []pgtype.UUID
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
 }
 
-// The note list (C-3), newest first, keyset on (created_at, id) DESC per ADR 0038. Filters are off at
-// their neutral value: status ” = every status; restrict_orders false = every order of the company
-// (a restricted caller binds the orders of the leads they see). The optional filters stay catch-all
-// terms, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs
-// the shipped text under both plan modes and pins that the tenant's own keyset indexes serve it.
+// The note list (C-3) of the whole company (dispatch, accounts: the all scope), newest first, keyset on
+// (created_at, id) DESC per ADR 0038. status ” = every status. The status filter stays a catch-all
+// term, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs the
+// shipped text under both plan modes and pins the index that serves each shape.
 func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignmentNotesPageParams) ([]DispatchConsignmentNote, error) {
 	rows, err := q.db.Query(ctx, listConsignmentNotesPage,
 		arg.TenantID,
 		arg.Status,
-		arg.RestrictOrders,
-		arg.OrderIds,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -235,6 +234,82 @@ func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignm
 			&i.FailureReason,
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
+			&i.CustomerLeadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConsignmentNotesPageOfLeads = `-- name: ListConsignmentNotesPageOfLeads :many
+SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
+       box_count, weight_grams, expected_delivery_at,
+       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
+       created_at, created_by_membership_id, customer_lead_id
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = $1
+AND    customer_lead_id = ANY($2::uuid[])
+AND    ($3::text = '' OR status = $3)
+AND    (created_at, id) < ($4::timestamptz, $5::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $6
+`
+
+type ListConsignmentNotesPageOfLeadsParams struct {
+	TenantID        pgtype.UUID
+	LeadIds         []pgtype.UUID
+	Status          string
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+// The note list (C-3) of a restricted caller (own or team orders scope, ADR 0076 N-9): only the notes
+// whose order's customer lead is one of the scope's leads (RG2-I2). The lead ids are the ones the
+// orders lists bind (bounded by the scope, never by the company's order history), and the note keeps
+// its order's lead in customer_lead_id, so no order id is read or bound. Same keyset and status filter
+// as ListConsignmentNotesPage. The plan test pins, per scope, idx_cn_tenant_lead_created (an own scope;
+// every generic plan) or, for a team holding most of the company's notes, the company's keyset walk
+// filtered by lead (custom plan): both bounded by the scope, never by the company's order history.
+func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListConsignmentNotesPageOfLeadsParams) ([]DispatchConsignmentNote, error) {
+	rows, err := q.db.Query(ctx, listConsignmentNotesPageOfLeads,
+		arg.TenantID,
+		arg.LeadIds,
+		arg.Status,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DispatchConsignmentNote
+	for rows.Next() {
+		var i DispatchConsignmentNote
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.OrderID,
+			&i.Status,
+			&i.CarrierName,
+			&i.DocketNumber,
+			&i.BoxCount,
+			&i.WeightGrams,
+			&i.ExpectedDeliveryAt,
+			&i.DispatchedAt,
+			&i.InTransitAt,
+			&i.DeliveredAt,
+			&i.FailedAt,
+			&i.FailureReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.CustomerLeadID,
 		); err != nil {
 			return nil, err
 		}

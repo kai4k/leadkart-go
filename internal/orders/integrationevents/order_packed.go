@@ -10,8 +10,11 @@ import (
 //
 // All UUID fields are wire-shaped as strings (ADR 0059).
 type OrderPackedV1 struct {
-	OrderID               string     `json:"order_id"`
-	TenantID              string     `json:"tenant_id"`
+	OrderID  string `json:"order_id"`
+	TenantID string `json:"tenant_id"`
+	// CustomerLeadID is the order's customer lead. Dispatch copies it onto the consignment note, whose
+	// lead scope it is (ADR 0076 N-9); required.
+	CustomerLeadID        string     `json:"customer_lead_id"`
 	BoxCount              int32      `json:"box_count"`
 	WeightGrams           int64      `json:"weight_grams"`
 	CarrierName           string     `json:"carrier_name"`

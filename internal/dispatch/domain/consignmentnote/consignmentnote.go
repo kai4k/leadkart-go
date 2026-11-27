@@ -17,8 +17,8 @@
 // OrderID is a STRING-typed alias, NOT an import of
 // `internal/orders/domain/order`. The wire-stable UUID is the
 // inter-module contract; the Order aggregate's invariants are NOT
-// re-entered into Dispatch. The composite FK at the DB layer
-// references orders.orders(tenant_id, id) directly.
+// re-entered into Dispatch. At the DB layer both order_id and
+// customer_lead_id are plain uuids, never FKs into another module's schema.
 package consignmentnote
 
 import (
@@ -70,12 +70,21 @@ func (o OrderID) IsZero() bool { return o == "" }
 // String returns the underlying UUID string.
 func (o OrderID) String() string { return string(o) }
 
+// LeadID is the cross-module reference to the order's customer lead (a CRM lead), copied onto the note
+// when it is created: a note follows its order's lead scope (ADR 0076 N-9), and the lead lets the note
+// list of a restricted caller be bound in Dispatch's own table. The order's lead never changes.
+type LeadID string
+
+// String returns the underlying UUID string.
+func (l LeadID) String() string { return string(l) }
+
 // ConsignmentNote is the aggregate root. One row per shipment in
 // `dispatch.consignment_notes`.
 type ConsignmentNote struct {
 	id                    ID
 	tenantID              tenant.ID
 	orderID               OrderID
+	customerLeadID        LeadID
 	status                Status
 	carrierName           string
 	docketNumber          string
@@ -99,6 +108,7 @@ type NewInput struct {
 	ID                    ID
 	TenantID              tenant.ID
 	OrderID               OrderID
+	CustomerLeadID        LeadID // the order's customer lead; required
 	CarrierName           string
 	BoxCount              int32
 	WeightGrams           int64
@@ -121,6 +131,9 @@ func New(in NewInput) (*ConsignmentNote, error) {
 		return nil, err
 	}
 	if err := validateUUID("order_id", in.OrderID.String()); err != nil {
+		return nil, err
+	}
+	if err := validateUUID("customer_lead_id", in.CustomerLeadID.String()); err != nil {
 		return nil, err
 	}
 	if err := validateUUID("created_by_membership_id", in.CreatedByMembershipID.String()); err != nil {
@@ -146,6 +159,7 @@ func New(in NewInput) (*ConsignmentNote, error) {
 		id:                    in.ID,
 		tenantID:              in.TenantID,
 		orderID:               in.OrderID,
+		customerLeadID:        in.CustomerLeadID,
 		status:                StatusPending,
 		carrierName:           carrier,
 		boxCount:              in.BoxCount,
@@ -186,6 +200,7 @@ type Snapshot struct {
 	ID                    ID
 	TenantID              tenant.ID
 	OrderID               OrderID
+	CustomerLeadID        LeadID
 	Status                Status
 	CarrierName           string
 	DocketNumber          string
@@ -207,6 +222,7 @@ func UnmarshalFromDB(s Snapshot) *ConsignmentNote {
 		id:                    s.ID,
 		tenantID:              s.TenantID,
 		orderID:               s.OrderID,
+		customerLeadID:        s.CustomerLeadID,
 		status:                s.Status,
 		carrierName:           s.CarrierName,
 		docketNumber:          s.DocketNumber,
@@ -233,6 +249,9 @@ func (cn *ConsignmentNote) TenantID() tenant.ID { return cn.tenantID }
 
 // OrderID returns the linked order.
 func (cn *ConsignmentNote) OrderID() OrderID { return cn.orderID }
+
+// CustomerLeadID returns the customer lead of the linked order (the note's lead scope).
+func (cn *ConsignmentNote) CustomerLeadID() LeadID { return cn.customerLeadID }
 
 // Status returns the current lifecycle status.
 func (cn *ConsignmentNote) Status() Status { return cn.status }

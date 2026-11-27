@@ -81,7 +81,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// the order must exist for every caller, the all scope included (404 order_not_found)
-		_, exists, err := a.OrderLeads.LeadOfOrder(r.Context(), tenancy.ID(tid), orderID)
+		leadID, exists, err := a.OrderLeads.LeadOfOrder(r.Context(), tenancy.ID(tid), orderID)
 		if err != nil {
 			log.ErrorContext(r.Context(), "dispatch: create consignment note: order lookup", "err", err)
 			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
@@ -104,6 +104,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 		out, err := a.Commands.CreateConsignmentNote.Handle(r.Context(), command.CreateConsignmentNoteCommand{
 			TenantID:              tid,
 			OrderID:               consignmentnote.OrderID(orderID),
+			CustomerLeadID:        consignmentnote.LeadID(leadID),
 			CarrierName:           req.CarrierName,
 			BoxCount:              req.BoxCount,
 			WeightGrams:           req.WeightGrams,

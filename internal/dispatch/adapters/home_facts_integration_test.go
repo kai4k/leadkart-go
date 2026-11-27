@@ -32,10 +32,10 @@ func seedNote(t *testing.T, tenantID, status string, created time.Time, expected
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tenantID)
 	id := uuid.NewString()
 	_, err = conn.Exec(t.Context(), `
-		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, status, carrier_name, docket_number, box_count, weight_grams,
+		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
 		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
-		VALUES ($1, $2, $3, $4, 'Speedline Cargo', 'D-1', 3, 1000, $5, $6, $7, $8)`,
-		id, tenantID, uuid.NewString(), status, expected, dispatched, created, uuid.NewString())
+		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9)`,
+		id, tenantID, uuid.NewString(), uuid.NewString(), status, expected, dispatched, created, uuid.NewString())
 	require.NoError(t, err)
 	return id
 }
