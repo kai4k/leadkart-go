@@ -125,6 +125,7 @@ import (
 	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -427,7 +428,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	}
 	publicHandler := otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
-			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))))),
+			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
+			withHome(buildHomeApp(pool, time.Now)))),
 		"leadkart-api",
 	)
 	srv := &http.Server{
@@ -581,6 +583,9 @@ func newServer(
 	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
+	if cfg.home != nil {
+		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, verifier, validator)
+	}
 	if verifier == nil {
 		return mux
 	}
@@ -596,10 +601,18 @@ func newServer(
 		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log, scopeOpts...)(mux))
 }
 
-type serverConfig struct{ scopeAccess authn.ScopeAccessRecorder }
+type serverConfig struct {
+	scopeAccess authn.ScopeAccessRecorder
+	home        *homeWiring
+}
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
 type serverOption func(*serverConfig)
+
+// withHome serves the Home summary (web contract A-1).
+func withHome(h homeWiring) serverOption {
+	return func(c *serverConfig) { c.home = &h }
+}
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
 func withScopeAccessRecorder(rec authn.ScopeAccessRecorder) serverOption {

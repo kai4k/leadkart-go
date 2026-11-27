@@ -9,6 +9,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -196,6 +197,60 @@ func TestLogin_RealAccountWrongPassword_HasTheSameSurfaceAsUnknownEmail(t *testi
 	}
 }
 
+// Web contract A-3: every refusal that answers 401 says how many tries are left
+// before the pause, and the countdown is the same on every branch (a real account,
+// a terminal person, an address with no account), so the number tells a stranger
+// nothing about whether the account exists.
+func TestLogin_AttemptsLeft_IsTheSameCountdownOnEveryBranch(t *testing.T) {
+	t.Parallel()
+	want := make([]int, 0, person.MaxFailedLogins-1)
+	for n := person.MaxFailedLogins - 1; n >= 1; n-- {
+		want = append(want, n)
+	}
+	countdown := func(t *testing.T, h command.LoginHandler, addr email.Address) []int {
+		t.Helper()
+		got := make([]int, 0, len(want))
+		for range person.MaxFailedLogins - 1 {
+			_, err := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "WRONG-password"})
+			left, ok := command.AttemptsLeftFromError(err)
+			if !ok || !errors.Is(err, command.ErrInvalidCredentials) {
+				t.Fatalf("err = %v, want ErrInvalidCredentials carrying the tries left", err)
+			}
+			got = append(got, left)
+		}
+		return got
+	}
+	unknown, _ := email.New("nobody-here@flow.test")
+	active := newPersonWithPassword(t, "the-real-password")
+	noMembership := newPersonWithPassword(t, "the-real-password")
+	for name, run := range map[string]func(*testing.T) []int{
+		"unknown email": func(t *testing.T) []int {
+			return countdown(t, loginHandlerForFailurePaths(t, &fakeAuthRouter{}, persontestRepo(t)), unknown)
+		},
+		"real account": func(t *testing.T) []int {
+			return countdown(t, loginHandlerForFailurePaths(t, routerFor(active, someMembership(t, active)), seedPersonRepo(t, active)), active.Email())
+		},
+		"no active membership": func(t *testing.T) []int {
+			return countdown(t, loginHandlerForFailurePaths(t, routerFor(noMembership, nil), seedPersonRepo(t, noMembership)), noMembership.Email())
+		},
+		"deactivated": func(t *testing.T) []int {
+			p := newPersonInactive(t, "pw")
+			return countdown(t, loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p)), p.Email())
+		},
+		"globally suspended": func(t *testing.T) []int {
+			p := newPersonSuspended(t, "pw")
+			return countdown(t, loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p)), p.Email())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := run(t); !slices.Equal(got, want) {
+				t.Fatalf("tries left after each refusal = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestLogin_InactiveAndSuspendedPersons_LockLikeAnUnknownEmail(t *testing.T) {
 	t.Parallel()
 	for name, mk := range map[string]func(*testing.T) *person.Person{
@@ -305,11 +360,13 @@ func TestLogin_EveryFailureBranchRunsExactlyOneVerify_RealHashOnlyForWrongPasswo
 		{"no active membership, wrong password", func(t *testing.T) rig {
 			return realAccount(t, newPersonWithPassword(t, plain), nil)
 		}, "WRONG", true},
-		{"inactive", func(t *testing.T) rig { return realAccount(t, newPersonInactive(t, plain), nil) }, plain, false},
+		// A terminal person's attempt verifies against the REAL hash (web contract A-2: a
+		// correct password is answered ErrAccountSuspended): still one verify, same cost.
+		{"inactive", func(t *testing.T) rig { return realAccount(t, newPersonInactive(t, plain), nil) }, plain, true},
 		{"globally suspended", func(t *testing.T) rig {
 			p := newPersonSuspended(t, plain)
 			return realAccount(t, p, someMembership(t, p))
-		}, plain, false},
+		}, plain, true},
 		{"unknown email", func(t *testing.T) rig {
 			return rig{router: &fakeAuthRouter{}, repo: persontestRepo(t)}
 		}, plain, false},

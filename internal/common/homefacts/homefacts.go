@@ -1,0 +1,299 @@
+// Package homefacts is the read contract of the Home summary (web contract A-1): the
+// small, plain facts each module can state about its own data for the Home screen.
+//
+// The Home composes facts from several modules, and a module may not read another's
+// schema (CLAUDE.md rule 2) nor import it (rule 1). So the interfaces and the value
+// types live here, in neutral ground: the Home (internal/home) consumes them, and each
+// owning module implements the ones about its own tables in its own adapters, binding
+// nothing but this package. The composition root hands the implementations to the Home.
+//
+// Every method is read-only, takes the tenant explicitly and answers inside one tenant
+// transaction, so RLS binds as well as the statement's own tenant filter.
+package homefacts
+
+import (
+	"context"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+)
+
+// LeadRestriction limits a read to records on a set of leads: the caller's lead scope
+// (ADR 0075, 0076) turned into ids by the Home, once per request. Restricted false is
+// the whole company and LeadIDs is ignored; Restricted true with no ids reaches nothing.
+type LeadRestriction struct {
+	Restricted bool
+	LeadIDs    []string
+}
+
+// StateCount is how many orders stand in one state.
+type StateCount struct {
+	State string
+	Count int64
+}
+
+// OrderRow is one order as a Home row shows it. Customer names are not here: the
+// order knows its customer lead, CRM knows the name ([LeadNamer]).
+type OrderRow struct {
+	ID             string
+	CustomerLeadID string
+	State          string
+	TotalPaise     int64
+	Items          int64
+	// At is when the order reached the stage the list is about (packed for the
+	// invoice queue, placed for the recent list).
+	At time.Time
+}
+
+// WaitingOrders is a queue of orders that stand in one state: how many there are in
+// all, how many have waited longer than the cut-off, and the oldest few.
+type WaitingOrders struct {
+	Total      int64
+	OverCutoff int64
+	Oldest     []OrderRow
+}
+
+// BusinessPolicy is the part of the company's commerce policy the Home reads: the
+// business-day offset from UTC (the clock "today" and "this month" run on) and the
+// default credit terms (the only due date Go knows: per-customer terms do not exist).
+type BusinessPolicy struct {
+	OffsetMinutes   int
+	CreditTermsDays int
+}
+
+// ReceivableBuckets is how many paise are owed, by the age of the invoice in whole days
+// since it was issued: 0-15, 16-30, 31-60 and over 60.
+type ReceivableBuckets struct{ D0to15, D16to30, D31to60, Over60 int64 }
+
+// ReceivableRow is one invoice that is overdue by the default credit terms.
+type ReceivableRow struct {
+	InvoiceID      string
+	InvoiceNumber  string
+	CustomerLeadID string
+	IssuedAt       time.Time
+	// OutstandingPaise is what is still owed on the invoice.
+	OutstandingPaise int64
+}
+
+// Receivables is what customers owe, read from the denormalised outstanding projection
+// (never a scan of every invoice): the total, what is past the default terms, the
+// ageing, and the oldest overdue invoices.
+type Receivables struct {
+	ToCollectPaise   int64
+	OverduePaise     int64
+	Buckets          ReceivableBuckets
+	OpenInvoices     int64
+	OverdueInvoices  int64
+	OverdueCustomers int64
+	CustomersOver30  int64
+	Oldest           []ReceivableRow
+}
+
+// DayAmount is what came in on one business day (date is YYYY-MM-DD).
+type DayAmount struct {
+	Date  string
+	Paise int64
+}
+
+// PaymentRow is one payment received.
+type PaymentRow struct {
+	ID             string
+	CustomerLeadID string
+	AmountPaise    int64
+	At             time.Time
+}
+
+// ProductSale is what one product sold for in a window (quantity times sale price).
+type ProductSale struct {
+	ProductID string
+	SoldPaise int64
+}
+
+// SellerSale is what one team member's orders sold for in a window.
+type SellerSale struct {
+	MembershipID string
+	SoldPaise    int64
+}
+
+// OrdersFacts is what Orders states about its own orders for the Home.
+type OrdersFacts interface {
+	// Policy is the company's commerce policy as the Home reads it.
+	Policy(ctx context.Context, tenantID tenancy.ID) (BusinessPolicy, error)
+	// StateCounts counts the orders placed in [from, to) by state.
+	StateCounts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time) ([]StateCount, error)
+	// Queues is, per asked state, the orders standing in it: how many in all, how many
+	// have waited longer than the cut-off, and the oldest perState of them. A state with
+	// no orders is absent from the answer. One statement for every state.
+	Queues(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, cutoff time.Time, states []string, perState int) (map[string]WaitingOrders, error)
+	// Recent returns the newest orders placed, at most limit.
+	Recent(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]OrderRow, error)
+	// Receivables reads what is owed as of the instant, ageing it by the invoice's
+	// age and calling an invoice overdue once termsDays have passed since it was issued.
+	Receivables(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, asOf time.Time, termsDays, rows int) (Receivables, error)
+	// CollectedByDay is what came in per business day over [from, to), days with
+	// nothing left out; refunds are not collections.
+	CollectedByDay(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, offsetMinutes int) ([]DayAmount, error)
+	// RecentPayments returns the newest payments received, at most limit.
+	RecentPayments(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]PaymentRow, error)
+	// TopProducts is the best-selling products of the orders placed in [from, to).
+	TopProducts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]ProductSale, error)
+	// SalesBySeller is what each team member's orders placed in [from, to) sold for.
+	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
+	// Customers answers, for each order id, the order's customer lead and size (the
+	// company's own orders, for the Dispatch rows): a primary-key lookup per id, one call.
+	Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]OrderRow, error)
+}
+
+// Consignment is one consignment note as a Home row shows it. The customer is not here:
+// the note knows its order, Orders knows the customer ([OrdersFacts.Customers]).
+type Consignment struct {
+	ID           string
+	OrderID      string
+	Carrier      string
+	Docket       string
+	Boxes        int64
+	ExpectedAt   time.Time // zero when no delivery date was given
+	DispatchedAt time.Time // zero while it has not left
+	CreatedAt    time.Time
+}
+
+// DispatchState is the open work of Dispatch: what waits to be sent and what is on the road.
+type DispatchState struct {
+	// ToSend are the notes not yet handed to the carrier; ToSendOver is how many of them
+	// have waited longer than the cut-off.
+	ToSend, ToSendOver int64
+	// OnRoad are the notes dispatched and not yet delivered; Late is how many of those are
+	// past their expected delivery date.
+	OnRoad, Late int64
+	// Road is the on-the-road notes, the latest-expected first (the late ones lead); Waiting
+	// the oldest notes waiting to be sent.
+	Road, Waiting []Consignment
+}
+
+// DispatchReader is what Dispatch states about its own consignment notes for the Home.
+type DispatchReader interface {
+	// State reads the open consignment notes as of now; sendCutoff is the instant before
+	// which a waiting note has waited too long. At most roadRows and waitingRows rows.
+	State(ctx context.Context, tenantID tenancy.ID, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
+}
+
+// Stock alert kinds.
+const (
+	AlertBatchExpiring = "batch_expiring"
+	AlertBatchExpired  = "batch_expired"
+	AlertLowStock      = "low_stock"
+	AlertBatchHeld     = "batch_held"
+)
+
+// StockAlert is one batch (or, for low stock, one product) that needs attention.
+type StockAlert struct {
+	Kind         string
+	ProductID    string
+	ProductName  string
+	BatchID      string
+	BatchNumber  string
+	Expiry       time.Time // the printed expiry (a date), zero for low stock
+	Quantity     int64     // units in the batch that are expiring / held, or on hand for low stock
+	ReorderLevel int64     // low stock only
+}
+
+// StockAlerts are the stock alerts: how many of each kind there are in all, and the first
+// few of each kind (soonest expiry first; the lowest stock first).
+type StockAlerts struct {
+	Totals map[string]int64
+	Items  []StockAlert
+}
+
+// InventoryFacts is what Inventory states about its own stock for the Home.
+type InventoryFacts interface {
+	// StockAlerts reads the alerts as of the business day today, at most perKind items of
+	// each kind. A batch is expired once its printed expiry is before today, and expiring
+	// within its product's alert threshold; low stock is a product under its reorder level.
+	StockAlerts(ctx context.Context, tenantID tenancy.ID, today time.Time, perKind int) (StockAlerts, error)
+	// ProductNames answers the name of each product id that exists in the tenant. One call
+	// per Home, with every id its rows need.
+	ProductNames(ctx context.Context, tenantID tenancy.ID, productIDs []string) (map[string]string, error)
+}
+
+// Reminder is one of the caller's reminders, with the lead it is about (CRM owns both, so
+// the lead's name, place, stage and temperature come with it).
+type Reminder struct {
+	ID          string
+	LeadID      string
+	LeadName    string
+	Area        string
+	City        string
+	Stage       string
+	Temperature string
+	Note        string
+	DueAt       time.Time
+}
+
+// Agenda is the caller's reminders still to do.
+type Agenda struct {
+	// DueToday is how many pending reminders are due before the end of today (the overdue
+	// ones included); OverdueOver24h how many of those were due more than a day ago.
+	DueToday, OverdueOver24h int64
+	// Rows are the first few of them, the earliest due first.
+	Rows []Reminder
+	// Next is the earliest reminder due from now to the end of today; nil when none is left.
+	Next *Reminder
+}
+
+// ReminderReader is what CRM states about the caller's own reminders for the Home.
+type ReminderReader interface {
+	// Agenda reads the reminders assigned to the membership, as of now; dayEnd is the end of
+	// the business day; cutoff the instant before which a reminder is over a day late.
+	Agenda(ctx context.Context, tenantID tenancy.ID, membershipID string, now, dayEnd, cutoff time.Time, rows int) (Agenda, error)
+}
+
+// PendingRequest is a permission request waiting for a decision.
+type PendingRequest struct {
+	ID            string
+	RequesterName string
+	CreatedAt     time.Time
+}
+
+// Approvals are the permission requests waiting for a decision.
+type Approvals struct {
+	Count int64
+	// Oldest are the longest-waiting few, oldest first.
+	Oldest []PendingRequest
+}
+
+// MemberName is how a member of the company is named.
+type MemberName struct {
+	PersonID string
+	Name     string
+}
+
+// IdentityReader is what Identity states about the company's people for the Home.
+type IdentityReader interface {
+	// PendingApprovals reads the permission requests waiting for a decision, leaving out the
+	// caller's own (nobody decides their own), at most rows of them.
+	PendingApprovals(ctx context.Context, tenantID tenancy.ID, callerMembershipID string, rows int) (Approvals, error)
+	// MemberNames answers the name and person of each membership id of the company, any
+	// status (a leaver's name still resolves). One call per Home.
+	MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]MemberName, error)
+	// ActiveMembers counts the company's active members.
+	ActiveMembers(ctx context.Context, tenantID tenancy.ID) (int64, error)
+}
+
+// LeadName is how a lead is named on a Home row.
+type LeadName struct {
+	Name string
+	City string
+}
+
+// LeadNamer is what CRM states about its own leads for the Home: their names.
+type LeadNamer interface {
+	// Names answers the name and city of each lead id that exists in the tenant. One
+	// call per Home, with every id its rows need: never one per row.
+	Names(ctx context.Context, tenantID tenancy.ID, leadIDs []string) (map[string]LeadName, error)
+}
+
+// CompanyNamer is what Identity states about the company for the Home: its name.
+type CompanyNamer interface {
+	// Name is the company's display name.
+	Name(ctx context.Context, tenantID tenancy.ID) (string, error)
+}

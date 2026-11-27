@@ -51,14 +51,22 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 	if err != nil {
 		return err
 	}
-	if err := r.q.WithTx(tx).InsertCreditNote(ctx, params); err != nil {
+	q := r.q.WithTx(tx)
+	orderID, err := orderOfInvoice(ctx, q, params.TenantID, params.InvoiceID)
+	if err != nil {
+		return err
+	}
+	if err := lockOrderForReceivable(ctx, q, params.TenantID, orderID); err != nil {
+		return err
+	}
+	if err := q.InsertCreditNote(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_credit_notes_cancellation" {
 			return creditnote.ErrCancellationAlreadyExists
 		}
 		return fmt.Errorf("orders repo: insert credit note: %w", err)
 	}
-	return nil
+	return refreshReceivable(ctx, q, params.TenantID, orderID)
 }
 
 // GetByID returns the credit note or [creditnote.ErrNotFound].

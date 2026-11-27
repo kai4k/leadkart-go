@@ -507,7 +507,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			// Even malformed-email failures return the generic
 			// invalid_credentials shape so an attacker can't probe
 			// "what does this server consider a valid email?".
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			writeInvalidCredentials(w, person.MaxFailedLogins-1)
 			return
 		}
 
@@ -527,7 +527,12 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			writeLockoutError(w, command.LockedUntilFromError(err))
 			return
 		case errors.Is(err, command.ErrInvalidCredentials):
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			left, _ := command.AttemptsLeftFromError(err) // none = a refusal after the password was right
+			writeInvalidCredentials(w, left)
+			return
+		case errors.Is(err, command.ErrAccountSuspended):
+			// The password was verified: naming the state tells a stranger nothing.
+			writeError(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
 			return
 		case errors.Is(err, command.ErrTenantSuspended):
 			// The password was verified: naming the suspension tells a stranger nothing.
@@ -550,6 +555,20 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			TokenType:            "Bearer",
 			MustChangePassword:   out.MustChangePassword,
 		})
+	})
+}
+
+// writeInvalidCredentials is the 401 of a refused sign-in with the tries left before
+// the pause (web contract A-3). An address that is not a valid email never reaches the
+// handler's counters, so it is told the countdown of a first attempt: the same number
+// any address shows before its first failure, which says nothing about any account.
+func writeInvalidCredentials(w http.ResponseWriter, attemptsLeft int) {
+	writeJSON(w, http.StatusUnauthorized, ErrorResponse{
+		Type:         problemType(ErrCodeInvalidCredentials),
+		Title:        http.StatusText(http.StatusUnauthorized),
+		Status:       http.StatusUnauthorized,
+		Error:        ErrCodeInvalidCredentials,
+		AttemptsLeft: attemptsLeft,
 	})
 }
 

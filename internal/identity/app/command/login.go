@@ -63,6 +63,43 @@ type LoginResult struct {
 // enumeration per OWASP "Authentication Cheat Sheet" + RFC 6749 §5.2.
 var ErrInvalidCredentials = errors.New("login: invalid credentials")
 
+// ErrAccountSuspended is returned by login when the password was verified and the
+// person is deactivated or globally suspended ([person.Person.MaySignIn] is false).
+// Like [ErrTenantSuspended] it is only ever returned AFTER the password check, so it
+// tells someone who does not know the password nothing: a wrong password for the same
+// person still answers [ErrInvalidCredentials], and counts exactly like one for an
+// unknown email (the phantom counter).
+var ErrAccountSuspended = errors.New("login: account suspended")
+
+// invalidCredentialsError is [ErrInvalidCredentials] together with how many more wrong
+// passwords the address may try before the pause. Every refusal that carries one
+// computes it from the counter row it just wrote (the person's own, or the phantom
+// row of an address with no usable account), so the countdown is the same for every
+// address. Callers branch with errors.Is(err, ErrInvalidCredentials).
+type invalidCredentialsError struct{ attemptsLeft int }
+
+func (e *invalidCredentialsError) Error() string        { return ErrInvalidCredentials.Error() }
+func (e *invalidCredentialsError) Unwrap() error        { return ErrInvalidCredentials }
+func (e *invalidCredentialsError) Is(target error) bool { return target == ErrInvalidCredentials }
+
+// newInvalidCredentials is the refusal of an attempt that left failed consecutive
+// failures on the counter. A 401 is never the attempt that locks, so the number left
+// is at least one; the floor at zero only guards a counter that says otherwise.
+func newInvalidCredentials(failed int) error {
+	return &invalidCredentialsError{attemptsLeft: max(person.MaxFailedLogins-failed, 0)}
+}
+
+// AttemptsLeftFromError extracts the tries left before the pause from an
+// [ErrInvalidCredentials] answer of [LoginHandler.Handle]. The second result is false
+// when the error carries none (every refusal that is not a counted failed attempt).
+func AttemptsLeftFromError(err error) (int, bool) {
+	var ie *invalidCredentialsError
+	if errors.As(err, &ie) {
+		return ie.attemptsLeft, true
+	}
+	return 0, false
+}
+
 // ErrTenantSuspended is returned by login when the password was verified and the
 // person's tenant is suspended: the members of a suspended company cannot sign in.
 // It is only ever returned AFTER the password check, so it tells someone who does
@@ -328,7 +365,9 @@ func NewLoginHandler(
 //  2. Register the attempt atomically BEFORE the verify; locked → dummy verify, 423.
 //  3. Verify the password against the stored hash; a correct one clears the
 //     attempt's own count without ever clearing a lock.
-//  4. Reject inactive Persons → ErrInvalidCredentials.
+//  4. Inactive or globally suspended Persons: the unknown-email attempt (phantom
+//     counter), verified against their real hash; wrong → ErrInvalidCredentials,
+//     right → ErrAccountSuspended.
 //  5. Load the full membership + the Tenant (tenant_slug claim).
 //  6. In ONE transaction: re-read the person under a SHARE lock, refuse when the
 //     credential is no longer the verified one or the tenant's members may not sign
@@ -611,7 +650,7 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 	defer release()
 
 	if unknown {
-		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd)
+		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, nil)
 	}
 
 	// Terminal Persons (deactivated, globally suspended) are "no account" for login:
@@ -619,9 +658,11 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 	// this check runs BEFORE the real lockout gate so a Person who was locked
 	// and then deactivated cannot answer 423 where an unknown email answers 401.
 	// Their real counter is never bumped — these are admin-controlled states,
-	// not credential attempts the user can recover from.
+	// not credential attempts the user can recover from. The one difference: the
+	// attempt's single verify runs against their real hash, and a CORRECT password
+	// answers [ErrAccountSuspended] (see [LoginHandler.failWithoutAccount]).
 	if !p.MaySignIn() {
-		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd)
+		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, p)
 	}
 
 	return h.attemptRealAccount(ctx, cmd, p, m)
@@ -641,7 +682,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		if err := h.dummyVerify(ctx, password); err != nil {
 			return verifiedLogin{}, err
 		}
-		return verifiedLogin{}, ErrInvalidCredentials
+		return verifiedLogin{}, newInvalidCredentials(1) // the first attempt of an address with no account
 	case err != nil:
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
@@ -678,7 +719,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 			if out.JustLocked {
 				return verifiedLogin{}, newLockedError(out.LockedUntil) // the threshold-crossing attempt
 			}
-			return verifiedLogin{}, ErrInvalidCredentials // already counted by the registration
+			return verifiedLogin{}, newInvalidCredentials(out.FailedCount) // already counted by the registration
 		}
 		if refusal := verifyRefusal(ctx, verifyErr); refusal != nil {
 			return verifiedLogin{}, refusal
@@ -699,8 +740,10 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	if m == nil {
 		// Same surface as unknown email per OWASP "Authentication Cheat Sheet"
 		// enumeration-safety; the real verify above kept this branch's timing on the
-		// wrong-password path.
-		return verifiedLogin{}, ErrInvalidCredentials
+		// wrong-password path. The countdown is the one the attempt registered, exactly
+		// what a wrong password shows (a reset to "every try left" would tell a guesser
+		// the password was right).
+		return verifiedLogin{}, newInvalidCredentials(out.FailedCount)
 	}
 	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash}, nil
 }
@@ -727,25 +770,60 @@ func verifyRefusal(ctx context.Context, err error) error {
 	return nil
 }
 
+// passwordMatches is the one real-hash check of a refusal branch: true when password
+// is the one encoded holds, false for a mismatch (or an unusable hash, which is no
+// match). Only a refusal to run the verify at all, or an unexpected failure, is an
+// error. The caller holds the attempt's gate slot.
+func (h LoginHandler) passwordMatches(ctx context.Context, password, encoded string) (bool, error) {
+	err := h.verifyPassword(ctx, password, encoded)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, argon2.ErrMismatch), errors.Is(err, argon2.ErrFormat):
+		return false, nil
+	}
+	if refusal := verifyRefusal(ctx, err); refusal != nil {
+		return false, refusal
+	}
+	return false, fmt.Errorf("login: verify password: %w", err)
+}
+
 // failWithoutAccount is the single failure surface for login attempts with no
-// usable account (unknown email, deactivated). It does exactly what
+// usable account: an address with no account (terminal nil) or a person who is
+// deactivated or globally suspended (terminal set). It does exactly what
 // a real account's wrong-password branch does, in the same order: register one
 // attempt with the same atomic statement shape (the clock read once, here), then
-// run one dummy verify, then answer 423 where the row says locked and 401 otherwise,
+// run one verify, then answer 423 where the row says locked and 401 otherwise,
 // so the tenth attempt in the window answers 423 exactly where a real account would
 // and 423 reveals nothing about whether the email exists.
-func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand) error {
-	password, _ := boundedPassword(cmd.Password)
+//
+// The verify is against the terminal person's real hash (an address with no account,
+// a locked row and an over-long password use the dummy hash, as before): the cost
+// is the same one Argon2id verify, and it is the only way to know the password is
+// right, which is the one case that answers [ErrAccountSuspended] (web contract A-2):
+// the caller proved they own the credential, so naming the state reveals nothing a
+// stranger could use. A wrong password stays the ordinary refusal, countdown included.
+func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, terminal *person.Person) error {
+	password, oversize := boundedPassword(cmd.Password)
 	now := h.now()
 	out, err := h.phantom.RegisterFailure(ctx, cmd.Email, now)
 	if err != nil {
 		return fmt.Errorf("login: register attempt: %w", err)
 	}
-	if err := h.dummyVerify(ctx, password); err != nil {
+	locked := out.LockedAt(now)
+	if terminal != nil && !locked && !oversize {
+		matched, err := h.passwordMatches(ctx, password, terminal.PasswordHash().String())
+		if err != nil {
+			return err
+		}
+		if matched {
+			return ErrAccountSuspended
+		}
+	} else if err := h.dummyVerify(ctx, password); err != nil {
 		return err
 	}
-	if out.LockedAt(now) {
+	if locked {
 		return newLockedError(out.LockedUntil)
 	}
-	return ErrInvalidCredentials
+	return newInvalidCredentials(out.FailedCount)
 }

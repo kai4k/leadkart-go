@@ -237,9 +237,30 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LoginResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '401':
+          description: |
+            `invalid_credentials`: a wrong password, an unknown or malformed email, a person
+            with no usable membership, all in the same shape. The body carries
+            `attempts_left`: how many more wrong passwords this address may try before the
+            account pauses (`423`), counted from the attempt just refused (`9` after the
+            first of ten). It is present for EVERY address, with the same countdown (a
+            real account keeps its own counter, an address with no account a counter keyed
+            by a hash of the email, and a malformed email always answers `9`), so it says
+            nothing about whether an account exists. The attempt that crosses the threshold
+            is the `423`, never a `401` with `0`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '403':
           description: |
+            `account_suspended`: the password was CORRECT but the person is deactivated or
+            globally suspended (an administrator turned the sign-in off). Answered only
+            after the password was verified, exactly like `tenant_suspended`: a wrong
+            password for the same person is the ordinary `401 invalid_credentials`, and
+            counts toward the same pause as an unknown email's. The web says "Your sign-in
+            at your company has been turned off. Ask your company's admin to turn it back
+            on." and never names the reason.
+
             `tenant_suspended`: the password was CORRECT but the person's company is
             suspended (an operator suspended it; reactivation restores sign-in). It is
             answered only after the password was verified, so a wrong password or an unknown
@@ -365,6 +386,11 @@ paths:
         enumeration). The answer is released no earlier than a fixed 300 ms after the handler starts, so
         response time does not reveal whether the address has an account either. The 300 ms is measured
         from when the handler starts: the limiters and middleware before it are not included.
+
+        The link the person receives works for one hour (a fixed product rule, not data). Asking
+        again too soon is refused with `429` and `Retry-After` in whole seconds (5 requests a
+        minute per client, so at most 12 s): that is the resend pause the "check your email"
+        screen counts down. The `204` stays empty and is never refused by a rule about the address.
       security: []
       requestBody:
         required: true
@@ -4531,6 +4557,54 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: "`reason_invalid_characters` — the reason holds the NUL character (U+0000; it used to be a 500); otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/home/summary:
+    get:
+      tags: [orders]
+      summary: The Home screen's widgets, one call per Home (web contract A-1)
+      description: |
+        One call per Home. `kind` is the Home the web renders (`owner`, `office`, `rep` or
+        `accounts`); an unknown kind is `400 invalid_kind`. Go answers only that kind's widgets, and
+        only the ones the caller may see: a widget the caller lacks the permission for is ABSENT from
+        `widgets` (never `null`, never a locked placeholder). The route itself needs any one of the
+        permissions a widget needs (`x-required-permissions`), else 403.
+
+        `scope` is the widest of `own`, `team`, `all` the caller's orders permissions grant
+        (`orders.orders.read_all` is `all`, `read_team` is `team`), resolved ONCE per request; every
+        widget is computed inside it (ADR 0075/0076). `as_of` is the instant the request began, with the
+        company's own offset (its commerce policy's business-day offset). Widgets are read concurrently,
+        each in its own short tenant transaction: they can differ by the milliseconds the request took.
+
+        Every widget is described under `HomeSummary.widgets`. NOT answered (and never sent as `null`):
+        `sales_target` and `target` (Go stores no sales goals), `route` (no geo data), `cheques_to_deposit`
+        (no deposit state), the `discount_override` and `write_off` kinds of `approvals`, and
+        `team_performance.target_paise`. "Overdue" means past the company's default credit terms
+        (`credit.default_terms_days`): invoices carry no due date of their own. Money owed is read from
+        a projection kept in the transaction of every invoice, payment and credit note, never a scan
+        of the invoices.
+
+        Widgets, in the order they were built:
+        `orders_month` (owner, `orders.orders.read_all`): the month's orders by state (`cancelled` and
+        empty states left out, in lifecycle order), `open` = everything not `complete`,
+        `waiting_over_24h_for_invoice` = packed orders waiting longer than a day.
+        `my_orders` (rep, `orders.orders.read`): the caller's four newest orders in their scope; `name`
+        is the customer's name, `state` Go's order state.
+        `invoices_to_raise` (accounts, `orders.invoices.read`): packed orders waiting for an invoice,
+        oldest first, at most four, `flag` `over_24h` when waiting longer than a day; `id` is the order id.
+      x-required-permissions: [orders.orders.read_all, orders.orders.read, orders.invoices.read, orders.payments.read, identity.users.view, inventory.stock.read, inventory.catalog.read, dispatch.consignment_notes.read, crm.leads.read, identity.roles.approve]
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
+      responses:
+        '200':
+          description: The Home's widgets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HomeSummary' }
+        '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders:
     get:
       tags: [orders]
@@ -5964,6 +6038,13 @@ components:
         message: { type: string, description: 'human-readable message (LeadKart legacy)' }
         holders: { type: integer, minimum: 0, description: 'Only on 409 `role_in_use`: how many members, active or inactive, still hold the role.' }
         holder_names: { type: array, maxItems: 5, items: { type: string }, description: 'Only on 409 `role_in_use`: display names of up to 5 of the holders.' }
+        attempts_left:
+          type: integer
+          minimum: 0
+          description: |
+            Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
+            tried before the account pauses (`423`). Present for every address with the same
+            countdown; absent on a refusal that is not a counted failed attempt.
         reason:
           type: string
           description: |
@@ -8114,6 +8195,355 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         rejection_reason: { type: string }
         created_at:       { type: string, format: date-time }
+
+    HomeSummary:
+      type: object
+      description: The Home summary (web contract A-1). A widget the caller may not see is absent from `widgets`.
+      required: [kind, as_of, company_name, scope, widgets]
+      properties:
+        kind: { type: string, enum: [owner, office, rep, accounts] }
+        as_of: { type: string, format: date-time, description: 'When the request began, with the company''s own offset.' }
+        company_name: { type: string }
+        scope: { type: string, enum: [own, team, all], description: 'The widest scope the caller''s orders permissions grant; every widget is computed inside it.' }
+        widgets:
+          type: object
+          properties:
+            orders_month:
+              type: object
+              required: [period, total, by_state, open, waiting_over_24h_for_invoice]
+              properties:
+                period: { type: string, example: '2026-11' }
+                total: { type: integer, format: int64, description: 'Orders placed this month, cancelled left out.' }
+                by_state:
+                  type: array
+                  items:
+                    type: object
+                    required: [state, count]
+                    properties:
+                      state: { type: string }
+                      count: { type: integer, format: int64, minimum: 1 }
+                open: { type: integer, format: int64 }
+                waiting_over_24h_for_invoice: { type: integer, format: int64 }
+            my_orders:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [id, name, total_paise, state]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      total_paise: { type: integer, format: int64 }
+                      state: { type: string }
+            invoices_to_raise:
+              type: object
+              required: [count, items]
+              properties:
+                count: { type: integer, format: int64 }
+                items:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [id, name, place, items, flag, amount_paise]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      place: { type: string }
+                      items: { type: integer, format: int64 }
+                      flag: { type: [string, 'null'], enum: [over_24h, null] }
+                      amount_paise: { type: integer, format: int64 }
+            campus:
+              type: object
+              description: 'Owner and office Homes. One station per app the caller may open; `vans` only with the dispatch permission; `orders_in_today` with the orders permission; a peek card per station that has one (`payments`, `dispatch`).'
+              required: [stations]
+              properties:
+                stations:
+                  type: array
+                  items:
+                    type: object
+                    required: [key, count, attention, queue]
+                    properties:
+                      key: { type: string, enum: [leads, orders, stock, dispatch, team, payments] }
+                      count: { type: integer, format: int64 }
+                      attention: { type: integer, format: int64 }
+                      amount_paise: { type: integer, format: int64, description: 'payments only: everything owed' }
+                      queue:
+                        type: object
+                        required: [waiting, over_24h, late]
+                        properties:
+                          waiting: { type: integer, format: int64 }
+                          over_24h: { type: integer, format: int64 }
+                          late: { type: integer, format: int64 }
+                vans:
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: object
+                    required: [id, city, late_days]
+                    properties:
+                      id: { type: string, format: uuid }
+                      ref: { type: string, description: 'The docket number, when the note has one.' }
+                      city: { type: string }
+                      late_days: { type: integer, format: int64 }
+                orders_in_today: { type: integer, format: int64, description: 'Orders placed today (business day), cancelled left out.' }
+                peeks:
+                  type: object
+                  properties:
+                    payments:
+                      type: object
+                      required: [amount_paise, overdue_paise, overdue_customers, came_in_today_paise, rows]
+                      properties:
+                        amount_paise: { type: integer, format: int64 }
+                        overdue_paise: { type: integer, format: int64 }
+                        overdue_customers: { type: integer, format: int64 }
+                        came_in_today_paise: { type: integer, format: int64 }
+                        rows:
+                          type: array
+                          maxItems: 3
+                          items: { $ref: '#/components/schemas/HomePeekRow' }
+                    dispatch:
+                      type: object
+                      description: 'No `pickup_at` and no `carrier`: Go has no pickup schedule.'
+                      required: [to_send, late, rows]
+                      properties:
+                        to_send: { type: integer, format: int64 }
+                        late: { type: integer, format: int64 }
+                        rows:
+                          type: array
+                          maxItems: 3
+                          items: { $ref: '#/components/schemas/HomePeekRow' }
+            today:
+              type: object
+              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `cheques_to_deposit` is never sent (Go has no deposit state).'
+              required: [items, count]
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
+                count: { type: integer, format: int64 }
+            payments_age:
+              type: object
+              description: 'Owner and accounts, `orders.payments.read`. Aged by the invoice''s age in days since issue; `overdue_paise` is what is past the company''s DEFAULT credit terms (`credit.default_terms_days`; per-customer terms do not exist), from the receivables projection.'
+              required: [to_collect_paise, overdue_paise, buckets, customers_over_30]
+              properties:
+                to_collect_paise: { type: integer, format: int64 }
+                overdue_paise: { type: integer, format: int64 }
+                buckets:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, paise]
+                    properties:
+                      id: { type: string, enum: ['0-15', '16-30', '31-60', '60+'] }
+                      paise: { type: integer, format: int64 }
+                customers_over_30: { type: integer, format: int64 }
+            approvals:
+              type: object
+              description: 'Owner, `identity.roles.approve`. Permission requests waiting for a decision, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `oldest_at` is absent when none waits.'
+              required: [count, items]
+              properties:
+                count: { type: integer, format: int64 }
+                oldest_at: { type: string, format: date-time }
+                items:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    required: [id, kind, requester_name]
+                    properties:
+                      id: { type: string, format: uuid }
+                      kind: { type: string, enum: [permission] }
+                      requester_name: { type: string }
+            top_products:
+              type: object
+              description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers by quantity times sale price, at most five, best first; `of_paise` is null.'
+              required: [period, items]
+              properties:
+                period: { type: string, example: '2026-11' }
+                items:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    required: [id, label, value_paise, of_paise]
+                    properties:
+                      id: { type: string, format: uuid }
+                      label: { type: string }
+                      value_paise: { type: integer, format: int64 }
+                      of_paise: { type: [integer, 'null'] }
+            team_performance:
+              type: object
+              description: 'Owner, `identity.users.view`. What each member''s orders sold this month, at most five. There is NO `target_paise`: Go stores no sales targets.'
+              required: [period, items]
+              properties:
+                period: { type: string, example: '2026-11' }
+                items:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    required: [person_id, name, sold_paise]
+                    properties:
+                      person_id: { type: string, format: uuid }
+                      name: { type: string }
+                      sold_paise: { type: integer, format: int64 }
+            recent_activity:
+              type: object
+              description: 'Owner, `identity.users.view`. The six newest payments received (`kind` `payment_received`); other kinds are not produced yet.'
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 6
+                  items:
+                    type: object
+                    required: [id, kind, at, subject, amount_paise]
+                    properties:
+                      id: { type: string, format: uuid }
+                      kind: { type: string, enum: [payment_received] }
+                      at: { type: string, format: date-time }
+                      subject: { $ref: '#/components/schemas/HomeSubject' }
+                      amount_paise: { type: [integer, 'null'], format: int64 }
+            packing_progress:
+              type: object
+              description: 'Office, `orders.orders.read` and `inventory.stock.read`. `packed` of `total` (confirmed plus packed). `items` is always empty: Go packs an order whole, there is no per-order progress.'
+              required: [packed, total, items]
+              properties:
+                packed: { type: integer, format: int64 }
+                total: { type: integer, format: int64 }
+                items: { type: array, maxItems: 0, items: { type: object } }
+            stock_alerts:
+              type: object
+              description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most three of each; `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
+              required: [items]
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
+            on_the_road:
+              type: object
+              description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most eight.'
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: object
+                    required: [id, name, city, late_days]
+                    properties:
+                      id: { type: string, format: uuid }
+                      ref: { type: string, description: 'The docket number, when the note has one.' }
+                      name: { type: string }
+                      city: { type: string }
+                      late_days: { type: integer, format: int64 }
+                      eta: { type: string, format: date }
+            next_visit:
+              type: object
+              description: 'Rep, `crm.leads.read`. The caller''s next reminder from now to the end of today; the key is ABSENT when nothing is left today.'
+              required: [id, name, at, lead_id]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+                area: { type: string }
+                city: { type: string }
+                at: { type: string, format: date-time }
+                note: { type: string }
+                lead_id: { type: string, format: uuid }
+            follow_ups:
+              type: object
+              description: 'Rep, `crm.leads.read`. The caller''s own pending reminders due by the end of today (overdue ones included), the earliest three.'
+              required: [count, items]
+              properties:
+                count: { type: integer, format: int64 }
+                items:
+                  type: array
+                  maxItems: 3
+                  items:
+                    type: object
+                    required: [id, name, at, stage, temperature]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      at: { type: string, format: date-time }
+                      stage: { type: string }
+                      temperature: { type: string }
+            collections:
+              type: object
+              description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day (refunds are not collections).'
+              required: [today_paise, week_paise, days]
+              properties:
+                today_paise: { type: integer, format: int64 }
+                week_paise: { type: integer, format: int64 }
+                days:
+                  type: array
+                  minItems: 7
+                  maxItems: 7
+                  items:
+                    type: object
+                    required: [date, paise]
+                    properties:
+                      date: { type: string, format: date }
+                      paise: { type: integer, format: int64 }
+            payment_reminders:
+              type: object
+              description: 'Accounts, `orders.payments.read`. Invoices past the company''s default credit terms, oldest first, at most four; `due` is issued plus the terms, `days` whole days past it.'
+              required: [count, items]
+              properties:
+                count: { type: integer, format: int64 }
+                items:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [id, ref, name, due, days, amount_paise]
+                    properties:
+                      id: { type: string, format: uuid }
+                      ref: { type: string }
+                      name: { type: string }
+                      due: { type: string, format: date }
+                      days: { type: integer, format: int64 }
+                      amount_paise: { type: integer, format: int64 }
+
+    HomeSubject:
+      type: object
+      description: What a Home row is about; every key is optional.
+      properties:
+        name: { type: string }
+        ref: { type: string }
+        place: { type: string }
+        at: { type: string, format: date-time }
+        minutes: { type: integer, format: int64 }
+        days: { type: integer, format: int64 }
+        product: { type: string }
+        batch: { type: string }
+        boxes: { type: integer, format: int64 }
+        carrier: { type: string }
+        items: { type: integer, format: int64 }
+        stage: { type: string }
+
+    HomeRow:
+      type: object
+      required: [id, kind, flag, subject, amount_paise]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        flag: { type: [string, 'null'], enum: [overdue, expiring, expired, late, over_24h, held, low, null] }
+        subject: { $ref: '#/components/schemas/HomeSubject' }
+        amount_paise: { type: [integer, 'null'], format: int64 }
+
+    HomePeekRow:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        ref: { type: string }
+        place: { type: string }
+        days: { type: integer, format: int64 }
+        items: { type: integer, format: int64 }
+        amount_paise: { type: integer, format: int64 }
 
     OrderDto:
       type: object

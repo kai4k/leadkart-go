@@ -1,0 +1,168 @@
+-- Orders module — the reads behind the Home summary (web contract A-1). Read-only,
+-- tenant-scoped by RLS and by the tenant_id predicate. Every statement is bounded: a
+-- one-month window, a state queue (the open pipeline), or a LIMIT of a handful.
+-- The lead restriction is the caller's scope (ADR 0075/0076): restrict_leads false is
+-- the whole company, true limits to orders of the given customer leads.
+
+-- name: HomeOrderStateCounts :many
+-- Orders placed in [placed_from, placed_to) by state: served by
+-- idx_orders_orders_tenant_created (the month is a short range of that index).
+SELECT state, count(*)::bigint AS orders
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    created_at >= sqlc.arg('placed_from')::timestamptz
+AND    created_at <  sqlc.arg('placed_to')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+GROUP  BY state;
+
+-- name: HomeQueues :many
+-- The queues of the open pipeline (confirmed, packed, invoiced, dispatched ...): for each
+-- asked state its size, how many are older than the cut-off, and its oldest per_state
+-- orders, in ONE statement. Served by idx_orders_orders_tenant_state_created (one range
+-- per state); the open pipeline is small by nature (an order leaves it when it completes).
+SELECT id, customer_lead_id, state, grand_total_paise, item_count, at, total, over_cutoff
+FROM (
+    SELECT id, customer_lead_id, state, grand_total_paise,
+           jsonb_array_length(confirmed_items)::bigint AS item_count,
+           at,
+           (count(*) OVER (PARTITION BY state))::bigint AS total,
+           (count(*) FILTER (WHERE at < sqlc.arg('cutoff')::timestamptz) OVER (PARTITION BY state))::bigint AS over_cutoff,
+           row_number() OVER (PARTITION BY state ORDER BY at, id) AS rn
+    FROM (
+        SELECT id, customer_lead_id, state, grand_total_paise, confirmed_items,
+               (CASE state
+                    WHEN 'confirmed'  THEN COALESCE(confirmed_at, created_at)
+                    WHEN 'packed'     THEN COALESCE(packed_at, created_at)
+                    WHEN 'invoiced'   THEN COALESCE(invoiced_at, created_at)
+                    WHEN 'dispatched' THEN COALESCE(dispatched_at, created_at)
+                    ELSE created_at
+                END)::timestamptz AS at
+        FROM   orders.orders
+        WHERE  tenant_id = sqlc.arg('tenant_id')
+        AND    state = ANY(sqlc.arg('states')::text[])
+        AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    ) pipeline
+) ranked
+WHERE rn <= sqlc.arg('per_state')::int
+ORDER BY state, rn;
+
+-- name: HomeReceivablesTotals :one
+-- What is owed, from the receivables projection (the rows still owed only, through
+-- idx_orders_receivables_tenant_open_issued): the total, the part past the default terms
+-- (issued before due_cutoff), the age buckets by whole days since issue (cut_16/31/61 are
+-- the instants 16, 31 and 61 days before now), and the distinct customers behind them.
+SELECT COALESCE(sum(outstanding_paise), 0)::bigint AS to_collect,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz), 0))::bigint AS overdue,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at > sqlc.arg('cut_16')::timestamptz), 0))::bigint AS age_0_15,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_16')::timestamptz AND issued_at > sqlc.arg('cut_31')::timestamptz), 0))::bigint AS age_16_30,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz AND issued_at > sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_31_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_over_60,
+       (count(*))::bigint AS open_invoices,
+       (count(*) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_invoices,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_customers,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz))::bigint AS customers_over_30
+FROM   orders.receivables
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    outstanding_paise > 0
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
+
+-- name: HomeOverdueReceivables :many
+-- The oldest invoices past the default terms: the same partial index, oldest first, LIMIT.
+SELECT invoice_id, invoice_number, customer_lead_id, issued_at, outstanding_paise
+FROM   orders.receivables
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    outstanding_paise > 0
+AND    issued_at < sqlc.arg('due_cutoff')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY issued_at, invoice_id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeCollectedByDay :many
+-- What came in per business day over [received_from, received_to): the payments window
+-- is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
+SELECT ((p.received_at + (sqlc.arg('offset_minutes')::int * interval '1 minute'))::date)::date AS day,
+       sum(p.amount_paise)::bigint AS paise
+FROM   orders.payments p
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    p.kind <> 'refund'
+AND    p.received_at >= sqlc.arg('received_from')::timestamptz
+AND    p.received_at <  sqlc.arg('received_to')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR EXISTS (
+           SELECT 1 FROM orders.orders o
+           WHERE  o.tenant_id = p.tenant_id AND o.id = p.order_id
+           AND    o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])))
+GROUP  BY 1
+ORDER  BY 1;
+
+-- name: HomeRecentPayments :many
+-- The newest payments received in the whole company: idx_orders_payments_tenant_received,
+-- newest first, then a primary-key lookup of each of the few orders for its customer.
+SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+FROM   orders.payments p
+JOIN   orders.orders   o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    p.kind <> 'refund'
+ORDER  BY p.received_at DESC, p.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeRecentPaymentsOfLeads :many
+-- The same list for a restricted scope: the orders of the caller's customer leads
+-- (idx_orders_orders_tenant_lead_created), then their payments (idx_orders_payments_tenant_order_received).
+SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+FROM   orders.orders o
+JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
+AND    p.kind <> 'refund'
+ORDER  BY p.received_at DESC, p.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeTopProducts :many
+-- The best-selling products of the month: the line items of the month's orders (one range
+-- of idx_orders_orders_tenant_created), quantity times the sale price, best first.
+SELECT (item->>'product_id')::text AS product_id,
+       (sum((item->>'quantity')::bigint * (item->>'unit_sale_paise')::bigint))::bigint AS sold_paise
+FROM   orders.orders o
+CROSS  JOIN LATERAL jsonb_array_elements(o.confirmed_items) AS item
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.created_at >= sqlc.arg('placed_from')::timestamptz
+AND    o.created_at <  sqlc.arg('placed_to')::timestamptz
+AND    o.state <> 'cancelled'
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+GROUP  BY 1
+ORDER  BY sold_paise DESC, product_id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeOrderCustomers :many
+-- The customer and size of the given orders (the few a Dispatch list names): a primary-key
+-- lookup per id, never one call per row.
+SELECT id, customer_lead_id, state, grand_total_paise,
+       jsonb_array_length(confirmed_items)::bigint AS item_count,
+       created_at
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY(sqlc.arg('order_ids')::uuid[]);
+
+-- name: HomeSalesBySeller :many
+-- What each team member's orders of the month sold for, best first.
+SELECT created_by_membership_id, (sum(grand_total_paise))::bigint AS sold_paise
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    created_at >= sqlc.arg('placed_from')::timestamptz
+AND    created_at <  sqlc.arg('placed_to')::timestamptz
+AND    state <> 'cancelled'
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+GROUP  BY created_by_membership_id
+ORDER  BY sold_paise DESC, created_by_membership_id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeRecentOrders :many
+-- The newest orders placed: served by idx_orders_orders_tenant_created, newest first.
+SELECT id, customer_lead_id, state, grand_total_paise,
+       jsonb_array_length(confirmed_items)::bigint AS item_count,
+       created_at
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');

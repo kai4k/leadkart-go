@@ -30,6 +30,8 @@ import (
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
+	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityapp "github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -94,6 +96,7 @@ func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.
 	ordersports.AddRoutes(mux, log, ordersapp.Application{}, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
+	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, verifier, validator)
 	return httpmw.Recover(log)(mux)
 }
 

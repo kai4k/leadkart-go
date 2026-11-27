@@ -1,0 +1,192 @@
+package query
+
+// The kinds of the "today" widget (web contract A-1). Go cannot compute cheques_to_deposit
+// (there is no deposit state) so that kind is never sent.
+const (
+	todayFollowUps       = "follow_ups_to_call"
+	todayOrdersToPack    = "orders_to_pack"
+	todayParcelsNeedNote = "parcels_need_note"
+	todayOverdueCollect  = "overdue_to_collect"
+	todayBatchExpiring   = "batch_expiring"
+	todayPermissions     = "permission_requests"
+	todayLateDeliveries  = "late_deliveries"
+	todayWaitInvoice     = "orders_wait_for_invoice"
+	todayBatchesHeld     = "batches_held"
+	todayInvoicesToRaise = "invoices_to_raise"
+	todayRemindersToSend = "reminders_to_send"
+)
+
+// todayGate is the permission each kind of "today" needs: its own app's read permission.
+var todayGate = map[string]string{
+	todayFollowUps: permLeadsRead, todayOrdersToPack: permOrdersRead, todayParcelsNeedNote: permDispatchRead,
+	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead, todayPermissions: permRolesApprove,
+	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
+	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
+}
+
+// todayByKind is the kinds each Home lists, in the order it shows them.
+var todayByKind = map[Kind][]string{
+	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions},
+	KindOffice:   {todayOrdersToPack, todayParcelsNeedNote, todayLateDeliveries, todayBatchExpiring, todayBatchesHeld, todayWaitInvoice},
+	KindRep:      {todayFollowUps},
+	KindAccounts: {todayInvoicesToRaise, todayRemindersToSend},
+}
+
+// todayKinds is the kinds of this Home the caller may see.
+func todayKinds(q Query) []string {
+	var out []string
+	for _, k := range todayByKind[q.Kind] {
+		if q.Has(todayGate[k]) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func anyOf(has func(string) bool, perms ...string) bool {
+	for _, p := range perms {
+		if has(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// needs is which facts the wanted widgets share between them: each is read once, with the
+// most rows any widget asks of it.
+type needs struct {
+	stateCounts      bool // the month's orders by state
+	stateCountsToday bool // today's orders by state
+	queueStates      []string
+	queueRows        int
+	recent           int
+	receivables      bool
+	receivableRows   int
+	collected        bool
+	payments         int
+	topProducts      int
+	dispatchRoad     int
+	dispatchWaiting  int
+	stockPerKind     int
+	agenda           bool
+	agendaRows       int
+	approvalRows     int
+	sellerRows       int
+	members          bool
+}
+
+func (n *needs) queues(rows int, states ...string) {
+	n.queueRows = max(n.queueRows, rows)
+	for _, s := range states {
+		if !contains(n.queueStates, s) {
+			n.queueStates = append(n.queueStates, s)
+		}
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (n *needs) receivable(rows int) {
+	n.receivables = true
+	n.receivableRows = max(n.receivableRows, rows)
+}
+
+func (n *needs) remind(rows int) {
+	n.agenda = true
+	n.agendaRows = max(n.agendaRows, rows)
+}
+
+// needs is the facts the wanted widgets, the campus stations and the "today" kinds read.
+func (w wanted) needs() needs {
+	var n needs
+	n.stateCounts = w.ordersMonth
+	n.recent = pick(w.myOrders, myOrdersRows)
+	n.collected = w.collections
+	n.payments = pick(w.activity, activityRows)
+	n.topProducts = pick(w.topProducts, topProductRows)
+	n.dispatchRoad = pick(w.onTheRoad, roadRows)
+	n.stockPerKind = pick(w.stockAlerts, stockPerKind)
+	n.approvalRows = pick(w.approvals, approvalRows)
+	n.sellerRows = pick(w.teamPerf, teamRows)
+	if w.followUps || w.nextVisit {
+		n.remind(followUpRows)
+	}
+	if w.ordersMonth || w.invoices || w.packing {
+		n.queues(1, orderStatePacked)
+	}
+	if w.invoices {
+		n.queues(invoiceQueueRows, orderStatePacked)
+	}
+	if w.packing {
+		n.queues(1, orderStateConfirmed)
+	}
+	if w.paymentsAge {
+		n.receivable(0)
+	}
+	if w.reminders {
+		n.receivable(reminderRows)
+	}
+	if w.campus {
+		w.campusNeeds(&n)
+	}
+	for _, kind := range w.today {
+		switch kind {
+		case todayFollowUps:
+			n.remind(1)
+		case todayOrdersToPack:
+			n.queues(1, orderStateConfirmed)
+		case todayParcelsNeedNote:
+			n.dispatchWaiting = max(n.dispatchWaiting, 1)
+		case todayOverdueCollect, todayRemindersToSend:
+			n.receivable(1)
+		case todayBatchExpiring, todayBatchesHeld:
+			n.stockPerKind = max(n.stockPerKind, 1)
+		case todayPermissions:
+			n.approvalRows = max(n.approvalRows, 1)
+		case todayLateDeliveries:
+			n.dispatchRoad = max(n.dispatchRoad, 1)
+		case todayWaitInvoice, todayInvoicesToRaise:
+			n.queues(1, orderStatePacked)
+		}
+	}
+	return n
+}
+
+// campusNeeds adds what the stations and peeks the caller may open read.
+func (w wanted) campusNeeds(n *needs) {
+	if w.has(permLeadsRead) {
+		n.remind(0)
+	}
+	if w.has(permOrdersRead) {
+		n.queues(1, orderStateConfirmed, orderStatePacked, orderStateInvoiced)
+		n.stateCountsToday = true
+	}
+	if w.has(permStockRead) {
+		n.stockPerKind = max(n.stockPerKind, 1)
+	}
+	if w.has(permDispatchRead) {
+		n.dispatchRoad = max(n.dispatchRoad, vanRows)
+		n.dispatchWaiting = max(n.dispatchWaiting, peekRows)
+	}
+	if w.has(permUsersView) {
+		n.members = true
+	}
+	if w.has(permPaymentsRead) {
+		n.receivable(peekRows)
+		n.collected = true
+	}
+}
+
+func pick(on bool, n int) int {
+	if on {
+		return n
+	}
+	return 0
+}

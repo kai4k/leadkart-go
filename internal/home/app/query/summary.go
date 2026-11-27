@@ -1,0 +1,462 @@
+// Package query holds the Home summary read (web contract A-1): one call per Home that
+// composes, for the caller, the widgets of that Home from the facts each module states
+// about its own data ([homefacts]).
+//
+// The Home owns no table. It owns three decisions: which widgets a Home kind shows,
+// which of them the caller may see (a widget the caller may not see is ABSENT, never
+// null and never a locked placeholder), and which slice of the records each is
+// computed over (the caller's lead scope, resolved ONCE per request, ADR 0075/0076).
+//
+// Cost: every fact is one bounded, indexed read (receivables come from a projection, not a
+// scan of invoices); the facts of one answer run concurrently, a bounded fan-out, each in
+// its own short tenant transaction; every customer name the rows need is fetched in ONE
+// call. Consistency: there is no single snapshot across the facts, so the widgets of one
+// answer can differ by the milliseconds the request took; none is needed for a glance
+// screen. as_of is the instant the request began.
+package query
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+)
+
+// Kind is the Home the web renders. The web picks it from the caller's permissions; Go
+// only answers that kind's widgets.
+type Kind string
+
+// The four Homes.
+const (
+	KindOwner    Kind = "owner"
+	KindOffice   Kind = "office"
+	KindRep      Kind = "rep"
+	KindAccounts Kind = "accounts"
+)
+
+// ErrInvalidKind is a kind that is not one of the four Homes.
+var ErrInvalidKind = errors.New("home summary: invalid kind")
+
+// ParseKind validates a kind.
+func ParseKind(s string) (Kind, error) {
+	switch k := Kind(s); k {
+	case KindOwner, KindOffice, KindRep, KindAccounts:
+		return k, nil
+	}
+	return "", ErrInvalidKind
+}
+
+// The permissions that gate the widgets (internal/identity/domain/permission).
+const (
+	permOrdersReadAll = "orders.orders.read_all"
+	permOrdersRead    = "orders.orders.read"
+	permInvoicesRead  = "orders.invoices.read"
+	permPaymentsRead  = "orders.payments.read"
+	permUsersView     = "identity.users.view"
+	permStockRead     = "inventory.stock.read"
+	permCatalogRead   = "inventory.catalog.read"
+	permDispatchRead  = "dispatch.consignment_notes.read"
+	permLeadsRead     = "crm.leads.read"
+	permRolesApprove  = "identity.roles.approve"
+
+	fanOut = 4
+)
+
+// Query is one request: who asks, in which company, for which Home. Scope is the caller's
+// lead scope over orders, already resolved by the port from their permissions; Tier names
+// it for the answer ("own", "team" or "all").
+type Query struct {
+	TenantID tenancy.ID
+	// MembershipID is the caller's own membership (their reminders, their approvals).
+	MembershipID string
+	Kind         Kind
+	// Has reports whether the caller holds a permission (the effective set, implications
+	// and the see-everything tier included).
+	Has   func(permission string) bool
+	Scope leadscope.Scope
+	Tier  string
+}
+
+// Summary is the answer.
+type Summary struct {
+	Kind        Kind
+	AsOf        time.Time
+	CompanyName string
+	Scope       string
+	Widgets     Widgets
+}
+
+// Deps are the facts the Home composes: each module states its own, nobody imports anyone.
+type Deps struct {
+	Orders    homefacts.OrdersFacts
+	Leads     homefacts.LeadNamer
+	Companies homefacts.CompanyNamer
+	// Assigned answers which leads the scope's members hold (the source the module lists use).
+	Assigned  leadscope.LeadSource
+	Dispatch  homefacts.DispatchReader
+	Inventory homefacts.InventoryFacts
+	Reminders homefacts.ReminderReader
+	Identity  homefacts.IdentityReader
+	Now       func() time.Time
+}
+
+// SummaryHandler composes the Home.
+type SummaryHandler struct {
+	orders    homefacts.OrdersFacts
+	leads     homefacts.LeadNamer
+	companies homefacts.CompanyNamer
+	assigned  leadscope.LeadSource
+	dispatch  homefacts.DispatchReader
+	inventory homefacts.InventoryFacts
+	reminders homefacts.ReminderReader
+	identity  homefacts.IdentityReader
+	now       func() time.Time
+}
+
+// NewSummaryHandler wires the handler.
+func NewSummaryHandler(d Deps) SummaryHandler {
+	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil {
+		panic("query: NewSummaryHandler needs its facts and the lead source")
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return SummaryHandler{
+		orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
+		dispatch: d.Dispatch, inventory: d.Inventory, reminders: d.Reminders, identity: d.Identity, now: d.Now,
+	}
+}
+
+// clock is the company's business day laid over the instant the request began.
+type clock struct {
+	started    time.Time
+	loc        *time.Location
+	monthStart time.Time // start of this month, business time
+	monthEnd   time.Time
+	dayStart   time.Time // start of today, business time
+	weekStart  time.Time // start of the day six days ago: the collections week
+	dayEnd     time.Time
+	policy     homefacts.BusinessPolicy
+}
+
+func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
+	loc := time.FixedZone("business", p.OffsetMinutes*60)
+	local := started.In(loc)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+	month := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc)
+	return clock{
+		started: started, loc: loc, policy: p,
+		monthStart: month, monthEnd: month.AddDate(0, 1, 0),
+		dayStart: day, dayEnd: day.AddDate(0, 0, 1), weekStart: day.AddDate(0, 0, -6),
+	}
+}
+
+// Handle answers the Home for the caller.
+func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
+	started := h.now()
+	policy, err := h.orders.Policy(ctx, q.TenantID)
+	if err != nil {
+		return Summary{}, fmt.Errorf("home summary: policy: %w", err)
+	}
+	clk := newClock(started, policy)
+
+	// The caller's scope, turned into lead ids ONCE; every widget reads inside it.
+	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
+	if err != nil {
+		return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+	}
+	r := homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
+
+	want := h.widgetsFor(q)
+	g, name, err := h.gather(ctx, q, r, clk, want)
+	if err != nil {
+		return Summary{}, err
+	}
+	names, err := h.resolve(ctx, q.TenantID, g)
+	if err != nil {
+		return Summary{}, err
+	}
+	s := Summary{Kind: q.Kind, AsOf: started.In(clk.loc), CompanyName: name, Scope: q.Tier}
+	h.compose(&s.Widgets, want, clk, g, names)
+	return s, nil
+}
+
+func wrap(what string, err error) error {
+	if err != nil {
+		return fmt.Errorf("home summary: %s: %w", what, err)
+	}
+	return nil
+}
+
+// gathered is what the fan-out collected, before names are put on the rows.
+type gathered struct {
+	stateCounts []homefacts.StateCount
+	queues      map[string]homefacts.WaitingOrders
+	recent      []homefacts.OrderRow
+	recv        homefacts.Receivables
+	collected   []homefacts.DayAmount
+	payments    []homefacts.PaymentRow
+	topSales    []homefacts.ProductSale
+	dispatch    homefacts.DispatchState
+	stock       homefacts.StockAlerts
+	agenda      homefacts.Agenda
+	approvals   homefacts.Approvals
+	sellers     []homefacts.SellerSale
+	todayCounts []homefacts.StateCount
+	members     int64
+}
+
+// gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
+// per fact, each writing its own variable; the answer is composed after Wait.
+func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, want wanted) (gathered, string, error) {
+	n := want.needs()
+	var (
+		name        string
+		stateCounts []homefacts.StateCount
+		queues      map[string]homefacts.WaitingOrders
+		recent      []homefacts.OrderRow
+		recv        homefacts.Receivables
+		collected   []homefacts.DayAmount
+		payments    []homefacts.PaymentRow
+		topSales    []homefacts.ProductSale
+		dispatch    homefacts.DispatchState
+		stock       homefacts.StockAlerts
+		agenda      homefacts.Agenda
+		approvals   homefacts.Approvals
+		sellers     []homefacts.SellerSale
+		todayCounts []homefacts.StateCount
+		members     int64
+	)
+	cutoff := clk.started.AddDate(0, 0, -1) // a day ago: what "waited over 24 h" means
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(fanOut)
+	group.Go(func() error {
+		v, err := h.companies.Name(gctx, q.TenantID)
+		name = v
+		return wrap("company name", err)
+	})
+	if n.stateCounts {
+		group.Go(func() error {
+			v, err := h.orders.StateCounts(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			stateCounts = v
+			return wrap("orders by state", err)
+		})
+	}
+	if len(n.queueStates) > 0 {
+		group.Go(func() error {
+			v, err := h.orders.Queues(gctx, q.TenantID, r, cutoff, n.queueStates, n.queueRows)
+			queues = v
+			return wrap("order queues", err)
+		})
+	}
+	if n.recent > 0 {
+		group.Go(func() error {
+			v, err := h.orders.Recent(gctx, q.TenantID, r, n.recent)
+			recent = v
+			return wrap("recent orders", err)
+		})
+	}
+	if n.receivables {
+		group.Go(func() error {
+			v, err := h.orders.Receivables(gctx, q.TenantID, r, clk.started, clk.policy.CreditTermsDays, n.receivableRows)
+			recv = v
+			return wrap("receivables", err)
+		})
+	}
+	if n.collected {
+		group.Go(func() error {
+			v, err := h.orders.CollectedByDay(gctx, q.TenantID, r, clk.weekStart.UTC(), clk.dayEnd.UTC(), clk.policy.OffsetMinutes)
+			collected = v
+			return wrap("collections", err)
+		})
+	}
+	if n.payments > 0 {
+		group.Go(func() error {
+			v, err := h.orders.RecentPayments(gctx, q.TenantID, r, n.payments)
+			payments = v
+			return wrap("recent payments", err)
+		})
+	}
+	if n.topProducts > 0 {
+		group.Go(func() error {
+			v, err := h.orders.TopProducts(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.topProducts)
+			topSales = v
+			return wrap("top products", err)
+		})
+	}
+	if n.dispatchRoad > 0 || n.dispatchWaiting > 0 {
+		group.Go(func() error {
+			v, err := h.dispatch.State(gctx, q.TenantID, clk.started, cutoff, n.dispatchRoad, n.dispatchWaiting)
+			dispatch = v
+			return wrap("dispatch", err)
+		})
+	}
+	if n.stockPerKind > 0 {
+		group.Go(func() error {
+			today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
+			v, err := h.inventory.StockAlerts(gctx, q.TenantID, today, n.stockPerKind)
+			stock = v
+			return wrap("stock alerts", err)
+		})
+	}
+	if n.stateCountsToday {
+		group.Go(func() error {
+			v, err := h.orders.StateCounts(gctx, q.TenantID, r, clk.dayStart.UTC(), clk.dayEnd.UTC())
+			todayCounts = v
+			return wrap("orders today", err)
+		})
+	}
+	if n.members {
+		group.Go(func() error {
+			v, err := h.identity.ActiveMembers(gctx, q.TenantID)
+			members = v
+			return wrap("active members", err)
+		})
+	}
+	if n.agenda {
+		group.Go(func() error {
+			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), cutoff, n.agendaRows)
+			agenda = v
+			return wrap("reminders", err)
+		})
+	}
+	if n.approvalRows > 0 {
+		group.Go(func() error {
+			v, err := h.identity.PendingApprovals(gctx, q.TenantID, q.MembershipID, n.approvalRows)
+			approvals = v
+			return wrap("approvals", err)
+		})
+	}
+	if n.sellerRows > 0 {
+		group.Go(func() error {
+			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.sellerRows)
+			sellers = v
+			return wrap("sales by seller", err)
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return gathered{}, "", err
+	}
+	return gathered{
+		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
+		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: sellers,
+		todayCounts: todayCounts, members: members,
+	}, name, nil
+}
+
+// resolved are the display names the rows need, resolved in as few calls as the data allows:
+// every customer lead in ONE call (dispatch rows reach their customer through their order, one
+// more call), every product in one.
+type resolved struct {
+	leads    map[string]homefacts.LeadName
+	products map[string]string
+	members  map[string]homefacts.MemberName
+	// orders are the orders the dispatch rows are about (their customer and size).
+	orders map[string]homefacts.OrderRow
+}
+
+func (n resolved) lead(id string) homefacts.LeadName { return n.leads[id] }
+
+// resolve names every customer lead and product the rows need.
+func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gathered) (resolved, error) {
+	var out resolved
+	var products map[string]string
+	var members map[string]homefacts.MemberName
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(fanOut)
+	if len(g.sellers) > 0 {
+		group.Go(func() error {
+			ids := make([]string, 0, len(g.sellers))
+			for _, s := range g.sellers {
+				ids = append(ids, s.MembershipID)
+			}
+			v, err := h.identity.MemberNames(gctx, tenantID, ids)
+			members = v
+			return wrap("member names", err)
+		})
+	}
+	if ids := g.productIDs(); len(ids) > 0 {
+		group.Go(func() error {
+			v, err := h.inventory.ProductNames(gctx, tenantID, ids)
+			products = v
+			return wrap("product names", err)
+		})
+	}
+	group.Go(func() error {
+		leadIDs := g.leadIDs()
+		var orders map[string]homefacts.OrderRow
+		if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
+			rows, err := h.orders.Customers(gctx, tenantID, orderIDs)
+			if err != nil {
+				return wrap("order customers", err)
+			}
+			orders = rows
+			for _, row := range rows {
+				leadIDs = appendUnique(leadIDs, row.CustomerLeadID)
+			}
+		}
+		if len(leadIDs) == 0 {
+			return nil
+		}
+		v, err := h.leads.Names(gctx, tenantID, leadIDs)
+		out.leads, out.orders = v, orders
+		return wrap("lead names", err)
+	})
+	if err := group.Wait(); err != nil {
+		return resolved{}, err
+	}
+	out.products, out.members = products, members
+	return out, nil
+}
+
+func appendUnique(ids []string, id string) []string {
+	if id == "" || slices.Contains(ids, id) {
+		return ids
+	}
+	return append(ids, id)
+}
+
+// leadIDs are the customer leads the order, invoice and payment rows name.
+func (g gathered) leadIDs() []string {
+	var ids []string
+	for _, o := range g.recent {
+		ids = appendUnique(ids, o.CustomerLeadID)
+	}
+	for _, w := range g.queues {
+		for _, o := range w.Oldest {
+			ids = appendUnique(ids, o.CustomerLeadID)
+		}
+	}
+	for _, o := range g.recv.Oldest {
+		ids = appendUnique(ids, o.CustomerLeadID)
+	}
+	for _, p := range g.payments {
+		ids = appendUnique(ids, p.CustomerLeadID)
+	}
+	return ids
+}
+
+// dispatchOrderIDs are the orders the consignment rows are about.
+func (g gathered) dispatchOrderIDs() []string {
+	var ids []string
+	for _, c := range slices.Concat(g.dispatch.Road, g.dispatch.Waiting) {
+		ids = appendUnique(ids, c.OrderID)
+	}
+	return ids
+}
+
+// productIDs are the products the top-products bars name.
+func (g gathered) productIDs() []string {
+	ids := make([]string, 0, len(g.topSales))
+	for _, s := range g.topSales {
+		ids = append(ids, s.ProductID)
+	}
+	return ids
+}

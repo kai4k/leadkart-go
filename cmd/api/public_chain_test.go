@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -123,6 +124,39 @@ func TestPublicChain_EachCredentialRouteAdmitsExactlyItsOwnBurst(t *testing.T) {
 				t.Fatalf("another client = %d, want 200", w.Code)
 			}
 		})
+	}
+}
+
+// Web contract A-4: when the reset request is refused for being sent too often, the 429
+// carries Retry-After in whole seconds (the resend pause the check-your-email screen
+// counts down), under the production limits. The 204 of an accepted request stays empty.
+func TestPublicChain_ResetRequestOverTheLimitAdvertisesTheResendPause(t *testing.T) {
+	t.Parallel()
+	const path = "/api/v1/auth/request-password-reset"
+	cfg := config.Defaults()
+	cfg.HTTP.TrustedProxies = "none"
+	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), chainVerifier{}, time.Now)
+	if err != nil {
+		t.Fatalf("buildPublicChain: %v", err)
+	}
+	accepted := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	c := builtChain{handler: mw(accepted), runs: &atomic.Int32{}}
+
+	burst := cfg.RateLimit.PasswordResetRequest.Burst
+	for i := 1; i <= burst; i++ {
+		w := c.do(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "")
+		if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+			t.Fatalf("request %d = %d with %d body bytes, want an empty 204", i, w.Code, w.Body.Len())
+		}
+	}
+	w := c.do(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "")
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("request %d = %d, want 429", burst+1, w.Code)
+	}
+	secs, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	// 5 a minute refills one slot every 12 s: the pause is at most that, rounded up.
+	if err != nil || secs < 1 || secs > 12 {
+		t.Fatalf("Retry-After = %q, want a whole number of seconds in [1, 12]", w.Header().Get("Retry-After"))
 	}
 }
 

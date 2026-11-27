@@ -217,6 +217,8 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"tasks":         true,
 		"notifications": true,
 		"company":       true, // the one company a caller belongs to: a singleton namespace (ADR 0070), like /me
+		"home":          true, // the caller's own Home screen: a singleton read-model namespace (web contract A-1)
+		"summary":       true, // the one summary of that Home (GET /home/summary), not a collection
 		"marketplace":   true,
 		"impersonation": true,
 		"me":            true,
