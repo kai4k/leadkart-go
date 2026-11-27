@@ -11,6 +11,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -30,10 +31,19 @@ func TestTenantsPageRead_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) 
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	// The rows land in the package's shared table, whose statistics every later gate reads: they go away
+	// with the test and the statistics are gathered again without them (RG2-M9).
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenants WHERE slug LIKE 'tn-%'`)
+		_, _ = owner.Exec(done, `ANALYZE identity.tenants`)
+		_ = owner.Close(done)
+	})
+	// most companies active; one in 200 suspended (the operator's "suspended" view), one in 50 pending
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenants (id, slug, legal_name, display_name, status, created_at)
 		SELECT gen_random_uuid(), 'tn-' || md5(g::text), 'Legal ' || md5((g * 7)::text), 'Display ' || md5((g * 13)::text),
-		       (ARRAY['active','active','active','suspended','pending'])[1 + g % 5], now() - (g || ' minutes')::interval
+		       CASE WHEN g % 200 = 0 THEN 'suspended' WHEN g % 50 = 0 THEN 'pending' ELSE 'active' END,
+		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 50000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE identity.tenants`)
@@ -42,12 +52,12 @@ func TestTenantsPageRead_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) 
 	st := pgtest.ShippedStatement(t, "sql/tenants.sql", "ListTenantsPage")
 	for name, tc := range map[string]struct {
 		status, pattern string
-		index           string // required under the custom plan
+		custom          string // the only index the custom plan may read
 	}{
 		"unfiltered": {"", "", "idx_tenants_created_keyset"},
-		// a status held by one company in five: the planner may walk the (created_at, id) index and
-		// filter (about five rows per match), or use the status index; either is a short walk
-		"by status": {"suspended", "", "idx_tenants_"},
+		// a rare status: its own (status, created_at, id) index (RG2-M10: migration 20261126100038's
+		// index must serve something; a prefix match accepted any tenants index)
+		"by status": {"suspended", "", "idx_tenants_status_created_keyset"},
 		"by name":   {"", "%a3f9c1%", "idx_tenants_search_trgm"},
 	} {
 		args := st.Args(nil, map[string]any{
@@ -64,9 +74,13 @@ func TestTenantsPageRead_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) 
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
 			require.NotContains(t, got, "Seq Scan", "%s %s plan scans the whole table:\n%s", name, mode, got)
-			if mode == "custom" {
-				require.Contains(t, got, tc.index, "%s custom plan does not use %s:\n%s", name, tc.index, got)
+			want := tc.custom
+			if mode == "generic" {
+				// the optional filters are catch-all terms a generic plan cannot fold away: it walks the
+				// keyset index and filters, a page of the newest companies at a time
+				want = "idx_tenants_created_keyset"
 			}
+			require.Equal(t, []string{want}, pgtest.IndexNames(got), "%s %s plan reads another index than %s:\n%s", name, mode, want, got)
 		}
 	}
 }
