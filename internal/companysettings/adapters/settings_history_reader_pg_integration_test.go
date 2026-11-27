@@ -68,7 +68,7 @@ func TestSettingsHistoryReader_NewestFirstWithActorReasonAndKeys(t *testing.T) {
 	if err != nil || len(one.Items) != 1 || !one.HasMore {
 		t.Fatalf("page of one: %+v %v", one, err)
 	}
-	cur, err := pagination.Decode(one.NextCursor)
+	cur, err := pagination.DecodeSequence(one.NextCursor) // the history pages by version (RG2-M6)
 	if err != nil {
 		t.Fatal(err)
 	}
