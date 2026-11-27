@@ -6,11 +6,8 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test bound via tenancy.WithID(); RLS isolates
-//   rows by tenant so parallel runs cannot see each other's state.
-//   Brandur "Postgres at scale" + TDL Wild Workouts canon: shared
-//   infrastructure + per-test logical isolation = safe parallelism.
+// Serial: the gate ANALYZEs a table every other plan gate of the package reads, so it must not run
+// beside them (G5 fix wave, RG1 cross-finding).
 
 package adapters_test
 
@@ -37,7 +34,6 @@ import (
 // (batch_id, occurred_at DESC, id DESC) — ADR 0038 + migration 20260603000001.
 // Seeds 200 inbound movements so the planner has enough rows to prefer the index.
 func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
-	t.Parallel()
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)

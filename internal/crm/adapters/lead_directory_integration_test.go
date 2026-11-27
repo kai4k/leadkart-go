@@ -149,8 +149,18 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
-	var tenantID, leadID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dt0')::uuid, id FROM crm.crm_leads WHERE tenant_id = md5('dt0')::uuid LIMIT 1`).Scan(&tenantID, &leadID))
+	var tenantID uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dt0')::uuid`).Scan(&tenantID))
+	// a page's worth of customers (the orders and notes lists name 50 rows with one read)
+	var page []string
+	rows, err := owner.Query(ctx, `SELECT id::text FROM crm.crm_leads WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 50`, tenantID)
+	require.NoError(t, err)
+	for rows.Next() {
+		var id string
+		require.NoError(t, rows.Scan(&id))
+		page = append(page, id)
+	}
+	require.NoError(t, rows.Err())
 	var team []string // eight members of company 0
 	for k := 0; k < 48; k += 6 {
 		var m uuid.UUID
@@ -173,7 +183,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		args  []any
 		index string // the only index the plan may read, under both plans
 	}{
-		{"contacts", contacts, contacts.Args([]any{tenantID}, map[string]any{"lead_ids": []string{leadID.String()}}), "uq_crm_leads_id_tenant"},
+		{"contacts", contacts, contacts.Args([]any{tenantID}, map[string]any{"lead_ids": page}), "uq_crm_leads_id_tenant"},
 		{"search, all scope", search, search.Args([]any{tenantID}, byName), "idx_crm_leads_tenant_name_key"},
 		{"search, own scope", scoped, scoped.Args([]any{tenantID}, withMembers(team[:1])), "idx_crm_leads_tenant_assignee_name_key"},
 		{"search, team scope", scoped, scoped.Args([]any{tenantID}, withMembers(team)), "idx_crm_leads_tenant_assignee_name_key"},

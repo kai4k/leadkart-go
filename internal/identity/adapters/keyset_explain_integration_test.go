@@ -6,11 +6,8 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test bound via tenancy.WithID(); RLS isolates
-//   rows by tenant so parallel runs cannot see each others state.
-//   Brandur "Postgres at scale" + TDL Wild Workouts canon: shared
-//   infrastructure + per-test logical isolation = safe parallelism.
+// Serial: the gate ANALYZEs a table every other plan gate of the package reads, so it must not run
+// beside them (G5 fix wave, RG1 cross-finding).
 
 package adapters_test
 
@@ -44,7 +41,6 @@ import (
 // row-level-security qual is an OR with the platform flag, which the planner prices as a coin flip, so a
 // statement that leaned on it alone was served by whichever index happened to be cheapest.
 func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
-	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 
