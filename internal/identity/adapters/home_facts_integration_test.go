@@ -1,12 +1,17 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
+// arch-test:parallel-safe — the names test uses fresh tenants and persons on the shared pgtest
+//   container (RLS isolation) and asserts no plan; the plan gate is serial (it changes the shared
+//   statistics) and so runs before it.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 // arch-test:sql-contract — the Home reads of identity (home_facts.sql), run on real Postgres under RLS.
+// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+//   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -64,20 +69,73 @@ func TestHomeFacts_MembersAndNames(t *testing.T) {
 	require.EqualValues(t, 2, active, "Asha and Bob; the leaver is inactive")
 }
 
-func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
+// seedRealisticPeople fills a company of 3,000 members (a tenth of them gone) beside twenty
+// others of 200, with their persons, as the schema owner, and gathers the planner statistics as
+// the owner does (the application role does not own the tables, and PostgreSQL then skips its
+// ANALYZE with only a warning). The rows go away with the test. It returns five of the
+// company's membership ids, the names a Home row asks for.
+func seedRealisticPeople(t *testing.T, tid string) []string {
+	t.Helper()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	for _, stmt := range []string{
+		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
+		`INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
+		 SELECT md5('hp' || c.k || '-' || g)::uuid, 'hp' || c.k || '-' || g || '@home.test', 'First' || g, 'Last', 'x', gen_random_uuid(), now()
+		 FROM (SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g`,
+		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
+		 SELECT md5('hm' || c.k || '-' || g)::uuid, md5('hp' || c.k || '-' || g)::uuid, c.tid,
+		        CASE WHEN g % 10 = 0 THEN 'inactive' ELSE 'active' END, now() - (g || ' minutes')::interval
+		 FROM (SELECT 0 AS k, 3000 AS n, $1::uuid AS tid UNION ALL SELECT k, 200, md5('ht' || k)::uuid FROM generate_series(1, 20) k) c
+		 CROSS JOIN LATERAL generate_series(1, c.n) g`,
+	} {
+		var args []any
+		if strings.Contains(stmt, "$1") {
+			args = append(args, tid)
+		}
+		_, err = owner.Exec(ctx, stmt, args...)
+		require.NoError(t, err, stmt)
+	}
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE id::text IN (SELECT md5('hm' || c.k || '-' || g) FROM
+			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE email LIKE 'hp%@home.test'`)
+	})
+	for _, table := range []string{"identity.persons", "identity.tenant_memberships"} {
+		_, err = owner.Exec(ctx, "ANALYZE "+table)
+		require.NoError(t, err)
+	}
+	memberIDs := make([]string, 0, 5)
+	for g := 1; g <= 5; g++ {
+		var id string
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hm0-' || $1::int)::uuid::text`, g).Scan(&id))
+		memberIDs = append(memberIDs, id)
+	}
+	return memberIDs
+}
+
+// The Home statements as the application runs them, under RLS, planned custom and generic on a
+// realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
+// is set, and a sequential scan fails. The names are primary-key probes of the asked members and
+// their persons (uq_memberships_id_tenant, persons_pkey); the active count reads the company's
+// own members through idx_memberships_tenant (bounded by the company, never another company's)
+// and leaves the leavers out.
+func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := repoFixture(t)
 	tid := ids.NewV7().String()
+	members := seedRealisticPeople(t, tid)
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)
 	defer conn.Release()
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
-	_, err = conn.Exec(t.Context(), "SET enable_seqscan = off")
-	require.NoError(t, err)
 
-	named := map[string]any{"tenant_id": tid, "caller": ids.NewV7().String(), "row_limit": int32(5), "ids": []string{ids.NewV7().String()}}
-	for name, index := range map[string]string{
-		"HomeMemberNames":   `"Index Name": "`,
-		"HomeActiveMembers": `"Index Name": "idx_memberships_tenant`,
+	named := map[string]any{"tenant_id": tid, "ids": members}
+	for name, indexes := range map[string][]string{
+		"HomeMemberNames":   {"uq_memberships_id_tenant", "persons_pkey"},
+		"HomeActiveMembers": {"idx_memberships_tenant"},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -89,7 +147,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			got, perr := plan(tx)
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)
-			require.Contains(t, got, index, "%s (%s):\n%s", name, mode, got)
+			for _, index := range indexes {
+				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+			}
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}
 	}

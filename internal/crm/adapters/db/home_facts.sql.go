@@ -13,15 +13,18 @@ import (
 
 const homeLeadNames = `-- name: HomeLeadNames :many
 
-SELECT id, contact_name, city
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-AND    id = ANY($2::uuid[])
+SELECT l.id, l.contact_name, l.city
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, contact_name, city FROM crm.crm_leads
+    WHERE  tenant_id = $2 AND id = x.id
+    LIMIT  1
+) l
 `
 
 type HomeLeadNamesParams struct {
-	TenantID pgtype.UUID
 	LeadIds  []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type HomeLeadNamesRow struct {
@@ -33,9 +36,13 @@ type HomeLeadNamesRow struct {
 // CRM module — the read behind the Home summary (web contract A-1). Read-only, tenant
 // scoped by RLS and by the tenant_id predicate.
 // The name and city of the given leads: a primary-key lookup per id (one call per Home
-// with the few ids its rows need, never one per row).
+// with the few ids its rows need, never one per row). Driven by the ids, one probe each (the
+// LIMIT keeps the planner from flattening the probe into a join that reads the company's
+// leads): as `tenant_id = $1 AND id = ANY($2)` the generic plan walked the company's whole
+// range of idx_crm_leads_tenant_stage_created with the ids as an index filter (review RG1-I4,
+// found by planning it on a realistic company).
 func (q *Queries) HomeLeadNames(ctx context.Context, arg HomeLeadNamesParams) ([]HomeLeadNamesRow, error) {
-	rows, err := q.db.Query(ctx, homeLeadNames, arg.TenantID, arg.LeadIds)
+	rows, err := q.db.Query(ctx, homeLeadNames, arg.LeadIds, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,8 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a few short tenant-scoped txs.
 // arch-test:sql-contract — the Home read of the caller's reminders (home_reminders.sql), on real Postgres under RLS.
+// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+//   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test
 
@@ -70,32 +72,94 @@ func TestHomeReminders_Agenda_IsTheCallersPendingReminders_DueByTheEndOfToday(t 
 	require.Nil(t, nobody.Next)
 }
 
-func TestHomeReminders_Statements_NeverSeqScan(t *testing.T) {
-	f := newReminderLockFixture(t)
-	pool := crmRepoFixture(t)
-	ctx := withTenantCtx(t.Context(), uuid.MustParse(f.tid.String()))
-	me := ids.NewV7().String()
-	lead := f.lead(t, ctx)
-	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	for i := range 150 {
-		f.reminderAt(t, ctx, lead, me, base.Add(time.Duration(i)*time.Hour))
+// seedRealisticReminders fills a company the way a real one looks: 2,000 customer leads and
+// thirty members with 300 reminders each over a year (one in ten still pending), beside twenty
+// other companies of 200 leads and 600 reminders, as the schema owner, and gathers the planner
+// statistics as the owner does (the application role does not own the tables, and PostgreSQL then
+// skips its ANALYZE with only a warning). The rows go away with the test. It returns one member
+// (the caller) and five of the company's leads (the names a Home row asks for).
+func seedRealisticReminders(t *testing.T, tid string, now time.Time) (string, []string) {
+	t.Helper()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	companies := `(SELECT $1::uuid AS id, 2000 AS leads, 30 AS members UNION ALL SELECT md5('ho' || k)::uuid, 200, 2 FROM generate_series(1, 20) k)`
+	for _, stmt := range []string{
+		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
+		`INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, city, created_at)
+		 SELECT md5('hl' || c.id || g)::uuid, c.id, 'interested', 'warm', 'Store ' || g, '+9196' || lpad(g::text, 8, '0'), 'Pune', $2::timestamptz - interval '400 days'
+		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.leads) g`,
+		`INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, created_by_membership_id, type, state, due_at, notes,
+		                           sent_at, marked_sent_by_membership_id, created_at)
+		 SELECT gen_random_uuid(), c.id, md5('hl' || c.id || (1 + (g * 7) % c.leads))::uuid, md5('hm' || c.id || m)::uuid, md5('hm' || c.id || m)::uuid,
+		        'manual', CASE WHEN g % 10 = 0 THEN 'pending' ELSE 'sent' END,
+		        $2::timestamptz - interval '330 days' + g * interval '1 day 2 hours', 'call',
+		        CASE WHEN g % 10 <> 0 THEN $2::timestamptz - interval '1 day' END, CASE WHEN g % 10 <> 0 THEN md5('hm' || c.id || m)::uuid END,
+		        $2::timestamptz - interval '400 days'
+		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.members) m CROSS JOIN LATERAL generate_series(1, 300) g`,
+	} {
+		var args []any
+		if strings.Contains(stmt, "$1") {
+			args = append(args, tid, now)
+		}
+		_, err = owner.Exec(ctx, stmt, args...)
+		require.NoError(t, err, stmt)
 	}
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		for _, table := range []string{"crm.reminders", "crm.crm_leads"} {
+			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('ho' || k)::uuid FROM generate_series(1, 20) k)`, tid)
+		}
+	})
+	for _, table := range []string{"crm.crm_leads", "crm.reminders"} {
+		_, err = owner.Exec(ctx, "ANALYZE "+table)
+		require.NoError(t, err)
+	}
+	var me string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hm' || $1::uuid || 1)::uuid::text`, tid).Scan(&me))
+	rows, err := owner.Query(ctx, `SELECT md5('hl' || $1::uuid || g)::uuid::text FROM generate_series(1, 5) g`, tid)
+	require.NoError(t, err)
+	leads, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return me, leads
+}
+
+// The Home statements as the application runs them, under RLS, planned custom and generic on a
+// realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
+// is set, and a sequential scan fails. The caller's reminders walk the partial
+// idx_crm_reminders_pending_assignee_due (their own open backlog) in due order (no Sort), each
+// row's lead a probe of uq_crm_leads_id_tenant; the lead names are probes of the same key.
+func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
+	pool := crmRepoFixture(t)
+	tid := uuid.NewString()
+	now := time.Date(2026, 11, 24, 5, 12, 0, 0, time.UTC)
+	me, leads := seedRealisticReminders(t, tid, now)
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)
 	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), f.tid.String())
-	for _, table := range []string{"crm.reminders", "crm.crm_leads"} {
-		_, err = conn.Exec(t.Context(), "ANALYZE "+table)
-		require.NoError(t, err)
-	}
-	_, err = conn.Exec(t.Context(), "SET enable_seqscan = off")
-	require.NoError(t, err)
+	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
 
 	named := map[string]any{
-		"tenant_id": f.tid.String(), "assignee": me, "now": base, "day_end": base.AddDate(0, 0, 3), "cutoff": base, "row_limit": int32(3),
+		"tenant_id": tid, "assignee": me, "now": now, "day_end": now.Add(13 * time.Hour), "cutoff": now.AddDate(0, 0, -1),
+		"row_limit": int32(3), "lead_ids": leads,
 	}
-	for _, name := range []string{"HomeReminderCounts", "HomeReminderRows", "HomeNextReminder"} {
-		st := pgtest.ShippedStatement(t, "sql/home_reminders.sql", name)
+	// A row's lead is one probe by id: crm_leads has two unique keys that start with it (the
+	// primary key, and (id, tenant_id) for the reminders' composite foreign key), equal for a
+	// single-row probe, and the planner takes either; the probe must be one of exactly those two.
+	reminders, leadKeys := "idx_crm_reminders_pending_assignee_due", []string{"crm_leads_pkey", "uq_crm_leads_id_tenant"}
+	for _, g := range []struct {
+		file, name string
+		indexes    []string
+		leadProbe  bool
+		noSort     bool
+	}{
+		{"sql/home_reminders.sql", "HomeReminderCounts", []string{reminders}, false, false},
+		{"sql/home_reminders.sql", "HomeReminderRows", []string{reminders}, true, true},
+		{"sql/home_reminders.sql", "HomeNextReminder", []string{reminders}, true, true},
+		{"sql/home_facts.sql", "HomeLeadNames", nil, true, false},
+	} {
+		st := pgtest.ShippedStatement(t, g.file, g.name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(nil, named)...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(nil, named)...) },
@@ -105,8 +169,17 @@ func TestHomeReminders_Statements_NeverSeqScan(t *testing.T) {
 			got, perr := plan(tx)
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)
-			require.Contains(t, got, `"Index Name": "idx_crm_reminders_pending_assignee_due"`, "%s (%s):\n%s", name, mode, got)
-			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
+			for _, index := range g.indexes {
+				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", g.name, mode, index, got)
+			}
+			if g.leadProbe {
+				require.True(t, strings.Contains(got, `"Index Name": "`+leadKeys[0]+`"`) || strings.Contains(got, `"Index Name": "`+leadKeys[1]+`"`),
+					"%s (%s) does not probe the lead by a unique key on its id:\n%s", g.name, mode, got)
+			}
+			if g.noSort {
+				require.NotContains(t, got, `"Node Type": "Sort"`, "%s (%s) sorts instead of walking its index in order:\n%s", g.name, mode, got)
+			}
+			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", g.name, mode, got)
 		}
 	}
 }
