@@ -121,7 +121,9 @@ func TestLogin_SuspensionLifted_SignsInAgain(t *testing.T) {
 // openSession's re-read under the SHARE lock refuses a person who stopped being
 // allowed to sign in between the verify and the family insert. One case per
 // terminal state, so removing any single term of the predicate fails a test (fix
-// round 13: the surviving mutants of the round-12 review).
+// round 13: the surviving mutants of the round-12 review). The password was verified,
+// so the answer is the one a terminal person's right password gets at the front
+// door, ErrAccountSuspended (review RG1-M1; web contract A-2).
 func TestLogin_PersonBecomesTerminalBetweenVerifyAndInsert_IsRefused(t *testing.T) {
 	t.Parallel()
 	for name, becomeTerminal := range map[string]func(t *testing.T, loaded *person.Person) error{
@@ -164,8 +166,8 @@ func TestLogin_PersonBecomesTerminalBetweenVerifyAndInsert_IsRefused(t *testing.
 				return verr
 			})
 			_, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "gap"})
-			if !errors.Is(err, command.ErrInvalidCredentials) {
-				t.Fatalf("%s between verify and insert: %v, want ErrInvalidCredentials", name, err)
+			if !errors.Is(err, command.ErrAccountSuspended) {
+				t.Fatalf("%s between verify and insert: %v, want ErrAccountSuspended", name, err)
 			}
 			fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
 			if err != nil {
@@ -222,6 +224,12 @@ func TestLogin_MembershipOrTenantChangesBetweenVerifyAndInsert_IsRefused(t *test
 			}
 			if !errors.Is(err, want) {
 				t.Fatalf("%s between verify and insert: %v, want %v", name, err, want)
+			}
+			// Review RG1-M1: an ordinary refusal carries the attempt's countdown.
+			if errors.Is(want, command.ErrInvalidCredentials) {
+				if left, ok := command.AttemptsLeftFromError(err); !ok || left != person.MaxFailedLogins-1 {
+					t.Fatalf("tries left = %d (carried %v), want %d", left, ok, person.MaxFailedLogins-1)
+				}
 			}
 			fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
 			if err != nil {

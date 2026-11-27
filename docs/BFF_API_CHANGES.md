@@ -445,6 +445,13 @@ All additive except where a row says otherwise. Every list below is keyset-paged
 
 Pre-launch: migrations `20261126100030` to `100038` add NOT NULL columns without a backfill (`orders`/`quotations.number_seq`, `tenants.version`), so a development database that already holds orders or quotations must be recreated.
 
+## 4s. G5 review fix wave RG1: the sign-in answers and the Home summary (branch `fix/g5-review-rg1`)
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/login` | A person with no active membership who sends the RIGHT password now gets exactly a wrong password's answer: the attempt counts, the countdown goes on (`attempts_left` never jumps back to 9), and the tenth try is the 423. Only a sign-in that opens a session clears the count. | 401 `invalid_credentials` + `attempts_left`; 423 | Nothing new: the countdown is now never reset by a refused sign-in. |
+| `POST /auth/login` | `attempts_left` is present on EVERY 401 `invalid_credentials` of the login (before, a refusal after the password verified, such as a credential changed in the same instant, answered a 401 without it). A person deactivated or suspended while the sign-in completes now gets 403 `account_suspended` (was a bare 401). | 401 always with `attempts_left`; 403 `account_suspended` | Drop the "no `attempts_left`" branch if the web has one. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

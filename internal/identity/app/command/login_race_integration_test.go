@@ -91,6 +91,15 @@ func TestLogin_PasswordChangeCommitsBetweenVerifyAndInsert_NoSessionExists(t *te
 	if n := activeFamilies(t, app, addr); n != 0 {
 		t.Fatalf("%d active families for a refused login, want 0", n)
 	}
+	// Review RG1-M1 / RG1-C1: no session, so the attempt stays counted (the clear rides
+	// in the session transaction and rolls back with it) and the answer carries the
+	// countdown a wrong password shows.
+	if left, ok := command.AttemptsLeftFromError(err); !ok || left != person.MaxFailedLogins-1 {
+		t.Fatalf("tries left = %d (carried %v), want %d", left, ok, person.MaxFailedLogins-1)
+	}
+	if got := personOf(t, app, addr).FailedLoginCount(); got != 1 {
+		t.Fatalf("failed_login_count after a refused session = %d, want 1 (the attempt stays counted)", got)
+	}
 }
 
 // The share lock itself: a password writer holds the row; the login's session-insert

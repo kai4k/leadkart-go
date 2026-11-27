@@ -363,17 +363,19 @@ func NewLoginHandler(
 //     - no Person:        register the attempt, dummy verify → ErrInvalidCredentials.
 //     - no Active Member: register the attempt, real verify → ErrInvalidCredentials.
 //  2. Register the attempt atomically BEFORE the verify; locked → dummy verify, 423.
-//  3. Verify the password against the stored hash; a correct one clears the
-//     attempt's own count without ever clearing a lock.
+//  3. Verify the password against the stored hash. A correct one with no active
+//     membership answers exactly like a wrong one (count kept, 423 on the threshold).
 //  4. Inactive or globally suspended Persons: the unknown-email attempt (phantom
 //     counter), verified against their real hash; wrong → ErrInvalidCredentials,
 //     right → ErrAccountSuspended.
 //  5. Load the full membership + the Tenant (tenant_slug claim).
-//  6. In ONE transaction: re-read the person under a SHARE lock, refuse when the
-//     credential is no longer the verified one or the tenant's members may not sign
-//     in (suspended: [ErrTenantSuspended]; pending:
-//     [ErrTenantNotActive]; an unusable status: [ErrInvalidCredentials]), insert
-//     the refresh family.
+//  6. In ONE transaction: clear the attempt's own count (never a lock), re-read the
+//     person under a SHARE lock, refuse when the credential is no longer the
+//     verified one (a wrong password's answer, countdown included), the person
+//     became terminal ([ErrAccountSuspended]) or the tenant's members may not sign
+//     in (suspended: [ErrTenantSuspended]; pending: [ErrTenantNotActive]; an
+//     unusable status: the wrong-password answer), insert the refresh family. A
+//     refusal rolls the clear back with the rest.
 //  7. Issue JWT with per-Membership claims and the stamp read under that lock.
 //
 // The failure branches take the same steps in the same order and cost the same
@@ -414,7 +416,7 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("login: construct family: %w", err)
 	}
-	stamp, mustChange, err := h.openSession(ctx, p.ID(), v.verifiedHash, m.ID(), family)
+	stamp, mustChange, err := h.openSession(ctx, v, m.ID(), family)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -484,8 +486,9 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 // change or reset that committed since has revoked the families it could see, and
 // this one was not yet visible to it. Under the share lock the read waits for a
 // change that is committing and sees its result: when the stored hash is no longer
-// the one that was verified, or the person is no longer active, the login is
-// refused exactly like a wrong password and no family row exists. A change that
+// the one that was verified the login is refused exactly like a wrong password (a
+// person no longer allowed to sign in: [ErrAccountSuspended]) and no family row
+// exists. A change that
 // starts after this read waits for this transaction to commit, then lists and
 // revokes the family. Either way no session survives a credential change.
 //
@@ -494,48 +497,48 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 // another tenant or removed, or a tenant suspended, since the login resolved them
 // yields no session (the same 401 as a wrong password). That read takes NO lock (a
 // plain SELECT), so the lock order is unchanged: authority commands take tenant
-// advisory → membership → person; this transaction takes person (share) then the
+// advisory → membership → person; this transaction takes person (no key update for
+// the clear, then share) then the
 // NEW family row and only READS the membership, so there is no membership-after-
 // person edge. A deactivation that commits after this read is caught by its own
 // family revocation (it lists every family of the person once it commits) or, at
 // the latest, by the next refresh, which re-checks the membership.
 //
-// Lock order here: person (share) → the NEW family row. See sql/persons.sql.
-// Returns the security stamp and must-change flag read under that lock.
-func (h LoginHandler) openSession(ctx context.Context, id person.ID, verified person.PasswordHash, membershipID membership.ID, family *refreshtoken.Family) (stamp string, mustChange bool, err error) {
+// The transaction opens with the success clear of the attempt's count (the person
+// row, no key update), so the clear commits only together with a session; every
+// refusal rolls it back and answers like a wrong password at the attempt's place in
+// the countdown (a person who became terminal answers [ErrAccountSuspended], as at
+// the front door).
+//
+// Lock order here: person (no key update, then share) → the NEW family row. See
+// sql/persons.sql. Returns the security stamp and must-change flag read under that lock.
+func (h LoginHandler) openSession(ctx context.Context, v verifiedLogin, membershipID membership.ID, family *refreshtoken.Family) (stamp string, mustChange bool, err error) {
+	id := v.person.ID()
+	// Every refusal below is answered like a wrong password at this attempt's place in
+	// the countdown (review RG1-M1): a 401 without the tries left would say the
+	// password was right.
+	refused := refusedAttempt(v.attempt)
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := h.clearAttempt(ctx, v, refused); err != nil {
+			return err
+		}
 		cur, err := h.persons.GetByIDForShare(ctx, id)
 		if err != nil {
 			if errors.Is(err, person.ErrNotFound) {
-				return ErrInvalidCredentials
+				return refused
 			}
 			return fmt.Errorf("login: re-read person: %w", err)
 		}
-		if cur.PasswordHash() != verified || !cur.MaySignIn() {
-			return ErrInvalidCredentials
+		if cur.PasswordHash() != v.verifiedHash {
+			return refused
 		}
-		target, err := h.authRouter.CheckSessionTarget(ctx, membershipID)
-		if err != nil {
-			if errors.Is(err, membership.ErrNotFound) {
-				return ErrInvalidCredentials
-			}
-			return fmt.Errorf("login: re-read membership: %w", err)
+		if !cur.MaySignIn() {
+			// The verified password is still the stored one: the same answer a terminal
+			// person's right password gets at the front door (web contract A-2).
+			return ErrAccountSuspended
 		}
-		if !target.MembershipActive || target.PersonID != id || target.TenantID != family.TenantID() {
-			return ErrInvalidCredentials
-		}
-		// The password was verified (and is still the stored one, above), so naming
-		// the status reveals nothing to someone who does not know it. An unknown
-		// (never persisted) status stays the ordinary refusal.
-		if !target.TenantStatus.MembersMaySignIn() {
-			switch target.TenantStatus {
-			case tenant.StatusSuspended:
-				return ErrTenantSuspended
-			case tenant.StatusPending:
-				return ErrTenantNotActive
-			default:
-				return ErrInvalidCredentials
-			}
+		if err := h.checkSessionTarget(ctx, id, membershipID, family.TenantID(), refused); err != nil {
+			return err
 		}
 		if err := h.families.Add(ctx, family); err != nil {
 			return fmt.Errorf("login: persist family: %w", err)
@@ -544,12 +547,69 @@ func (h LoginHandler) openSession(ctx context.Context, id person.ID, verified pe
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, ErrInvalidCredentials) {
-			return "", false, ErrInvalidCredentials
+		// A refusal leaves the transaction as itself (countdown or lock end intact),
+		// never wrapped, so it reads exactly like the front door's.
+		var invalid *invalidCredentialsError
+		var locked *lockedError
+		switch {
+		case errors.As(err, &invalid):
+			return "", false, invalid
+		case errors.As(err, &locked):
+			return "", false, locked
 		}
 		return "", false, err
 	}
 	return stamp, mustChange, nil
+}
+
+// clearAttempt is the first step of the session transaction: the right password
+// clears the attempt's own count there, so the clear commits only with the session
+// it opens and rolls back with any refusal after it (review RG1-C1: no reset unless
+// a session is issued). Taken first, its row lock (no key update) also orders two
+// concurrent logins of one person instead of letting both hold the share lock of the
+// re-read and then deadlock on an upgrade.
+func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused error) error {
+	cleared, err := h.persons.UpdateAfterSuccessfulLogin(ctx, v.person.ID(), h.now(), v.ownLock())
+	switch {
+	case errors.Is(err, person.ErrNotFound):
+		return refused
+	case err != nil:
+		return fmt.Errorf("login: clear attempt: %w", err)
+	case !cleared.Cleared:
+		// A concurrent failure locked the account while this attempt verified.
+		return newLockedError(cleared.LockedUntil)
+	}
+	return nil
+}
+
+// checkSessionTarget re-reads the membership and its tenant inside the session
+// transaction (no lock): refused when the membership is gone, inactive or moved;
+// the tenant's status by name when its members may not sign in. The password was
+// verified (and is still the stored one), so naming the status reveals nothing to
+// someone who does not know it. An unknown (never persisted) status stays the
+// ordinary refusal.
+func (h LoginHandler) checkSessionTarget(ctx context.Context, id person.ID, membershipID membership.ID, tenantID tenant.ID, refused error) error {
+	target, err := h.authRouter.CheckSessionTarget(ctx, membershipID)
+	if err != nil {
+		if errors.Is(err, membership.ErrNotFound) {
+			return refused
+		}
+		return fmt.Errorf("login: re-read membership: %w", err)
+	}
+	if !target.MembershipActive || target.PersonID != id || target.TenantID != tenantID {
+		return refused
+	}
+	if target.TenantStatus.MembersMaySignIn() {
+		return nil
+	}
+	switch target.TenantStatus {
+	case tenant.StatusSuspended:
+		return ErrTenantSuspended
+	case tenant.StatusPending:
+		return ErrTenantNotActive
+	default:
+		return refused
+	}
 }
 
 // permissionNames flattens a [permission.Permission] slice to wire-stable
@@ -595,6 +655,19 @@ type verifiedLogin struct {
 	// verifiedHash is the stored hash the password was checked against, captured
 	// BEFORE the verify: the session insert refuses when the stored hash moved.
 	verifiedHash person.PasswordHash
+	// attempt is what the attempt's registration wrote. The session transaction
+	// clears it (only the lock it set itself, never another's), and a refusal after
+	// the verify answers with it, exactly like a wrong password.
+	attempt person.LockoutOutcome
+}
+
+// ownLock is the lock this attempt's own registration set when it crossed the
+// threshold (zero for every other attempt): the only lock a right password clears.
+func (v verifiedLogin) ownLock() time.Time {
+	if v.attempt.JustLocked {
+		return v.attempt.LockedUntil
+	}
+	return time.Time{}
 }
 
 // boundedPassword returns the password to hash and whether it was over the size
@@ -619,7 +692,8 @@ func boundedPassword(password string) (string, bool) {
 // that arrives inside the batch cannot log in while the account is locked. When the
 // row says locked by an EARLIER attempt the real password is NEVER checked (NIST
 // 800-63B §5.2.2 + ADR 0053) but one dummy verify still runs so the branch costs
-// what a wrong password costs. A correct password then clears the attempt's own count with a conditional
+// what a wrong password costs. A correct password that opens a session then clears
+// the attempt's own count, in the session transaction, with a conditional
 // statement that refuses to clear a lock (a concurrent failure may have set one
 // meanwhile): zero rows cleared answers 423 and opens no session. The visible
 // effect of increment-then-reset on a correct login is none; its cost is two row
@@ -696,11 +770,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	// This attempt may be the one that crossed the threshold (out.JustLocked): its
 	// password is still checked, as before, so ten wrong passwords lock and nine
 	// wrong plus the right one signs in. It answers 423 when wrong, and when right
-	// it clears only the lock it set itself.
-	var ownLock time.Time
-	if out.JustLocked {
-		ownLock = out.LockedUntil
-	}
+	// it clears only the lock it set itself (in the session transaction).
 
 	verifiedHash := p.PasswordHash()
 	var verifyErr error
@@ -716,10 +786,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	}
 	if verifyErr != nil {
 		if errors.Is(verifyErr, argon2.ErrMismatch) || errors.Is(verifyErr, argon2.ErrFormat) {
-			if out.JustLocked {
-				return verifiedLogin{}, newLockedError(out.LockedUntil) // the threshold-crossing attempt
-			}
-			return verifiedLogin{}, newInvalidCredentials(out.FailedCount) // already counted by the registration
+			return verifiedLogin{}, refusedAttempt(out) // already counted by the registration
 		}
 		if refusal := verifyRefusal(ctx, verifyErr); refusal != nil {
 			return verifiedLogin{}, refusal
@@ -733,22 +800,22 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		// password and its registration stands: the counter is not cleared, so neither
 		// the next countdown nor the threshold attempt (423 here, as for a wrong one)
 		// tells a guesser the password was right (review RG1-C1; OWASP Authentication
-		// Cheat Sheet enumeration-safety). Only an attempt that opens a session clears.
-		if out.JustLocked {
-			return verifiedLogin{}, newLockedError(out.LockedUntil)
-		}
-		return verifiedLogin{}, newInvalidCredentials(out.FailedCount)
+		// Cheat Sheet enumeration-safety). Only an attempt that opens a session clears
+		// its count, inside the session transaction ([LoginHandler.openSession]).
+		return verifiedLogin{}, refusedAttempt(out)
 	}
-	// The password is right and a session follows: clear the attempt's own count,
-	// never a lock.
-	cleared, err := h.persons.UpdateAfterSuccessfulLogin(ctx, p.ID(), h.now(), ownLock)
-	if err != nil {
-		return verifiedLogin{}, fmt.Errorf("login: clear attempt: %w", err)
+	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash, attempt: out}, nil
+}
+
+// refusedAttempt is the answer of a registered attempt that opens no session: what a
+// wrong password at that point of the countdown shows, 423 for the attempt that
+// crossed the threshold, else 401 with the tries left. A right password that cannot
+// become a session answers the same, so the answer never says which it was.
+func refusedAttempt(out person.LockoutOutcome) error {
+	if out.JustLocked {
+		return newLockedError(out.LockedUntil)
 	}
-	if !cleared.Cleared {
-		return verifiedLogin{}, newLockedError(cleared.LockedUntil)
-	}
-	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash}, nil
+	return newInvalidCredentials(out.FailedCount)
 }
 
 // verifyRefusalOrWrap is the answer for a slot that could not be taken: the

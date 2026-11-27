@@ -527,7 +527,9 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			writeLockoutError(w, command.LockedUntilFromError(err))
 			return
 		case errors.Is(err, command.ErrInvalidCredentials):
-			left, _ := command.AttemptsLeftFromError(err) // none = a refusal after the password was right
+			// Every login refusal carries the attempt's countdown (review RG1-M1), a right
+			// password that opens no session included.
+			left, _ := command.AttemptsLeftFromError(err)
 			writeInvalidCredentials(w, left)
 			return
 		case errors.Is(err, command.ErrAccountSuspended):
