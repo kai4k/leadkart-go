@@ -1,5 +1,7 @@
 package query
 
+import "slices"
+
 // The kinds of the "today" widget (web contract A-1). Go cannot compute cheques_to_deposit
 // (there is no deposit state) so that kind is never sent.
 const (
@@ -17,9 +19,11 @@ const (
 )
 
 // todayGate is the permission each kind of "today" needs: its own app's read permission.
+// The permission requests are not here: they follow the caller's approver queue
+// ([Query.Approvals]), whose rules are more than a permission (review RG1-I2).
 var todayGate = map[string]string{
 	todayFollowUps: permLeadsRead, todayOrdersToPack: permOrdersRead, todayParcelsNeedNote: permDispatchRead,
-	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead, todayPermissions: permRolesApprove,
+	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
 }
@@ -36,7 +40,7 @@ var todayByKind = map[Kind][]string{
 func todayKinds(q Query) []string {
 	var out []string
 	for _, k := range todayByKind[q.Kind] {
-		if q.Has(todayGate[k]) {
+		if k == todayPermissions && q.decides() || k != todayPermissions && q.Has(todayGate[k]) {
 			out = append(out, k)
 		}
 	}
@@ -75,22 +79,21 @@ type needs struct {
 	members          bool
 }
 
+// leadScoped reports whether any needed fact reads inside the caller's lead scope (the
+// orders facts and the dispatch notes, which follow their orders); the stock alerts, the
+// caller's own reminders, the approvals and the member count do not.
+func (n needs) leadScoped() bool {
+	return n.stateCounts || n.stateCountsToday || len(n.queueStates) > 0 || n.recent > 0 || n.receivables ||
+		n.collected || n.payments > 0 || n.topProducts > 0 || n.sellerRows > 0 || n.dispatchRoad > 0 || n.dispatchWaiting > 0
+}
+
 func (n *needs) queues(rows int, states ...string) {
 	n.queueRows = max(n.queueRows, rows)
 	for _, s := range states {
-		if !contains(n.queueStates, s) {
+		if !slices.Contains(n.queueStates, s) {
 			n.queueStates = append(n.queueStates, s)
 		}
 	}
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 func (n *needs) receivable(rows int) {

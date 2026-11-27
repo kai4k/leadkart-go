@@ -3,9 +3,11 @@
 // caller, only when the caller passes the GET's own gate, and never an error
 // once the write has committed.
 //
-// Each module keeps its own writeJSON / error mapper and its own loader (the
-// SAME loader its GET handler uses); this package carries only the rule, so
-// the rule exists once and is tested once.
+// Each module keeps its own error mapper and its own loader (the SAME loader
+// its GET handler uses); this package carries only the rule, so the rule
+// exists once and is tested once. It also carries the one RFC 9457 problem
+// writer ([WriteProblem], [WriteJSON]): a new module answers its errors
+// through it instead of copying the per-module writer again (review RG1-M8).
 package httpanswer
 
 import (

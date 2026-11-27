@@ -17,7 +17,7 @@ SELECT 1
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id        = $2
-FOR    UPDATE
+FOR    NO KEY UPDATE
 `
 
 type LockOrderForReceivableParams struct {
@@ -30,7 +30,9 @@ type LockOrderForReceivableParams struct {
 // by the Home summary (home_facts.sql). See migration 20261126100016.
 // Serialises the projection writers of ONE order: an invoice, a payment and a credit note
 // of the same order each lock the order row first, so the recompute that follows (a new
-// statement, a new snapshot) always sees the other writer's committed rows.
+// statement, a new snapshot) always sees the other writer's committed rows. NO KEY UPDATE
+// (review RG1-M2): it conflicts with itself, so the writers still queue, but not with the
+// KEY SHARE lock a foreign-key insert of any other child row of the order takes.
 func (q *Queries) LockOrderForReceivable(ctx context.Context, arg LockOrderForReceivableParams) error {
 	_, err := q.db.Exec(ctx, lockOrderForReceivable, arg.TenantID, arg.OrderID)
 	return err

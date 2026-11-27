@@ -5,12 +5,14 @@
 -- name: LockOrderForReceivable :exec
 -- Serialises the projection writers of ONE order: an invoice, a payment and a credit note
 -- of the same order each lock the order row first, so the recompute that follows (a new
--- statement, a new snapshot) always sees the other writer's committed rows.
+-- statement, a new snapshot) always sees the other writer's committed rows. NO KEY UPDATE
+-- (review RG1-M2): it conflicts with itself, so the writers still queue, but not with the
+-- KEY SHARE lock a foreign-key insert of any other child row of the order takes.
 SELECT 1
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('order_id')
-FOR    UPDATE;
+FOR    NO KEY UPDATE;
 
 -- name: RefreshReceivable :exec
 -- Recomputes the order's receivable from the source rows (bounded: one order's payments and

@@ -96,7 +96,7 @@ func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.
 	ordersports.AddRoutes(mux, log, ordersapp.Application{}, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
-	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, verifier, validator)
+	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, verifier, validator)
 	return httpmw.Recover(log)(mux)
 }
 
@@ -228,10 +228,13 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 // impersonationOpenSelfService are the routes with no permission gate that an
 // impersonation token may still reach: the session's own capabilities (the
 // front-end renders the session from them) and the two permission-request reads
-// (read-only, empty for the synthetic member). Every OTHER route that acts on "the
-// caller" without a permission gate must be on the refusal list.
+// (read-only, empty for the synthetic member), and the Home summary (read-only; its
+// widgets are gated by the session's own permissions, its approvals are absent for a
+// session). Every OTHER route that acts on "the caller" without a permission gate
+// must be on the refusal list.
 var impersonationOpenSelfService = []string{
 	"GET /api/v1/auth/me/capabilities",
+	"GET /api/v1/home/summary",
 	"GET /api/v1/permission-requests",
 	"GET /api/v1/permission-requests/{requestId}",
 }

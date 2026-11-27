@@ -64,7 +64,6 @@ const (
 	permCatalogRead   = "inventory.catalog.read"
 	permDispatchRead  = "dispatch.consignment_notes.read"
 	permLeadsRead     = "crm.leads.read"
-	permRolesApprove  = "identity.roles.approve"
 
 	fanOut = 4
 )
@@ -82,7 +81,14 @@ type Query struct {
 	Has   func(permission string) bool
 	Scope leadscope.Scope
 	Tier  string
+	// Approvals is the caller's own approver queue, bound by the port; nil decides nothing.
+	// The approvals widget and the permission-requests row of "today" follow it exactly
+	// (review RG1-I2), never a permission alone.
+	Approvals homefacts.ApprovalQueue
 }
+
+// decides reports whether the caller may decide any permission request.
+func (q Query) decides() bool { return q.Approvals != nil && q.Approvals.Decides() }
 
 // Summary is the answer.
 type Summary struct {
@@ -143,7 +149,11 @@ type clock struct {
 	dayStart   time.Time // start of today, business time
 	weekStart  time.Time // start of the day six days ago: the collections week
 	dayEnd     time.Time
-	policy     homefacts.BusinessPolicy
+	// cutoff is a day before the request began: what "waited over 24 h" means.
+	cutoff time.Time
+	// today is the business date as a UTC midnight (stock expiry is a printed date).
+	today  time.Time
+	policy homefacts.BusinessPolicy
 }
 
 func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
@@ -155,6 +165,7 @@ func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
 		started: started, loc: loc, policy: p,
 		monthStart: month, monthEnd: month.AddDate(0, 1, 0),
 		dayStart: day, dayEnd: day.AddDate(0, 0, 1), weekStart: day.AddDate(0, 0, -6),
+		cutoff: started.AddDate(0, 0, -1), today: time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -166,20 +177,26 @@ func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
 		return Summary{}, fmt.Errorf("home summary: policy: %w", err)
 	}
 	clk := newClock(started, policy)
-
-	// The caller's scope, turned into lead ids ONCE; every widget reads inside it.
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
-	if err != nil {
-		return Summary{}, fmt.Errorf("home summary: scope: %w", err)
-	}
-	r := homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
-
 	want := h.widgetsFor(q)
-	g, name, err := h.gather(ctx, q, r, clk, want)
+	n := want.needs()
+
+	// The caller's scope, turned into lead ids ONCE, and only when a wanted fact reads
+	// inside it (review RG1-M4: a stock-only Home pays no scope query). Unresolved, the
+	// restriction reaches nothing (fail closed), never the whole company.
+	r := homefacts.LeadRestriction{Restricted: true}
+	if n.leadScoped() {
+		leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
+		if err != nil {
+			return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+		}
+		r = homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
+	}
+
+	g, name, err := h.gather(ctx, q, r, clk, n)
 	if err != nil {
 		return Summary{}, err
 	}
-	names, err := h.resolve(ctx, q.TenantID, g)
+	names, err := h.resolve(ctx, q.TenantID, r, g)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -215,8 +232,7 @@ type gathered struct {
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
 // per fact, each writing its own variable; the answer is composed after Wait.
-func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, want wanted) (gathered, string, error) {
-	n := want.needs()
+func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, n needs) (gathered, string, error) {
 	var (
 		name        string
 		stateCounts []homefacts.StateCount
@@ -234,7 +250,6 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		todayCounts []homefacts.StateCount
 		members     int64
 	)
-	cutoff := clk.started.AddDate(0, 0, -1) // a day ago: what "waited over 24 h" means
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
 	group.Go(func() error {
@@ -251,7 +266,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if len(n.queueStates) > 0 {
 		group.Go(func() error {
-			v, err := h.orders.Queues(gctx, q.TenantID, r, cutoff, n.queueStates, n.queueRows)
+			v, err := h.orders.Queues(gctx, q.TenantID, r, clk.cutoff, n.queueStates, n.queueRows)
 			queues = v
 			return wrap("order queues", err)
 		})
@@ -293,15 +308,14 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.dispatchRoad > 0 || n.dispatchWaiting > 0 {
 		group.Go(func() error {
-			v, err := h.dispatch.State(gctx, q.TenantID, clk.started, cutoff, n.dispatchRoad, n.dispatchWaiting)
+			v, err := h.dispatch.State(gctx, q.TenantID, r, clk.started, clk.cutoff, n.dispatchRoad, n.dispatchWaiting)
 			dispatch = v
 			return wrap("dispatch", err)
 		})
 	}
 	if n.stockPerKind > 0 {
 		group.Go(func() error {
-			today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
-			v, err := h.inventory.StockAlerts(gctx, q.TenantID, today, n.stockPerKind)
+			v, err := h.inventory.StockAlerts(gctx, q.TenantID, clk.today, n.stockPerKind)
 			stock = v
 			return wrap("stock alerts", err)
 		})
@@ -322,14 +336,14 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.agenda {
 		group.Go(func() error {
-			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), cutoff, n.agendaRows)
+			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), clk.cutoff, n.agendaRows)
 			agenda = v
 			return wrap("reminders", err)
 		})
 	}
-	if n.approvalRows > 0 {
+	if n.approvalRows > 0 && q.decides() {
 		group.Go(func() error {
-			v, err := h.identity.PendingApprovals(gctx, q.TenantID, q.MembershipID, n.approvalRows)
+			v, err := q.Approvals.Decidable(gctx, q.TenantID, n.approvalRows)
 			approvals = v
 			return wrap("approvals", err)
 		})
@@ -364,8 +378,9 @@ type resolved struct {
 
 func (n resolved) lead(id string) homefacts.LeadName { return n.leads[id] }
 
-// resolve names every customer lead and product the rows need.
-func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gathered) (resolved, error) {
+// resolve names every customer lead and product the rows need. The dispatch rows reach
+// their customers through their orders inside the same lead restriction.
+func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, g gathered) (resolved, error) {
 	var out resolved
 	var products map[string]string
 	var members map[string]homefacts.MemberName
@@ -393,7 +408,7 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gath
 		leadIDs := g.leadIDs()
 		var orders map[string]homefacts.OrderRow
 		if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
-			rows, err := h.orders.Customers(gctx, tenantID, orderIDs)
+			rows, err := h.orders.Customers(gctx, tenantID, r, orderIDs)
 			if err != nil {
 				return wrap("order customers", err)
 			}

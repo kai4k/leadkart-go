@@ -129,11 +129,21 @@ func (h *HomeFacts) Queues(ctx context.Context, tenantID tenancy.ID, r homefacts
 // Recent satisfies [homefacts.OrdersFacts].
 func (h *HomeFacts) Recent(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit int) ([]homefacts.OrderRow, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.OrderRow, error) {
-		rows, err := q.HomeRecentOrders(ctx, db.HomeRecentOrdersParams{
-			TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
-			//nolint:gosec // limit is a small constant chosen by the Home (at most a handful of rows)
-			RowLimit: int32(limit),
-		})
+		//nolint:gosec // limit is a small constant chosen by the Home (at most a handful of rows)
+		rowLimit := int32(limit)
+		var rows []db.HomeRecentOrdersRow
+		var err error
+		switch {
+		case !s.r.Restricted:
+			rows, err = q.HomeRecentOrders(ctx, db.HomeRecentOrdersParams{TenantID: s.tenant, RowLimit: rowLimit})
+		case len(s.leads) > 0:
+			// A restricted scope reads its own leads' orders (review RG1-I3).
+			var mine []db.HomeRecentOrdersOfLeadsRow
+			mine, err = q.HomeRecentOrdersOfLeads(ctx, db.HomeRecentOrdersOfLeadsParams{TenantID: s.tenant, LeadIds: s.leads, RowLimit: rowLimit})
+			for _, row := range mine {
+				rows = append(rows, db.HomeRecentOrdersRow(row))
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("orders home: recent: %w", err)
 		}
@@ -257,13 +267,15 @@ func (h *HomeFacts) TopProducts(ctx context.Context, tenantID tenancy.ID, r home
 }
 
 // Customers satisfies [homefacts.OrdersFacts].
-func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]homefacts.OrderRow, error) {
-	return read(ctx, h, tenantID, homefacts.LeadRestriction{}, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
+func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, orderIDs []string) (map[string]homefacts.OrderRow, error) {
+	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
 		ids, err := listLeadIDs(orderIDs) // a list of uuids
 		if err != nil {
 			return nil, err
 		}
-		rows, err := q.HomeOrderCustomers(ctx, db.HomeOrderCustomersParams{TenantID: s.tenant, OrderIds: ids})
+		rows, err := q.HomeOrderCustomers(ctx, db.HomeOrderCustomersParams{
+			TenantID: s.tenant, OrderIds: ids, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("orders home: customers: %w", err)
 		}

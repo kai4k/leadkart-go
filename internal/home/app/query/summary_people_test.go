@@ -31,20 +31,27 @@ func (f *fakeReminders) Agenda(_ context.Context, _ tenancy.ID, membershipID str
 }
 
 type fakeIdentity struct {
-	mu        sync.Mutex
-	approvals homefacts.Approvals
-	names     map[string]homefacts.MemberName
-	members   int64
-	calls     int
-	gotWho    string
-	asked     []string
+	mu      sync.Mutex
+	names   map[string]homefacts.MemberName
+	members int64
+	calls   int
+	asked   []string
 }
 
-func (f *fakeIdentity) PendingApprovals(_ context.Context, _ tenancy.ID, who string, _ int) (homefacts.Approvals, error) {
+// fakeQueue is the caller's approver queue (bound by the port in production).
+type fakeQueue struct {
+	mu        sync.Mutex
+	decides   bool
+	approvals homefacts.Approvals
+	calls     int
+}
+
+func (f *fakeQueue) Decides() bool { return f.decides }
+
+func (f *fakeQueue) Decidable(context.Context, tenancy.ID, int) (homefacts.Approvals, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	f.gotWho = who
 	return f.approvals, nil
 }
 
@@ -67,9 +74,11 @@ func (f *fakeIdentity) ActiveMembers(context.Context, tenancy.ID) (int64, error)
 func askAs(t *testing.T, f deps, kind query.Kind, perms ...string) query.Summary {
 	t.Helper()
 	f.o = cmpOr(f.o, &fakeOrders{offset: 330})
-	s, err := handlerFull(f).Handle(t.Context(), query.Query{
-		TenantID: tenantID, MembershipID: "mem-1", Kind: kind, Has: has(perms...), Scope: leadscope.All(), Tier: "all",
-	})
+	q := query.Query{TenantID: tenantID, MembershipID: "mem-1", Kind: kind, Has: has(perms...), Scope: leadscope.All(), Tier: "all"}
+	if f.q != nil {
+		q.Approvals = f.q
+	}
+	s, err := handlerFull(f).Handle(t.Context(), q)
 	require.NoError(t, err)
 	return s
 }
@@ -112,20 +121,27 @@ func TestNextVisit_IsTheNextReminderToday_AbsentWhenNothingIsLeft(t *testing.T) 
 	require.NotNil(t, s.Widgets.FollowUps)
 }
 
-func TestApprovals_ArePermissionRequests_ForWhoMayApprove_NeverTheirOwn(t *testing.T) {
+// Review RG1-I2: the approvals are the caller's approver queue, exactly: present when that
+// queue lets the caller decide anything, absent otherwise, whatever permission they hold.
+func TestApprovals_AreTheCallersApproverQueue_NotAPermission(t *testing.T) {
 	t.Parallel()
 	asked := time.Date(2026, 11, 23, 12, 35, 0, 0, time.UTC)
-	i := &fakeIdentity{approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{
+	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{
 		{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: asked}, {ID: "q2", RequesterName: "Priya Nair", CreatedAt: asked.Add(time.Hour)},
 	}}}
-	s := askAs(t, deps{id: i}, query.KindOwner, "identity.roles.approve")
+	s := askAs(t, deps{q: q}, query.KindOwner)
 	require.Equal(t, &query.Approvals{Count: 2, OldestAt: "2026-11-23T18:05:00+05:30", Items: []query.ApprovalItem{
 		{ID: "q1", Kind: "permission", RequesterName: "Amit Deshmukh"}, {ID: "q2", Kind: "permission", RequesterName: "Priya Nair"},
-	}}, s.Widgets.Approvals)
-	require.Equal(t, "mem-1", i.gotWho)
-	require.Nil(t, askAs(t, deps{id: i}, query.KindOwner).Widgets.Approvals)
+	}}, s.Widgets.Approvals, "the queue decides, not identity.roles.approve")
 
-	empty := askAs(t, deps{id: &fakeIdentity{}}, query.KindOwner, "identity.roles.approve")
+	nope := &fakeQueue{approvals: q.approvals}
+	s = askAs(t, deps{q: nope}, query.KindOwner, "identity.roles.approve")
+	require.Nil(t, s.Widgets.Approvals, "a caller the queue lets decide nothing has no approvals, the permission notwithstanding")
+	require.Nil(t, s.Widgets.Today, "and no permission-requests row")
+	require.Zero(t, nope.calls, "and the queue is never read")
+	require.Nil(t, askAs(t, deps{}, query.KindOwner, "identity.roles.approve").Widgets.Approvals, "no queue bound: absent")
+
+	empty := askAs(t, deps{q: &fakeQueue{decides: true}}, query.KindOwner)
 	require.Equal(t, &query.Approvals{Items: []query.ApprovalItem{}}, empty.Widgets.Approvals, "nothing waiting: an empty list, no oldest")
 }
 
@@ -133,7 +149,10 @@ func TestTeamPerformance_IsWhatEachMemberSold_NamedInOneCall_WithoutTargets(t *t
 	t.Parallel()
 	o := &fakeOrders{offset: 330, sellers: []homefacts.SellerSale{{MembershipID: "m1", SoldPaise: 69000000}, {MembershipID: "m2", SoldPaise: 100}, {MembershipID: "m3", SoldPaise: 5}}}
 	i := &fakeIdentity{names: map[string]homefacts.MemberName{"m1": {PersonID: "p1", Name: "Priya Nair"}, "m2": {PersonID: "p2", Name: "Amit Deshmukh"}}}
-	s := askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view")
+	// Review RG1-I1: the numbers are orders data, the names identity's: both permissions.
+	require.Nil(t, askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view").Widgets.TeamPerformance, "no orders permission, absent")
+	require.Nil(t, askAs(t, deps{o: o, id: i}, query.KindOwner, "orders.orders.read").Widgets.TeamPerformance, "no users permission, absent")
+	s := askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view", "orders.orders.read")
 	require.Equal(t, &query.TeamPerformance{Period: "2026-11", Items: []query.TeamMember{
 		{PersonID: "p1", Name: "Priya Nair", SoldPaise: 69000000}, {PersonID: "p2", Name: "Amit Deshmukh", SoldPaise: 100},
 	}}, s.Widgets.TeamPerformance, "a seller with no resolvable name is left out")

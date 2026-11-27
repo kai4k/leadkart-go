@@ -85,8 +85,8 @@ func (f *fakeOrders) TopProducts(_ context.Context, _ tenancy.ID, r homefacts.Le
 	defer f.touch(r)()
 	return f.topProducts, f.err
 }
-func (f *fakeOrders) Customers(context.Context, tenancy.ID, []string) (map[string]homefacts.OrderRow, error) {
-	f.calls.Add(1)
+func (f *fakeOrders) Customers(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ []string) (map[string]homefacts.OrderRow, error) {
+	defer f.touch(r)()
 	return f.customers, f.err
 }
 func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.SellerSale, error) {

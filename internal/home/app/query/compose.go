@@ -58,6 +58,8 @@ func (h SummaryHandler) widgetsFor(q Query) wanted {
 	switch q.Kind {
 	case KindOwner:
 		w.ownerWidgets(q.Has)
+		// The approvals follow the caller's approver queue exactly (review RG1-I2).
+		w.approvals = q.decides()
 	case KindOffice:
 		w.officeWidgets(q.Has)
 	case KindRep:
@@ -72,10 +74,11 @@ func (w *wanted) ownerWidgets(has func(string) bool) {
 	w.campus = anyOf(has, permLeadsRead, permOrdersRead, permStockRead, permDispatchRead, permUsersView, permPaymentsRead)
 	w.ordersMonth = has(permOrdersReadAll)
 	w.paymentsAge = has(permPaymentsRead)
-	w.activity = has(permUsersView)
-	w.teamPerf = has(permUsersView)
+	// The activity is the payments received; the team numbers are orders data named by
+	// identity (review RG1-I1): each follows the permission of the list it summarises.
+	w.activity = has(permPaymentsRead)
+	w.teamPerf = has(permUsersView) && has(permOrdersRead)
 	w.topProducts = has(permCatalogRead) && has(permOrdersReadAll)
-	w.approvals = has(permRolesApprove)
 }
 
 func (w *wanted) officeWidgets(has func(string) bool) {
@@ -223,12 +226,11 @@ func myOrders(rows []homefacts.OrderRow, nm resolved) *MyOrders {
 }
 
 func invoicesToRaise(clk clock, w homefacts.WaitingOrders, nm resolved) *InvoicesToRaise {
-	cutoff := clk.started.AddDate(0, 0, -1)
 	out := &InvoicesToRaise{Count: w.Total, Items: make([]InvoiceToRaise, 0, len(w.Oldest))}
 	for _, r := range w.Oldest {
 		n := nm.lead(r.CustomerLeadID)
 		it := InvoiceToRaise{ID: r.ID, Ref: r.Number, Name: n.Name, Place: n.City, Items: r.Items, AmountPaise: r.TotalPaise}
-		if r.At.Before(cutoff) {
+		if r.At.Before(clk.cutoff) {
 			it.Flag = new(flagOver24h)
 		}
 		out.Items = append(out.Items, it)
@@ -272,10 +274,9 @@ func collections(clk clock, got []homefacts.DayAmount) *Collections {
 func paymentReminders(clk clock, rc homefacts.Receivables, nm resolved) *PaymentReminders {
 	out := &PaymentReminders{Count: rc.OverdueInvoices, Items: make([]PaymentReminder, 0, len(rc.Oldest))}
 	for _, r := range rc.Oldest {
-		due := r.IssuedAt.In(clk.loc).AddDate(0, 0, clk.policy.CreditTermsDays)
 		out.Items = append(out.Items, PaymentReminder{
 			ID: r.InvoiceID, Ref: r.InvoiceNumber, Name: nm.lead(r.CustomerLeadID).Name,
-			Due: due.Format(time.DateOnly), Days: int64(clk.started.Sub(due).Hours() / 24), AmountPaise: r.OutstandingPaise,
+			Due: dueDate(clk, r.IssuedAt).Format(time.DateOnly), Days: daysOverdue(clk, r.IssuedAt), AmountPaise: r.OutstandingPaise,
 		})
 	}
 	return out
@@ -325,7 +326,7 @@ func onTheRoad(clk clock, road []homefacts.Consignment, nm resolved) *OnTheRoad 
 // stockAlerts turns the alerts into rows: a batch row's id is the batch, a low-stock row's the
 // product; Days is the days left to the printed expiry (or past it, for an expired batch).
 func stockAlerts(clk clock, a homefacts.StockAlerts) *StockAlerts {
-	today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
+	today := clk.today
 	out := &StockAlerts{Items: make([]Row, 0, len(a.Items))}
 	for _, it := range a.Items {
 		row := Row{ID: it.BatchID, Kind: it.Kind, Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber}}

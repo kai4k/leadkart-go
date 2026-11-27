@@ -143,7 +143,16 @@ type OrdersFacts interface {
 	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
 	// Customers answers, for each order id, the order's customer lead and size (the
 	// company's own orders, for the Dispatch rows): a primary-key lookup per id, one call.
-	Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]OrderRow, error)
+	// An order outside the lead restriction is left out (defence in depth: the Dispatch
+	// rows are already read inside it).
+	Customers(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, orderIDs []string) (map[string]OrderRow, error)
+}
+
+// OrderLister answers which orders belong to a set of customer leads. The orders are
+// Orders' data, so the composition root binds it for a module that may not read the
+// orders schema (a consignment note follows the lead scope of its order, ADR 0076 N-9).
+type OrderLister interface {
+	OrderIDsOfLeads(ctx context.Context, tenantID tenancy.ID, leadIDs []string) ([]string, error)
 }
 
 // Consignment is one consignment note as a Home row shows it. The customer is not here:
@@ -174,9 +183,11 @@ type DispatchState struct {
 
 // DispatchReader is what Dispatch states about its own consignment notes for the Home.
 type DispatchReader interface {
-	// State reads the open consignment notes as of now; sendCutoff is the instant before
-	// which a waiting note has waited too long. At most roadRows and waitingRows rows.
-	State(ctx context.Context, tenantID tenancy.ID, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
+	// State reads the open consignment notes as of now, inside the lead restriction (the
+	// notes of the orders of those leads, the scope of the dispatch list, ADR 0076 N-9);
+	// sendCutoff is the instant before which a waiting note has waited too long. At most
+	// roadRows and waitingRows rows.
+	State(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
 }
 
 // Stock alert kinds.
@@ -269,11 +280,22 @@ type MemberName struct {
 	Name     string
 }
 
+// ApprovalQueue is the caller's own approver queue, bound to them by the port (review
+// RG1-I2): the pending permission requests the caller may decide under exactly the rules of
+// the queue GET /permission-requests?role=approver opens (a decider below the Admin tier
+// sees only the requests of members who report to them; a request they may not deny is
+// left out; never their own). The Home's count is that queue's length.
+type ApprovalQueue interface {
+	// Decides reports whether the caller may decide any request at all (the queue's own
+	// pre-check: false for an impersonation session or a member with no deciding authority).
+	Decides() bool
+	// Decidable counts the requests the caller may decide and returns the longest-waiting
+	// rows of them, oldest first.
+	Decidable(ctx context.Context, tenantID tenancy.ID, rows int) (Approvals, error)
+}
+
 // IdentityReader is what Identity states about the company's people for the Home.
 type IdentityReader interface {
-	// PendingApprovals reads the permission requests waiting for a decision, leaving out the
-	// caller's own (nobody decides their own), at most rows of them.
-	PendingApprovals(ctx context.Context, tenantID tenancy.ID, callerMembershipID string, rows int) (Approvals, error)
 	// MemberNames answers the name and person of each membership id of the company, any
 	// status (a leaver's name still resolves). One call per Home.
 	MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]MemberName, error)

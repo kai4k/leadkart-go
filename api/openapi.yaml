@@ -213,6 +213,8 @@ tags:
     description: Quotation / Order / Invoice / CreditNote / Payment aggregates — quote→order fulfillment lifecycle + gapless FY invoice numbering per BRD §6.4 (ADR 0063)
   - name: company
     description: Company commerce settings - the versioned policy, its history and the company own GST rate list (ADR 0070)
+  - name: home
+    description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
 
 security:
   - BearerAuth: []
@@ -247,7 +249,10 @@ paths:
             real account keeps its own counter, an address with no account a counter keyed
             by a hash of the email, and a malformed email always answers `9`), so it says
             nothing about whether an account exists. The attempt that crosses the threshold
-            is the `423`, never a `401` with `0`.
+            is the `423`, never a `401` with `0`. A person with no usable membership who
+            sends the RIGHT password gets exactly the answer of a wrong one: the attempt
+            counts, the countdown goes on, and on the tenth try it is the `423`. Only a
+            sign-in that opens a session clears the count.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -259,7 +264,8 @@ paths:
             password for the same person is the ordinary `401 invalid_credentials`, and
             counts toward the same pause as an unknown email's. The web says "Your sign-in
             at your company has been turned off. Ask your company's admin to turn it back
-            on." and never names the reason.
+            on." and never names the reason. It is also the answer when the person is
+            deactivated or suspended while the sign-in is being completed.
 
             `tenant_suspended`: the password was CORRECT but the person's company is
             suspended (an operator suspended it; reactivation restores sign-in). It is
@@ -4722,14 +4728,15 @@ paths:
 
   /api/v1/home/summary:
     get:
-      tags: [orders]
+      tags: [home]
       summary: The Home screen's widgets, one call per Home (web contract A-1)
       description: |
         One call per Home. `kind` is the Home the web renders (`owner`, `office`, `rep` or
         `accounts`); an unknown kind is `400 invalid_kind`. Go answers only that kind's widgets, and
         only the ones the caller may see: a widget the caller lacks the permission for is ABSENT from
-        `widgets` (never `null`, never a locked placeholder). The route itself needs any one of the
-        permissions a widget needs (`x-required-permissions`), else 403.
+        `widgets` (never `null`, never a locked placeholder). The Home is every member's landing
+        page: the route needs only a signed-in member, and a member who may see no widget gets a
+        `200` whose `widgets` is `{}` (never a `403`).
 
         `scope` is the widest of `own`, `team`, `all` the caller's orders permissions grant
         (`orders.orders.read_all` is `all`, `read_team` is `team`), resolved ONCE per request; every
@@ -4744,28 +4751,18 @@ paths:
         (`credit.default_terms_days`): invoices carry no due date of their own. Money owed is read from
         a projection kept in the transaction of every invoice, payment and credit note, never a scan
         of the invoices.
-
-        Widgets, in the order they were built:
-        `orders_month` (owner, `orders.orders.read_all`): the month's orders by state (`cancelled` and
-        empty states left out, in lifecycle order), `open` = everything not `complete`,
-        `waiting_over_24h_for_invoice` = packed orders waiting longer than a day.
-        `my_orders` (rep, `orders.orders.read`): the caller's four newest orders in their scope; `name`
-        is the customer's name, `state` Go's order state.
-        `invoices_to_raise` (accounts, `orders.invoices.read`): packed orders waiting for an invoice,
-        oldest first, at most four, `flag` `over_24h` when waiting longer than a day; `id` is the order id.
-      x-required-permissions: [orders.orders.read_all, orders.orders.read, orders.invoices.read, orders.payments.read, identity.users.view, inventory.stock.read, inventory.catalog.read, dispatch.consignment_notes.read, crm.leads.read, identity.roles.approve]
       parameters:
         - $ref: '#/components/parameters/XTenantId'
         - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
       responses:
         '200':
-          description: The Home's widgets
+          description: The Home's widgets (`{}` when the caller may see none)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HomeSummary' }
         '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { description: "`tenant_scope_not_supported` only: the Home is the caller's own company's; an operator's `X-Tenant-Id` scope is refused. Never for missing permissions.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders:
@@ -6234,8 +6231,10 @@ components:
           minimum: 0
           description: |
             Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
-            tried before the account pauses (`423`). Present for every address with the same
-            countdown; absent on a refusal that is not a counted failed attempt.
+            tried before the account pauses (`423`). Present on EVERY `401 invalid_credentials`
+            of the login, for every address, with the same countdown. A right password that
+            cannot become a session (no active membership, the credential changed meanwhile)
+            counts exactly like a wrong one.
         reason:
           type: string
           description: |
@@ -6247,7 +6246,7 @@ components:
         current_version:
           type: integer
           format: int64
-          description: 'Present only on `409 settings_version_conflict`: the stored policy version to reload.'
+          description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`). Absent everywhere else.'
         errors:
           type: object
           description: 'Field-level errors (RFC 9457 §3.1 extension). Key = JSON field name; value = list of error strings.'
@@ -7799,7 +7798,7 @@ components:
       required: [batch_id, assigned, skipped, remaining]
       properties:
         batch_id:  { type: string, format: uuid }
-        assigned:  { type: integer, description: Tasks now with the target, including ones it already held }
+        assigned:  { type: integer, description: 'Tasks now with the target, including ones it already held' }
         skipped:
           type: array
           items:
@@ -8488,6 +8487,7 @@ components:
           properties:
             orders_month:
               type: object
+              description: 'Owner, `orders.orders.read_all`. The month''s orders by state (`cancelled` and empty states left out, in lifecycle order); `open` is everything not `complete`; `waiting_over_24h_for_invoice` is the packed orders waiting longer than a day.'
               required: [period, total, by_state, open, waiting_over_24h_for_invoice]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8504,6 +8504,7 @@ components:
                 waiting_over_24h_for_invoice: { type: integer, format: int64 }
             my_orders:
               type: object
+              description: 'Rep, `orders.orders.read`. The four newest orders in the caller''s scope; `name` is the customer''s name, `state` Go''s order state.'
               required: [items]
               properties:
                 items:
@@ -8520,6 +8521,7 @@ components:
                       state: { type: string }
             invoices_to_raise:
               type: object
+              description: 'Accounts, `orders.invoices.read`. Packed orders waiting for an invoice, oldest first, at most four; `id` is the order id.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
@@ -8535,7 +8537,11 @@ components:
                       name: { type: string }
                       place: { type: string }
                       items: { type: integer, format: int64 }
-                      flag: { type: [string, 'null'], enum: [over_24h, null] }
+                      flag:
+                        description: '`over_24h` when the order has waited more than a day for its invoice; null otherwise.'
+                        anyOf:
+                          - { type: string, enum: [over_24h] }
+                          - { type: 'null' }
                       amount_paise: { type: integer, format: int64 }
             campus:
               type: object
@@ -8622,7 +8628,7 @@ components:
                 customers_over_30: { type: integer, format: int64 }
             approvals:
               type: object
-              description: 'Owner, `identity.roles.approve`. Permission requests waiting for a decision, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `oldest_at` is absent when none waits.'
+              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting five, oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
@@ -8639,7 +8645,7 @@ components:
                       requester_name: { type: string }
             top_products:
               type: object
-              description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers by quantity times sale price, at most five, best first; `of_paise` is null.'
+              description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers, at most five, best first; `value_paise` is what was sold, measured as the value of the lines before tax (quantity times sale price), the same measure as `team_performance.sold_paise`; `of_paise` is null.'
               required: [period, items]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8656,7 +8662,7 @@ components:
                       of_paise: { type: [integer, 'null'] }
             team_performance:
               type: object
-              description: 'Owner, `identity.users.view`. What each member''s orders sold this month, at most five. There is NO `target_paise`: Go stores no sales targets.'
+              description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member''s orders sold this month, at most five; `sold_paise` is the value of the lines before tax (the orders'' subtotal), the same measure as `top_products.value_paise`, so the two compare. There is NO `target_paise`: Go stores no sales targets.'
               required: [period, items]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8672,7 +8678,7 @@ components:
                       sold_paise: { type: integer, format: int64 }
             recent_activity:
               type: object
-              description: 'Owner, `identity.users.view`. The six newest payments received (`kind` `payment_received`); other kinds are not produced yet.'
+              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The six newest payments received (`kind` `payment_received`), inside the caller''s orders scope; other kinds are not produced yet.'
               required: [items]
               properties:
                 items:
@@ -8694,7 +8700,18 @@ components:
               properties:
                 packed: { type: integer, format: int64 }
                 total: { type: integer, format: int64 }
-                items: { type: array, maxItems: 0, items: { type: object } }
+                items:
+                  type: array
+                  maxItems: 0
+                  description: 'Always empty today; the shape of a row is the contract''s (A-1), kept for the day orders are packed in parts.'
+                  items:
+                    type: object
+                    required: [id, name, packed, of]
+                    properties:
+                      id: { type: string }
+                      name: { type: string }
+                      packed: { type: integer, format: int64 }
+                      of: { type: integer, format: int64 }
             stock_alerts:
               type: object
               description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most three of each; `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
@@ -8809,7 +8826,11 @@ components:
       properties:
         id: { type: string }
         kind: { type: string }
-        flag: { type: [string, 'null'], enum: [overdue, expiring, expired, late, over_24h, held, low, null] }
+        flag:
+          description: 'What makes the row stand out; null when nothing does.'
+          anyOf:
+            - { type: string, enum: [overdue, expiring, expired, late, over_24h, held, low] }
+            - { type: 'null' }
         subject: { $ref: '#/components/schemas/HomeSubject' }
         amount_paise: { type: [integer, 'null'], format: int64 }
 

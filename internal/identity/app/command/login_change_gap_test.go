@@ -57,6 +57,11 @@ func TestLogin_PasswordChangedBetweenVerifyAndInsert_IsRefused(t *testing.T) {
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("login that verified the old password after the change = %v, want ErrInvalidCredentials", err)
 	}
+	// Review RG1-M1: the refusal is a wrong password's, countdown included (a 401
+	// without attempts_left would say the password was right).
+	if left, ok := command.AttemptsLeftFromError(err); !ok || left != person.MaxFailedLogins-1 {
+		t.Fatalf("tries left = %d (carried %v), want %d", left, ok, person.MaxFailedLogins-1)
+	}
 	fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
 	if err != nil {
 		t.Fatal(err)

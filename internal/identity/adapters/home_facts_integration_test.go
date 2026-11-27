@@ -1,15 +1,19 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
+// arch-test:parallel-safe — the names test uses fresh tenants and persons on the shared pgtest
+//   container (RLS isolation) and asserts no plan; the plan gate is serial (it changes the shared
+//   statistics) and so runs before it.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 // arch-test:sql-contract — the Home reads of identity (home_facts.sql), run on real Postgres under RLS.
+// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+//   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test
 
 import (
+	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -21,18 +25,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-func TestHomeFacts_ApprovalsMembersAndNames(t *testing.T) {
+func TestHomeFacts_MembersAndNames(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	persons, members := adapters.NewPersonRepository(pool, tx), adapters.NewMembershipRepository(pool, tx)
-	tenants, reqs := adapters.NewTenantRepository(pool, tx), adapters.NewPermissionRequestRepository(pool, tx)
+	tenants := adapters.NewTenantRepository(pool, tx)
 	facts := adapters.NewHomeFacts(pool, tx)
 	tn, other := seedTenant(t, tenants).ID(), seedTenant(t, tenants).ID()
 
@@ -51,35 +53,9 @@ func TestHomeFacts_ApprovalsMembersAndNames(t *testing.T) {
 		return m.ID(), p.ID().String()
 	}
 	asha, ashaPerson := seed(tn, "Asha", "Rao", true)
-	bob, _ := seed(tn, "Bob", "Approver", true)
+	seed(tn, "Bob", "Active", true)
 	leaver, _ := seed(tn, "Vikram", "Leaver", false)
 	foreign, _ := seed(other, "Eve", "Elsewhere", true)
-
-	file := func(tid tenant.ID, who membership.ID, perm string, at time.Time) *permissionrequest.Request {
-		t.Helper()
-		r, err := permissionrequest.New(permissionrequest.ID(ids.NewV7().String()), tid, who, permission.FromConstant(perm), 7, "needed for the quarterly close", at)
-		require.NoError(t, err)
-		require.NoError(t, reqs.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), r))
-		return r
-	}
-	p := permission.IdentityPermissions
-	first := file(tn, asha, p.Crm.Leads.Read, testNow)
-	second := file(tn, asha, p.Crm.Leads.ReadAll, testNow.Add(time.Minute))
-	file(tn, bob, p.Crm.Leads.Assign, testNow.Add(2*time.Minute)) // Bob's own: he cannot decide it
-	cancelled := file(tn, asha, p.Inventory.Stock.Read, testNow.Add(3*time.Minute))
-	file(other, foreign, p.Crm.Leads.Read, testNow)
-	require.NoError(t, reqs.UpdateByID(tenancy.WithID(t.Context(), tenancy.ID(tn.String())), tn, cancelled.ID(), func(r *permissionrequest.Request) (bool, error) {
-		return true, r.Cancel(testNow.Add(5 * time.Minute))
-	}))
-
-	got, err := facts.PendingApprovals(t.Context(), tenancy.ID(tn.String()), bob.String(), 1)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, got.Count, "Bob's own request, the cancelled one and another company's are not his to decide")
-	require.Len(t, got.Oldest, 1)
-	require.Equal(t, first.ID().String(), got.Oldest[0].ID, "the longest-waiting first")
-	require.Equal(t, "Asha Rao", got.Oldest[0].RequesterName)
-	require.WithinDuration(t, testNow, got.Oldest[0].CreatedAt, time.Second)
-	_ = second
 
 	names, err := facts.MemberNames(t.Context(), tenancy.ID(tn.String()), []string{asha.String(), leaver.String(), foreign.String(), ids.NewV7().String()})
 	require.NoError(t, err)
@@ -93,21 +69,73 @@ func TestHomeFacts_ApprovalsMembersAndNames(t *testing.T) {
 	require.EqualValues(t, 2, active, "Asha and Bob; the leaver is inactive")
 }
 
-func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
+// seedRealisticPeople fills a company of 3,000 members (a tenth of them gone) beside twenty
+// others of 200, with their persons, as the schema owner, and gathers the planner statistics as
+// the owner does (the application role does not own the tables, and PostgreSQL then skips its
+// ANALYZE with only a warning). The rows go away with the test. It returns five of the
+// company's membership ids, the names a Home row asks for.
+func seedRealisticPeople(t *testing.T, tid string) []string {
+	t.Helper()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	for _, stmt := range []string{
+		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
+		`INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
+		 SELECT md5('hp' || c.k || '-' || g)::uuid, 'hp' || c.k || '-' || g || '@home.test', 'First' || g, 'Last', 'x', gen_random_uuid(), now()
+		 FROM (SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g`,
+		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
+		 SELECT md5('hm' || c.k || '-' || g)::uuid, md5('hp' || c.k || '-' || g)::uuid, c.tid,
+		        CASE WHEN g % 10 = 0 THEN 'inactive' ELSE 'active' END, now() - (g || ' minutes')::interval
+		 FROM (SELECT 0 AS k, 3000 AS n, $1::uuid AS tid UNION ALL SELECT k, 200, md5('ht' || k)::uuid FROM generate_series(1, 20) k) c
+		 CROSS JOIN LATERAL generate_series(1, c.n) g`,
+	} {
+		var args []any
+		if strings.Contains(stmt, "$1") {
+			args = append(args, tid)
+		}
+		_, err = owner.Exec(ctx, stmt, args...)
+		require.NoError(t, err, stmt)
+	}
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE id::text IN (SELECT md5('hm' || c.k || '-' || g) FROM
+			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE email LIKE 'hp%@home.test'`)
+	})
+	for _, table := range []string{"identity.persons", "identity.tenant_memberships"} {
+		_, err = owner.Exec(ctx, "ANALYZE "+table)
+		require.NoError(t, err)
+	}
+	memberIDs := make([]string, 0, 5)
+	for g := 1; g <= 5; g++ {
+		var id string
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hm0-' || $1::int)::uuid::text`, g).Scan(&id))
+		memberIDs = append(memberIDs, id)
+	}
+	return memberIDs
+}
+
+// The Home statements as the application runs them, under RLS, planned custom and generic on a
+// realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
+// is set, and a sequential scan fails. The names are primary-key probes of the asked members and
+// their persons (uq_memberships_id_tenant, persons_pkey); the active count reads the company's
+// own members through idx_memberships_tenant (bounded by the company, never another company's)
+// and leaves the leavers out.
+func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := repoFixture(t)
 	tid := ids.NewV7().String()
+	members := seedRealisticPeople(t, tid)
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)
 	defer conn.Release()
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
-	_, err = conn.Exec(t.Context(), "SET enable_seqscan = off")
-	require.NoError(t, err)
 
-	named := map[string]any{"tenant_id": tid, "caller": ids.NewV7().String(), "row_limit": int32(5), "ids": []string{ids.NewV7().String()}}
-	for name, index := range map[string]string{
-		"HomePendingApprovals": `"Index Name": "idx_permission_requests_tenant_pending"`,
-		"HomeMemberNames":      `"Index Name": "`,
-		"HomeActiveMembers":    `"Index Name": "idx_memberships_tenant`,
+	named := map[string]any{"tenant_id": tid, "ids": members}
+	for name, indexes := range map[string][]string{
+		"HomeMemberNames":   {"uq_memberships_id_tenant", "persons_pkey"},
+		"HomeActiveMembers": {"idx_memberships_tenant"},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -119,7 +147,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			got, perr := plan(tx)
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)
-			require.Contains(t, got, index, "%s (%s):\n%s", name, mode, got)
+			for _, index := range indexes {
+				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+			}
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}
 	}

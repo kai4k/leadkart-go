@@ -40,6 +40,8 @@ var selfServiceRoutes = map[string]string{
 	"POST /api/v1/permission-requests/{requestId}/approve": "ADR 0069 A6: decided by authority.MayApprove / MayDeny inside the command",
 	"POST /api/v1/permission-requests/{requestId}/deny":    "ADR 0069 A6: decided by authority.MayApprove / MayDeny inside the command",
 	"POST /api/v1/permission-requests/{requestId}/cancel":  "ADR 0055 §8: handler-inline requester-only",
+	// The Home (REJECT scope): every member's landing page (web review RW1-I1, controller ruling).
+	"GET /api/v1/home/summary": "handler-inline authority: each widget is gated by its own app's permission (authn.Satisfies) and absent otherwise; a member who may see none gets 200 with no widget",
 	// Infrastructure served by cmd/api: no tenant data.
 	"GET /{$}":          "infra: root redirect to docs",
 	"GET /favicon.ico":  "infra",

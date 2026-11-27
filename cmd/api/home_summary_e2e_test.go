@@ -81,10 +81,21 @@ func TestE2E_HomeSummary_RefusesWhatItShould(t *testing.T) {
 	st, _ = f.homeSummary(t, "", "owner")
 	require.Equal(t, http.StatusUnauthorized, st)
 
-	// A member with no permission any widget needs has no Home to show: 403.
+	// The Home is everyone's landing page (web review RW1-I1): a member with no permission
+	// any widget needs still gets a 200, with no widget in it (each stays absent per its own
+	// gate), never a 403.
 	_, memberTok := f.createMemberAndLogin(t, owner, "homeplain")
-	st, _ = f.homeSummary(t, memberTok, "owner")
-	require.Equal(t, http.StatusForbidden, st)
+	for _, kind := range []string{"owner", "office", "rep", "accounts"} {
+		st, body = f.homeSummary(t, memberTok, kind)
+		require.Equal(t, http.StatusOK, st, string(body))
+		var raw struct {
+			Kind    string                     `json:"kind"`
+			Widgets map[string]json.RawMessage `json:"widgets"`
+		}
+		require.NoError(t, json.Unmarshal(body, &raw))
+		require.Equal(t, kind, raw.Kind)
+		require.Empty(t, raw.Widgets, "%s: no widget the member may not see: %s", kind, body)
+	}
 }
 
 func keys(m map[string]json.RawMessage) []string {

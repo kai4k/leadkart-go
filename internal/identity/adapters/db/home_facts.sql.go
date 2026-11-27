@@ -27,16 +27,20 @@ func (q *Queries) HomeActiveMembers(ctx context.Context, tenantID pgtype.UUID) (
 }
 
 const homeMemberNames = `-- name: HomeMemberNames :many
+
 SELECT m.id AS membership_id, m.person_id, p.first_name, p.last_name
-FROM   identity.tenant_memberships m
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, person_id FROM identity.tenant_memberships
+    WHERE  tenant_id = $2::uuid AND id = x.id
+    LIMIT  1
+) m
 JOIN   identity.persons p ON p.id = m.person_id
-WHERE  m.tenant_id = $1::uuid
-AND    m.id = ANY($2::uuid[])
 `
 
 type HomeMemberNamesParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type HomeMemberNamesRow struct {
@@ -46,10 +50,15 @@ type HomeMemberNamesRow struct {
 	LastName     string
 }
 
+// Identity module — the reads behind the Home summary (web contract A-1). Read-only,
+// tenant-scoped by RLS and by the tenant_id predicate. The pending approvals are not here:
+// the Home reads the caller's approver queue itself (review RG1-I2), the decider rules
+// included, through the composition root.
 // The name and person of the given members of the company, any status (a leaver's name
-// still resolves): a primary-key probe per id.
+// still resolves): a primary-key probe per id, driven by the ids (the LIMIT keeps the
+// planner from flattening the probe into a read of the company's members; review RG1-I4).
 func (q *Queries) HomeMemberNames(ctx context.Context, arg HomeMemberNamesParams) ([]HomeMemberNamesRow, error) {
-	rows, err := q.db.Query(ctx, homeMemberNames, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, homeMemberNames, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,66 +71,6 @@ func (q *Queries) HomeMemberNames(ctx context.Context, arg HomeMemberNamesParams
 			&i.PersonID,
 			&i.FirstName,
 			&i.LastName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const homePendingApprovals = `-- name: HomePendingApprovals :many
-
-SELECT r.id, r.created_at, p.first_name, p.last_name,
-       (count(*) OVER ())::bigint AS total
-FROM   identity.permission_requests r
-JOIN   identity.tenant_memberships m ON m.id = r.requester_membership_id AND m.tenant_id = r.tenant_id
-JOIN   identity.persons p ON p.id = m.person_id
-WHERE  r.tenant_id = $1
-AND    r.state = 'pending'
-AND    r.requester_membership_id <> $2::uuid
-ORDER  BY r.created_at, r.id
-LIMIT  $3
-`
-
-type HomePendingApprovalsParams struct {
-	TenantID pgtype.UUID
-	Caller   pgtype.UUID
-	RowLimit int32
-}
-
-type HomePendingApprovalsRow struct {
-	ID        pgtype.UUID
-	CreatedAt pgtype.Timestamptz
-	FirstName string
-	LastName  string
-	Total     int64
-}
-
-// Identity module — the reads behind the Home summary (web contract A-1). Read-only,
-// tenant-scoped by RLS and by the tenant_id predicate.
-// The permission requests waiting for a decision, leaving out the caller's own (nobody
-// decides their own): how many in all and the longest-waiting few, oldest first, each with
-// the requester's name. idx_permission_requests_tenant_pending holds only the pending rows
-// (few), read backwards for oldest-first.
-func (q *Queries) HomePendingApprovals(ctx context.Context, arg HomePendingApprovalsParams) ([]HomePendingApprovalsRow, error) {
-	rows, err := q.db.Query(ctx, homePendingApprovals, arg.TenantID, arg.Caller, arg.RowLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []HomePendingApprovalsRow
-	for rows.Next() {
-		var i HomePendingApprovalsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.CreatedAt,
-			&i.FirstName,
-			&i.LastName,
-			&i.Total,
 		); err != nil {
 			return nil, err
 		}

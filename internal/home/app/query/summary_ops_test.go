@@ -18,12 +18,14 @@ type fakeDispatch struct {
 	mu    sync.Mutex
 	state homefacts.DispatchState
 	calls int
+	gotR  []homefacts.LeadRestriction
 }
 
-func (f *fakeDispatch) State(_ context.Context, _ tenancy.ID, _, _ time.Time, _, _ int) (homefacts.DispatchState, error) {
+func (f *fakeDispatch) State(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _, _ int) (homefacts.DispatchState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	f.gotR = append(f.gotR, r)
 	return f.state, nil
 }
 
@@ -57,6 +59,7 @@ type deps struct {
 	i  *fakeInventory
 	r  *fakeReminders
 	id *fakeIdentity
+	q  *fakeQueue // the caller's approver queue; nil binds none
 }
 
 // handlerFull builds the handler over the given fakes; a fake left nil is an empty one.
@@ -100,6 +103,44 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_ThroughItsOrder_InOneCall(t *testi
 	s = askWith(t, deps{d: d2}, query.KindOffice)
 	require.Nil(t, s.Widgets.OnTheRoad)
 	require.Zero(t, d2.calls, "no permission, no read")
+}
+
+// Review RG1-C2: the dispatch widgets read inside the caller's lead scope, exactly like the
+// dispatch list (a note follows its order's scope), and the orders that name the dispatch
+// rows are read inside it too.
+func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
+	t.Parallel()
+	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
+	require.NoError(t, err)
+	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 1, Road: []homefacts.Consignment{{ID: "c1", OrderID: "o1"}}}}
+	o := &fakeOrders{offset: 330, customers: map[string]homefacts.OrderRow{"o1": {CustomerLeadID: "l1"}}}
+	a := &fakeAssigned{ids: []string{"l1"}}
+	_, err = query.NewSummaryHandler(query.Deps{
+		Orders: o, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: &fakeInventory{},
+		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
+	}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindOffice, Has: has("dispatch.consignment_notes.read"), Scope: own, Tier: "own",
+	})
+	require.NoError(t, err)
+	scoped := homefacts.LeadRestriction{Restricted: true, LeadIDs: []string{"l1"}}
+	require.Equal(t, []homefacts.LeadRestriction{scoped}, d.gotR, "the notes are read inside the scope")
+	require.Equal(t, []homefacts.LeadRestriction{scoped}, o.gotR, "the orders naming the notes too")
+}
+
+// Review RG1-M4: the scope is turned into lead ids only when a wanted fact reads inside it.
+func TestTheScopeIsNotResolved_WhenNoWantedFactReadsInsideIt(t *testing.T) {
+	t.Parallel()
+	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
+	require.NoError(t, err)
+	a := &fakeAssigned{ids: []string{"l1"}}
+	_, err = query.NewSummaryHandler(query.Deps{
+		Orders: &fakeOrders{offset: 330}, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: &fakeDispatch{},
+		Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
+	}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindOffice, Has: has("inventory.stock.read"), Scope: own, Tier: "own",
+	})
+	require.NoError(t, err)
+	require.Zero(t, a.calls.Load(), "a stock-only Home pays no scope query")
 }
 
 func TestStockAlerts_AreRows_FlaggedByKind(t *testing.T) {

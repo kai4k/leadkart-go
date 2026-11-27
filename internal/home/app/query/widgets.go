@@ -4,6 +4,13 @@ package query
 // the answer is composed from facts and sent as it is). A widget the caller may not see is
 // a nil pointer, which the wire leaves out (omitzero): never null, never a placeholder. A
 // list that has nothing in it is an empty list, never null.
+//
+// A deliberate exception to "ports own the DTO" (commit 1d98eeaa): these read models carry
+// the json tags and ports.SummaryDto embeds them as they are, because a mirror set of port
+// types for some forty shapes would only be copied field by field. The contract is pinned
+// instead (review RG1-M7): internal/home/ports/dto_contract_test.go requires the JSON keys
+// the answer can carry to be exactly the keys api/openapi.yaml's HomeSummary documents, so
+// changing a tag here, or a key there, fails a test rather than the web.
 
 // Widgets holds the widgets the caller may see for the kind; a nil one is absent.
 type Widgets struct {
