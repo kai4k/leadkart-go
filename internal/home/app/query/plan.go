@@ -1,5 +1,7 @@
 package query
 
+import "slices"
+
 // The kinds of the "today" widget (web contract A-1). Go cannot compute cheques_to_deposit
 // (there is no deposit state) so that kind is never sent.
 const (
@@ -88,19 +90,10 @@ func (n needs) leadScoped() bool {
 func (n *needs) queues(rows int, states ...string) {
 	n.queueRows = max(n.queueRows, rows)
 	for _, s := range states {
-		if !contains(n.queueStates, s) {
+		if !slices.Contains(n.queueStates, s) {
 			n.queueStates = append(n.queueStates, s)
 		}
 	}
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 func (n *needs) receivable(rows int) {

@@ -91,10 +91,14 @@ func vans(clk clock, road []homefacts.Consignment, nm resolved) []Van {
 	return out
 }
 
+// dueDate is when an invoice falls due: issued plus the default credit terms, business time.
+func dueDate(clk clock, issued time.Time) time.Time {
+	return issued.In(clk.loc).AddDate(0, 0, clk.policy.CreditTermsDays)
+}
+
 // daysOverdue is how many whole days past the default credit terms an invoice is.
 func daysOverdue(clk clock, issued time.Time) int64 {
-	due := issued.In(clk.loc).AddDate(0, 0, clk.policy.CreditTermsDays)
-	return int64(clk.started.Sub(due).Hours() / 24)
+	return int64(clk.started.Sub(dueDate(clk, issued)).Hours() / 24)
 }
 
 func paymentsPeek(clk clock, g gathered, nm resolved) *PaymentsPeek {
@@ -231,12 +235,11 @@ func queueRow(kind string, q homefacts.WaitingOrders, clk clock, nm resolved) (R
 	if q.Total == 0 || len(q.Oldest) == 0 {
 		return Row{}, false
 	}
-	cutoff := clk.started.AddDate(0, 0, -1)
 	o := q.Oldest[0]
 	row := Row{ID: o.ID, Kind: kind, Subject: Subject{
 		Name: nm.lead(o.CustomerLeadID).Name, Ref: o.Number, Minutes: new(int64(clk.started.Sub(o.At).Minutes())), Items: new(q.Total),
 	}}
-	if o.At.Before(cutoff) {
+	if o.At.Before(clk.cutoff) {
 		row.Flag = new(flagOver24h)
 	}
 	return row, true
@@ -254,8 +257,7 @@ func stockRow(kind, alert, flag string, clk clock, g gathered) (Row, bool) {
 		}
 		row := Row{ID: it.BatchID, Kind: kind, Flag: new(flag), Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber, Items: new(total)}}
 		if alert == homefacts.AlertBatchExpiring {
-			today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
-			row.Subject.Days = new(int64(it.Expiry.Sub(today).Hours() / 24))
+			row.Subject.Days = new(int64(it.Expiry.Sub(clk.today).Hours() / 24))
 		}
 		return row, true
 	}

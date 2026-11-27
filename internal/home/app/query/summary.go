@@ -149,7 +149,11 @@ type clock struct {
 	dayStart   time.Time // start of today, business time
 	weekStart  time.Time // start of the day six days ago: the collections week
 	dayEnd     time.Time
-	policy     homefacts.BusinessPolicy
+	// cutoff is a day before the request began: what "waited over 24 h" means.
+	cutoff time.Time
+	// today is the business date as a UTC midnight (stock expiry is a printed date).
+	today  time.Time
+	policy homefacts.BusinessPolicy
 }
 
 func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
@@ -161,6 +165,7 @@ func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
 		started: started, loc: loc, policy: p,
 		monthStart: month, monthEnd: month.AddDate(0, 1, 0),
 		dayStart: day, dayEnd: day.AddDate(0, 0, 1), weekStart: day.AddDate(0, 0, -6),
+		cutoff: started.AddDate(0, 0, -1), today: time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -245,7 +250,6 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		todayCounts []homefacts.StateCount
 		members     int64
 	)
-	cutoff := clk.started.AddDate(0, 0, -1) // a day ago: what "waited over 24 h" means
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
 	group.Go(func() error {
@@ -262,7 +266,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if len(n.queueStates) > 0 {
 		group.Go(func() error {
-			v, err := h.orders.Queues(gctx, q.TenantID, r, cutoff, n.queueStates, n.queueRows)
+			v, err := h.orders.Queues(gctx, q.TenantID, r, clk.cutoff, n.queueStates, n.queueRows)
 			queues = v
 			return wrap("order queues", err)
 		})
@@ -304,15 +308,14 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.dispatchRoad > 0 || n.dispatchWaiting > 0 {
 		group.Go(func() error {
-			v, err := h.dispatch.State(gctx, q.TenantID, r, clk.started, cutoff, n.dispatchRoad, n.dispatchWaiting)
+			v, err := h.dispatch.State(gctx, q.TenantID, r, clk.started, clk.cutoff, n.dispatchRoad, n.dispatchWaiting)
 			dispatch = v
 			return wrap("dispatch", err)
 		})
 	}
 	if n.stockPerKind > 0 {
 		group.Go(func() error {
-			today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
-			v, err := h.inventory.StockAlerts(gctx, q.TenantID, today, n.stockPerKind)
+			v, err := h.inventory.StockAlerts(gctx, q.TenantID, clk.today, n.stockPerKind)
 			stock = v
 			return wrap("stock alerts", err)
 		})
@@ -333,7 +336,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.agenda {
 		group.Go(func() error {
-			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), cutoff, n.agendaRows)
+			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), clk.cutoff, n.agendaRows)
 			agenda = v
 			return wrap("reminders", err)
 		})
