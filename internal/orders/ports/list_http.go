@@ -30,7 +30,7 @@ type listParams struct {
 
 const dateLayout = "2006-01-02"
 
-// A customer-name search needs three characters to use the trigram index, and a name is never longer
+// A customer-name search (starts with) needs three characters to narrow a list, and a name is never longer
 // than the lead's contact_name (200); 100 is plenty for what a person types into a search box.
 const (
 	minCustomerQueryChars = 3

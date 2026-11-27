@@ -3,9 +3,9 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 300,000 leads (6 companies x 50,000: the trigram index only beats a
-// company-wide scan once a company is that large) in one statement as the schema owner and reads the plans of
-// the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
+// arch-test:raw-sql-justified — seeds 300,000 leads (6 companies x 50,000, so a scan of a company would be
+// expensive enough to rule out) in one statement as the schema owner and reads the plans of the SHIPPED
+// statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -31,7 +31,7 @@ import (
 )
 
 // LB-7 and LB-10 on a real database: one read names a page of leads, a name search finds leads by a
-// partial, case-insensitive match (wildcard characters are literal), and neither crosses a company.
+// starts-with, case-insensitive match (wildcard characters are literal), and neither crosses a company.
 func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
 	pool := crmRepoFixture(t)
 	ctx := t.Context()

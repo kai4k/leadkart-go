@@ -22,7 +22,7 @@ type OrderListFilter struct {
 	State string
 	// CustomerLeadID is the canonical id of the customer lead ("" = every customer).
 	CustomerLeadID string
-	// Customer is a partial, case-insensitive match on the customer's contact name ("" = every
+	// Customer is a starts-with, case-insensitive match on the customer's contact name ("" = every
 	// customer, LB-10). The handler resolves it to lead ids through the lead directory.
 	Customer string
 	// PlacedFrom / PlacedTo bound created_at (the order's placed instant):
