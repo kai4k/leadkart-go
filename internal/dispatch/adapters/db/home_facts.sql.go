@@ -46,9 +46,10 @@ type HomeDispatchCountsRow struct {
 // The scope (review RG1-C2, ADR 0076 N-9): a note follows the lead scope of its order, the
 // binding of the dispatch list (C-3). restrict_orders false is the whole company; true keeps
 // only the notes of order_ids, the orders of the caller's leads (resolved through Orders by
-// the composition root). The order list is a filter on the open rows the status range already
-// bounds, so the cost never grows with the size of the scope (the plan gate requires the same
-// index for both shapes, custom and generic).
+// the composition root). Restricted, the planner reads either the open statuses with the order
+// list as a filter (bounded by the company's open notes) or one probe per scope order of the
+// (tenant, order) unique key (bounded by the scope's orders, one note each); the plan gate allows
+// exactly those two, custom and generic.
 // What waits to be sent and what is on the road, with how many of each are late: a waiting
 // note is late once it has waited past send_cutoff, a note on the road once its expected
 // delivery date is before now.

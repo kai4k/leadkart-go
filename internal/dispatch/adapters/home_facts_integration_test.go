@@ -177,10 +177,14 @@ func seedRealisticNotes(t *testing.T, tid string) []string {
 }
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
-// realistic company, for the whole company AND for a rep's scope (150 orders, RG1-C2): each is
-// served by idx_cn_tenant_status_created exactly (the open statuses: the order list is a filter on
-// those few rows, so the cost does not grow with the scope), no `enable_*` switch is set, and a
-// sequential scan fails. A Sort over the open rows is allowed: the status range bounds them.
+// realistic company, for the whole company AND for a rep's scope (150 orders, RG1-C2), no
+// `enable_*` switch set, a sequential scan failing. The whole company is served by
+// idx_cn_tenant_status_created exactly (the open statuses). A scope has two bounded ways in, and
+// the planner takes either from one set of statistics to the next (seen in this package): the
+// open statuses with the order list as a filter (bounded by the company's open notes), or one
+// probe per scope order of the (tenant, order) unique key (bounded by the scope's orders, at most
+// one note each). The plan must be one of exactly those two. A Sort over the rows read is
+// allowed: both bound them.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := dispatchPool(t)
 	tid := uuid.NewString()
@@ -207,7 +211,13 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 				got, err := plan(tx)
 				require.NoError(t, tx.Rollback(t.Context()))
 				require.NoError(t, err)
-				require.Contains(t, got, `"Index Name": "idx_cn_tenant_status_created"`, "%s, %s (%s):\n%s", name, scope, mode, got)
+				byStatus := strings.Contains(got, `"Index Name": "idx_cn_tenant_status_created"`)
+				byOrder := strings.Contains(got, `"Index Name": "consignment_notes_tenant_id_order_id_key"`)
+				if len(orders) == 0 {
+					require.True(t, byStatus, "%s, %s (%s) does not read the open statuses:\n%s", name, scope, mode, got)
+				} else {
+					require.True(t, byStatus || byOrder, "%s, %s (%s) reads neither the open statuses nor the scope's orders:\n%s", name, scope, mode, got)
+				}
 				require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s, %s (%s) seq-scans:\n%s", name, scope, mode, got)
 			}
 		}
