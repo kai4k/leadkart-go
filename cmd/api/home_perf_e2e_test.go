@@ -163,7 +163,7 @@ func percentile(sorted []time.Duration, p float64) time.Duration {
 func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 	t.Helper()
 	tx := pg.NewTransactor(f.Pool)
-	orders, dispatch, inventory := ordersadapters.NewHomeFacts(f.Pool, tx), dispatchadapters.NewHomeFacts(f.Pool, tx, ordersOfLeads{tx: tx}), inventoryadapters.NewHomeFacts(f.Pool, tx)
+	orders, dispatch, inventory := ordersadapters.NewHomeFacts(f.Pool, tx), dispatchadapters.NewHomeFacts(f.Pool, tx), inventoryadapters.NewHomeFacts(f.Pool, tx)
 	crm, identity := crmadapters.NewHomeFacts(f.Pool, tx), identityadapters.NewHomeFacts(f.Pool, tx)
 	tid := tenancy.ID(tenantID)
 	now := perfNow()

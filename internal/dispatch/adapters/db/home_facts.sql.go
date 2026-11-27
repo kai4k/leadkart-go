@@ -20,15 +20,12 @@ SELECT (count(*) FILTER (WHERE status = 'pending'))::bigint AS to_send,
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $3
 AND    status IN ('pending', 'dispatched', 'in_transit')
-AND    (NOT $4::boolean OR order_id = ANY($5::uuid[]))
 `
 
 type HomeDispatchCountsParams struct {
-	SendCutoff     pgtype.Timestamptz
-	Now            pgtype.Timestamptz
-	TenantID       pgtype.UUID
-	RestrictOrders bool
-	OrderIds       []pgtype.UUID
+	SendCutoff pgtype.Timestamptz
+	Now        pgtype.Timestamptz
+	TenantID   pgtype.UUID
 }
 
 type HomeDispatchCountsRow struct {
@@ -39,29 +36,68 @@ type HomeDispatchCountsRow struct {
 }
 
 // Dispatch module — the reads behind the Home summary (web contract A-1). Read-only,
-// tenant-scoped by RLS and by the tenant_id predicate. Every statement reads only the OPEN
-// notes (pending, dispatched, in transit) through idx_cn_tenant_status_created: delivered and
-// failed notes, the bulk of the history, are never touched.
+// tenant-scoped by RLS and by the tenant_id predicate. Each statement reads only the OPEN
+// notes (pending, dispatched, in transit): delivered and failed notes, the bulk of the
+// history, are never what a Home row shows.
 //
 // The scope (review RG1-C2, ADR 0076 N-9): a note follows the lead scope of its order, the
-// binding of the dispatch list (C-3). restrict_orders false is the whole company; true keeps
-// only the notes of order_ids, the orders of the caller's leads (resolved through Orders by
-// the composition root). Restricted, the planner reads either the open statuses with the order
-// list as a filter (bounded by the company's open notes) or one probe per scope order of the
-// (tenant, order) unique key (bounded by the scope's orders, one note each); the plan gate allows
-// exactly those two, custom and generic.
+// binding of the dispatch list (C-3). The note carries its order's customer lead
+// (customer_lead_id, RG2-I2), so a restricted scope binds its lead ids in Dispatch's own
+// statement, like the C-3 list: no order lookup. Two statements per read, never one
+// `NOT $restrict OR ...` catch-all (a generic plan could not use the lead index behind it).
+// The whole company reads its open notes through idx_cn_tenant_status_created. A scope reads
+// either the company's open notes through it, filtered by lead (bounded by the open queue), or
+// the scope's notes through idx_cn_tenant_lead_created (bounded by the scope): the planner
+// breaks that tie per statistics, and the plan gate allows exactly those two, custom and generic.
 // What waits to be sent and what is on the road, with how many of each are late: a waiting
 // note is late once it has waited past send_cutoff, a note on the road once its expected
-// delivery date is before now.
+// delivery date is before now. The whole company.
 func (q *Queries) HomeDispatchCounts(ctx context.Context, arg HomeDispatchCountsParams) (HomeDispatchCountsRow, error) {
-	row := q.db.QueryRow(ctx, homeDispatchCounts,
+	row := q.db.QueryRow(ctx, homeDispatchCounts, arg.SendCutoff, arg.Now, arg.TenantID)
+	var i HomeDispatchCountsRow
+	err := row.Scan(
+		&i.ToSend,
+		&i.ToSendOver,
+		&i.OnRoad,
+		&i.Late,
+	)
+	return i, err
+}
+
+const homeDispatchCountsOfLeads = `-- name: HomeDispatchCountsOfLeads :one
+SELECT (count(*) FILTER (WHERE status = 'pending'))::bigint AS to_send,
+       (count(*) FILTER (WHERE status = 'pending' AND created_at < $1::timestamptz))::bigint AS to_send_over,
+       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit')))::bigint AS on_road,
+       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit') AND expected_delivery_at < $2::timestamptz))::bigint AS late
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = $3
+AND    customer_lead_id = ANY($4::uuid[])
+AND    status IN ('pending', 'dispatched', 'in_transit')
+`
+
+type HomeDispatchCountsOfLeadsParams struct {
+	SendCutoff pgtype.Timestamptz
+	Now        pgtype.Timestamptz
+	TenantID   pgtype.UUID
+	LeadIds    []pgtype.UUID
+}
+
+type HomeDispatchCountsOfLeadsRow struct {
+	ToSend     int64
+	ToSendOver int64
+	OnRoad     int64
+	Late       int64
+}
+
+// HomeDispatchCounts inside a restricted scope: the notes of the given customer leads.
+func (q *Queries) HomeDispatchCountsOfLeads(ctx context.Context, arg HomeDispatchCountsOfLeadsParams) (HomeDispatchCountsOfLeadsRow, error) {
+	row := q.db.QueryRow(ctx, homeDispatchCountsOfLeads,
 		arg.SendCutoff,
 		arg.Now,
 		arg.TenantID,
-		arg.RestrictOrders,
-		arg.OrderIds,
+		arg.LeadIds,
 	)
-	var i HomeDispatchCountsRow
+	var i HomeDispatchCountsOfLeadsRow
 	err := row.Scan(
 		&i.ToSend,
 		&i.ToSendOver,
@@ -76,16 +112,13 @@ SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_a
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    status IN ('dispatched', 'in_transit')
-AND    (NOT $2::boolean OR order_id = ANY($3::uuid[]))
 ORDER  BY expected_delivery_at ASC NULLS LAST, id
-LIMIT  $4
+LIMIT  $2
 `
 
 type HomeRoadRowsParams struct {
-	TenantID       pgtype.UUID
-	RestrictOrders bool
-	OrderIds       []pgtype.UUID
-	RowLimit       int32
+	TenantID pgtype.UUID
+	RowLimit int32
 }
 
 type HomeRoadRowsRow struct {
@@ -100,14 +133,9 @@ type HomeRoadRowsRow struct {
 }
 
 // The notes on the road, the earliest expected delivery first (the late ones lead; notes
-// with no date last).
+// with no date last). The whole company.
 func (q *Queries) HomeRoadRows(ctx context.Context, arg HomeRoadRowsParams) ([]HomeRoadRowsRow, error) {
-	rows, err := q.db.Query(ctx, homeRoadRows,
-		arg.TenantID,
-		arg.RestrictOrders,
-		arg.OrderIds,
-		arg.RowLimit,
-	)
+	rows, err := q.db.Query(ctx, homeRoadRows, arg.TenantID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -135,21 +163,75 @@ func (q *Queries) HomeRoadRows(ctx context.Context, arg HomeRoadRowsParams) ([]H
 	return items, nil
 }
 
+const homeRoadRowsOfLeads = `-- name: HomeRoadRowsOfLeads :many
+SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = $1
+AND    customer_lead_id = ANY($2::uuid[])
+AND    status IN ('dispatched', 'in_transit')
+ORDER  BY expected_delivery_at ASC NULLS LAST, id
+LIMIT  $3
+`
+
+type HomeRoadRowsOfLeadsParams struct {
+	TenantID pgtype.UUID
+	LeadIds  []pgtype.UUID
+	RowLimit int32
+}
+
+type HomeRoadRowsOfLeadsRow struct {
+	ID                 pgtype.UUID
+	OrderID            pgtype.UUID
+	CarrierName        string
+	DocketNumber       string
+	BoxCount           int32
+	ExpectedDeliveryAt pgtype.Timestamptz
+	DispatchedAt       pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+}
+
+// HomeRoadRows inside a restricted scope: the notes of the given customer leads.
+func (q *Queries) HomeRoadRowsOfLeads(ctx context.Context, arg HomeRoadRowsOfLeadsParams) ([]HomeRoadRowsOfLeadsRow, error) {
+	rows, err := q.db.Query(ctx, homeRoadRowsOfLeads, arg.TenantID, arg.LeadIds, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeRoadRowsOfLeadsRow
+	for rows.Next() {
+		var i HomeRoadRowsOfLeadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.CarrierName,
+			&i.DocketNumber,
+			&i.BoxCount,
+			&i.ExpectedDeliveryAt,
+			&i.DispatchedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const homeWaitingRows = `-- name: HomeWaitingRows :many
 SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    status = 'pending'
-AND    (NOT $2::boolean OR order_id = ANY($3::uuid[]))
 ORDER  BY created_at, id
-LIMIT  $4
+LIMIT  $2
 `
 
 type HomeWaitingRowsParams struct {
-	TenantID       pgtype.UUID
-	RestrictOrders bool
-	OrderIds       []pgtype.UUID
-	RowLimit       int32
+	TenantID pgtype.UUID
+	RowLimit int32
 }
 
 type HomeWaitingRowsRow struct {
@@ -163,14 +245,9 @@ type HomeWaitingRowsRow struct {
 	CreatedAt          pgtype.Timestamptz
 }
 
-// The notes waiting to be sent, the oldest first.
+// The notes waiting to be sent, the oldest first. The whole company.
 func (q *Queries) HomeWaitingRows(ctx context.Context, arg HomeWaitingRowsParams) ([]HomeWaitingRowsRow, error) {
-	rows, err := q.db.Query(ctx, homeWaitingRows,
-		arg.TenantID,
-		arg.RestrictOrders,
-		arg.OrderIds,
-		arg.RowLimit,
-	)
+	rows, err := q.db.Query(ctx, homeWaitingRows, arg.TenantID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -178,6 +255,63 @@ func (q *Queries) HomeWaitingRows(ctx context.Context, arg HomeWaitingRowsParams
 	var items []HomeWaitingRowsRow
 	for rows.Next() {
 		var i HomeWaitingRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.CarrierName,
+			&i.DocketNumber,
+			&i.BoxCount,
+			&i.ExpectedDeliveryAt,
+			&i.DispatchedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeWaitingRowsOfLeads = `-- name: HomeWaitingRowsOfLeads :many
+SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+FROM   dispatch.consignment_notes
+WHERE  tenant_id = $1
+AND    customer_lead_id = ANY($2::uuid[])
+AND    status = 'pending'
+ORDER  BY created_at, id
+LIMIT  $3
+`
+
+type HomeWaitingRowsOfLeadsParams struct {
+	TenantID pgtype.UUID
+	LeadIds  []pgtype.UUID
+	RowLimit int32
+}
+
+type HomeWaitingRowsOfLeadsRow struct {
+	ID                 pgtype.UUID
+	OrderID            pgtype.UUID
+	CarrierName        string
+	DocketNumber       string
+	BoxCount           int32
+	ExpectedDeliveryAt pgtype.Timestamptz
+	DispatchedAt       pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+}
+
+// HomeWaitingRows inside a restricted scope: the notes of the given customer leads.
+func (q *Queries) HomeWaitingRowsOfLeads(ctx context.Context, arg HomeWaitingRowsOfLeadsParams) ([]HomeWaitingRowsOfLeadsRow, error) {
+	rows, err := q.db.Query(ctx, homeWaitingRowsOfLeads, arg.TenantID, arg.LeadIds, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeWaitingRowsOfLeadsRow
+	for rows.Next() {
+		var i HomeWaitingRowsOfLeadsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrderID,

@@ -148,13 +148,6 @@ type OrdersFacts interface {
 	Customers(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, orderIDs []string) (map[string]OrderRow, error)
 }
 
-// OrderLister answers which orders belong to a set of customer leads. The orders are
-// Orders' data, so the composition root binds it for a module that may not read the
-// orders schema (a consignment note follows the lead scope of its order, ADR 0076 N-9).
-type OrderLister interface {
-	OrderIDsOfLeads(ctx context.Context, tenantID tenancy.ID, leadIDs []string) ([]string, error)
-}
-
 // Consignment is one consignment note as a Home row shows it. The customer is not here:
 // the note knows its order, Orders knows the customer ([OrdersFacts.Customers]).
 type Consignment struct {
