@@ -25,6 +25,30 @@ func quoteCommand(tid tenant.ID, actor membership.ID) command.CreateQuotationCom
 	}
 }
 
+// RG2-M15: a wiring slip is a panic at construction, never a nil dereference on the first create.
+func TestQuotationHandlers_PanicOnAMissingDependency(t *testing.T) {
+	t.Parallel()
+	quotes, orders, numbers := quotationtest.NewFakeRepository(), ordertest.NewFakeRepository(), documentnumbertest.NewFakeAllocator()
+	qid := func() quotation.ID { return quotation.ID(uuid.NewString()) }
+	oid := func() order.ID { return order.ID(uuid.NewString()) }
+	for name, build := range map[string]func(){
+		"create, no uow":       func() { command.NewCreateQuotationHandler(nil, quotes, numbers, nil, qid) },
+		"create, no store":     func() { command.NewCreateQuotationHandler(fakeUoW{}, nil, numbers, nil, qid) },
+		"create, no numbers":   func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, nil, nil, qid) },
+		"create, no ids":       func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, nil, nil) },
+		"approve, no uow":      func() { command.NewApproveQuotationHandler(nil, quotes, orders, numbers, nil, oid) },
+		"approve, no quotes":   func() { command.NewApproveQuotationHandler(fakeUoW{}, nil, orders, numbers, nil, oid) },
+		"approve, no orders":   func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, nil, numbers, nil, oid) },
+		"approve, no numbers":  func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, nil, nil, oid) },
+		"approve, no order id": func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, nil, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Panics(t, build)
+		})
+	}
+}
+
 // LB-8: quotations and sales orders are numbered in their own sequences, one step at a time.
 func TestDocumentNumbers_QuotationsAndOrdersCountSeparately(t *testing.T) {
 	t.Parallel()

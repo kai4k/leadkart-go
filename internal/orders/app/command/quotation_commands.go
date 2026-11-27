@@ -48,6 +48,9 @@ type CreateQuotationHandler struct {
 // NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
 // transaction that stores it, so a create that fails gives its number back (LB-8).
 func NewCreateQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
+	if uow == nil || quotations == nil || numbers == nil || newID == nil {
+		panic("command: NewCreateQuotationHandler uow, quotations, numbers and newID required")
+	}
 	if now == nil {
 		now = time.Now
 	}
@@ -193,6 +196,9 @@ func NewApproveQuotationHandler(
 	uow pg.UnitOfWork, quotations quotation.Repository, orders order.Repository, numbers documentnumber.Allocator,
 	now func() time.Time, newOrderID func() order.ID,
 ) ApproveQuotationHandler {
+	if uow == nil || quotations == nil || orders == nil || numbers == nil || newOrderID == nil {
+		panic("command: NewApproveQuotationHandler uow, quotations, orders, numbers and newOrderID required")
+	}
 	if now == nil {
 		now = time.Now
 	}
