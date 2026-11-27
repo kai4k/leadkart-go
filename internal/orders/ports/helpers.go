@@ -339,6 +339,7 @@ func quotationToDto(v query.QuotationView) QuotationDto {
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, CustomerLeadID: v.CustomerLeadID,
 		CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164, State: v.State,
 		RevisionNumber: v.RevisionNumber, Items: viewItemsToDto(v.Items),
+		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise,
 		RejectionReason: v.RejectionReason, CreatedAt: v.CreatedAt,
 	}
 }

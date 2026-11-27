@@ -8468,8 +8468,11 @@ components:
 
     QuotationDto:
       type: object
-      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, created_at]
+      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
       properties:
+        subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (ADR 0061: GST per line, floored)' }
+        tax_paise:         { type: integer, format: int64 }
+        grand_total_paise: { type: integer, format: int64 }
         id:               { type: string, format: uuid }
         tenant_id:        { type: string, format: uuid }
         number_display:   { type: string, example: 'QT-0935', description: 'LB-8: the company''s quotation number, gap-free, never reset' }
