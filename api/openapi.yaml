@@ -8700,7 +8700,18 @@ components:
               properties:
                 packed: { type: integer, format: int64 }
                 total: { type: integer, format: int64 }
-                items: { type: array, maxItems: 0, items: { type: object } }
+                items:
+                  type: array
+                  maxItems: 0
+                  description: 'Always empty today; the shape of a row is the contract''s (A-1), kept for the day orders are packed in parts.'
+                  items:
+                    type: object
+                    required: [id, name, packed, of]
+                    properties:
+                      id: { type: string }
+                      name: { type: string }
+                      packed: { type: integer, format: int64 }
+                      of: { type: integer, format: int64 }
             stock_alerts:
               type: object
               description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most three of each; `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
