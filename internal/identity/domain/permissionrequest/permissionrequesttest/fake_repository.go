@@ -66,6 +66,8 @@ type FakeRepository struct {
 	// managerOf answers "who does this requester report to" for the
 	// reportsTo filter of ListPendingInTenant; nil means nobody does.
 	managerOf func(membership.ID) membership.ID
+	// lastOldestLimit is the limit of the last ListOldestPending call.
+	lastOldestLimit int
 	// listPendingCalls counts ListPendingInTenant calls (the queue short-circuit test).
 	listPendingCalls int
 }
@@ -209,6 +211,7 @@ func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenant.
 // same reportsTo filter as [FakeRepository.ListPendingInTenant].
 func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenant.ID, reportsTo membership.ID, limit int) ([]*permissionrequest.Request, error) {
 	f.listPendingCalls++
+	f.lastOldestLimit = limit
 	var items []*permissionrequest.Request
 	for _, x := range f.requests {
 		if x.TenantID() != tenantID || x.State() != permissionrequest.StatePending {
@@ -224,6 +227,25 @@ func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenant.ID
 	})
 	return items[:min(limit, len(items))], nil
 }
+
+// CountPending counts the Pending requests of the tenant up to limit, with the same reportsTo
+// filter, leaving out the requests of excluding.
+func (f *FakeRepository) CountPending(_ context.Context, tenantID tenant.ID, reportsTo, excluding membership.ID, limit int) (int, error) {
+	n := 0
+	for _, x := range f.requests {
+		if x.TenantID() != tenantID || x.State() != permissionrequest.StatePending || x.RequesterMembershipID() == excluding {
+			continue
+		}
+		if !reportsTo.IsZero() && (f.managerOf == nil || f.managerOf(x.RequesterMembershipID()) != reportsTo) {
+			continue
+		}
+		n++
+	}
+	return min(n, limit), nil
+}
+
+// LastOldestLimit is the limit of the last ListOldestPending call.
+func (f *FakeRepository) LastOldestLimit() int { return f.lastOldestLimit }
 
 // ListByRequester returns the keyset-paginated history of every state
 // for the supplied Requester Membership (scoped to tenantID). Used by

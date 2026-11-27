@@ -130,3 +130,27 @@ WHERE  pr.tenant_id = $1
   AND  ($3::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
 ORDER  BY pr.created_at ASC, pr.id ASC
 LIMIT  $2;
+
+-- name: CountPendingPermissionRequestsInTenantCapped :one
+-- How many pending requests wait for the caller, counted up to a cap ($2): the count is taken over a
+-- LIMITed subquery, so it reads at most $2 index entries however long the queue is (review FG-I1).
+-- Same filter as the queue ($3 nullable: only the requests of members whose effective manager is that
+-- membership) and never the caller's own request ($4, a membership id).
+WITH RECURSIVE under AS (
+    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $3::uuid
+  UNION
+    SELECT c.id, c.status
+    FROM   identity.tenant_memberships c
+    JOIN   under u ON c.reports_to = u.id AND u.status <> 'active'
+)
+SELECT count(*)::bigint AS waiting
+FROM (
+    SELECT 1
+    FROM   identity.permission_requests pr
+    WHERE  pr.tenant_id = $1
+      AND  pr.state     = 'pending'
+      AND  ($4::uuid IS NULL OR pr.requester_membership_id <> $4::uuid)
+      AND  ($3::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
+    ORDER  BY pr.created_at ASC, pr.id ASC -- the order does not matter to a count; it pins the plan to the pending index walked from its start, never a scan of the table
+    LIMIT  $2
+) capped;

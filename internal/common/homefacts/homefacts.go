@@ -264,8 +264,8 @@ type PendingRequest struct {
 
 // Approvals are the permission requests waiting for a decision.
 type Approvals struct {
-	// Count is how many waiting requests the caller may decide: exact up to the queue's window,
-	// a floor when CountCapped.
+	// Count is how many requests wait for the caller (their own left out), counted up to the
+	// queue's window by one bounded statement: exact up to it, a floor when CountCapped.
 	Count       int64
 	CountCapped bool
 	// Oldest are the longest-waiting few, oldest first.
@@ -287,9 +287,9 @@ type ApprovalQueue interface {
 	// Decides reports whether the caller may decide any request at all (the queue's own
 	// pre-check: false for an impersonation session or a member with no deciding authority).
 	Decides() bool
-	// Decidable counts the requests the caller may decide and returns the longest-waiting
-	// rows of them, oldest first. It reads a bounded window of the queue, so its cost does
-	// not grow with the queue (review FG-I1): beyond the window the count is a floor.
+	// Decidable counts the requests waiting for the caller and returns the longest-waiting few
+	// they may decide, oldest first. It reads only those rows and one bounded count, so its
+	// cost does not grow with the queue (review FG-I1): beyond the cap the count is a floor.
 	Decidable(ctx context.Context, tenantID tenancy.ID, rows int) (Approvals, error)
 }
 

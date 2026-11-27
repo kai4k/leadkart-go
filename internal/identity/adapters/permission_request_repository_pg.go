@@ -269,6 +269,44 @@ func (r *PermissionRequestRepository) ListOldestPending(ctx context.Context, ten
 	return out, nil
 }
 
+// CountPending satisfies [permissionrequest.Repository]: a count over a LIMITed subquery (review
+// FG-I1). GUC bound from tenantID.
+func (r *PermissionRequestRepository) CountPending(ctx context.Context, tenantID tenant.ID, reportsTo, excluding membership.ID, limit int) (int, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return 0, fmt.Errorf("permreq repo: parse tenant id %q: %w", tenantID, err)
+	}
+	var manager pgtype.UUID // NULL: the whole tenant
+	if !reportsTo.IsZero() {
+		mgr, perr := uuid.Parse(reportsTo.String())
+		if perr != nil {
+			return 0, fmt.Errorf("permreq repo: parse manager id %q: %w", reportsTo, perr)
+		}
+		manager = pgconv.PgUUID(mgr)
+	}
+	var skip pgtype.UUID
+	if !excluding.IsZero() {
+		ex, perr := uuid.Parse(excluding.String())
+		if perr != nil {
+			return 0, fmt.Errorf("permreq repo: parse excluded id %q: %w", excluding, perr)
+		}
+		skip = pgconv.PgUUID(ex)
+	}
+	var n int64
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		got, qerr := r.q.WithTx(tx).CountPendingPermissionRequestsInTenantCapped(ctx, db.CountPendingPermissionRequestsInTenantCappedParams{
+			TenantID: pgconv.PgUUID(tid), Limit: int32(limit), //nolint:gosec // the caller's cap (101)
+			Column3: manager, Column4: skip,
+		})
+		if qerr != nil {
+			return fmt.Errorf("permreq repo: count pending: %w", qerr)
+		}
+		n = got
+		return nil
+	})
+	return int(n), err
+}
+
 // ListByRequester satisfies [permissionrequest.Repository]. Returns
 // keyset-paginated request history (all states). GUC bound from tenantID
 // (ADR 0062).

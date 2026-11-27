@@ -27,7 +27,8 @@ type OldestDecidablePermissionRequestsQuery struct {
 
 // OldestDecidablePermissionRequestsResult is the bounded summary of the approver queue.
 type OldestDecidablePermissionRequestsResult struct {
-	// Count is how many requests of the window the caller may decide. When Capped it is a floor.
+	// Count is how many requests wait for the caller (their own excluded), counted up to the queue
+	// window by one bounded statement. When Capped it is a floor.
 	Count int64
 	// Capped says more requests wait beyond the window, so Count is "at least".
 	Capped bool
@@ -80,12 +81,21 @@ func (h OldestDecidablePermissionRequestsHandler) Handle(ctx context.Context, q 
 		if !actor.MayDecideAny(q.TenantID) {
 			return nil
 		}
-		reqs, err := h.requests.ListOldestPending(ctx, q.TenantID, queueScope(actor, q.TenantID), approverQueueWindow+1)
+		scope := queueScope(actor, q.TenantID)
+		// The count is its own bounded statement (a LIMITed subquery), not a projection of the queue.
+		waiting, err := h.requests.CountPending(ctx, q.TenantID, scope, actor.MembershipID(), approverQueueWindow+1)
+		if err != nil {
+			return fmt.Errorf("count pending: %w", err)
+		}
+		out.Count, out.Capped = int64(min(waiting, approverQueueWindow)), waiting > approverQueueWindow
+		if waiting == 0 || q.Rows <= 0 {
+			return nil
+		}
+		// Only what the widget shows is read and projected: the oldest few, with a little slack for the
+		// ones the policy refuses (a request of a member above the caller's rank).
+		reqs, err := h.requests.ListOldestPending(ctx, q.TenantID, scope, q.Rows*2)
 		if err != nil {
 			return fmt.Errorf("list oldest pending: %w", err)
-		}
-		if out.Capped = len(reqs) > approverQueueWindow; out.Capped {
-			reqs = reqs[:approverQueueWindow]
 		}
 		members, err := h.facts.requesters(ctx, q.TenantID, actor, reqs, now)
 		if err != nil {
@@ -93,11 +103,10 @@ func (h OldestDecidablePermissionRequestsHandler) Handle(ctx context.Context, q 
 		}
 		for _, req := range reqs {
 			if m, ok := members[req.RequesterMembershipID()]; !ok || actor.MayDeny(m) != nil {
-				continue // never one's own request; not decidable; requester cannot be projected
+				continue // not decidable, or the requester cannot be projected
 			}
-			out.Count++
-			if len(out.Oldest) < q.Rows {
-				out.Oldest = append(out.Oldest, req)
+			if out.Oldest = append(out.Oldest, req); len(out.Oldest) == q.Rows {
+				break
 			}
 		}
 		return nil

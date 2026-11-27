@@ -68,6 +68,11 @@ type Repository interface {
 	// not grow with the queue). reportsTo filters as for ListPendingInTenant.
 	ListOldestPending(ctx context.Context, tenantID tenant.ID, reportsTo membership.ID, limit int) ([]*Request, error)
 
+	// CountPending counts the tenant's Pending requests up to limit (a LIMITed subquery: it
+	// reads at most limit entries however long the queue is), with the reportsTo filter of
+	// ListPendingInTenant and never the requests of excluding (the caller's own).
+	CountPending(ctx context.Context, tenantID tenant.ID, reportsTo, excluding membership.ID, limit int) (int, error)
+
 	// ListByRequester returns the keyset-paginated history of every
 	// state for the supplied Requester Membership, scoped to tenantID.
 	// Used by the requester's "my requests" UI.

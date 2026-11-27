@@ -17,6 +17,7 @@ func TestOldestDecidable_CostsTheSameForAShortAndALongQueue(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
 	perms := []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign}
+	var lastLimit int
 	run := func(requesters int) (res command.OldestDecidablePermissionRequestsResult, first *permissionrequest.Request, txs int, n tallyCounts) {
 		w := newPRWorld(t)
 		c := w.cast(t)
@@ -34,13 +35,15 @@ func TestOldestDecidable_CostsTheSameForAShortAndALongQueue(t *testing.T) {
 		admin := actorAs(t, c.admin.ID(), authority.RankAdmin)
 		res, err := h.Handle(t.Context(), command.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: admin, Rows: 5})
 		require.NoError(t, err)
+		lastLimit = w.reqs.LastOldestLimit()
 		return res, first, txs, n
 	}
 	short, firstShort, txsShort, nShort := run(3) // 9 waiting
 	long, firstLong, txsLong, nLong := run(90)    // 270 waiting
 	require.EqualValues(t, 9, short.Count)
 	require.False(t, short.Capped, "everything waiting was read: the count is exact")
-	require.EqualValues(t, 100, long.Count, "one window of the oldest is read, not the whole queue")
+	require.LessOrEqual(t, lastLimit, 10, "only the rows the widget shows (plus a little slack for undecidable ones) are read and projected, never the 100 the count spans")
+	require.EqualValues(t, 100, long.Count, "the count is its own bounded count, capped at 100")
 	require.True(t, long.Capped, "more wait than the window: the count is a floor")
 	require.Len(t, short.Oldest, 5)
 	require.Len(t, long.Oldest, 5)

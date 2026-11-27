@@ -53,7 +53,7 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		`INSERT INTO identity.permission_requests (id, tenant_id, requester_membership_id, permission_constant, duration_days, reason, state, created_at, updated_at)
 		   SELECT md5('opo' || g)::uuid, md5('opot' || (g % 20))::uuid, md5('opom' || g)::uuid, 'crm.leads.read', 7, 'needed for the quarterly close',
 		          'pending', now() - (g || ' minutes')::interval, now()
-		   FROM generate_series(1, 4000) g`,
+		   FROM generate_series(1, 60000) g`,
 		// the company's people: 3,000 members, 40 of them report to the manager
 		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at, reports_to)
 		   SELECT md5('opcm' || g)::uuid, md5('opcp' || g)::uuid, '` + company.String() + `', 'active', now(),
@@ -69,7 +69,7 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		done := context.WithoutCancel(ctx)
 		for _, sql := range []string{
 			`DELETE FROM identity.permission_requests WHERE id IN (SELECT md5('opc' || g)::uuid FROM generate_series(1, 3300) g)
-			   OR id IN (SELECT md5('opo' || g)::uuid FROM generate_series(1, 4000) g)`,
+			   OR id IN (SELECT md5('opo' || g)::uuid FROM generate_series(1, 60000) g)`,
 			`DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)`,
 			`ANALYZE identity.permission_requests`, `ANALYZE identity.tenant_memberships`,
 		} {
@@ -90,6 +90,46 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		require.LessOrEqual(t, len(mine), 40, "only the manager's reports")
 		require.NotEmpty(t, mine)
 	})
+
+	t.Run("the count is capped and leaves the caller's own requests out", func(t *testing.T) { // arch-test:serial — reads the rows this test seeded
+		reqs := adapters.NewPermissionRequestRepository(pool, pg.NewTransactor(pool))
+		n, err := reqs.CountPending(ctx, tenant.ID(company.String()), "", "", 101)
+		require.NoError(t, err)
+		require.Equal(t, 101, n, "capped one past the window, however many wait")
+		few, err := reqs.CountPending(ctx, tenant.ID(company.String()), membership.ID(manager.String()), "", 101)
+		require.NoError(t, err)
+		require.LessOrEqual(t, few, 40)
+		// the seeded requester md5('opcm'||1) is one member's only request: excluding him takes it away
+		var one uuid.UUID
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('opcm' || 1)::uuid`).Scan(&one))
+		all, err := reqs.CountPending(ctx, tenant.ID(company.String()), "", membership.ID(one.String()), 5000)
+		require.NoError(t, err)
+		allIn, err := reqs.CountPending(ctx, tenant.ID(company.String()), "", "", 5000)
+		require.NoError(t, err)
+		require.Equal(t, allIn-1, all, "the caller's own request is not counted")
+	})
+	count := pgtest.ShippedStatement(t, "sql/permission_requests.sql", "CountPendingPermissionRequestsInTenantCapped")
+	for name, mgr := range map[string]any{"whole company": nil, "a manager's reports": manager} {
+		args := count.Args([]any{company, int32(101), mgr, uuid.New()}, nil)
+		for mode, plan := range map[string]func(pgx.Tx) (string, error){
+			"custom":  func(dbtx pgx.Tx) (string, error) { return count.Plan(ctx, dbtx, args...) },
+			"generic": func(dbtx pgx.Tx) (string, error) { return count.GenericPlan(ctx, dbtx, args...) },
+		} {
+			dbtx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			rlstest.SetSessionTenant(t, ctx, dbtx, company.String())
+			got, err := plan(dbtx)
+			require.NoError(t, dbtx.Rollback(ctx))
+			require.NoError(t, err)
+			// An aggregate over a LIMITed subquery reading the pending index (a manager's reports-to walk
+			// may stand beside it): at most 101 entries, never a scan of the table.
+			idx := pgtest.IndexNames(got)
+			require.Contains(t, idx, "idx_permission_requests_tenant_pending", "count %s / %s does not read the pending index:\n%s", name, mode, got)
+			require.Subset(t, []string{"idx_memberships_reports_to", "idx_permission_requests_tenant_pending"}, idx, "count %s / %s reads another index:\n%s", name, mode, got)
+			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "count %s / %s scans a table:\n%s", name, mode, got)
+			require.Contains(t, got, `"Node Type": "Limit"`, "count %s / %s is not bounded by a limit:\n%s", name, mode, got)
+		}
+	}
 
 	st := pgtest.ShippedStatement(t, "sql/permission_requests.sql", "ListOldestPendingPermissionRequestsInTenant")
 	for name, mgr := range map[string]any{"whole company": nil, "a manager's reports": manager} {
