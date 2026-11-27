@@ -44,7 +44,7 @@ func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
 
 	rep, peer := uuid.NewString(), uuid.NewString()
 	add := func(tid tenant.ID, name, phone, assignee string) crmlead.ID {
-		l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name, PhoneE164: phone, Pincode: "452001"}, actor, now)
+		l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name, PhoneE164: phone, City: "Indore", Pincode: "452001"}, actor, now)
 		require.NoError(t, err)
 		if assignee != "" {
 			require.NoError(t, l.Assign(assignee, actor, "", now))
@@ -64,6 +64,7 @@ func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
 	require.Len(t, got, 2, "the foreign company's lead and the unknown id are absent")
 	require.Equal(t, "Gupta Medical Store", got[gupta.String()].Name)
 	require.Equal(t, "+919800000002", got[sai.String()].PhoneE164)
+	require.Equal(t, "Indore", got[gupta.String()].City, "the one batched lead read names the place too (the Home rows, RG2-M8)")
 
 	found := func(q string) []string {
 		out, err := dir.SearchByName(tctx, tenancy.ID(tid), q, 10)

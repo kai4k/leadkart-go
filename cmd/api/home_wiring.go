@@ -30,7 +30,7 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 	return homeWiring{
 		handler: homequery.NewSummaryHandler(homequery.Deps{
 			Orders:    ordersadapters.NewHomeFacts(pool, tx),
-			Leads:     crmadapters.NewHomeFacts(pool, tx),
+			Leads:     crmadapters.NewLeadDirectory(pool, tx),
 			Companies: bridges.CompanyName{Tenants: identityadapters.NewTenantRepository(pool, tx)},
 			Assigned:  newCrmLeadAssignments(pool, tx),
 			Reminders: crmadapters.NewHomeFacts(pool, tx),

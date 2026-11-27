@@ -14,9 +14,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-// Contact is the part of a lead a document list shows: who to call.
+// Contact is the part of a lead a document list or a Home row shows: who it is, where, and how to call.
 type Contact struct {
 	Name      string
+	City      string
 	PhoneE164 string
 }
 

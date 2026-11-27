@@ -547,7 +547,7 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 }
 
 const listLeadContactsByIDs = `-- name: ListLeadContactsByIDs :many
-SELECT id, contact_name, phone_e164
+SELECT id, contact_name, city, phone_e164
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  id = ANY($2::uuid[])
@@ -561,10 +561,12 @@ type ListLeadContactsByIDsParams struct {
 type ListLeadContactsByIDsRow struct {
 	ID          pgtype.UUID
 	ContactName string
+	City        string
 	PhoneE164   string
 }
 
-// The contact of each lead of a page of orders or quotations, in one read (LB-7): primary-key lookups.
+// The contact of each lead of a page of orders, quotations or consignment notes, or of a Home (LB-7,
+// RW2-2, RG2-M8: the one batched lead read), in one read: primary-key lookups.
 func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContactsByIDsParams) ([]ListLeadContactsByIDsRow, error) {
 	rows, err := q.db.Query(ctx, listLeadContactsByIDs, arg.TenantID, arg.LeadIds)
 	if err != nil {
@@ -574,7 +576,12 @@ func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContact
 	var items []ListLeadContactsByIDsRow
 	for rows.Next() {
 		var i ListLeadContactsByIDsRow
-		if err := rows.Scan(&i.ID, &i.ContactName, &i.PhoneE164); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContactName,
+			&i.City,
+			&i.PhoneE164,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

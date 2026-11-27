@@ -33,7 +33,7 @@ type StateCount struct {
 }
 
 // OrderRow is one order as a Home row shows it. Customer names are not here: the
-// order knows its customer lead, CRM knows the name ([LeadNamer]).
+// order knows its customer lead, CRM knows the name (leadcontact.ContactReader).
 type OrderRow struct {
 	ID string
 	// Number is the order's human number as people say it (SO-0412).
@@ -279,19 +279,6 @@ type IdentityReader interface {
 	MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]MemberName, error)
 	// ActiveMembers counts the company's active members.
 	ActiveMembers(ctx context.Context, tenantID tenancy.ID) (int64, error)
-}
-
-// LeadName is how a lead is named on a Home row.
-type LeadName struct {
-	Name string
-	City string
-}
-
-// LeadNamer is what CRM states about its own leads for the Home: their names.
-type LeadNamer interface {
-	// Names answers the name and city of each lead id that exists in the tenant. One
-	// call per Home, with every id its rows need: never one per row.
-	Names(ctx context.Context, tenantID tenancy.ID, leadIDs []string) (map[string]LeadName, error)
 }
 
 // CompanyNamer is what Identity states about the company for the Home: its name.

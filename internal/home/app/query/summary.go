@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
@@ -95,8 +96,9 @@ type Summary struct {
 
 // Deps are the facts the Home composes: each module states its own, nobody imports anyone.
 type Deps struct {
-	Orders    homefacts.OrdersFacts
-	Leads     homefacts.LeadNamer
+	Orders homefacts.OrdersFacts
+	// Leads names the customer leads of the rows: CRM's one batched contact read (RG2-M8).
+	Leads     leadcontact.ContactReader
 	Companies homefacts.CompanyNamer
 	// Assigned answers which leads the scope's members hold (the source the module lists use).
 	Assigned  leadscope.LeadSource
@@ -110,7 +112,7 @@ type Deps struct {
 // SummaryHandler composes the Home.
 type SummaryHandler struct {
 	orders    homefacts.OrdersFacts
-	leads     homefacts.LeadNamer
+	leads     leadcontact.ContactReader
 	companies homefacts.CompanyNamer
 	assigned  leadscope.LeadSource
 	dispatch  homefacts.DispatchReader
@@ -355,14 +357,14 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 // every customer lead in ONE call (dispatch rows reach their customer through their order, one
 // more call), every product in one.
 type resolved struct {
-	leads    map[string]homefacts.LeadName
+	leads    map[string]leadcontact.Contact
 	products map[string]string
 	members  map[string]homefacts.MemberName
 	// orders are the orders the dispatch rows are about (their customer and size).
 	orders map[string]homefacts.OrderRow
 }
 
-func (n resolved) lead(id string) homefacts.LeadName { return n.leads[id] }
+func (n resolved) lead(id string) leadcontact.Contact { return n.leads[id] }
 
 // resolve names every customer lead and product the rows need.
 func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gathered) (resolved, error) {
@@ -405,7 +407,7 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gath
 		if len(leadIDs) == 0 {
 			return nil
 		}
-		v, err := h.leads.Names(gctx, tenantID, leadIDs)
+		v, err := h.leads.Contacts(gctx, tenantID, leadIDs)
 		out.leads, out.orders = v, orders
 		return wrap("lead names", err)
 	})

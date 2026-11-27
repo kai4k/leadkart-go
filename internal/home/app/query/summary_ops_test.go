@@ -87,7 +87,7 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_ThroughItsOrder_InOneCall(t *testi
 		{ID: "c3", OrderID: "o2"},
 	}}}
 	o := &fakeOrders{offset: 330, customers: map[string]homefacts.OrderRow{"o1": {CustomerLeadID: "l1"}, "o2": {CustomerLeadID: "l2"}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Sanjivani Medicals", City: "Latur"}, "l2": {Name: "Mahalaxmi", City: "Sangli"}}}
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Sanjivani Medicals", City: "Latur"}, "l2": {Name: "Mahalaxmi", City: "Sangli"}}}
 	s := askWith(t, deps{o: o, l: l, d: d}, query.KindOffice, "dispatch.consignment_notes.read")
 	require.Equal(t, []query.RoadItem{
 		{ID: "c1", Name: "Sanjivani Medicals", City: "Latur", LateDays: 2, ETA: "2026-11-22"},

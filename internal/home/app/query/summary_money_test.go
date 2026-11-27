@@ -60,7 +60,7 @@ func TestPaymentReminders_NameTheOverdueInvoices_DueIsIssuedPlusTerms(t *testing
 	o := &fakeOrders{offset: 330, terms: 30, recv: homefacts.Receivables{OverdueInvoices: 3, Oldest: []homefacts.ReceivableRow{
 		{InvoiceID: "i1", InvoiceNumber: "INV/2026-27/00041", CustomerLeadID: "l1", IssuedAt: issued, OutstandingPaise: 6000000},
 	}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Samarth Agencies", City: "Pune"}}}
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Samarth Agencies", City: "Pune"}}}
 	s := ask(t, o, l, query.KindAccounts, "orders.payments.read")
 	require.Equal(t, &query.PaymentReminders{Count: 3, Items: []query.PaymentReminder{
 		{ID: "i1", Ref: "INV/2026-27/00041", Name: "Samarth Agencies", Due: "2026-10-02", Days: 52, AmountPaise: 6000000},
@@ -71,7 +71,7 @@ func TestRecentActivity_IsThePaymentsReceived_ForWhoMayViewUsers(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 24, 4, 0, 0, 0, time.UTC)
 	o := &fakeOrders{offset: 330, payments: []homefacts.PaymentRow{{ID: "p1", CustomerLeadID: "l1", AmountPaise: 1200000, At: at}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Mahalaxmi Medical"}}}
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Mahalaxmi Medical"}}}
 	s := ask(t, o, l, query.KindOwner, "identity.users.view")
 	require.Equal(t, []query.Activity{{
 		ID: "p1", Kind: "payment_received", At: "2026-11-24T09:30:00+05:30",

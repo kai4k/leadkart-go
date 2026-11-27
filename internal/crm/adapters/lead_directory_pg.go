@@ -57,7 +57,7 @@ func (d *LeadDirectory) Contacts(ctx context.Context, tenantID tenancy.ID, leadI
 			return fmt.Errorf("crm lead directory: contacts: %w", qerr)
 		}
 		for _, r := range rows {
-			out[pgconv.UUIDFromPg(r.ID).String()] = leadcontact.Contact{Name: r.ContactName, PhoneE164: r.PhoneE164}
+			out[pgconv.UUIDFromPg(r.ID).String()] = leadcontact.Contact{Name: r.ContactName, City: r.City, PhoneE164: r.PhoneE164}
 		}
 		return nil
 	})

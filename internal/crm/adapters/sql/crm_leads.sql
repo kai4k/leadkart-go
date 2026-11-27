@@ -128,8 +128,9 @@ SET    stage                      = $2,
 WHERE  id = $1;
 
 -- name: ListLeadContactsByIDs :many
--- The contact of each lead of a page of orders or quotations, in one read (LB-7): primary-key lookups.
-SELECT id, contact_name, phone_e164
+-- The contact of each lead of a page of orders, quotations or consignment notes, or of a Home (LB-7,
+-- RW2-2, RG2-M8: the one batched lead read), in one read: primary-key lookups.
+SELECT id, contact_name, city, phone_e164
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  id = ANY(sqlc.arg('lead_ids')::uuid[]);
