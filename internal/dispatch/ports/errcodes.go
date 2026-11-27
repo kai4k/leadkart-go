@@ -8,6 +8,7 @@ const (
 	errCodeInvalidCursor           = "invalid_cursor"
 	errCodeInvalidPageSize         = "invalid_page_size"
 	errCodeInvalidStatusFilter     = "invalid_status_filter"
+	errCodeInvalidFilter           = "invalid_filter"
 	errCodeOrderNotFound           = "order_not_found"
 	errCodeDocketRequired          = "docket_number_required"
 	errCodeReasonRequired          = "reason_required"

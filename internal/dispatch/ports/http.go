@@ -186,6 +186,13 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 			listNotes(w, r, log, a, tid) // C-3: without order_id the same path is the list
 			return
 		}
+		// order_id answers ONE note; a list parameter beside it is a client mistake, shown, never dropped
+		for _, p := range []string{"status", "cursor", "page_size"} {
+			if r.URL.Query().Has(p) {
+				writeError(w, http.StatusBadRequest, errCodeInvalidFilter, "order_id cannot be combined with "+p+": it answers one note, not a list")
+				return
+			}
+		}
 		orderID, ok := authn.CanonicalID(rawOrderID)
 		if !ok {
 			writeError(w, http.StatusBadRequest, errCodeInvalidOrderID, "order_id must be a UUID")

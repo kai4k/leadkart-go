@@ -4355,7 +4355,8 @@ paths:
       summary: Get the consignment note of an order, or list the notes (C-3)
       description: |
         With `order_id`: the single note of that order (404 `consignment_note_not_found` when it has
-        none, or when the order is outside the caller's orders scope).
+        none, or when the order is outside the caller's orders scope). `order_id` with any list
+        parameter (`status`, `cursor`, `page_size`, even empty) is 400 `invalid_filter`.
 
         Without `order_id`: the list of notes, newest first (keyset on `(created_at, id)` DESC,
         ADR 0038), optionally of one `status`. A note follows its order's lead scope (ADR 0076 N-9):
@@ -4372,7 +4373,7 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
-          description: "List only. Any other value is 400 `invalid_status_filter`."
+          description: "List only (with `order_id`: 400 `invalid_filter`). Any other value is 400 `invalid_status_filter`."
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'

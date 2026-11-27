@@ -445,6 +445,15 @@ All additive except where a row says otherwise. Every list below is keyset-paged
 
 Pre-launch: migrations `20261126100030` to `100038` add NOT NULL columns without a backfill (`orders`/`quotations.number_seq`, `tenants.version`), so a development database that already holds orders or quotations must be recreated.
 
+## 4t. G5 review fix wave: CRM and commerce reads (branch `fix/g5-review-rg2`)
+
+Corrections to 4r after the G5 review (RG2). The 4r rows above are corrected in place where they were wrong; this table lists what the web must re-pin.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `GET /orders/orders?customer=`, `GET /orders/quotations?customer=` | **RG2-I1.** The search runs inside the caller's lead scope. A rep or a team lead is refused with `customer_query_too_broad` only when more than 2,000 leads **of their own scope** match; matches outside the scope are never counted (they used to be, which refused a rep for other people's customers). The whole-company scope keeps the 2,000 cap over the company. **RG2-M4:** the match ignores spaces around a stored name. | 400 `customer_query_too_broad` (now rarer) | Nothing new: keep showing "type more of the name" on that code. |
+| `GET /dispatch/consignment-notes?order_id=` | **RG2-M16.** `order_id` with any list parameter (`status`, `cursor`, `page_size`, even empty) is refused instead of silently dropped. | 400 `invalid_filter` | Send `order_id` alone. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
