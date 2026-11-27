@@ -3,6 +3,7 @@ package ports_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -19,6 +20,38 @@ type holderCounts map[role.ID]int
 
 func (h holderCounts) CountActiveHolders(context.Context, tenant.ID) (map[role.ID]int, error) {
 	return h, nil
+}
+
+func (h holderCounts) CountActiveHoldersOf(_ context.Context, _ tenant.ID, id role.ID) (int, error) {
+	return h[id], nil
+}
+
+// singleRoleOnly answers the one-role count and refuses the company-wide grouped one.
+type singleRoleOnly struct{ holderCounts }
+
+func (singleRoleOnly) CountActiveHolders(context.Context, tenant.ID) (map[role.ID]int, error) {
+	return nil, errors.New("the grouped count of every role was asked for one role")
+}
+
+// RG2-M12: GET /roles/{id} counts the holders of that one role, never every role of the company.
+func TestRoles_DetailCountsOnlyItsOwnHolders(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	roles := bodyRoles(t, map[string]int{azRole: 60})
+	edges := rolehierarchytest.NewFakeRepository()
+	var a app.Application
+	a.Queries.GetRole = query.NewGetRoleHandler(roles, edges)
+	a.Queries.CountRoleHolders = query.NewCountRoleHoldersHandler(singleRoleOnly{holderCounts{role.ID(azRole): 4}})
+	rec := azServeApp(t, a, azClaims(p.Roles.View, p.Users.View), http.MethodGet, "/api/v1/roles/"+azRole, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d %s", rec.Code, rec.Body.String())
+	}
+	var one struct {
+		MemberCount *int `json:"member_count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &one); err != nil || one.MemberCount == nil || *one.MemberCount != 4 {
+		t.Fatalf("member_count = %v, %v; want 4", one.MemberCount, err)
+	}
 }
 
 // C4-1: each role carries how many active members hold it, to a caller who may read the roster.

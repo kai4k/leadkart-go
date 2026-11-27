@@ -79,4 +79,25 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 		require.NotContains(t, out, "Seq Scan", "%s plan scans a whole table:\n%s", mode, out)
 		require.Contains(t, out, "idx_role_assignments_tenant", "%s plan does not start from the company's assignments:\n%s", mode, out)
 	}
+
+	// RG2-M12: one role's holders, counted from that role's own assignments.
+	one, err := adapters.NewRoleHoldersPG(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool())).
+		CountActiveHoldersOf(ctx, tenant.ID(tenantID.String()), role.ID(roleID.String()))
+	require.NoError(t, err)
+	require.Equal(t, 515, one, "the one-role count agrees with the grouped one")
+	single := pgtest.ShippedStatement(t, "sql/roles.sql", "CountActiveHoldersOfRole")
+	singleArgs := single.Args(nil, map[string]any{"tenant_id": tenantID, "role_id": roleID})
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(tx pgx.Tx) (string, error) { return single.Plan(ctx, tx, singleArgs...) },
+		"generic": func(tx pgx.Tx) (string, error) { return single.GenericPlan(ctx, tx, singleArgs...) },
+	} {
+		tx, err := sharedPG.Pool().Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		out, err := plan(tx)
+		require.NoError(t, tx.Rollback(ctx))
+		require.NoError(t, err)
+		require.NotContains(t, out, "Seq Scan", "%s one-role plan scans a whole table:\n%s", mode, out)
+		require.Contains(t, out, "idx_role_assignments_role", "%s one-role plan does not start from the role's assignments:\n%s", mode, out)
+	}
 }

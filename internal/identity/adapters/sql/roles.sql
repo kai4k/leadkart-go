@@ -92,3 +92,14 @@ WHERE  ra.tenant_id = sqlc.arg('tenant_id')
   AND  m.tenant_id  = sqlc.arg('tenant_id')
   AND  m.status     = 'active'
 GROUP  BY ra.role_id;
+
+-- name: CountActiveHoldersOfRole :one
+-- CountActiveHoldersByRole for ONE role (GET /roles/{id}, RG2-M12): the role's own assignments
+-- (idx_role_assignments_role), each member by primary key, both sides bound to the tenant.
+SELECT count(*) AS holders
+FROM   identity.role_assignments   ra
+JOIN   identity.tenant_memberships m ON m.id = ra.membership_id
+WHERE  ra.tenant_id = sqlc.arg('tenant_id')
+  AND  ra.role_id   = sqlc.arg('role_id')
+  AND  m.tenant_id  = sqlc.arg('tenant_id')
+  AND  m.status     = 'active';

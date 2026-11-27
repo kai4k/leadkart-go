@@ -14,7 +14,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -51,7 +50,7 @@ func (d *ActorDirectoryPG) InTenant(ctx context.Context, tenantID tenant.ID, peo
 		return nil, err
 	}
 	var out []query.ActorRef
-	err = d.tx.WithinTxPgx(tenancy.WithID(ctx, tenancy.ID(tenantID.String())), pg.TxScopeTenant, func(ctx context.Context, tx pgx.Tx) error {
+	err = d.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := d.q.WithTx(tx).ListActorsInTenantByPersons(ctx, db.ListActorsInTenantByPersonsParams{TenantID: pgconv.PgUUID(tid), PersonIds: asked})
 		if qerr != nil {
 			return qerr
