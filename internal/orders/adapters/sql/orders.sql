@@ -57,6 +57,14 @@ UPDATE orders.orders SET
     cancellation_reason = $12
 WHERE id = $1;
 
+-- name: ListOrderNumbersByIDs :many
+-- The human number of each order of a page of consignment notes (RW2-2), in one read: primary-key
+-- lookups on (tenant_id, id).
+SELECT id, number_seq
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = ANY(sqlc.arg('order_ids')::uuid[]);
+
 -- name: ListOrdersPage :many
 -- Read model for the order list. Keyset on (created_at, id) DESC per ADR 0038.
 -- Filters are off at their neutral value: state '' = every state; a NULL

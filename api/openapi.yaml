@@ -8353,11 +8353,13 @@ components:
 
     ConsignmentNoteDto:
       type: object
-      required: [id, tenant_id, order_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
+      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
       properties:
         id:                       { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
         order_id:                 { type: string, format: uuid }
+        order_number_display:     { type: string, example: 'SO-0412', description: 'RW2-2: the order''s human number (one batched read per page); empty when the order is not found' }
+        customer_name:            { type: string, description: 'RW2-2: the order''s customer (the lead''s contact name); empty when the lead is gone, as on OrderDto' }
         status:                   { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
         carrier_name:             { type: string }
         docket_number:            { type: string }

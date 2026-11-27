@@ -62,14 +62,15 @@ type ListConsignmentNotesPageQuery struct {
 type ListConsignmentNotesPageHandler struct {
 	notes NoteReader
 	leads leadscope.LeadSource
+	names noteNames
 }
 
-// NewListConsignmentNotesPageHandler wires the handler.
-func NewListConsignmentNotesPageHandler(notes NoteReader, leads leadscope.LeadSource) ListConsignmentNotesPageHandler {
+// NewListConsignmentNotesPageHandler wires the handler; [WithNames] names each row's order and customer.
+func NewListConsignmentNotesPageHandler(notes NoteReader, leads leadscope.LeadSource, opts ...Option) ListConsignmentNotesPageHandler {
 	if notes == nil || leads == nil {
 		panic("query: NewListConsignmentNotesPageHandler notes and leads required")
 	}
-	return ListConsignmentNotesPageHandler{notes: notes, leads: leads}
+	return ListConsignmentNotesPageHandler{notes: notes, leads: leads, names: newNoteNames(opts)}
 }
 
 // Handle asks the reader for one row more than the page holds. A whole-company scope (dispatch, accounts)
@@ -97,6 +98,9 @@ func (h ListConsignmentNotesPageHandler) Handle(ctx context.Context, q ListConsi
 	})
 	if page.Items == nil {
 		page.Items = []ConsignmentNoteView{}
+	}
+	if err := h.names.fill(ctx, q.TenantID, page.Items); err != nil { // the page only, never the peek row
+		return pagination.Page[ConsignmentNoteView]{}, fmt.Errorf("dispatch list_consignment_notes: %w", err)
 	}
 	return page, nil
 }

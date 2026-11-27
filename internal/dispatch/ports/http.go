@@ -410,6 +410,8 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		ID:                    v.ID,
 		TenantID:              v.TenantID,
 		OrderID:               v.OrderID,
+		OrderNumberDisplay:    v.OrderNumberDisplay,
+		CustomerName:          v.CustomerName,
 		Status:                v.Status,
 		CarrierName:           v.CarrierName,
 		DocketNumber:          v.DocketNumber,

@@ -16,6 +16,8 @@ type ConsignmentNoteDto struct {
 	ID                    string     `json:"id"`
 	TenantID              string     `json:"tenant_id"`
 	OrderID               string     `json:"order_id"`
+	OrderNumberDisplay    string     `json:"order_number_display"` // SO-0412 (RW2-2); "" when unknown
+	CustomerName          string     `json:"customer_name"`        // the order's customer (RW2-2); "" when the lead is gone
 	Status                string     `json:"status"`
 	CarrierName           string     `json:"carrier_name"`
 	DocketNumber          string     `json:"docket_number,omitzero"`

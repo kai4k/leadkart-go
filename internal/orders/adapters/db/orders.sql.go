@@ -169,6 +169,45 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 	return err
 }
 
+const listOrderNumbersByIDs = `-- name: ListOrderNumbersByIDs :many
+SELECT id, number_seq
+FROM   orders.orders
+WHERE  tenant_id = $1
+  AND  id = ANY($2::uuid[])
+`
+
+type ListOrderNumbersByIDsParams struct {
+	TenantID pgtype.UUID
+	OrderIds []pgtype.UUID
+}
+
+type ListOrderNumbersByIDsRow struct {
+	ID        pgtype.UUID
+	NumberSeq int64
+}
+
+// The human number of each order of a page of consignment notes (RW2-2), in one read: primary-key
+// lookups on (tenant_id, id).
+func (q *Queries) ListOrderNumbersByIDs(ctx context.Context, arg ListOrderNumbersByIDsParams) ([]ListOrderNumbersByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listOrderNumbersByIDs, arg.TenantID, arg.OrderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrderNumbersByIDsRow
+	for rows.Next() {
+		var i ListOrderNumbersByIDsRow
+		if err := rows.Scan(&i.ID, &i.NumberSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrdersPage = `-- name: ListOrdersPage :many
 SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_items, subtotal_paise, tax_paise, grand_total_paise,

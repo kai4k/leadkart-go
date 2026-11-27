@@ -20,11 +20,17 @@ type Contact struct {
 	PhoneE164 string
 }
 
-// Directory answers the two lead-contact questions.
-type Directory interface {
+// ContactReader is the batched contact read alone, for a module that names leads but never searches
+// them (Dispatch, the Home).
+type ContactReader interface {
 	// Contacts returns the contact of each lead id that exists in the tenant, keyed by the id. Ids that
 	// are unknown are absent from the map. One round trip whatever the number of ids.
 	Contacts(ctx context.Context, tenantID tenancy.ID, leadIDs []string) (map[string]Contact, error)
+}
+
+// Directory answers the two lead-contact questions.
+type Directory interface {
+	ContactReader
 	// SearchByName returns the ids of the tenant's leads whose contact name STARTS with query
 	// (case-insensitive), at most limit of them. A prefix, not "contains": behind row-level security
 	// Postgres can serve only comparisons from an index, never LIKE or trigram operators, so a prefix

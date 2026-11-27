@@ -1199,6 +1199,8 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now),
 		now, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })}
 	newID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
+	// a note names its order (Orders' number) and the order's customer (CRM's name), batched per read (RW2-2)
+	noteNames := dispatchquery.WithNames(ordersadapters.NewOrderNumbers(pool, tx), crmadapters.NewLeadDirectory(pool, tx))
 
 	var notes consignmentnote.Repository = repo
 	if hooks.notes != nil {
@@ -1226,10 +1228,10 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 			MarkFailed:            dispatchcommand.NewMarkFailedHandler(repo, now),
 		},
 		Queries: dispatchapp.Queries{
-			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo),
-			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo),
+			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo, noteNames),
+			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo, noteNames),
 			ListConsignmentNotes: dispatchquery.NewListConsignmentNotesPageHandler(
-				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx)),
+				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), noteNames),
 		},
 	}
 }
