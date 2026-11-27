@@ -143,7 +143,16 @@ type OrdersFacts interface {
 	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
 	// Customers answers, for each order id, the order's customer lead and size (the
 	// company's own orders, for the Dispatch rows): a primary-key lookup per id, one call.
-	Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]OrderRow, error)
+	// An order outside the lead restriction is left out (defence in depth: the Dispatch
+	// rows are already read inside it).
+	Customers(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, orderIDs []string) (map[string]OrderRow, error)
+}
+
+// OrderLister answers which orders belong to a set of customer leads. The orders are
+// Orders' data, so the composition root binds it for a module that may not read the
+// orders schema (a consignment note follows the lead scope of its order, ADR 0076 N-9).
+type OrderLister interface {
+	OrderIDsOfLeads(ctx context.Context, tenantID tenancy.ID, leadIDs []string) ([]string, error)
 }
 
 // Consignment is one consignment note as a Home row shows it. The customer is not here:
@@ -174,9 +183,11 @@ type DispatchState struct {
 
 // DispatchReader is what Dispatch states about its own consignment notes for the Home.
 type DispatchReader interface {
-	// State reads the open consignment notes as of now; sendCutoff is the instant before
-	// which a waiting note has waited too long. At most roadRows and waitingRows rows.
-	State(ctx context.Context, tenantID tenancy.ID, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
+	// State reads the open consignment notes as of now, inside the lead restriction (the
+	// notes of the orders of those leads, the scope of the dispatch list, ADR 0076 N-9);
+	// sendCutoff is the instant before which a waiting note has waited too long. At most
+	// roadRows and waitingRows rows.
+	State(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
 }
 
 // Stock alert kinds.

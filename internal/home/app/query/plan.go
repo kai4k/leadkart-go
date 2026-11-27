@@ -75,6 +75,14 @@ type needs struct {
 	members          bool
 }
 
+// leadScoped reports whether any needed fact reads inside the caller's lead scope (the
+// orders facts and the dispatch notes, which follow their orders); the stock alerts, the
+// caller's own reminders, the approvals and the member count do not.
+func (n needs) leadScoped() bool {
+	return n.stateCounts || n.stateCountsToday || len(n.queueStates) > 0 || n.recent > 0 || n.receivables ||
+		n.collected || n.payments > 0 || n.topProducts > 0 || n.sellerRows > 0 || n.dispatchRoad > 0 || n.dispatchWaiting > 0
+}
+
 func (n *needs) queues(rows int, states ...string) {
 	n.queueRows = max(n.queueRows, rows)
 	for _, s := range states {

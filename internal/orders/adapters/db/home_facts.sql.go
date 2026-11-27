@@ -77,11 +77,14 @@ SELECT id, customer_lead_id, state, grand_total_paise,
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
+AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
 `
 
 type HomeOrderCustomersParams struct {
-	TenantID pgtype.UUID
-	OrderIds []pgtype.UUID
+	TenantID      pgtype.UUID
+	OrderIds      []pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
 }
 
 type HomeOrderCustomersRow struct {
@@ -94,9 +97,17 @@ type HomeOrderCustomersRow struct {
 }
 
 // The customer and size of the given orders (the few a Dispatch list names): a primary-key
-// lookup per id, never one call per row.
+// lookup per id (orders_pkey), never one call per row. Under a restricted scope an order
+// outside the caller's leads is left out (review RG1-C2, defence in depth: the Dispatch
+// rows are read inside the scope already); the lead check is a filter on the few rows
+// the primary key found, so both plan shapes probe the same index.
 func (q *Queries) HomeOrderCustomers(ctx context.Context, arg HomeOrderCustomersParams) ([]HomeOrderCustomersRow, error) {
-	rows, err := q.db.Query(ctx, homeOrderCustomers, arg.TenantID, arg.OrderIds)
+	rows, err := q.db.Query(ctx, homeOrderCustomers,
+		arg.TenantID,
+		arg.OrderIds,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
 	if err != nil {
 		return nil, err
 	}

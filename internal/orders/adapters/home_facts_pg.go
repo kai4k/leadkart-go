@@ -257,13 +257,15 @@ func (h *HomeFacts) TopProducts(ctx context.Context, tenantID tenancy.ID, r home
 }
 
 // Customers satisfies [homefacts.OrdersFacts].
-func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]homefacts.OrderRow, error) {
-	return read(ctx, h, tenantID, homefacts.LeadRestriction{}, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
+func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, orderIDs []string) (map[string]homefacts.OrderRow, error) {
+	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
 		ids, err := listLeadIDs(orderIDs) // a list of uuids
 		if err != nil {
 			return nil, err
 		}
-		rows, err := q.HomeOrderCustomers(ctx, db.HomeOrderCustomersParams{TenantID: s.tenant, OrderIds: ids})
+		rows, err := q.HomeOrderCustomers(ctx, db.HomeOrderCustomersParams{
+			TenantID: s.tenant, OrderIds: ids, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("orders home: customers: %w", err)
 		}

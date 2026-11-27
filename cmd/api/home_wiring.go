@@ -35,7 +35,10 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 			Assigned:  newCrmLeadAssignments(pool, tx),
 			Reminders: crmadapters.NewHomeFacts(pool, tx),
 			Identity:  identityadapters.NewHomeFacts(pool, tx),
-			Dispatch:  dispatchadapters.NewHomeFacts(pool, tx),
+			// A consignment note follows its order's lead scope (ADR 0076 N-9, review RG1-C2):
+			// the orders of the scope's leads come from Orders through the same bridge the
+			// dispatch list uses.
+			Dispatch:  dispatchadapters.NewHomeFacts(pool, tx, ordersOfLeads{tx: tx}),
 			Inventory: inventoryadapters.NewHomeFacts(pool, tx),
 			Now:       now,
 		}),

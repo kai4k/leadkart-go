@@ -153,7 +153,7 @@ func percentile(sorted []time.Duration, p float64) time.Duration {
 func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 	t.Helper()
 	tx := pg.NewTransactor(f.Pool)
-	orders, dispatch, inventory := ordersadapters.NewHomeFacts(f.Pool, tx), dispatchadapters.NewHomeFacts(f.Pool, tx), inventoryadapters.NewHomeFacts(f.Pool, tx)
+	orders, dispatch, inventory := ordersadapters.NewHomeFacts(f.Pool, tx), dispatchadapters.NewHomeFacts(f.Pool, tx, ordersOfLeads{tx: tx}), inventoryadapters.NewHomeFacts(f.Pool, tx)
 	crm, identity := crmadapters.NewHomeFacts(f.Pool, tx), identityadapters.NewHomeFacts(f.Pool, tx)
 	tid := tenancy.ID(tenantID)
 	now := perfNow()
@@ -174,8 +174,11 @@ func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 		"orders.TopProducts(month)":   func() error { _, err := orders.TopProducts(t.Context(), tid, all, month, nextMonth, 5); return err },
 		"orders.SalesBySeller(month)": func() error { _, err := orders.SalesBySeller(t.Context(), tid, all, month, nextMonth, 5); return err },
 		"orders.RecentPayments":       func() error { _, err := orders.RecentPayments(t.Context(), tid, all, 6); return err },
-		"dispatch.State":              func() error { _, err := dispatch.State(t.Context(), tid, now, now.AddDate(0, 0, -1), 8, 3); return err },
-		"inventory.StockAlerts":       func() error { _, err := inventory.StockAlerts(t.Context(), tid, now, 3); return err },
+		"dispatch.State": func() error {
+			_, err := dispatch.State(t.Context(), tid, all, now, now.AddDate(0, 0, -1), 8, 3)
+			return err
+		},
+		"inventory.StockAlerts": func() error { _, err := inventory.StockAlerts(t.Context(), tid, now, 3); return err },
 		"crm.Agenda": func() error {
 			_, err := crm.Agenda(t.Context(), tid, membershipID, now, now.Add(12*time.Hour), now.AddDate(0, 0, -1), 3)
 			return err

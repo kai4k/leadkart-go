@@ -135,13 +135,17 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeOrderCustomers :many
 -- The customer and size of the given orders (the few a Dispatch list names): a primary-key
--- lookup per id, never one call per row.
+-- lookup per id (orders_pkey), never one call per row. Under a restricted scope an order
+-- outside the caller's leads is left out (review RG1-C2, defence in depth: the Dispatch
+-- rows are read inside the scope already); the lead check is a filter on the few rows
+-- the primary key found, so both plan shapes probe the same index.
 SELECT id, customer_lead_id, state, grand_total_paise,
        jsonb_array_length(confirmed_items)::bigint AS item_count,
        created_at
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    id = ANY(sqlc.arg('order_ids')::uuid[]);
+AND    id = ANY(sqlc.arg('order_ids')::uuid[])
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
 
 -- name: HomeSalesBySeller :many
 -- What each team member's orders of the month sold for, best first.

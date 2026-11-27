@@ -166,20 +166,26 @@ func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
 		return Summary{}, fmt.Errorf("home summary: policy: %w", err)
 	}
 	clk := newClock(started, policy)
-
-	// The caller's scope, turned into lead ids ONCE; every widget reads inside it.
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
-	if err != nil {
-		return Summary{}, fmt.Errorf("home summary: scope: %w", err)
-	}
-	r := homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
-
 	want := h.widgetsFor(q)
-	g, name, err := h.gather(ctx, q, r, clk, want)
+	n := want.needs()
+
+	// The caller's scope, turned into lead ids ONCE, and only when a wanted fact reads
+	// inside it (review RG1-M4: a stock-only Home pays no scope query). Unresolved, the
+	// restriction reaches nothing (fail closed), never the whole company.
+	r := homefacts.LeadRestriction{Restricted: true}
+	if n.leadScoped() {
+		leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
+		if err != nil {
+			return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+		}
+		r = homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
+	}
+
+	g, name, err := h.gather(ctx, q, r, clk, n)
 	if err != nil {
 		return Summary{}, err
 	}
-	names, err := h.resolve(ctx, q.TenantID, g)
+	names, err := h.resolve(ctx, q.TenantID, r, g)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -215,8 +221,7 @@ type gathered struct {
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
 // per fact, each writing its own variable; the answer is composed after Wait.
-func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, want wanted) (gathered, string, error) {
-	n := want.needs()
+func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, n needs) (gathered, string, error) {
 	var (
 		name        string
 		stateCounts []homefacts.StateCount
@@ -293,7 +298,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.dispatchRoad > 0 || n.dispatchWaiting > 0 {
 		group.Go(func() error {
-			v, err := h.dispatch.State(gctx, q.TenantID, clk.started, cutoff, n.dispatchRoad, n.dispatchWaiting)
+			v, err := h.dispatch.State(gctx, q.TenantID, r, clk.started, cutoff, n.dispatchRoad, n.dispatchWaiting)
 			dispatch = v
 			return wrap("dispatch", err)
 		})
@@ -364,8 +369,9 @@ type resolved struct {
 
 func (n resolved) lead(id string) homefacts.LeadName { return n.leads[id] }
 
-// resolve names every customer lead and product the rows need.
-func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gathered) (resolved, error) {
+// resolve names every customer lead and product the rows need. The dispatch rows reach
+// their customers through their orders inside the same lead restriction.
+func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, g gathered) (resolved, error) {
 	var out resolved
 	var products map[string]string
 	var members map[string]homefacts.MemberName
@@ -393,7 +399,7 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gath
 		leadIDs := g.leadIDs()
 		var orders map[string]homefacts.OrderRow
 		if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
-			rows, err := h.orders.Customers(gctx, tenantID, orderIDs)
+			rows, err := h.orders.Customers(gctx, tenantID, r, orderIDs)
 			if err != nil {
 				return wrap("order customers", err)
 			}
