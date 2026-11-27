@@ -366,13 +366,15 @@ SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
        created_by_membership_id
 FROM   identity.tenant_memberships
-WHERE  status = 'active'
-  AND  (joined_at, id) < ($1::timestamptz, $2::uuid)
+WHERE  tenant_id = $1::uuid
+  AND  status = 'active'
+  AND  (joined_at, id) < ($2::timestamptz, $3::uuid)
 ORDER  BY joined_at DESC, id DESC
-LIMIT  $3
+LIMIT  $4
 `
 
 type ListActiveMembershipsInTenantPageParams struct {
+	TenantID       pgtype.UUID
 	BeforeJoinedAt pgtype.Timestamptz
 	BeforeID       pgtype.UUID
 	Limit          int32
@@ -393,11 +395,20 @@ type ListActiveMembershipsInTenantPageParams struct {
 // the caller drops the extra row when present + uses it to set
 // next_cursor.
 //
+// The company is named in the statement (tenant_id = $n) as well as by row-level security: the
+// security qual is an OR with the platform flag, which the planner cannot use to pick the
+// company's index, so without the explicit predicate it walked whichever index was narrowest.
+//
 // Status filter is hard-coded to 'active' to match the partial index;
 // inactive listing path (?status=inactive) lands as a separate query
 // when frontend asks.
 func (q *Queries) ListActiveMembershipsInTenantPage(ctx context.Context, arg ListActiveMembershipsInTenantPageParams) ([]IdentityTenantMembership, error) {
-	rows, err := q.db.Query(ctx, listActiveMembershipsInTenantPage, arg.BeforeJoinedAt, arg.BeforeID, arg.Limit)
+	rows, err := q.db.Query(ctx, listActiveMembershipsInTenantPage,
+		arg.TenantID,
+		arg.BeforeJoinedAt,
+		arg.BeforeID,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}

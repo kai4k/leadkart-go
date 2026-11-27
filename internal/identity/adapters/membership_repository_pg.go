@@ -428,11 +428,16 @@ func (r *MembershipRepository) ListForTenantPage(
 	if limit <= 0 {
 		return nil, fmt.Errorf("membership repo: list-page: limit must be positive (got %d)", limit)
 	}
+	tid, err := parseTenantIDForMembership(tenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	var out []*membership.Membership
 	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		hydrated, qerr := q.ListActiveMembershipsInTenantPage(ctx, db.ListActiveMembershipsInTenantPageParams{
+			TenantID:       pgconv.PgUUID(tid),
 			BeforeJoinedAt: pgconv.PgRequiredTimestamp(beforeJoinedAt),
 			BeforeID:       pgconv.PgUUID(beforeUUID),
 			Limit:          int32(limit), //nolint:gosec // page_size capped at 200 well within int32

@@ -11,6 +11,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -33,6 +34,13 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
+	// The rows land in the package's shared tables, whose statistics every later plan gate reads: they go
+	// away with the test.
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)`)
+	})
 	// 6 companies x 600 members, among 300,000 people of the platform (a person is global: most have no
 	// membership here, which is what makes a scan of the persons table the thing to rule out)
 	_, err = owner.Exec(ctx, `INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)

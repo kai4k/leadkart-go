@@ -11,6 +11,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -34,6 +35,13 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
+	// The rows land in the package's shared tables, whose statistics every later plan gate reads: they go
+	// away with the test.
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`)
+	})
 	// 60 companies x 600 members, two roles each; every 7th member has left
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 		SELECT md5('hm' || g)::uuid, md5('hp' || g)::uuid, md5('ht' || (g % 60))::uuid,

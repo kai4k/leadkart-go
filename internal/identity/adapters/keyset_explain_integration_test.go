@@ -16,15 +16,19 @@ package adapters_test
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -33,11 +37,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// TestKeysetMembershipsPage_UsesIndexUnderRLS verifies ADR 0038: the
-// keyset query for ListActiveMembershipsInTenantPage must plan as an
-// Index Scan against idx_memberships_tenant_active_joined under RLS.
-// Seeds 200 rows so the planner prefers the index over a seq scan.
-// Failure means planner regression or partial-index predicate mismatch.
+// TestKeysetMembershipsPage_UsesIndexUnderRLS verifies ADR 0038: the SHIPPED keyset statement
+// ListActiveMembershipsInTenantPage plans as an Index Scan on idx_memberships_tenant_active_joined, under
+// a custom and a generic plan, with real statistics (gathered as the owner, as autovacuum does) over a
+// company of 200 among 20 others. The statement names its company itself (`tenant_id = $n`): the
+// row-level-security qual is an OR with the platform flag, which the planner prices as a coin flip, so a
+// statement that leaned on it alone was served by whichever index happened to be cheapest.
 func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -57,7 +62,6 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	}
 	hash, _ := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=1$abcd$efgh")
 
-	// 200 rows — above the seq-scan threshold (~10-20 rows).
 	const seedCount = 200
 	for i := 0; i < seedCount; i++ {
 		paddr, _ := email.New(personEmailFor(i))
@@ -72,68 +76,53 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 		}
 	}
 
-	// ANALYZE so the planner has current statistics for freshly-seeded data.
-	if _, err := pool.Exec(ctx, `ANALYZE identity.tenant_memberships`); err != nil {
-		t.Fatalf("analyze: %v", err)
-	}
+	// Real statistics: the owner gathers them (the application role does not own the table, and PostgreSQL
+	// then skips it with only a warning). Twenty other companies of 200 stand beside this one, so its
+	// share of the table is the small slice a company's is; they go away with the test.
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
+		SELECT md5('km' || g)::uuid, md5('kp' || g)::uuid, md5('kt' || (g % 20))::uuid, 'active', now() - (g || ' minutes')::interval
+		FROM generate_series(1, 4000) g`)
+	require.NoError(t, err)
+	// The company itself is a few thousand members (the seeded 200 plus these): a page is the first 51 of
+	// an ordered walk, which only beats sorting the company's members once there are many to sort.
+	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
+		SELECT md5('ka' || g)::uuid, md5('kb' || g)::uuid, $1::uuid, 'active', now() - (g || ' minutes')::interval
+		FROM generate_series(1, 3000) g`, tn.ID().String())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`)
+	})
+	_, err = owner.Exec(ctx, `ANALYZE identity.tenant_memberships`)
+	require.NoError(t, err)
 
 	// EXPLAIN under RLS scope --------------------------------------------
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	defer conn.Release()
-
-	// SET LOCAL requires a tx.
-	dbtx, err := conn.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = dbtx.Rollback(ctx) }()
-
-	// Bind tenant GUC so RLS admits rows.
-	rlstest.SetSessionTenant(t, ctx, dbtx, tn.ID().String())
-
-	// Same predicate shape as ListActiveMembershipsInTenantPage; sentinel
-	// cursor admits all rows.
-	const explainSQL = `
-		EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)
-		SELECT id, person_id, tenant_id, status, joined_at
-		FROM   identity.tenant_memberships
-		WHERE  status = 'active'
-		AND    (joined_at, id) < ($1::timestamptz, $2::uuid)
-		ORDER  BY joined_at DESC, id DESC
-		LIMIT  51
-	`
-	sentinelTime := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-	sentinelID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
-
-	var rawPlan []byte
-	if err := dbtx.QueryRow(ctx, explainSQL, sentinelTime, sentinelID).Scan(&rawPlan); err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-
-	planText := string(rawPlan)
-	t.Logf("EXPLAIN plan:\n%s", planText)
-
-	// Plan must contain "Index Scan" referencing the expected index.
-	// Exact plan shape (Merge/Sort/Limit wrappers) is not pinned.
-	if !strings.Contains(planText, "Index Scan") {
-		t.Errorf("expected plan to contain \"Index Scan\"; got:\n%s", planText)
-	}
-	if !strings.Contains(planText, "idx_memberships_tenant_active_joined") {
-		t.Errorf("expected plan to reference idx_memberships_tenant_active_joined; got:\n%s", planText)
-	}
-	// Seq Scan on tenant_memberships = regression.
-	if strings.Contains(planText, `"Node Type": "Seq Scan"`) &&
-		strings.Contains(planText, `"Relation Name": "tenant_memberships"`) {
-		t.Errorf("planner fell back to Seq Scan on tenant_memberships:\n%s", planText)
-	}
-
-	// Verify the JSON is well-formed (catches planner output-format regressions).
-	var parsed []map[string]any
-	if err := json.Unmarshal(rawPlan, &parsed); err != nil {
-		t.Fatalf("plan JSON malformed: %v", err)
+	st := pgtest.ShippedStatement(t, "sql/memberships.sql", "ListActiveMembershipsInTenantPage")
+	args := st.Args(nil, map[string]any{
+		"tenant_id": uuid.MustParse(tn.ID().String()), "before_joined_at": time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+		"before_id": uuid.Max, "limit": 51,
+	})
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+	} {
+		dbtx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tn.ID().String())
+		got, err := plan(dbtx)
+		require.NoError(t, dbtx.Rollback(ctx))
+		require.NoError(t, err)
+		require.Contains(t, got, "Index Scan", "%s plan is not an index scan:\n%s", mode, got)
+		require.Contains(t, got, "idx_memberships_tenant_active_joined", "%s plan does not walk the company's keyset index:\n%s", mode, got)
+		require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`) && strings.Contains(got, `"Relation Name": "tenant_memberships"`),
+			"%s plan falls back to a Seq Scan on tenant_memberships:\n%s", mode, got)
+		require.NotContains(t, got, `"Node Type": "Sort"`, "%s plan sorts the company's members instead of walking the index in order:\n%s", mode, got)
 	}
 }
 
