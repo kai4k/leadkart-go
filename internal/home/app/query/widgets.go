@@ -154,9 +154,11 @@ type Bucket struct {
 
 // Approvals are the requests waiting for the caller's decision.
 type Approvals struct {
-	Count    int64          `json:"count"`
-	OldestAt string         `json:"oldest_at,omitzero"`
-	Items    []ApprovalItem `json:"items"`
+	Count int64 `json:"count"`
+	// CountCapped is true when more requests wait than the Home reads; the count is then "at least".
+	CountCapped bool           `json:"count_capped,omitzero"`
+	OldestAt    string         `json:"oldest_at,omitzero"`
+	Items       []ApprovalItem `json:"items"`
 }
 
 // ApprovalItem is one request; only permission requests exist in Go.

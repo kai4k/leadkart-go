@@ -373,20 +373,19 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 }
 
 // resolved are the display names the rows need, resolved in as few calls as the data allows:
-// every customer lead in ONE call (dispatch rows reach their customer through their order, one
-// more call), every product in one.
+// every customer lead in ONE call (a dispatch note names its own lead), every product in one.
 type resolved struct {
 	leads    map[string]leadcontact.Contact
 	products map[string]string
 	members  map[string]homefacts.MemberName
-	// orders are the orders the dispatch rows are about (their customer and size).
+	// orders are the orders the waiting notes are about, read for their size.
 	orders map[string]homefacts.OrderRow
 }
 
 func (n resolved) lead(id string) leadcontact.Contact { return n.leads[id] }
 
-// resolve names every customer lead and product the rows need. The dispatch rows reach
-// their customers through their orders inside the same lead restriction.
+// resolve names every customer lead and product the rows need, and reads the size of the orders
+// the waiting notes are about (inside the same lead restriction).
 func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, g gathered) (resolved, error) {
 	var out resolved
 	var products map[string]string
@@ -411,26 +410,22 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, r home
 			return wrap("product names", err)
 		})
 	}
-	group.Go(func() error {
-		leadIDs := g.leadIDs()
-		var orders map[string]homefacts.OrderRow
-		if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
-			rows, err := h.orders.Customers(gctx, tenantID, r, orderIDs)
-			if err != nil {
-				return wrap("order customers", err)
-			}
-			orders = rows
-			for _, row := range rows {
-				leadIDs = appendUnique(leadIDs, row.CustomerLeadID)
-			}
-		}
-		if len(leadIDs) == 0 {
-			return nil
-		}
-		v, err := h.leads.Contacts(gctx, tenantID, leadIDs)
-		out.leads, out.orders = v, orders
-		return wrap("lead names", err)
-	})
+	// Every row names its customer lead itself (a note carries the order's), so ONE call names them
+	// all; the orders are read beside it, only for the size the dispatch peek shows.
+	if leadIDs := g.leadIDs(); len(leadIDs) > 0 {
+		group.Go(func() error {
+			v, err := h.leads.Contacts(gctx, tenantID, leadIDs)
+			out.leads = v
+			return wrap("lead names", err)
+		})
+	}
+	if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
+		group.Go(func() error {
+			v, err := h.orders.Customers(gctx, tenantID, r, orderIDs)
+			out.orders = v
+			return wrap("order sizes", err)
+		})
+	}
 	if err := group.Wait(); err != nil {
 		return resolved{}, err
 	}
@@ -445,9 +440,12 @@ func appendUnique(ids []string, id string) []string {
 	return append(ids, id)
 }
 
-// leadIDs are the customer leads the order, invoice and payment rows name.
+// leadIDs are the customer leads the order, invoice, payment and consignment rows name.
 func (g gathered) leadIDs() []string {
 	var ids []string
+	for _, c := range slices.Concat(g.dispatch.Road, g.dispatch.Waiting) {
+		ids = appendUnique(ids, c.CustomerLeadID)
+	}
 	for _, o := range g.recent {
 		ids = appendUnique(ids, o.CustomerLeadID)
 	}
@@ -465,10 +463,10 @@ func (g gathered) leadIDs() []string {
 	return ids
 }
 
-// dispatchOrderIDs are the orders the consignment rows are about.
+// dispatchOrderIDs are the orders the waiting notes are about (the dispatch peek shows their size).
 func (g gathered) dispatchOrderIDs() []string {
 	var ids []string
-	for _, c := range slices.Concat(g.dispatch.Road, g.dispatch.Waiting) {
+	for _, c := range g.dispatch.Waiting {
 		ids = appendUnique(ids, c.OrderID)
 	}
 	return ids

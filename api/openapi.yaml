@@ -8494,7 +8494,7 @@ components:
         kind: { type: string, enum: [owner, office, rep, accounts] }
         as_of: { type: string, format: date-time, description: 'When the request began, with the company''s own offset.' }
         company_name: { type: string }
-        scope: { type: string, enum: [own, team, all], description: 'The widest scope the caller''s orders permissions grant; every widget is computed inside it.' }
+        scope: { type: string, enum: [own, team, all], description: 'The widest scope the caller''s orders permissions grant. Every orders- and dispatch-fed widget is computed inside it; the stock alerts (company-wide), the agenda (the caller''s own reminders), the approvals (the caller''s approver queue) and the member count are not lead-scoped.' }
         widgets:
           type: object
           properties:
@@ -8558,7 +8558,7 @@ components:
                       amount_paise: { type: integer, format: int64 }
             campus:
               type: object
-              description: 'Owner and office Homes. One station per app the caller may open; `vans` only with the dispatch permission; `orders_in_today` with the orders permission; a peek card per station that has one (`payments`, `dispatch`).'
+              description: 'Owner and office Homes. One station per app the caller may open; `vans` only with the dispatch permission; `orders_in_today` with the orders permission; a peek card per station that has one (`payments`, `dispatch`). The dispatch station, `vans` and the dispatch peek follow the caller''s orders lead scope (the dispatch list''s scope), like the orders-fed ones.'
               required: [stations]
               properties:
                 stations:
@@ -8618,7 +8618,7 @@ components:
                           items: { $ref: '#/components/schemas/HomePeekRow' }
             today:
               type: object
-              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `cheques_to_deposit` is never sent (Go has no deposit state).'
+              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` is never sent (Go has no deposit state).'
               required: [items, count]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
@@ -8641,10 +8641,13 @@ components:
                 customers_over_30: { type: integer, format: int64 }
             approvals:
               type: object
-              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting five, oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
+              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting five, oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). The Home reads one bounded window of the oldest 100 waiting requests, so its cost does not grow with the queue: when more wait than that, `count_capped` is true and `count` is "at least" (show it as `100+`). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
+                count_capped:
+                  type: boolean
+                  description: 'Present and true only when more requests wait than the Home reads (100); `count` is then a floor.'
                 oldest_at: { type: string, format: date-time }
                 items:
                   type: array
@@ -8733,7 +8736,7 @@ components:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
             on_the_road:
               type: object
-              description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most eight.'
+              description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most eight, inside the caller''s orders lead scope (the dispatch list''s scope).'
               required: [items]
               properties:
                 items:

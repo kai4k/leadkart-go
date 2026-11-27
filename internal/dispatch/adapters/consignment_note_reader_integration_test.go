@@ -162,7 +162,10 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 		{"all scope", company, page("", nil), "idx_cn_tenant_created_keyset", "idx_cn_tenant_created_keyset"},
 		{"all scope, by status", company, page("in_transit", nil), "idx_cn_tenant_status_created", "idx_cn_tenant_created_keyset"},
 		{"own scope", ofLeads, page("", own), "idx_cn_tenant_lead_created", "idx_cn_tenant_lead_created"},
-		{"own scope, by status", ofLeads, page("in_transit", own), "idx_cn_tenant_lead_created", "idx_cn_tenant_lead_created"},
+		// An open status (in transit) is inside idx_cn_tenant_lead_open's predicate, which a custom plan
+		// can prove: the page reads the scope's open notes only (review FG-M2, re-pinned on its merits).
+		// The generic plan cannot see the status, so it keeps the lead index.
+		{"own scope, by status", ofLeads, page("in_transit", own), "idx_cn_tenant_lead_open", "idx_cn_tenant_lead_created"},
 		// A team that holds most of the company's notes walks the company's keyset (or status keyset)
 		// and filters by lead: the page fills after a few dozen rows, cheaper than reading every note of
 		// 3,000 leads. The generic plan cannot see the array's size and keeps the lead index.

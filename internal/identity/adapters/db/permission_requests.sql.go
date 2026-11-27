@@ -121,6 +121,72 @@ func (q *Queries) InsertPermissionRequest(ctx context.Context, arg InsertPermiss
 	return err
 }
 
+const listOldestPendingPermissionRequestsInTenant = `-- name: ListOldestPendingPermissionRequestsInTenant :many
+WITH RECURSIVE under AS (
+    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $3::uuid
+  UNION
+    SELECT c.id, c.status
+    FROM   identity.tenant_memberships c
+    JOIN   under u ON c.reports_to = u.id AND u.status <> 'active'
+)
+SELECT pr.id, pr.tenant_id, pr.requester_membership_id, pr.permission_constant,
+       pr.duration_days, pr.reason, pr.state, pr.approver_membership_id,
+       pr.decided_at, pr.decision_reason, pr.granted_override_id, pr.expires_at,
+       pr.created_at, pr.updated_at
+FROM   identity.permission_requests pr
+WHERE  pr.tenant_id = $1
+  AND  pr.state     = 'pending'
+  AND  ($3::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
+ORDER  BY pr.created_at ASC, pr.id ASC
+LIMIT  $2
+`
+
+type ListOldestPendingPermissionRequestsInTenantParams struct {
+	TenantID pgtype.UUID
+	Limit    int32
+	Column3  pgtype.UUID
+}
+
+// The longest-waiting pending requests of the tenant, ONE bounded window (created_at ASC, id ASC,
+// no cursor): what the Home's approvals widget reads, so its cost is a constant however many
+// requests wait (review FG-I1). The same filter as the queue above ($3 nullable: only the
+// requests of members whose effective manager is that membership), read backwards through the
+// same partial index idx_permission_requests_tenant_pending.
+func (q *Queries) ListOldestPendingPermissionRequestsInTenant(ctx context.Context, arg ListOldestPendingPermissionRequestsInTenantParams) ([]IdentityPermissionRequest, error) {
+	rows, err := q.db.Query(ctx, listOldestPendingPermissionRequestsInTenant, arg.TenantID, arg.Limit, arg.Column3)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityPermissionRequest
+	for rows.Next() {
+		var i IdentityPermissionRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RequesterMembershipID,
+			&i.PermissionConstant,
+			&i.DurationDays,
+			&i.Reason,
+			&i.State,
+			&i.ApproverMembershipID,
+			&i.DecidedAt,
+			&i.DecisionReason,
+			&i.GrantedOverrideID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingPermissionRequestsForMembership = `-- name: ListPendingPermissionRequestsForMembership :many
 SELECT id, tenant_id, requester_membership_id, permission_constant,
        duration_days, reason, state, approver_membership_id,

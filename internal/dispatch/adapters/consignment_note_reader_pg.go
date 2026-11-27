@@ -82,7 +82,7 @@ func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenant.I
 
 // leadIDsParam is the lead-id array a lead-scoped note statement binds (customer_lead_id = ANY($n)):
 // never nil, since NULL would make "= ANY" match nothing by accident. For every lead-scoped note read
-// of this package (the C-3 list, the Home dispatch widgets).
+// of the C-3 list (the Home's own statements bind their ids the same way).
 func leadIDsParam(f query.LeadFilter) ([]pgtype.UUID, error) {
 	out := make([]pgtype.UUID, 0, len(f.IDs))
 	for _, s := range f.IDs {

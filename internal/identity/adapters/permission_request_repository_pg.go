@@ -227,6 +227,48 @@ func (r *PermissionRequestRepository) ListPendingInTenant(
 	}), nil
 }
 
+// ListOldestPending satisfies [permissionrequest.Repository]: one bounded window of the
+// longest-waiting pending requests, no cursor (review FG-I1). GUC bound from tenantID.
+func (r *PermissionRequestRepository) ListOldestPending(ctx context.Context, tenantID tenant.ID, reportsTo membership.ID, limit int) ([]*permissionrequest.Request, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("permreq repo: parse tenant id %q: %w", tenantID, err)
+	}
+	var manager pgtype.UUID // NULL: the whole tenant
+	if !reportsTo.IsZero() {
+		mgr, perr := uuid.Parse(reportsTo.String())
+		if perr != nil {
+			return nil, fmt.Errorf("permreq repo: parse manager id %q: %w", reportsTo, perr)
+		}
+		manager = pgconv.PgUUID(mgr)
+	}
+	var rows []db.IdentityPermissionRequest
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		got, qerr := r.q.WithTx(tx).ListOldestPendingPermissionRequestsInTenant(ctx, db.ListOldestPendingPermissionRequestsInTenantParams{
+			TenantID: pgconv.PgUUID(tid),
+			Limit:    int32(limit), //nolint:gosec // bounded by the caller (the approver window, 101)
+			Column3:  manager,
+		})
+		if qerr != nil {
+			return fmt.Errorf("permreq repo: list oldest pending: %w", qerr)
+		}
+		rows = got
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*permissionrequest.Request, 0, len(rows))
+	for _, row := range rows {
+		got, perr := rowToPermissionRequest(row)
+		if perr != nil {
+			return nil, perr
+		}
+		out = append(out, got)
+	}
+	return out, nil
+}
+
 // ListByRequester satisfies [permissionrequest.Repository]. Returns
 // keyset-paginated request history (all states). GUC bound from tenantID
 // (ADR 0062).

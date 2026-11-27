@@ -175,7 +175,7 @@ func nextVisit(clk clock, r homefacts.Reminder) *NextVisit {
 // approvals lists the permission requests waiting for the caller; Go has no discount or
 // write-off approvals, so permission is the only kind.
 func approvals(clk clock, a homefacts.Approvals) *Approvals {
-	out := &Approvals{Count: a.Count, Items: make([]ApprovalItem, 0, len(a.Oldest))}
+	out := &Approvals{Count: a.Count, CountCapped: a.CountCapped, Items: make([]ApprovalItem, 0, len(a.Oldest))}
 	for i, r := range a.Oldest {
 		if i == 0 {
 			out.OldestAt = r.CreatedAt.In(clk.loc).Format(time.RFC3339)
@@ -309,11 +309,11 @@ func lateDays(now, expected time.Time) int64 {
 	return int64(now.Sub(expected).Hours() / 24)
 }
 
-// onTheRoad names each consignment on the road by the customer of its order.
+// onTheRoad names each consignment on the road by the customer lead the note carries.
 func onTheRoad(clk clock, road []homefacts.Consignment, nm resolved) *OnTheRoad {
 	out := &OnTheRoad{Items: make([]RoadItem, 0, len(road))}
 	for _, c := range road {
-		lead := nm.lead(nm.orders[c.OrderID].CustomerLeadID)
+		lead := nm.lead(c.CustomerLeadID)
 		it := RoadItem{ID: c.ID, Ref: c.Docket, Name: lead.Name, City: lead.City, LateDays: lateDays(clk.started, c.ExpectedAt)}
 		if !c.ExpectedAt.IsZero() {
 			it.ETA = c.ExpectedAt.In(clk.loc).Format(time.DateOnly)

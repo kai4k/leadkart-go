@@ -108,7 +108,7 @@ func (q *Queries) HomeDispatchCountsOfLeads(ctx context.Context, arg HomeDispatc
 }
 
 const homeRoadRows = `-- name: HomeRoadRows :many
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    status IN ('dispatched', 'in_transit')
@@ -124,6 +124,7 @@ type HomeRoadRowsParams struct {
 type HomeRoadRowsRow struct {
 	ID                 pgtype.UUID
 	OrderID            pgtype.UUID
+	CustomerLeadID     pgtype.UUID
 	CarrierName        string
 	DocketNumber       string
 	BoxCount           int32
@@ -146,6 +147,7 @@ func (q *Queries) HomeRoadRows(ctx context.Context, arg HomeRoadRowsParams) ([]H
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrderID,
+			&i.CustomerLeadID,
 			&i.CarrierName,
 			&i.DocketNumber,
 			&i.BoxCount,
@@ -164,7 +166,7 @@ func (q *Queries) HomeRoadRows(ctx context.Context, arg HomeRoadRowsParams) ([]H
 }
 
 const homeRoadRowsOfLeads = `-- name: HomeRoadRowsOfLeads :many
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    customer_lead_id = ANY($2::uuid[])
@@ -182,6 +184,7 @@ type HomeRoadRowsOfLeadsParams struct {
 type HomeRoadRowsOfLeadsRow struct {
 	ID                 pgtype.UUID
 	OrderID            pgtype.UUID
+	CustomerLeadID     pgtype.UUID
 	CarrierName        string
 	DocketNumber       string
 	BoxCount           int32
@@ -203,6 +206,7 @@ func (q *Queries) HomeRoadRowsOfLeads(ctx context.Context, arg HomeRoadRowsOfLea
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrderID,
+			&i.CustomerLeadID,
 			&i.CarrierName,
 			&i.DocketNumber,
 			&i.BoxCount,
@@ -221,7 +225,7 @@ func (q *Queries) HomeRoadRowsOfLeads(ctx context.Context, arg HomeRoadRowsOfLea
 }
 
 const homeWaitingRows = `-- name: HomeWaitingRows :many
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    status = 'pending'
@@ -237,6 +241,7 @@ type HomeWaitingRowsParams struct {
 type HomeWaitingRowsRow struct {
 	ID                 pgtype.UUID
 	OrderID            pgtype.UUID
+	CustomerLeadID     pgtype.UUID
 	CarrierName        string
 	DocketNumber       string
 	BoxCount           int32
@@ -258,6 +263,7 @@ func (q *Queries) HomeWaitingRows(ctx context.Context, arg HomeWaitingRowsParams
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrderID,
+			&i.CustomerLeadID,
 			&i.CarrierName,
 			&i.DocketNumber,
 			&i.BoxCount,
@@ -276,7 +282,7 @@ func (q *Queries) HomeWaitingRows(ctx context.Context, arg HomeWaitingRowsParams
 }
 
 const homeWaitingRowsOfLeads = `-- name: HomeWaitingRowsOfLeads :many
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    customer_lead_id = ANY($2::uuid[])
@@ -294,6 +300,7 @@ type HomeWaitingRowsOfLeadsParams struct {
 type HomeWaitingRowsOfLeadsRow struct {
 	ID                 pgtype.UUID
 	OrderID            pgtype.UUID
+	CustomerLeadID     pgtype.UUID
 	CarrierName        string
 	DocketNumber       string
 	BoxCount           int32
@@ -315,6 +322,7 @@ func (q *Queries) HomeWaitingRowsOfLeads(ctx context.Context, arg HomeWaitingRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrderID,
+			&i.CustomerLeadID,
 			&i.CarrierName,
 			&i.DocketNumber,
 			&i.BoxCount,

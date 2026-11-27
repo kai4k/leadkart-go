@@ -36,6 +36,7 @@ import (
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
@@ -242,6 +243,7 @@ func TestE2E_HomeSummary_P95OnARealisticCompany(t *testing.T) {
 	t.Logf("PERF dataset: 20,000 orders over 291 days (about 3%% open), ~19,000 invoices and payments, ~2,700 still owed, ~5,000 consignment notes, 2,000 customers, 300 products, 1,500 batches, 3,000 reminders; the clock is %s", perfNow().Format(time.RFC3339))
 	owner := f.registerAndLogin(t, "homeperf")
 	seedPerfCompany(t, f, owner.TenantID, owner.MembershipID)
+	seedPerfApprovals(t, f, owner.TenantID) // 2,100 waiting permission requests (review FG-I1)
 	logNaiveReceivables(t, f, owner.TenantID)
 	logFactTimings(t, f, owner.TenantID, owner.MembershipID)
 
@@ -255,12 +257,31 @@ func TestE2E_HomeSummary_P95OnARealisticCompany(t *testing.T) {
 			WHERE tenant_id = $1::uuid AND id IN (SELECT id FROM crm.crm_leads WHERE tenant_id = $1::uuid ORDER BY id LIMIT 80)`, owner.TenantID, rep.membershipID)
 		return err
 	}))
+	// A team lead (review FG-M2): their team's orders and notes are read inside the leads of two
+	// reports, 380 of the 2,000 customers (the rep above holds 80, the second 300).
+	tl := f.createMember(t, owner, "perftl")
+	f.assignRole(t, owner.AccessToken, tl.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.TeamLead))
+	f.grantOverrides(t, owner.AccessToken, tl.membershipID, []string{permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read}, nil)
+	rep2 := f.createMember(t, owner, "perfrep2")
+	f.assignRole(t, owner.AccessToken, rep2.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	for _, report := range []string{rep.membershipID, rep2.membershipID} {
+		if r := f.authedJSON(t, http.MethodPut, "/api/v1/users/"+report+"/manager", owner.AccessToken,
+			identityports.AssignUserManagerRequest{ManagerID: tl.membershipID}); r.status != http.StatusOK {
+			t.Fatalf("report -> team lead: %d %s", r.status, r.body)
+		}
+	}
+	require.NoError(t, pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = $2::uuid, assigned_at = now()
+			WHERE tenant_id = $1::uuid AND id IN (SELECT id FROM crm.crm_leads WHERE tenant_id = $1::uuid AND assignee_membership_id IS NULL ORDER BY id LIMIT 300)`, owner.TenantID, rep2.membershipID)
+		return err
+	}))
 	analyzeAsOwner(t, f, "crm.crm_leads")
 	repTok := f.loginToken(t, rep.email, rep.password)
+	tlTok := f.loginToken(t, tl.email, tl.password)
 
 	for _, c := range []struct{ who, tok, kind string }{
 		{"owner", owner.AccessToken, "owner"}, {"owner", owner.AccessToken, "office"}, {"owner", owner.AccessToken, "rep"}, {"owner", owner.AccessToken, "accounts"},
-		{"rep", repTok, "rep"}, {"rep", repTok, "office"},
+		{"rep", repTok, "rep"}, {"rep", repTok, "office"}, {"tl", tlTok, "office"}, {"tl", tlTok, "rep"},
 	} {
 		var samples []time.Duration
 		var bytes int
@@ -274,9 +295,13 @@ func TestE2E_HomeSummary_P95OnARealisticCompany(t *testing.T) {
 				bytes = len(body)
 			}
 			if i == 0 && c.who == "owner" && c.kind == "owner" { // the answer is the real one, not an empty Home
-				for _, want := range []string{`"top_products"`, `"label":"Product `, `"payments_age"`, `"campus"`, `"orders_month"`} {
+				// 2,100 requests wait: the Home reads one window of 100 and says the count is a floor
+				for _, want := range []string{`"approvals":{"count":100,"count_capped":true`, `"top_products"`, `"label":"Product `, `"payments_age"`, `"campus"`, `"orders_month"`} {
 					require.Contains(t, string(body), want)
 				}
+			}
+			if i == 0 && c.who == "tl" && c.kind == "office" {
+				require.Contains(t, string(body), `"scope":"team"`, "the team lead's Home reads inside the team's leads")
 			}
 			if i == 0 && c.who == "rep" && c.kind == "rep" {
 				require.Contains(t, string(body), `"my_orders":{"items":[{`, "the rep's own orders are found")

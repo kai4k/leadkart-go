@@ -37,6 +37,29 @@ func TestSummaryDto_JSONKeys_AreExactlyTheOpenAPISchema(t *testing.T) {
 	require.Equal(t, want, got, "the Home answer's JSON keys and HomeSummary in api/openapi.yaml must be the same set")
 }
 
+// Review FG-M6: the web builds from the spec, so it must say which widgets the caller's orders lead
+// scope covers (every orders- and dispatch-fed one) and which it does not.
+func TestHomeSpec_SaysWhichWidgetsAreLeadScoped(t *testing.T) {
+	t.Parallel()
+	spec := loadSpec(t)
+	summary := lookup(t, spec, "components", "schemas", "HomeSummary", "properties")
+	describes := func(node map[string]any, want ...string) {
+		t.Helper()
+		desc, _ := node["description"].(string)
+		for _, w := range want {
+			require.Contains(t, desc, w)
+		}
+	}
+	describes(lookup(t, summary, "scope"), "orders- and dispatch-fed widget", "not lead-scoped")
+	widgets := lookup(t, summary, "widgets", "properties")
+	describes(lookup(t, widgets, "on_the_road"), "orders lead scope")
+	describes(lookup(t, widgets, "campus"), "dispatch station", "orders lead scope")
+	describes(lookup(t, widgets, "today"), "parcels_need_note", "late_deliveries", "orders lead scope")
+	approvals := lookup(t, widgets, "approvals")
+	describes(approvals, "count_capped")
+	require.Contains(t, lookup(t, approvals, "properties"), "count_capped", "review FG-I1")
+}
+
 // fill sets every field to a non-zero value (a pointer to a filled value, a one-element slice),
 // so every omitzero key appears.
 func fill(v reflect.Value) {

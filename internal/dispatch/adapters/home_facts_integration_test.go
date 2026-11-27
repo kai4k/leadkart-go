@@ -58,7 +58,8 @@ func TestHomeFacts_State_CountsWhatWaitsAndWhatIsOnTheRoad_AndListsTheFirstFew(t
 	day := func(d int) *time.Time { v := now.AddDate(0, 0, d); return &v }
 	lead := uuid.NewString
 
-	oldWaiting := seedNote(t, tid, lead(), "pending", ago(30), nil, nil)
+	oldLead := lead()
+	oldWaiting := seedNote(t, tid, oldLead, "pending", ago(30), nil, nil)
 	seedNote(t, tid, lead(), "pending", ago(2), nil, nil)
 	late := seedNote(t, tid, lead(), "dispatched", ago(80), day(-2), new(ago(70)))
 	seedNote(t, tid, lead(), "in_transit", ago(60), day(1), new(ago(50)))
@@ -75,6 +76,7 @@ func TestHomeFacts_State_CountsWhatWaitsAndWhatIsOnTheRoad_AndListsTheFirstFew(t
 	require.EqualValues(t, 1, got.Late, "only the dispatched note past its expected date")
 	require.Len(t, got.Waiting, 1)
 	require.Equal(t, oldWaiting, got.Waiting[0].ID, "the oldest waiting first")
+	require.Equal(t, oldLead, got.Waiting[0].CustomerLeadID, "the unrestricted rows carry their lead too")
 	require.Len(t, got.Road, 2, "capped")
 	require.Equal(t, late, got.Road[0].ID, "the late one leads")
 	require.Equal(t, "Speedline Cargo", got.Road[0].Carrier)
@@ -102,8 +104,10 @@ func TestHomeFacts_State_UnderARestrictedScope_ReadsOnlyTheNotesOfItsLeads(t *te
 		"only the caller's leads' notes are counted")
 	require.Len(t, got.Road, 1)
 	require.Equal(t, road, got.Road[0].ID)
+	require.Equal(t, mine, got.Road[0].CustomerLeadID, "the row names its own customer lead (review FG-M1)")
 	require.Len(t, got.Waiting, 1)
 	require.Equal(t, waiting, got.Waiting[0].ID)
+	require.Equal(t, mine, got.Waiting[0].CustomerLeadID)
 
 	all, err := facts.State(t.Context(), tid, homefacts.LeadRestriction{}, now, now.AddDate(0, 0, -1), 8, 3)
 	require.NoError(t, err)
@@ -169,15 +173,14 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 // realistic company, for every scope (RG1-C2 on RG2-I2's column), no `enable_*` switch set, a
 // sequential scan failing. The whole company reads its open notes through
 // idx_cn_tenant_status_created exactly. A scope (a rep's own: 30 of the company's 1,000
-// customers, 150 notes; a team's: 800) has exactly two bounded ways in, and the planner breaks
-// the tie either way from one ANALYZE to the next (seen here: the own scope's custom counts flip
-// run to run): the company's open notes through idx_cn_tenant_status_created, filtered by lead
-// (bounded by the open queue, about 1% of the history), or the scope's notes through
-// idx_cn_tenant_lead_created (bounded by the scope; the generic counts, which cannot see the
-// lead array's size, take it, the accepted shape of the C-3 list's generic plan, ADR 0076 F3).
-// Each plan must read exactly one index, one of exactly those two: the company keyset (its
-// whole history), the (tenant, order) key or a sequential scan fails. A Sort over the rows read
-// is allowed: they are bounded.
+// customers, 150 notes; a team's: 800) counts through exactly idx_cn_tenant_lead_open, the
+// partial index of the open notes by lead (review FG-M2: bounded by the scope's open queue,
+// about 1% of its history, under a custom and a generic plan alike; without it the generic
+// counts, which cannot see the lead array's size, walked every note the scope's leads ever had
+// and fetched each one's heap row to test the status), and lists its rows through that index
+// or the company's open notes (see below). The company keyset, idx_cn_tenant_lead_created (the
+// whole history), the (tenant, order) key or a sequential scan fails. A Sort over the rows
+// read is allowed: they are bounded.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := dispatchPool(t)
 	tid := uuid.NewString()
@@ -196,8 +199,7 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
 
 	newest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(realisticNotes * 80 * time.Minute)
-	const byStatus, byLead = "idx_cn_tenant_status_created", "idx_cn_tenant_lead_created"
-	company, scoped := []string{byStatus}, []string{byStatus, byLead}
+	company, scoped := []string{"idx_cn_tenant_status_created"}, []string{"idx_cn_tenant_lead_open"}
 	cases := []struct {
 		scope string
 		ofLds bool // the lead-scoped twin of each statement
@@ -215,8 +217,18 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 		}
 		for _, base := range []string{"HomeDispatchCounts", "HomeRoadRows", "HomeWaitingRows"} {
 			name := base
+			allow := tc.allow
 			if tc.ofLds {
 				name += "OfLeads"
+				// The row statements have two ways in, and the planner breaks the tie either way from one
+				// ANALYZE and one plan mode to the next: the scope's open notes (idx_cn_tenant_lead_open)
+				// or the company's open notes by status and age, filtered by lead (the pending keyset
+				// already walks them in the order the rows are listed, so it stops at the row limit).
+				// Both are bounded by open notes (about 1% of the history), never by a lead's whole
+				// history: idx_cn_tenant_lead_created, the company keyset and a sequential scan fail.
+				if base != "HomeDispatchCounts" {
+					allow = []string{"idx_cn_tenant_status_created", "idx_cn_tenant_lead_open"}
+				}
 			}
 			st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 			args := st.Args(nil, named)
@@ -231,8 +243,8 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 				require.NoError(t, err)
 				// the plan text binds 800 ids for a team: name the indexes, not the whole plan
 				read := pgtest.IndexNames(got)
-				assert.True(t, len(read) == 1 && slices.Contains(tc.allow, read[0]),
-					"%s, %s (%s) reads %v, want exactly one of %v", name, tc.scope, mode, read, tc.allow)
+				assert.True(t, len(read) == 1 && slices.Contains(allow, read[0]),
+					"%s, %s (%s) reads %v, want exactly one of %v", name, tc.scope, mode, read, allow)
 				assert.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s, %s (%s) seq-scans", name, tc.scope, mode)
 			}
 		}

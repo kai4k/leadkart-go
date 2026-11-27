@@ -39,7 +39,7 @@ AND    status IN ('pending', 'dispatched', 'in_transit');
 -- name: HomeRoadRows :many
 -- The notes on the road, the earliest expected delivery first (the late ones lead; notes
 -- with no date last). The whole company.
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status IN ('dispatched', 'in_transit')
@@ -48,7 +48,7 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRoadRowsOfLeads :many
 -- HomeRoadRows inside a restricted scope: the notes of the given customer leads.
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
@@ -58,7 +58,7 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeWaitingRows :many
 -- The notes waiting to be sent, the oldest first. The whole company.
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status = 'pending'
@@ -67,7 +67,7 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeWaitingRowsOfLeads :many
 -- HomeWaitingRows inside a restricted scope: the notes of the given customer leads.
-SELECT id, order_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
+SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])

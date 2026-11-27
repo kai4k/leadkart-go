@@ -82,14 +82,16 @@ func askWith(t *testing.T, f deps, kind query.Kind, perms ...string) query.Summa
 	return s
 }
 
-func TestOnTheRoad_NamesTheCustomerOfEachNote_ThroughItsOrder_InOneCall(t *testing.T) {
+// Review FG-M1: a note carries its customer lead, so the rows are named in the one names call,
+// and the orders are not read at all by a Home that needs no order size.
+func TestOnTheRoad_NamesTheCustomerOfEachNote_FromTheNoteItself_InOneCall(t *testing.T) {
 	t.Parallel()
 	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 2, Late: 1, Road: []homefacts.Consignment{
-		{ID: "c1", OrderID: "o1", ExpectedAt: now.AddDate(0, 0, -2)},
-		{ID: "c2", OrderID: "o2", ExpectedAt: now.AddDate(0, 0, 1)},
-		{ID: "c3", OrderID: "o2"},
+		{ID: "c1", OrderID: "o1", CustomerLeadID: "l1", ExpectedAt: now.AddDate(0, 0, -2)},
+		{ID: "c2", OrderID: "o2", CustomerLeadID: "l2", ExpectedAt: now.AddDate(0, 0, 1)},
+		{ID: "c3", OrderID: "o2", CustomerLeadID: "l2"},
 	}}}
-	o := &fakeOrders{offset: 330, customers: map[string]homefacts.OrderRow{"o1": {CustomerLeadID: "l1"}, "o2": {CustomerLeadID: "l2"}}}
+	o := &fakeOrders{offset: 330}
 	l := &fakeLeads{names: leadNames{"l1": {Name: "Sanjivani Medicals", City: "Latur"}, "l2": {Name: "Mahalaxmi", City: "Sangli"}}}
 	s := askWith(t, deps{o: o, l: l, d: d}, query.KindOffice, "dispatch.consignment_notes.read")
 	require.Equal(t, []query.RoadItem{
@@ -98,6 +100,7 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_ThroughItsOrder_InOneCall(t *testi
 		{ID: "c3", Name: "Mahalaxmi", City: "Sangli"},
 	}, s.Widgets.OnTheRoad.Items)
 	require.EqualValues(t, 1, l.calls.Load(), "one names call for the whole answer")
+	require.Empty(t, o.gotR, "no order is read to name a note")
 
 	d2 := &fakeDispatch{}
 	s = askWith(t, deps{d: d2}, query.KindOffice)
@@ -106,14 +109,13 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_ThroughItsOrder_InOneCall(t *testi
 }
 
 // Review RG1-C2: the dispatch widgets read inside the caller's lead scope, exactly like the
-// dispatch list (a note follows its order's scope), and the orders that name the dispatch
-// rows are read inside it too.
+// dispatch list (a note follows its order's scope).
 func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
 	t.Parallel()
 	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
 	require.NoError(t, err)
-	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 1, Road: []homefacts.Consignment{{ID: "c1", OrderID: "o1"}}}}
-	o := &fakeOrders{offset: 330, customers: map[string]homefacts.OrderRow{"o1": {CustomerLeadID: "l1"}}}
+	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 1, Road: []homefacts.Consignment{{ID: "c1", OrderID: "o1", CustomerLeadID: "l1"}}}}
+	o := &fakeOrders{offset: 330}
 	a := &fakeAssigned{ids: []string{"l1"}}
 	_, err = query.NewSummaryHandler(query.Deps{
 		Orders: o, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: &fakeInventory{},
@@ -124,7 +126,7 @@ func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
 	require.NoError(t, err)
 	scoped := homefacts.LeadRestriction{Restricted: true, LeadIDs: []string{"l1"}}
 	require.Equal(t, []homefacts.LeadRestriction{scoped}, d.gotR, "the notes are read inside the scope")
-	require.Equal(t, []homefacts.LeadRestriction{scoped}, o.gotR, "the orders naming the notes too")
+	require.Empty(t, o.gotR, "a note names its own lead: no order read")
 }
 
 // Review RG1-M4: the scope is turned into lead ids only when a wanted fact reads inside it.

@@ -148,17 +148,19 @@ type OrdersFacts interface {
 	Customers(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, orderIDs []string) (map[string]OrderRow, error)
 }
 
-// Consignment is one consignment note as a Home row shows it. The customer is not here:
-// the note knows its order, Orders knows the customer ([OrdersFacts.Customers]).
+// Consignment is one consignment note as a Home row shows it. The note carries its own
+// customer lead (the order's, fixed when the note is made), so a row is named without a
+// read of the order; the order is read only for its size ([OrdersFacts.Customers]).
 type Consignment struct {
-	ID           string
-	OrderID      string
-	Carrier      string
-	Docket       string
-	Boxes        int64
-	ExpectedAt   time.Time // zero when no delivery date was given
-	DispatchedAt time.Time // zero while it has not left
-	CreatedAt    time.Time
+	ID             string
+	OrderID        string
+	CustomerLeadID string
+	Carrier        string
+	Docket         string
+	Boxes          int64
+	ExpectedAt     time.Time // zero when no delivery date was given
+	DispatchedAt   time.Time // zero while it has not left
+	CreatedAt      time.Time
 }
 
 // DispatchState is the open work of Dispatch: what waits to be sent and what is on the road.
@@ -262,7 +264,10 @@ type PendingRequest struct {
 
 // Approvals are the permission requests waiting for a decision.
 type Approvals struct {
-	Count int64
+	// Count is how many waiting requests the caller may decide: exact up to the queue's window,
+	// a floor when CountCapped.
+	Count       int64
+	CountCapped bool
 	// Oldest are the longest-waiting few, oldest first.
 	Oldest []PendingRequest
 }
@@ -283,7 +288,8 @@ type ApprovalQueue interface {
 	// pre-check: false for an impersonation session or a member with no deciding authority).
 	Decides() bool
 	// Decidable counts the requests the caller may decide and returns the longest-waiting
-	// rows of them, oldest first.
+	// rows of them, oldest first. It reads a bounded window of the queue, so its cost does
+	// not grow with the queue (review FG-I1): beyond the window the count is a floor.
 	Decidable(ctx context.Context, tenantID tenancy.ID, rows int) (Approvals, error)
 }
 

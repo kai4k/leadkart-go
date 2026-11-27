@@ -205,6 +205,26 @@ func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenant.
 	}), nil
 }
 
+// ListOldestPending returns at most limit of the tenant's Pending requests, oldest first, with the
+// same reportsTo filter as [FakeRepository.ListPendingInTenant].
+func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenant.ID, reportsTo membership.ID, limit int) ([]*permissionrequest.Request, error) {
+	f.listPendingCalls++
+	var items []*permissionrequest.Request
+	for _, x := range f.requests {
+		if x.TenantID() != tenantID || x.State() != permissionrequest.StatePending {
+			continue
+		}
+		if !reportsTo.IsZero() && (f.managerOf == nil || f.managerOf(x.RequesterMembershipID()) != reportsTo) {
+			continue
+		}
+		items = append(items, x)
+	}
+	slices.SortFunc(items, func(a, b *permissionrequest.Request) int {
+		return cmp.Or(a.CreatedAt().Compare(b.CreatedAt()), cmp.Compare(a.ID().String(), b.ID().String()))
+	})
+	return items[:min(limit, len(items))], nil
+}
+
 // ListByRequester returns the keyset-paginated history of every state
 // for the supplied Requester Membership (scoped to tenantID). Used by
 // the requester's "my requests" UI.

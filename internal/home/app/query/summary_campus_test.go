@@ -25,7 +25,7 @@ func ownerScenario() deps {
 			Oldest: []homefacts.ReceivableRow{{InvoiceID: "i1", InvoiceNumber: "INV-1", CustomerLeadID: "l2", IssuedAt: now.AddDate(0, 0, -68), OutstandingPaise: 6000000}},
 		},
 		collected: []homefacts.DayAmount{{Date: "2026-11-24", Paise: 1200000}},
-		customers: map[string]homefacts.OrderRow{"o2": {CustomerLeadID: "l3", Items: 2}, "o3": {CustomerLeadID: "l4", Items: 3}},
+		customers: map[string]homefacts.OrderRow{"o2": {Items: 2}, "o3": {Items: 3}}, // only the size is read from the orders
 	}
 	l := &fakeLeads{names: leadNames{
 		"l1": {Name: "Sai Medicals", City: "Pune"}, "l2": {Name: "Samarth Agencies", City: "Pune"},
@@ -33,8 +33,8 @@ func ownerScenario() deps {
 	}}
 	d := &fakeDispatch{state: homefacts.DispatchState{
 		ToSend: 5, ToSendOver: 1, OnRoad: 4, Late: 2,
-		Road:    []homefacts.Consignment{{ID: "c1", OrderID: "o2", Docket: "CN-5507", ExpectedAt: now.AddDate(0, 0, -2)}},
-		Waiting: []homefacts.Consignment{{ID: "c9", OrderID: "o3", Carrier: "Speedline Cargo"}},
+		Road:    []homefacts.Consignment{{ID: "c1", OrderID: "o2", CustomerLeadID: "l3", Docket: "CN-5507", ExpectedAt: now.AddDate(0, 0, -2)}},
+		Waiting: []homefacts.Consignment{{ID: "c9", OrderID: "o3", CustomerLeadID: "l4", Carrier: "Speedline Cargo"}},
 	}}
 	i := &fakeInventory{alerts: homefacts.StockAlerts{
 		Totals: map[string]int64{"batch_expiring": 2, "batch_expired": 1, "low_stock": 3, "batch_held": 1},

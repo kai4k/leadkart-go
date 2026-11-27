@@ -6,40 +6,21 @@
 -- carries customer_lead_id, set when it is created (Dispatch already resolves an order's lead), so the
 -- list binds the scope's lead ids in Dispatch's own statement, like the orders lists do.
 --
--- The column is filled from the order of each existing note in this migration, so every database stays
--- valid, and is then NOT NULL: the CHECK is added NOT VALID and validated by its own statement, so SET
--- NOT NULL reuses it instead of scanning again, and the CHECK is dropped. A note whose order does not
--- exist fails the migration loudly (pre-launch: there is no such note).
+-- The column is NOT NULL from the start and nothing is backfilled (pre-launch: nothing is live, and a
+-- Dispatch migration must not read Orders' table). A development database that already holds
+-- consignment notes must be recreated, as BFF 4r says for 100030 to 100038 (BFF 4t).
 --
 -- No foreign key: customer_lead_id names a CRM lead and order_id an Orders order, and cross-module
 -- references are wire-stable uuids, never FKs (ADR 0001; orders.orders.customer_lead_id is the same).
 -- The order's lead never changes, so the copy cannot drift.
 --
 -- Index idx_cn_tenant_lead_created (tenant, customer lead, created_at DESC, id DESC) serves the
--- restricted note list and any other lead-scoped note read (the Home dispatch widgets).
+-- restricted note list; the Home's lead-scoped reads have a partial index of their own (20261127200005).
 --
--- Both tables are FORCE row-level security, so the transaction sets app.is_platform for the fill.
-
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-SELECT set_config('app.is_platform', 'true', true);
 
-ALTER TABLE dispatch.consignment_notes ADD COLUMN customer_lead_id uuid;
-
-UPDATE dispatch.consignment_notes n
-SET    customer_lead_id = o.customer_lead_id
-FROM   orders.orders o
-WHERE  o.tenant_id = n.tenant_id
-  AND  o.id = n.order_id;
-
-ALTER TABLE dispatch.consignment_notes
-    ADD CONSTRAINT chk_cn_customer_lead_present CHECK (customer_lead_id IS NOT NULL) NOT VALID;
-ALTER TABLE dispatch.consignment_notes
-    VALIDATE CONSTRAINT chk_cn_customer_lead_present;
-ALTER TABLE dispatch.consignment_notes
-    ALTER COLUMN customer_lead_id SET NOT NULL;
-ALTER TABLE dispatch.consignment_notes
-    DROP CONSTRAINT chk_cn_customer_lead_present;
+ALTER TABLE dispatch.consignment_notes ADD COLUMN customer_lead_id uuid NOT NULL;
 
 CREATE INDEX idx_cn_tenant_lead_created
     ON dispatch.consignment_notes (tenant_id, customer_lead_id, created_at DESC, id DESC);

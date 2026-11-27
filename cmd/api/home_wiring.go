@@ -31,9 +31,10 @@ type homeWiring struct {
 func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 	tx := pg.NewTransactor(pool)
 	identityFacts := identityadapters.NewHomeFacts(pool, tx)
-	// The caller's approver queue, exactly the one GET /permission-requests?role=approver reads
-	// (review RG1-I2): the same handler over the same repositories.
-	approverQueue := identitycommand.NewListDecidablePermissionRequestsHandler(tx,
+	// The caller's approver queue under the rules of GET /permission-requests?role=approver
+	// (review RG1-I2), read as one bounded window (review FG-I1): the same facts and policy over
+	// the same repositories.
+	approverQueue := identitycommand.NewOldestDecidablePermissionRequestsHandler(tx,
 		identityadapters.NewPermissionRequestRepository(pool, tx), identityadapters.NewMembershipRepository(pool, tx),
 		identityadapters.NewRoleRepository(pool, tx), identityadapters.NewPersonRepository(pool, tx), now)
 	return homeWiring{

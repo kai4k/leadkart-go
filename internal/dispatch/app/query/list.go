@@ -13,8 +13,9 @@ import (
 
 // LeadFilter is the lead scope of a note read (ADR 0076 N-9: a note follows its order's lead, which the
 // note keeps as customer_lead_id). Restricted false = the whole company; otherwise only the notes whose
-// customer lead is one of IDs (possibly none). Built from [leadscope.Scope.LeadFilter] by notesLeadFilter,
-// so every lead-scoped note read (the C-3 list, the Home dispatch widgets) binds the same ids.
+// customer lead is one of IDs (possibly none). Built from [leadscope.Scope.LeadFilter] by notesLeadFilter
+// for the C-3 list; the Home's dispatch widgets build the same filter in the adapter from the
+// [homefacts.LeadRestriction] the Home resolved from the same scope, so both bind the same ids.
 type LeadFilter struct {
 	Restricted bool
 	IDs        []string

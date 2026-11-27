@@ -62,6 +62,12 @@ type Repository interface {
 		cursor pagination.Cursor,
 	) (pagination.Page[*Request], error)
 
+	// ListOldestPending returns the longest-waiting Pending requests of the
+	// tenant, oldest first (created_at ASC, id ASC), at most limit of them, one
+	// bounded read with no cursor (the Home's approvals widget, whose cost must
+	// not grow with the queue). reportsTo filters as for ListPendingInTenant.
+	ListOldestPending(ctx context.Context, tenantID tenant.ID, reportsTo membership.ID, limit int) ([]*Request, error)
+
 	// ListByRequester returns the keyset-paginated history of every
 	// state for the supplied Requester Membership, scoped to tenantID.
 	// Used by the requester's "my requests" UI.

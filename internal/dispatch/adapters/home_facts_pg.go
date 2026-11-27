@@ -128,7 +128,8 @@ func consignments[R any](rows []R, as func(R) db.HomeRoadRowsRow) []homefacts.Co
 func consignment(r db.HomeRoadRowsRow) homefacts.Consignment {
 	return homefacts.Consignment{
 		ID: uuid.UUID(r.ID.Bytes).String(), OrderID: uuid.UUID(r.OrderID.Bytes).String(),
-		Carrier: r.CarrierName, Docket: r.DocketNumber, Boxes: int64(r.BoxCount),
+		CustomerLeadID: uuid.UUID(r.CustomerLeadID.Bytes).String(),
+		Carrier:        r.CarrierName, Docket: r.DocketNumber, Boxes: int64(r.BoxCount),
 		ExpectedAt: pgconv.TimeFromPg(r.ExpectedDeliveryAt), DispatchedAt: pgconv.TimeFromPg(r.DispatchedAt), CreatedAt: pgconv.TimeFromPg(r.CreatedAt),
 	}
 }

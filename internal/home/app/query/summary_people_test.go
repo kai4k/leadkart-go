@@ -141,6 +141,12 @@ func TestApprovals_AreTheCallersApproverQueue_NotAPermission(t *testing.T) {
 	require.Zero(t, nope.calls, "and the queue is never read")
 	require.Nil(t, askAs(t, deps{}, query.KindOwner, "identity.roles.approve").Widgets.Approvals, "no queue bound: absent")
 
+	// Review FG-I1: the queue reads a bounded window; beyond it the count is a floor and says so.
+	capped := askAs(t, deps{q: &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 100, CountCapped: true}}}, query.KindOwner)
+	require.True(t, capped.Widgets.Approvals.CountCapped)
+	require.EqualValues(t, 100, capped.Widgets.Approvals.Count)
+	require.False(t, askAs(t, deps{q: q}, query.KindOwner).Widgets.Approvals.CountCapped, "an exact count carries no flag")
+
 	empty := askAs(t, deps{q: &fakeQueue{decides: true}}, query.KindOwner)
 	require.Equal(t, &query.Approvals{Items: []query.ApprovalItem{}}, empty.Widgets.Approvals, "nothing waiting: an empty list, no oldest")
 }
