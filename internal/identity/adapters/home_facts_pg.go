@@ -1,7 +1,7 @@
 // home_facts_pg.go — the Identity side of the Home summary (web contract A-1): what this
 // module states about the company's people, as [homefacts.IdentityReader]. Every read is
-// bounded (pending requests, primary-key probes, one count) in one tenant transaction (RLS
-// binds as well as the tenant_id predicate).
+// bounded (primary-key probes, one count) in one tenant transaction (RLS binds as well as
+// the tenant_id predicate).
 
 package adapters
 
@@ -36,36 +36,6 @@ func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
 }
 
 func fullName(first, last string) string { return strings.TrimSpace(first + " " + last) }
-
-// PendingApprovals satisfies [homefacts.IdentityReader].
-func (h *HomeFacts) PendingApprovals(ctx context.Context, tenantID tenancy.ID, callerMembershipID string, rows int) (homefacts.Approvals, error) {
-	tid, err := uuid.Parse(string(tenantID))
-	if err != nil {
-		return homefacts.Approvals{}, fmt.Errorf("identity home: parse tenant id: %w", err)
-	}
-	caller, err := uuid.Parse(callerMembershipID)
-	if err != nil {
-		return homefacts.Approvals{}, fmt.Errorf("identity home: parse caller id: %w", err)
-	}
-	var out homefacts.Approvals
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		//nolint:gosec // rows is a small constant chosen by the Home
-		list, qerr := h.q.WithTx(tx).HomePendingApprovals(ctx, db.HomePendingApprovalsParams{
-			TenantID: pgconv.PgUUID(tid), Caller: pgconv.PgUUID(caller), RowLimit: int32(rows),
-		})
-		if qerr != nil {
-			return fmt.Errorf("identity home: pending approvals: %w", qerr)
-		}
-		for _, row := range list {
-			out.Count = row.Total // the same on every row
-			out.Oldest = append(out.Oldest, homefacts.PendingRequest{
-				ID: uuid.UUID(row.ID.Bytes).String(), RequesterName: fullName(row.FirstName, row.LastName), CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-			})
-		}
-		return nil
-	})
-	return out, err
-}
 
 // MemberNames satisfies [homefacts.IdentityReader].
 func (h *HomeFacts) MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]homefacts.MemberName, error) {

@@ -58,6 +58,8 @@ func (h SummaryHandler) widgetsFor(q Query) wanted {
 	switch q.Kind {
 	case KindOwner:
 		w.ownerWidgets(q.Has)
+		// The approvals follow the caller's approver queue exactly (review RG1-I2).
+		w.approvals = q.decides()
 	case KindOffice:
 		w.officeWidgets(q.Has)
 	case KindRep:
@@ -77,7 +79,6 @@ func (w *wanted) ownerWidgets(has func(string) bool) {
 	w.activity = has(permPaymentsRead)
 	w.teamPerf = has(permUsersView) && has(permOrdersRead)
 	w.topProducts = has(permCatalogRead) && has(permOrdersReadAll)
-	w.approvals = has(permRolesApprove)
 }
 
 func (w *wanted) officeWidgets(has func(string) bool) {

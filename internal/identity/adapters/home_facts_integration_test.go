@@ -9,7 +9,6 @@ package adapters_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -21,18 +20,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-func TestHomeFacts_ApprovalsMembersAndNames(t *testing.T) {
+func TestHomeFacts_MembersAndNames(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	persons, members := adapters.NewPersonRepository(pool, tx), adapters.NewMembershipRepository(pool, tx)
-	tenants, reqs := adapters.NewTenantRepository(pool, tx), adapters.NewPermissionRequestRepository(pool, tx)
+	tenants := adapters.NewTenantRepository(pool, tx)
 	facts := adapters.NewHomeFacts(pool, tx)
 	tn, other := seedTenant(t, tenants).ID(), seedTenant(t, tenants).ID()
 
@@ -51,35 +48,9 @@ func TestHomeFacts_ApprovalsMembersAndNames(t *testing.T) {
 		return m.ID(), p.ID().String()
 	}
 	asha, ashaPerson := seed(tn, "Asha", "Rao", true)
-	bob, _ := seed(tn, "Bob", "Approver", true)
+	seed(tn, "Bob", "Active", true)
 	leaver, _ := seed(tn, "Vikram", "Leaver", false)
 	foreign, _ := seed(other, "Eve", "Elsewhere", true)
-
-	file := func(tid tenant.ID, who membership.ID, perm string, at time.Time) *permissionrequest.Request {
-		t.Helper()
-		r, err := permissionrequest.New(permissionrequest.ID(ids.NewV7().String()), tid, who, permission.FromConstant(perm), 7, "needed for the quarterly close", at)
-		require.NoError(t, err)
-		require.NoError(t, reqs.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), r))
-		return r
-	}
-	p := permission.IdentityPermissions
-	first := file(tn, asha, p.Crm.Leads.Read, testNow)
-	second := file(tn, asha, p.Crm.Leads.ReadAll, testNow.Add(time.Minute))
-	file(tn, bob, p.Crm.Leads.Assign, testNow.Add(2*time.Minute)) // Bob's own: he cannot decide it
-	cancelled := file(tn, asha, p.Inventory.Stock.Read, testNow.Add(3*time.Minute))
-	file(other, foreign, p.Crm.Leads.Read, testNow)
-	require.NoError(t, reqs.UpdateByID(tenancy.WithID(t.Context(), tenancy.ID(tn.String())), tn, cancelled.ID(), func(r *permissionrequest.Request) (bool, error) {
-		return true, r.Cancel(testNow.Add(5 * time.Minute))
-	}))
-
-	got, err := facts.PendingApprovals(t.Context(), tenancy.ID(tn.String()), bob.String(), 1)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, got.Count, "Bob's own request, the cancelled one and another company's are not his to decide")
-	require.Len(t, got.Oldest, 1)
-	require.Equal(t, first.ID().String(), got.Oldest[0].ID, "the longest-waiting first")
-	require.Equal(t, "Asha Rao", got.Oldest[0].RequesterName)
-	require.WithinDuration(t, testNow, got.Oldest[0].CreatedAt, time.Second)
-	_ = second
 
 	names, err := facts.MemberNames(t.Context(), tenancy.ID(tn.String()), []string{asha.String(), leaver.String(), foreign.String(), ids.NewV7().String()})
 	require.NoError(t, err)
@@ -105,9 +76,8 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 
 	named := map[string]any{"tenant_id": tid, "caller": ids.NewV7().String(), "row_limit": int32(5), "ids": []string{ids.NewV7().String()}}
 	for name, index := range map[string]string{
-		"HomePendingApprovals": `"Index Name": "idx_permission_requests_tenant_pending"`,
-		"HomeMemberNames":      `"Index Name": "`,
-		"HomeActiveMembers":    `"Index Name": "idx_memberships_tenant`,
+		"HomeMemberNames":   `"Index Name": "`,
+		"HomeActiveMembers": `"Index Name": "idx_memberships_tenant`,
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){

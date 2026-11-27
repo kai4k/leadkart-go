@@ -8632,7 +8632,7 @@ components:
                 customers_over_30: { type: integer, format: int64 }
             approvals:
               type: object
-              description: 'Owner, `identity.roles.approve`. Permission requests waiting for a decision, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `oldest_at` is absent when none waits.'
+              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting five, oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }

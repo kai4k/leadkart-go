@@ -64,7 +64,6 @@ const (
 	permCatalogRead   = "inventory.catalog.read"
 	permDispatchRead  = "dispatch.consignment_notes.read"
 	permLeadsRead     = "crm.leads.read"
-	permRolesApprove  = "identity.roles.approve"
 
 	fanOut = 4
 )
@@ -82,7 +81,14 @@ type Query struct {
 	Has   func(permission string) bool
 	Scope leadscope.Scope
 	Tier  string
+	// Approvals is the caller's own approver queue, bound by the port; nil decides nothing.
+	// The approvals widget and the permission-requests row of "today" follow it exactly
+	// (review RG1-I2), never a permission alone.
+	Approvals homefacts.ApprovalQueue
 }
+
+// decides reports whether the caller may decide any permission request.
+func (q Query) decides() bool { return q.Approvals != nil && q.Approvals.Decides() }
 
 // Summary is the answer.
 type Summary struct {
@@ -332,9 +338,9 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 			return wrap("reminders", err)
 		})
 	}
-	if n.approvalRows > 0 {
+	if n.approvalRows > 0 && q.decides() {
 		group.Go(func() error {
-			v, err := h.identity.PendingApprovals(gctx, q.TenantID, q.MembershipID, n.approvalRows)
+			v, err := q.Approvals.Decidable(gctx, q.TenantID, n.approvalRows)
 			approvals = v
 			return wrap("approvals", err)
 		})

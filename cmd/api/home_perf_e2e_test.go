@@ -193,8 +193,7 @@ func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 			_, err := crm.Agenda(t.Context(), tid, membershipID, now, now.Add(12*time.Hour), now.AddDate(0, 0, -1), 3)
 			return err
 		},
-		"identity.PendingApprovals": func() error { _, err := identity.PendingApprovals(t.Context(), tid, membershipID, 5); return err },
-		"identity.ActiveMembers":    func() error { _, err := identity.ActiveMembers(t.Context(), tid); return err },
+		"identity.ActiveMembers": func() error { _, err := identity.ActiveMembers(t.Context(), tid); return err },
 	}
 	names := make([]string, 0, len(probes))
 	for name := range probes {

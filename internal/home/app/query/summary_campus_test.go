@@ -44,8 +44,9 @@ func ownerScenario() deps {
 		},
 	}}
 	r := &fakeReminders{agenda: homefacts.Agenda{DueToday: 12, Rows: []homefacts.Reminder{{ID: "r1", LeadName: "Dr. Mehta Clinic", City: "Pune", DueAt: now.Add(-time.Hour)}}}}
-	id := &fakeIdentity{members: 2, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: now}}}}
-	return deps{o: o, l: l, d: d, i: i, r: r, id: id}
+	id := &fakeIdentity{members: 2}
+	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: now}}}}
+	return deps{o: o, l: l, d: d, i: i, r: r, id: id, q: q}
 }
 
 var everything = []string{
@@ -109,8 +110,8 @@ func TestToday_EachKindTheCallerMaySee_WithItsFirstRecord_AndNoKindWithNothingTo
 
 	// A kind whose gate the caller lacks is not in the list; one with nothing to do is not either.
 	quiet := ownerScenario()
-	quiet.id.approvals = homefacts.Approvals{}
-	s = askAs(t, quiet, query.KindOwner, "identity.roles.approve")
+	quiet.q.approvals = homefacts.Approvals{}
+	s = askAs(t, quiet, query.KindOwner)
 	require.Equal(t, &query.Today{Items: []query.Row{}}, s.Widgets.Today, "nothing to do: an empty list, never null")
 
 	rep := askAs(t, ownerScenario(), query.KindRep, "crm.leads.read")

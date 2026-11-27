@@ -59,6 +59,7 @@ type deps struct {
 	i  *fakeInventory
 	r  *fakeReminders
 	id *fakeIdentity
+	q  *fakeQueue // the caller's approver queue; nil binds none
 }
 
 // handlerFull builds the handler over the given fakes; a fake left nil is an empty one.

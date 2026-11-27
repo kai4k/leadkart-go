@@ -17,9 +17,11 @@ const (
 )
 
 // todayGate is the permission each kind of "today" needs: its own app's read permission.
+// The permission requests are not here: they follow the caller's approver queue
+// ([Query.Approvals]), whose rules are more than a permission (review RG1-I2).
 var todayGate = map[string]string{
 	todayFollowUps: permLeadsRead, todayOrdersToPack: permOrdersRead, todayParcelsNeedNote: permDispatchRead,
-	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead, todayPermissions: permRolesApprove,
+	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
 }
@@ -36,7 +38,7 @@ var todayByKind = map[Kind][]string{
 func todayKinds(q Query) []string {
 	var out []string
 	for _, k := range todayByKind[q.Kind] {
-		if q.Has(todayGate[k]) {
+		if k == todayPermissions && q.decides() || k != todayPermissions && q.Has(todayGate[k]) {
 			out = append(out, k)
 		}
 	}

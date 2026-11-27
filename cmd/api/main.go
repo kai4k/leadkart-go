@@ -584,7 +584,7 @@ func newServer(
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
 	if cfg.home != nil {
-		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, verifier, validator)
+		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, verifier, validator)
 	}
 	if verifier == nil {
 		return mux
