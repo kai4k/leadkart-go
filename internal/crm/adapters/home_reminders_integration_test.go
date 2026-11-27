@@ -141,10 +141,9 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 		"tenant_id": tid, "assignee": me, "now": now, "day_end": now.Add(13 * time.Hour), "cutoff": now.AddDate(0, 0, -1),
 		"row_limit": int32(3),
 	}
-	// A row's lead is one probe by id: crm_leads has two unique keys that start with it (the
-	// primary key, and (id, tenant_id) for the reminders' composite foreign key), equal for a
-	// single-row probe, and the planner takes either; the probe must be one of exactly those two.
-	reminders, leadKeys := "idx_crm_reminders_pending_assignee_due", []string{"crm_leads_pkey", "uq_crm_leads_id_tenant"}
+	// A row's lead is one probe by id, by one of exactly the two unique keys on it (leadByIDKeys, the
+	// same pair the lead directory's gate accepts).
+	reminders, leadKeys := "idx_crm_reminders_pending_assignee_due", leadByIDKeys
 	for _, g := range []struct {
 		file, name string
 		indexes    []string

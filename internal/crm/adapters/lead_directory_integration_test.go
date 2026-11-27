@@ -122,6 +122,18 @@ func TestLeadDirectory_SearchKeyAndBoundsAgree(t *testing.T) {
 	require.ElementsMatch(t, []string{edge}, found("ram퟿"), "the range is the typed text and what follows it, nothing else")
 }
 
+// leadByIDKeys are the two unique keys of crm.crm_leads that start with the lead's id: the primary key
+// and (id, tenant_id), which the reminders' composite foreign key needs. They answer `id = x` the same
+// way, one row per probe, and the planner takes either from one ANALYZE to the next, so EVERY gate of a
+// read of leads by id accepts exactly this pair (never "any index"; review FG-M3).
+//
+// The rule for a batched read by ids, once: `tenant_id = $1 AND id = ANY($2)` is right when its gate,
+// on realistic statistics (the owner's ANALYZE of a company among others, a page's worth of ids), shows a
+// probe of the unique key under a custom AND a generic plan; a read whose generic plan walked a company
+// index instead is written as a LATERAL probe per id (HomeProductNames, HomeMemberNames,
+// HomeOrderCustomers). A small table, where a company-range walk is cheap, is not a realistic gate.
+var leadByIDKeys = []string{"crm_leads_pkey", "uq_crm_leads_id_tenant"}
+
 // The batched contact read is a point lookup, and the name search is a range over the (tenant, name key)
 // index: both under a custom and a generic plan, never a scan of the leads of a company or of every
 // company. A trigram index could not serve this behind row-level security (lower() and LIKE are not
@@ -181,12 +193,12 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		name  string
 		st    pgtest.Statement
 		args  []any
-		index string // the only index the plan may read, under both plans
+		index []string // the only index the plan may read (exactly one of these), under both plans
 	}{
-		{"contacts", contacts, contacts.Args([]any{tenantID}, map[string]any{"lead_ids": page}), "uq_crm_leads_id_tenant"},
-		{"search, all scope", search, search.Args([]any{tenantID}, byName), "idx_crm_leads_tenant_name_key"},
-		{"search, own scope", scoped, scoped.Args([]any{tenantID}, withMembers(team[:1])), "idx_crm_leads_tenant_assignee_name_key"},
-		{"search, team scope", scoped, scoped.Args([]any{tenantID}, withMembers(team)), "idx_crm_leads_tenant_assignee_name_key"},
+		{"contacts", contacts, contacts.Args([]any{tenantID}, map[string]any{"lead_ids": page}), leadByIDKeys},
+		{"search, all scope", search, search.Args([]any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}},
+		{"search, own scope", scoped, scoped.Args([]any{tenantID}, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}},
+		{"search, team scope", scoped, scoped.Args([]any{tenantID}, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}},
 	}
 	for _, tc := range cases {
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -199,7 +211,9 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 			got, err := plan(tx)
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
-			require.Equal(t, []string{tc.index}, pgtest.IndexNames(got), "%s %s plan reads another index than its own:\n%s", tc.name, mode, got)
+			read := pgtest.IndexNames(got)
+			require.Len(t, read, 1, "%s %s plan reads %v, want exactly one of %v:\n%s", tc.name, mode, read, tc.index, got)
+			require.Contains(t, tc.index, read[0], "%s %s plan reads another index than its own:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, "Seq Scan", "%s %s plan scans the whole table:\n%s", tc.name, mode, got)
 		}
 	}
