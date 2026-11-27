@@ -28,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
 
 // seedPackedOrderAt persists an order that was confirmed and packed at the given instant.
@@ -128,6 +129,35 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 	named, err = facts.Customers(t.Context(), tenancy.ID(tid), all, ids)
 	require.NoError(t, err)
 	require.Len(t, named, len(ids))
+}
+
+// Review RG1-I5: a payment's business day is its instant at the company's offset, whatever the
+// database session's TimeZone (a managed Postgres in India often defaults to Asia/Kolkata).
+func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTimeZone(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	facts := adapters.NewHomeFacts(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	o := seedOrderAt(t, adapters.NewOrderRepository(pool, tx), tid, uuid.NewString(), time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
+	// 20:00 UTC on the 23rd is 01:30 on the 24th in the company's day (+05:30); 14:30 UTC on the
+	// 23rd is 20:00 there, still the 23rd.
+	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 100, time.Date(2026, 11, 23, 20, 0, 0, 0, time.UTC))
+	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 7, time.Date(2026, 11, 23, 14, 30, 0, 0, time.UTC))
+	want := []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7}, {Date: "2026-11-24", Paise: 100}}
+	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
+	for _, zone := range []string{"UTC", "Asia/Kolkata", "America/New_York"} {
+		require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+			ambient, ok := pg.TxFromContext(ctx)
+			require.True(t, ok)
+			_, err := ambient.Exec(ctx, "SET LOCAL TimeZone = '"+zone+"'")
+			require.NoError(t, err)
+			got, err := facts.CollectedByDay(ctx, tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 330)
+			require.NoError(t, err)
+			require.Equal(t, want, got, "session TimeZone %s", zone)
+			return nil
+		}))
+	}
 }
 
 func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {

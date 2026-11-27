@@ -80,7 +80,11 @@ LIMIT  sqlc.arg('row_limit');
 -- name: HomeCollectedByDay :many
 -- What came in per business day over [received_from, received_to): the payments window
 -- is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
-SELECT ((p.received_at + (sqlc.arg('offset_minutes')::int * interval '1 minute'))::date)::date AS day,
+-- The business day is the instant read as UTC wall time plus the company's offset (its
+-- commerce policy's business-day offset, the clock every Home window runs on), so the
+-- date never depends on the database session's TimeZone (review RG1-I5): a timestamptz
+-- cast to date would use it.
+SELECT (((p.received_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('offset_minutes')::int))::date)::date AS day,
        sum(p.amount_paise)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
