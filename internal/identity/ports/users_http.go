@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -137,13 +136,10 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
-		cursor, err := pagination.Decode(r.URL.Query().Get("cursor"))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor,
-				"cursor failed to decode; retry without it to fetch first page")
+		cursor, pageSize, ok := parsePaginationParams(w, r)
+		if !ok {
 			return
 		}
-		pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
 		status, ok := membership.ParseStatusFilter(r.URL.Query().Get("status"))
 		if !ok {
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter,

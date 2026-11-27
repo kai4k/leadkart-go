@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -139,12 +138,10 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			return
 		}
 
-		cursor, err := pagination.Decode(r.URL.Query().Get("cursor"))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor, err.Error())
+		cursor, pageSize, ok := parsePaginationParams(w, r)
+		if !ok {
 			return
 		}
-		pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
 
 		var page pagination.Page[query.PermissionRequestView]
 		var canApprove []bool // approver queue only, index-aligned with page.Items

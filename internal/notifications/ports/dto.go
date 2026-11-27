@@ -53,6 +53,7 @@ type errorResponse struct {
 const (
 	errCodeUnauthenticated       = "unauthenticated"
 	errCodeInvalidCursor         = "invalid_cursor"
+	errCodeInvalidPageSize       = "invalid_page_size"
 	errCodeInvalidState          = "invalid_state"
 	errCodeInvalidCategory       = "invalid_category"
 	errCodeInvalidNotificationID = "invalid_notification_id"

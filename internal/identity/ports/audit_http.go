@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -145,7 +144,11 @@ func parsePaginationParams(w http.ResponseWriter, r *http.Request) (pagination.C
 			"cursor failed to decode; retry without it to fetch first page")
 		return pagination.Cursor{}, 0, false
 	}
-	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	pageSize, err := pagination.ParsePageSize(r.URL.Query().Get("page_size"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
+		return pagination.Cursor{}, 0, false
+	}
 	return cursor, pageSize, true
 }
 

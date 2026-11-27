@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -565,16 +564,12 @@ func parsePathUUID(w http.ResponseWriter, r *http.Request, name, errCode string)
 	return id, true
 }
 
-// parsePageSize parses and clamps ?page_size=N; default when absent,
-// error on non-numeric.
+// parsePageSize parses ?page_size=N by the one rule of every list (pagination.ParsePageSize: a
+// positive integer, or absent for the default) and clamps it.
 func parsePageSize(r *http.Request) (int, error) {
-	raw := strings.TrimSpace(r.URL.Query().Get("page_size"))
-	if raw == "" {
-		return pagination.DefaultPageSize, nil
-	}
-	n, err := strconv.Atoi(raw)
+	n, err := pagination.ParsePageSize(r.URL.Query().Get("page_size"))
 	if err != nil {
-		return 0, errors.New("page_size must be an integer")
+		return 0, err
 	}
 	return pagination.ClampPageSize(n), nil
 }

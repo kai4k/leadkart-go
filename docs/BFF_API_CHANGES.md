@@ -478,6 +478,15 @@ Corrections to 4r after the G5 review (RG2). The 4r rows above are corrected in 
 | `GET /orders/orders?page_size=`, `GET /orders/quotations?page_size=` | **RG2-M6.** A `page_size` that is not a positive integer is refused (it was silently the default). | 400 `invalid_page_size` | Send a positive integer or nothing. |
 | `GET /dispatch/consignment-notes?order_id=` | **RG2-M16.** `order_id` with any list parameter (`status`, `cursor`, `page_size`, even empty) is refused instead of silently dropped. | 400 `invalid_filter` | Send `order_id` alone. |
 
+## 4u. G5 fix-wave integration (branch `int/g5-fixwave`, after 4s and 4t)
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| every keyset list: `GET /users`, `/users/{userId}/reporting-history`, `/permission-requests`, `/auth/me/activity`, `/tenants/{tenantId}/audit/events`, `/platform/audit/access`, `/inventory/products`, `/inventory/products/{productId}/batches`, `/inventory/products/{productId}/movements`, `/inventory/batches/{batchId}/movements`, `/company/commerce-settings/history`, `/notifications`, `/platform/marketplace/leads`, `/platform/unverified-contacts` | **One `page_size` rule on every list** (`pagination.ParsePageSize`), as 4t made it for the orders and tenants lists: a value that is not a positive integer (`abc`, `0`, `-5`, `2.5`) is refused instead of silently meaning the default (the two platform lists already refused `abc`; they now refuse `0` and negatives too). Absent still means the default; above the maximum is still clamped. | 400 `invalid_page_size` | Send a positive integer or nothing. |
+| `GET /home/summary` dispatch widgets | Nothing on the wire: 4s's "notes of the orders in the caller's lead scope" is now read by the lead the note carries (4t's `customer_lead_id`), with no order lookup. Same rows. | | Nothing. |
+| `GET /home/summary` `collections`, every Home day and month window, `GET /orders/orders\|quotations` `placed_from` / `placed_to` | Nothing on the wire: the Home's days and the lists' placed days now go through the one business-day conversion (the company's commerce-policy offset). A payment and an order at the same instant fall on the same day in both. | | Nothing. |
+| `POST /crm/leads/{leadId}/assign`, `POST /crm/leads/bulk-assign` | Nothing on the wire: the W5 assignee check is now never skipped (it fails closed if a wiring forgets the member directory). Same answers (422 `assignee_not_eligible`). | | Nothing. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

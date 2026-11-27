@@ -6,7 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
+	"net/url"
 	"strings"
 	"time"
 
@@ -118,11 +118,15 @@ func handleListProductMovements(log *slog.Logger, a app.Application) http.Handle
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
+		size, ok := readPageSize(w, q)
+		if !ok {
+			return
+		}
 		page, err := a.Queries.ListProductMovementsPage.Handle(r.Context(), query.ListProductMovementsPageQuery{
 			TenantID:  tenant.ID(effTenant),
 			ProductID: product.ID(productID.String()),
 			Cursor:    cursor,
-			PageSize:  parsePageSize(q.Get("page_size")),
+			PageSize:  size,
 			Type:      batch.MovementType(strings.TrimSpace(q.Get("type"))),
 		})
 		switch {
@@ -228,7 +232,10 @@ func handleListProducts(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
-		pageSize := parsePageSize(q.Get("page_size"))
+		pageSize, ok := readPageSize(w, q)
+		if !ok {
+			return
+		}
 		status, ok := lifecycle.ParseStatusFilter(q.Get("status"))
 		if !ok {
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, inactive, all")
@@ -555,11 +562,15 @@ func handleListBatchesForProduct(log *slog.Logger, a app.Application) http.Handl
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
+		size, ok := readPageSize(w, q)
+		if !ok {
+			return
+		}
 		page, err := a.Queries.ListBatchesByProduct.Handle(r.Context(), query.ListBatchesByProductQuery{
 			TenantID:       tenant.ID(effTenant),
 			ProductID:      product.ID(productID.String()),
 			Cursor:         cursor,
-			PageSize:       parsePageSize(q.Get("page_size")),
+			PageSize:       size,
 			IncludeExpired: q.Get("include_expired") == "true",
 		})
 		if err != nil {
@@ -715,11 +726,15 @@ func handleListBatchMovements(log *slog.Logger, a app.Application) http.Handler 
 		if t := strings.TrimSpace(q.Get("type")); t != "" {
 			filterType = batch.MovementType(t)
 		}
+		size, ok := readPageSize(w, q)
+		if !ok {
+			return
+		}
 		page, err := a.Queries.ListBatchMovementsPage.Handle(r.Context(), query.ListBatchMovementsPageQuery{
 			TenantID: tenant.ID(effTenant),
 			BatchID:  batch.ID(batchID.String()),
 			Cursor:   cursor,
-			PageSize: parsePageSize(q.Get("page_size")),
+			PageSize: size,
 			Type:     filterType,
 		})
 		switch {
@@ -793,17 +808,16 @@ func parsePathUUID(w http.ResponseWriter, r *http.Request, name string) (uuid.UU
 	return uuid.Nil, false
 }
 
-// parsePageSize returns the supplied page_size as int, defaulting to 0
-// (the query handler then runs pagination.ClampPageSize).
-func parsePageSize(raw string) int {
-	if raw == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(raw)
+// readPageSize parses ?page_size= by the one rule of every list (pagination.ParsePageSize): absent
+// is 0 (the query handler then clamps it to the default); anything but a positive integer answers
+// 400 invalid_page_size and false.
+func readPageSize(w http.ResponseWriter, q url.Values) (int, bool) {
+	n, err := pagination.ParsePageSize(q.Get("page_size"))
 	if err != nil {
-		return 0
+		writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
+		return 0, false
 	}
-	return n
+	return n, true
 }
 
 // trimmed returns a pointer to the trimmed value, or nil when p is nil.

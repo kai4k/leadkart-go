@@ -6,7 +6,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -147,8 +146,13 @@ func handleListHistory(log *slog.Logger, a app.Application) http.Handler {
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		}
+		size, err := pagination.ParsePageSize(q.Get("page_size")) // the one rule of every list
+		if err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
+			return
+		}
 		page, err := a.Queries.ListHistory.Handle(r.Context(), query.ListHistoryQuery{
-			TenantID: tenant.ID(effTenant), Cursor: cursor, PageSize: parsePageSize(q.Get("page_size")),
+			TenantID: tenant.ID(effTenant), Cursor: cursor, PageSize: size,
 		})
 		switch {
 		case errors.Is(err, pagination.ErrInvalidCursor):
@@ -485,18 +489,6 @@ func parsePathUUID(w http.ResponseWriter, r *http.Request, name string) (uuid.UU
 	return uuid.Nil, false
 }
 
-// parsePageSize returns the supplied page_size, 0 when absent or unreadable (the
-// query handler then clamps to the default).
-func parsePageSize(raw string) int {
-	if raw == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0
-	}
-	return n
-}
 
 // writeJSON encodes body to w with the status code.
 func writeJSON(w http.ResponseWriter, status int, body any) {
