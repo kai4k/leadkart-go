@@ -2,10 +2,14 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the Home reads of orders (home_facts.sql), run on real Postgres under RLS.
+// arch-test:raw-sql-justified — the plan gate seeds ten thousand orders with their invoices, payments and
+// receivables in four statements as the schema owner (the repositories insert one aggregate at a time, which
+// cannot make a company of the size the planner needs) and deletes them again in t.Cleanup.
 
 package adapters_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -108,83 +112,120 @@ func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {
 	require.Equal(t, homefacts.BusinessPolicy{OffsetMinutes: 330, CreditTermsDays: 30}, got, "no stored policy: the defaults (India offset, 30-day terms)")
 }
 
+// realisticOrders is the size of the company the plan gate reads: 10,000 orders over nine months, 40
+// minutes apart (the month the Home reads holds about 1,100), among twenty other companies of 300.
+const realisticOrders = 10000
+
+// seedRealisticOrders fills the orders, invoices, payments and receivables of a company the way a
+// real one looks (about 6% of the orders open, most invoices paid), beside twenty others, as the
+// schema owner, and gathers the planner statistics as the owner does (the application role does not
+// own the tables, and PostgreSQL then skips an ANALYZE with only a warning). Planner choices at a
+// few hundred rows are noise, so the plan gate seeds a company of the size it speaks about. The rows
+// go away with the test, so they never change the statistics another test reads.
+func seedRealisticOrders(t *testing.T, tid tenant.ID) {
+	t.Helper()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	for _, stmt := range []string{
+		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
+		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
+		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id)
+		 SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, s.state,
+		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 1200)),
+		        (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000), g,
+		        CASE WHEN s.rank >= 3 THEN a.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN a.at + interval '2 hours' END,
+		        CASE WHEN s.rank >= 5 THEN a.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN a.at + interval '1 day' END,
+		        CASE WHEN s.rank >= 7 THEN a.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN a.at + interval '3 days' END,
+		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid
+		 FROM (SELECT $1::uuid AS id, $2::int AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
+		 CROSS JOIN LATERAL generate_series(1, c.n) g
+		 CROSS JOIN LATERAL (SELECT timestamptz '2026-01-01' + g * interval '40 minutes' AS at) a
+		 CROSS JOIN LATERAL (SELECT CASE
+		        WHEN g % 100 < 82 THEN 'complete'  WHEN g % 100 < 88 THEN 'cancelled' WHEN g % 100 < 91 THEN 'quotation_approved'
+		        WHEN g % 100 < 93 THEN 'token_paid' WHEN g % 100 < 95 THEN 'confirmed' WHEN g % 100 < 97 THEN 'packed'
+		        WHEN g % 100 < 98 THEN 'invoiced' ELSE 'dispatched' END AS state) st
+		 CROSS JOIN LATERAL (SELECT st.state, CASE st.state WHEN 'quotation_approved' THEN 1 WHEN 'token_paid' THEN 2 WHEN 'confirmed' THEN 3
+		        WHEN 'packed' THEN 4 WHEN 'invoiced' THEN 5 WHEN 'dispatched' THEN 6 WHEN 'complete' THEN 8 ELSE 0 END AS rank) s`,
+		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id)
+		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid
+		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
+		   AND o.state IN ('complete', 'invoiced', 'dispatched')`,
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
+		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid
+		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
+		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
+		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id)
+		 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, i.grand_total_paise,
+		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid
+		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+		 LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
+		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
+	} {
+		var args []any
+		if strings.Contains(stmt, "$1") {
+			args = append(args, tid.String())
+		}
+		if strings.Contains(stmt, "$2") {
+			args = append(args, realisticOrders)
+		}
+		_, err = owner.Exec(ctx, stmt, args...)
+		require.NoError(t, err, stmt)
+	}
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `SET session_replication_role = replica`)
+		for _, table := range []string{"orders.receivables", "orders.payments", "orders.invoices", "orders.orders"} {
+			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`, tid.String())
+		}
+	})
+	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables"} {
+		_, err = owner.Exec(ctx, "ANALYZE "+table)
+		require.NoError(t, err)
+	}
+}
+
 // The Home statements as the application runs them, under RLS: the month count and the
 // invoice queue are served by the tenant/state/created indexes, never a sequential scan.
 func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	pool := ordersPool(t)
-	tx := pg.NewTransactor(pool)
-	repo := adapters.NewOrderRepository(pool, tx)
 	tid := tenant.ID(uuid.NewString())
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := range 300 {
-		seedOrderAt(t, repo, tid, uuid.NewString(), base.Add(time.Duration(i)*time.Hour))
-		seedOrderAt(t, repo, tenant.ID(uuid.NewString()), uuid.NewString(), base.Add(time.Duration(i)*time.Hour))
-	}
+	seedRealisticOrders(t, tid)
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)
 	defer conn.Release()
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid.String())
-	// Payments and open receivables behind the orders, so the planner sees rows to choose among.
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
-		SELECT gen_random_uuid(), tenant_id, id, 'full', 'upi', 1000, created_at, created_at, created_by_membership_id
-		FROM orders.orders WHERE tenant_id = $1`, tid.String())
-	require.NoError(t, err)
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display,
-		                             subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id)
-		SELECT gen_random_uuid(), tenant_id, id, 'invoice', '2025-26', row_number() OVER (ORDER BY created_at), 'INV-' || id,
-		       grand_total_paise, 0, grand_total_paise, created_at, created_by_membership_id
-		FROM orders.orders WHERE tenant_id = $1`, tid.String())
-	require.NoError(t, err)
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
-		                                billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id)
-		SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, 5000, 0, 0, 5000, i.issued_by_membership_id
-		FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
-		WHERE i.tenant_id = $1`, tid.String())
-	require.NoError(t, err)
-	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables"} {
-		_, err = conn.Exec(t.Context(), "ANALYZE "+table)
-		require.NoError(t, err)
-	}
-	// At a few hundred rows the planner may price a scan below an index walk; production
-	// tables are far larger. Turning the sequential scan off asks the real question: can an
-	// index serve the statement at all.
-	_, err = conn.Exec(t.Context(), "SET enable_seqscan = off")
-	require.NoError(t, err)
 
-	now := base.AddDate(0, 3, 0)
+	// The orders run from 2026-01-01 at 40 minutes apart; the Home reads "this month" (September),
+	// the last week, the thirty days of credit terms and the invoice ageing from the newest of them.
+	newest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(realisticOrders * 40 * time.Minute)
+	monthFrom := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	named := map[string]any{
-		"tenant_id": tid.String(), "placed_from": base, "placed_to": now, "cutoff": base,
+		"tenant_id": tid.String(), "placed_from": monthFrom, "placed_to": monthFrom.AddDate(0, 1, 0), "cutoff": newest.AddDate(0, 0, -1),
 		"restrict_leads": false, "lead_ids": []string{}, "row_limit": int32(4),
 		"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
-		"due_cutoff": now, "cut_16": now, "cut_31": now, "cut_61": now,
-		"received_from": base, "received_to": now, "offset_minutes": int32(330),
+		"due_cutoff": newest.AddDate(0, 0, -30), "cut_16": newest.AddDate(0, 0, -16), "cut_31": newest.AddDate(0, 0, -31), "cut_61": newest.AddDate(0, 0, -61),
+		"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "offset_minutes": int32(330),
 	}
-	// Either tenant index serves the month reads (the state-first one covers the count as an
-	// index-only scan); the queues need the state-first one, the newest list the created one;
-	// the money reads walk the receivables and payments indexes added for them. The statements on
-	// orders.orders may also be served from the unique (tenant, number) index: it leads with the
-	// company, and at a few hundred rows it is the narrowest index of the table, which the planner
-	// prices as well as the ones written for these statements. It is accepted only on those
-	// statements and only as an index whose leading column is the company; a sequential scan is
-	// refused everywhere, as before.
-	tenantLeading := `"Index Name": "uq_orders_orders_tenant_number"`
-	onOrders := map[string]bool{
-		"HomeOrderStateCounts": true, "HomeQueues": true, "HomeRecentOrders": true, "HomeTopProducts": true, "HomeSalesBySeller": true,
-	}
-	for name, index := range map[string]string{
-		"HomeOrderStateCounts":      `"Index Name": "idx_orders_orders_tenant_`,
-		"HomeQueues":                `"Index Name": "idx_orders_orders_tenant_`,
-		"HomeRecentPaymentsOfLeads": `"Index Name": "idx_orders_`,
-		"HomeRecentOrders":          `"Index Name": "idx_orders_orders_tenant_created"`,
-		"HomeTopProducts":           `"Index Name": "idx_orders_orders_tenant_`,
-		"HomeSalesBySeller":         `"Index Name": "idx_orders_orders_tenant_`,
-		"HomeReceivablesTotals":     `"Index Name": "idx_orders_receivables_tenant_open_issued"`,
-		"HomeOverdueReceivables":    `"Index Name": "idx_orders_receivables_tenant_open_issued"`,
-		"HomeCollectedByDay":        `"Index Name": "idx_orders_payments_tenant_received"`,
-		"HomeRecentPayments":        `"Index Name": "idx_orders_payments_tenant_received"`,
+	// Each statement must be served by its own index, exactly: the month reads by the tenant/created
+	// range, the queues by the tenant/state/created one, the newest lists by the ordered walk of their
+	// index (no Sort node: the first rows are the answer), the money reads by the receivables and
+	// payments indexes added for them. The company is large enough that the planner has no tie to
+	// break: g5b's unique (tenant, number) index, the narrowest index of orders.orders, is never
+	// chosen here, so it needs no exception. No `enable_*` switch is set; a sequential scan fails.
+	noSort := map[string]bool{"HomeRecentOrders": true, "HomeOverdueReceivables": true, "HomeRecentPayments": true}
+	for name, indexes := range map[string][]string{
+		"HomeOrderStateCounts":      {"idx_orders_orders_tenant_created"},
+		"HomeQueues":                {"idx_orders_orders_tenant_state_created"},
+		"HomeRecentPaymentsOfLeads": {"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"},
+		"HomeRecentOrders":          {"idx_orders_orders_tenant_created"},
+		"HomeTopProducts":           {"idx_orders_orders_tenant_created"},
+		"HomeSalesBySeller":         {"idx_orders_orders_tenant_created"},
+		"HomeReceivablesTotals":     {"idx_orders_receivables_tenant_open_issued"},
+		"HomeOverdueReceivables":    {"idx_orders_receivables_tenant_open_issued"},
+		"HomeCollectedByDay":        {"idx_orders_payments_tenant_received"},
+		"HomeRecentPayments":        {"idx_orders_payments_tenant_received"},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -196,8 +237,12 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(t.Context()))
 			require.NoError(t, err)
-			require.True(t, strings.Contains(got, index) || (onOrders[name] && strings.Contains(got, tenantLeading)),
-				"%s (%s) does not use %s:\n%s", name, mode, index, got)
+			for _, index := range indexes {
+				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+			}
+			if noSort[name] {
+				require.NotContains(t, got, `"Node Type": "Sort"`, "%s (%s) sorts instead of walking its index in order:\n%s", name, mode, got)
+			}
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}
 	}
