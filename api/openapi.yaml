@@ -213,6 +213,8 @@ tags:
     description: Quotation / Order / Invoice / CreditNote / Payment aggregates — quote→order fulfillment lifecycle + gapless FY invoice numbering per BRD §6.4 (ADR 0063)
   - name: company
     description: Company commerce settings - the versioned policy, its history and the company own GST rate list (ADR 0070)
+  - name: home
+    description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
 
 security:
   - BearerAuth: []
@@ -4726,7 +4728,7 @@ paths:
 
   /api/v1/home/summary:
     get:
-      tags: [orders]
+      tags: [home]
       summary: The Home screen's widgets, one call per Home (web contract A-1)
       description: |
         One call per Home. `kind` is the Home the web renders (`owner`, `office`, `rep` or
@@ -4749,15 +4751,6 @@ paths:
         (`credit.default_terms_days`): invoices carry no due date of their own. Money owed is read from
         a projection kept in the transaction of every invoice, payment and credit note, never a scan
         of the invoices.
-
-        Widgets, in the order they were built:
-        `orders_month` (owner, `orders.orders.read_all`): the month's orders by state (`cancelled` and
-        empty states left out, in lifecycle order), `open` = everything not `complete`,
-        `waiting_over_24h_for_invoice` = packed orders waiting longer than a day.
-        `my_orders` (rep, `orders.orders.read`): the caller's four newest orders in their scope; `name`
-        is the customer's name, `state` Go's order state.
-        `invoices_to_raise` (accounts, `orders.invoices.read`): packed orders waiting for an invoice,
-        oldest first, at most four, `flag` `over_24h` when waiting longer than a day; `id` is the order id.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
         - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
@@ -8494,6 +8487,7 @@ components:
           properties:
             orders_month:
               type: object
+              description: 'Owner, `orders.orders.read_all`. The month''s orders by state (`cancelled` and empty states left out, in lifecycle order); `open` is everything not `complete`; `waiting_over_24h_for_invoice` is the packed orders waiting longer than a day.'
               required: [period, total, by_state, open, waiting_over_24h_for_invoice]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8510,6 +8504,7 @@ components:
                 waiting_over_24h_for_invoice: { type: integer, format: int64 }
             my_orders:
               type: object
+              description: 'Rep, `orders.orders.read`. The four newest orders in the caller''s scope; `name` is the customer''s name, `state` Go''s order state.'
               required: [items]
               properties:
                 items:
@@ -8526,6 +8521,7 @@ components:
                       state: { type: string }
             invoices_to_raise:
               type: object
+              description: 'Accounts, `orders.invoices.read`. Packed orders waiting for an invoice, oldest first, at most four; `id` is the order id.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
