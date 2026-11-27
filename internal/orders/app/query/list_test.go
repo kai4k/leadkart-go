@@ -49,7 +49,7 @@ func orderViews(n int) []query.OrderView {
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	out := make([]query.OrderView, n)
 	for i := range out {
-		out[i] = query.OrderView{ID: fmt.Sprintf("o-%d", i), CreatedAt: base.Add(-time.Duration(i) * time.Hour)}
+		out[i] = query.OrderView{ID: fmt.Sprintf("0190a000-0000-7000-8000-%012d", i), CreatedAt: base.Add(-time.Duration(i) * time.Hour)}
 	}
 	return out
 }
@@ -66,7 +66,7 @@ func TestListOrdersPageHandler_PeeksOneExtraRowAndBuildsCursor(t *testing.T) {
 	require.True(t, page.HasMore)
 	cur, err := pagination.Decode(page.NextCursor)
 	require.NoError(t, err)
-	require.Equal(t, "o-1", cur.ID)
+	require.Equal(t, "0190a000-0000-7000-8000-000000000001", cur.ID)
 }
 
 func TestListOrdersPageHandler_EmptyIsNonNilSlice(t *testing.T) {

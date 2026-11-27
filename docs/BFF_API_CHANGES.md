@@ -452,6 +452,8 @@ Corrections to 4r after the G5 review (RG2). The 4r rows above are corrected in 
 | Route | What changed | Answers | Web must do |
 |---|---|---|---|
 | `GET /orders/orders?customer=`, `GET /orders/quotations?customer=` | **RG2-I1.** The search runs inside the caller's lead scope. A rep or a team lead is refused with `customer_query_too_broad` only when more than 2,000 leads **of their own scope** match; matches outside the scope are never counted (they used to be, which refused a rep for other people's customers). The whole-company scope keeps the 2,000 cap over the company. **RG2-M4:** the match ignores spaces around a stored name. | 400 `customer_query_too_broad` (now rarer) | Nothing new: keep showing "type more of the name" on that code. |
+| every keyset list (`cursor=`) | **RG2-M6.** A cursor that decodes but was not issued by the API (its id is not a UUID, or it carries a sort value without an id) is refused by the shared cursor decoder on every list. It used to be a 500 on the operator's companies list and the product ledger. | 400 `invalid_cursor` (`invalid_query` on the company settings history, as before) | Drop the cursor and load page one, as for any `invalid_cursor`. |
+| `GET /platform/tenants?page_size=` | **RG2-M6.** `page_size` that is not a positive integer is refused like every other list (it silently meant the default). | 400 `invalid_page_size` | Send a positive integer or nothing. |
 | `GET /dispatch/consignment-notes?order_id=` | **RG2-M16.** `order_id` with any list parameter (`status`, `cursor`, `page_size`, even empty) is refused instead of silently dropped. | 400 `invalid_filter` | Send `order_id` alone. |
 
 ## 5. Not decided yet (do not build around these)

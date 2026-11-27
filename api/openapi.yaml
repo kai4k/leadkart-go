@@ -2017,7 +2017,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListAllTenantsResponse' }
-        '400': { description: "`invalid_status_filter`, `invalid_cursor`, `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter`, `invalid_cursor` (also a cursor that decodes but was not issued by this API), `invalid_page_size` (not a positive integer), `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/v1/platform/persons/{personId}:

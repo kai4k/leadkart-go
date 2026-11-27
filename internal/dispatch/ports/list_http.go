@@ -26,17 +26,10 @@ func notesScope(ctx context.Context, a app.Application) (leadscope.Scope, error)
 // newest first, optionally of one status, inside the caller's orders scope.
 func listNotes(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenant.ID) {
 	q := r.URL.Query()
-	cursor, err := pagination.Decode(q.Get("cursor"))
+	cursor, err := pagination.Decode(q.Get("cursor")) // the UUID id rule lives in Decode
 	if err != nil {
 		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return
-	}
-	// a cursor that decodes but whose id is not a UUID is as invalid as one that does not decode
-	if cursor.ID != "" {
-		if _, ok := authn.CanonicalID(cursor.ID); !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-			return
-		}
 	}
 	pageSize, err := pagination.ParsePageSize(q.Get("page_size"))
 	if err != nil {

@@ -22,10 +22,10 @@ func NewFakeReportingHistory() *FakeReportingHistory { return &FakeReportingHist
 
 var _ membership.ReportingHistory = (*FakeReportingHistory)(nil)
 
-// Append stores the rows in order, giving each a sortable id.
+// Append stores the rows in order, giving each a sortable UUID id (the shape a real cursor carries).
 func (f *FakeReportingHistory) Append(_ context.Context, changes ...membership.ReportingChange) error {
 	for _, c := range changes {
-		c.ID = fmt.Sprintf("%08d", len(f.rows)+1)
+		c.ID = fmt.Sprintf("00000000-0000-7000-8000-%012d", len(f.rows)+1)
 		f.rows = append(f.rows, c)
 	}
 	return nil

@@ -142,7 +142,7 @@ func handleListHistory(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.DecodeSequence(q.Get("cursor")) // the history pages by version, not by a UUID
 		if err != nil {
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
