@@ -513,6 +513,14 @@ Every Home list card shows the top of its list and the web links the rest ("View
 |---|---|---|---|
 | `GET /home/summary` `widgets.approvals`, `recent_activity`, `stock_alerts`, `on_the_road`, `follow_ups`, `my_orders`, `invoices_to_raise`, `payment_reminders` | `items` holds at most 2 rows (was 5, 6, 12, 8, 3, 4, 4, 4). `approvals.items` is the longest-waiting two; `stock_alerts.items` is two in all (was three of each kind), the most urgent first: expired and expiring batches, then held, then low stock. The totals Go already sends are unchanged and now say how much "View all" holds: `approvals.count` (+ `count_capped`), `follow_ups.count`, `invoices_to_raise.count`, `payment_reminders.count`, `today.count`. `top_products` and `team_performance` (bar cards, 5) and `today` (one row per kind, at most 6) are not lists of rows and are unchanged. No new count query. | `200` | Draw at most two rows; end each list card with "View all" (with the total only where Go sends one). Never count `items` for a total: `on_the_road` and `recent_activity` and `stock_alerts` send none. |
 
+## 4y. Home list caps stated in the contract (branch `fix/home-list-maxitems`, after 4x; web review RR2-M4)
+
+The 4x cap was in the descriptions only; the `maxItems` of each list still said the old size (and `stock_alerts` had none), so the web held a hand copy of the number. Each Home list's `items` now states `maxItems: 2`, the value of `HomeListRows`; `TestHomeSpec_EveryListCard_StatesHomeListRowsAsMaxItems` (`internal/home/ports`) fails when the two part.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `GET /home/summary` `widgets.approvals`, `recent_activity`, `stock_alerts`, `on_the_road`, `follow_ups`, `my_orders`, `invoices_to_raise`, `payment_reminders` | Spec only: `items` `maxItems: 2` (was 5, 6, none, 8, 3, 4, 4, 4). Nothing on the wire changes. | `200` | Regenerate the types and take the row count from the spec (a contract test binds the web's constant to it), so a Go change of the cap fails a web test. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
