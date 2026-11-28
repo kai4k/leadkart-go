@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/leadkart/leadkart-go/internal/home/app/query"
 	"github.com/leadkart/leadkart-go/internal/home/ports"
 )
 
@@ -58,6 +59,23 @@ func TestHomeSpec_SaysWhichWidgetsAreLeadScoped(t *testing.T) {
 	approvals := lookup(t, widgets, "approvals")
 	describes(approvals, "count_capped")
 	require.Contains(t, lookup(t, approvals, "properties"), "count_capped", "review FG-I1")
+}
+
+// Review RR2-M4: the web's Home fits its list cards at HomeListRows rows and reads that number from
+// the spec, so every Home list states it as its `items` `maxItems`. A change of HomeListRows that
+// forgets the spec fails here; one that updates it fails the web's contract test until the web
+// re-plans its Home.
+func TestHomeSpec_EveryListCard_StatesHomeListRowsAsMaxItems(t *testing.T) {
+	t.Parallel()
+	widgets := lookup(t, loadSpec(t), "components", "schemas", "HomeSummary", "properties", "widgets", "properties")
+	lists := []string{
+		"approvals", "recent_activity", "on_the_road", "stock_alerts",
+		"follow_ups", "my_orders", "invoices_to_raise", "payment_reminders",
+	}
+	for _, name := range lists {
+		items := lookup(t, widgets, name, "properties", "items")
+		require.Equal(t, query.HomeListRows, items["maxItems"], "%s.items maxItems", name)
+	}
 }
 
 // fill sets every field to a non-zero value (a pointer to a filled value, a one-element slice),

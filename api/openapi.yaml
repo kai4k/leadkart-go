@@ -8522,7 +8522,7 @@ components:
               properties:
                 items:
                   type: array
-                  maxItems: 4
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, ref, name, total_paise, state]
@@ -8540,7 +8540,7 @@ components:
                 count: { type: integer, format: int64 }
                 items:
                   type: array
-                  maxItems: 4
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, ref, name, place, items, flag, amount_paise]
@@ -8651,7 +8651,7 @@ components:
                 oldest_at: { type: string, format: date-time }
                 items:
                   type: array
-                  maxItems: 5
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, kind, requester_name]
@@ -8699,7 +8699,7 @@ components:
               properties:
                 items:
                   type: array
-                  maxItems: 6
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, kind, at, subject, amount_paise]
@@ -8733,7 +8733,7 @@ components:
               description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most two in all (the most urgent first: expired and expiring, then held, then low); `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
               required: [items]
               properties:
-                items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
+                items: { type: array, maxItems: 2, items: { $ref: '#/components/schemas/HomeRow' } }
             on_the_road:
               type: object
               description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most two, inside the caller''s orders lead scope (the dispatch list''s scope).'
@@ -8741,7 +8741,7 @@ components:
               properties:
                 items:
                   type: array
-                  maxItems: 8
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, name, city, late_days]
@@ -8772,7 +8772,7 @@ components:
                 count: { type: integer, format: int64 }
                 items:
                   type: array
-                  maxItems: 3
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, name, at, stage, temperature]
@@ -8807,7 +8807,7 @@ components:
                 count: { type: integer, format: int64 }
                 items:
                   type: array
-                  maxItems: 4
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, ref, name, due, days, amount_paise]
