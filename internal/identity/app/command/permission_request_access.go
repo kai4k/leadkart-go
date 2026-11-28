@@ -223,6 +223,29 @@ func queueScope(actor authority.Actor, tenantID tenant.ID) membership.ID {
 	return actor.MembershipID()
 }
 
+// decidableFilter is [authority.Actor.MayDeny] for actor's queue in tenantID, in the store's terms
+// (review FA-I4), so a count of it is the set the policy lets actor decide:
+//   - the reports-to scope of a decider below the Admin tier ([queueScope]; the store follows a
+//     manager who has left up to the next one, as [authorityFacts.withEffectiveManager] does);
+//   - never actor's own request (ErrSelfTarget);
+//   - only the members actor strictly outranks ([authority.Actor.RequesterRankFloor]; an exempt
+//     actor is not bound).
+//
+// The rest of MayDeny holds for every stored row: the requester's membership, person and roles
+// always load (the request's foreign key cascades with its membership, the membership's person and
+// the role assignment's same-tenant role are foreign keys too), the tenant is the store's own
+// predicate, and the actor-side rules (a valid, non-impersonating actor; identity.roles.approve for a
+// decider below the Admin tier) are [authority.Actor.MayDecideAny], checked on the fresh actor before
+// the store is asked. A requester who has left stays decidable (they may still be denied; approving
+// answers 409), so they stay in the count as they stay in the queue.
+func decidableFilter(actor authority.Actor, tenantID tenant.ID) permissionrequest.PendingFilter {
+	floor, bound := actor.RequesterRankFloor(tenantID)
+	return permissionrequest.PendingFilter{
+		ReportsTo: queueScope(actor, tenantID), Excluding: actor.MembershipID(),
+		RankBound: bound, RankFloor: floor.Int(),
+	}
+}
+
 // requesters projects each DISTINCT requester of reqs once (the caller's own
 // requests excluded); a requester who is gone or whose roles do not load is
 // absent from the result.

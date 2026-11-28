@@ -7,8 +7,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
 // Review FG-I1: the Home's approvals widget reads a bounded, constant number of rows however long
@@ -42,7 +44,7 @@ func TestOldestDecidable_CostsTheSameForAShortAndALongQueue(t *testing.T) {
 	long, firstLong, txsLong, nLong := run(90)    // 270 waiting
 	require.EqualValues(t, 9, short.Count)
 	require.False(t, short.Capped, "everything waiting was read: the count is exact")
-	require.LessOrEqual(t, lastLimit, 10, "only the rows the widget shows (plus a little slack for undecidable ones) are read and projected, never the 100 the count spans")
+	require.Equal(t, 5, lastLimit, "only the rows the widget shows are read, never the 100 the count spans: the store keeps only decidable ones, so no slack is needed")
 	require.EqualValues(t, 100, long.Count, "the count is its own bounded count, capped at 100")
 	require.True(t, long.Capped, "more wait than the window: the count is a floor")
 	require.Len(t, short.Oldest, 5)
@@ -51,9 +53,46 @@ func TestOldestDecidable_CostsTheSameForAShortAndALongQueue(t *testing.T) {
 	require.Equal(t, firstLong.ID(), long.Oldest[0].ID())
 	require.Equal(t, 1, txsShort)
 	require.Equal(t, 1, txsLong, "one read transaction, not one per window")
-	require.Equal(t, 1, nLong["members.GetByIDs"], "one batch for all requesters of the window")
-	require.Equal(t, nShort["members.GetByID"], nLong["members.GetByID"])
-	require.Equal(t, nShort["persons.GetByIDs"], nLong["persons.GetByIDs"])
+	require.Zero(t, nShort["members.GetByIDs"]+nLong["members.GetByIDs"], "no requester is projected: the store applies the rule the rows and the count share")
+	require.Equal(t, nShort, nLong, "the same reads (the caller's own fresh facts) for a short and a long queue")
+}
+
+// Review FA-I4: the count is the set the caller may decide, by the rows' own rule. The oldest
+// twelve requests wait for members an Administrator does not outrank (the owner, another
+// Administrator); two the Administrator may decide wait behind them (a manager's, and one of a
+// member who left, which the policy still lets them deny). The card says 2 over those 2 rows, the
+// same requests the approver queue lists, never "14 for you" over an empty list.
+func TestOldestDecidable_CountsOnlyWhatTheCallerMayDecide(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	w := newPRWorld(t)
+	c := w.cast(t)
+	h := command.NewOldestDecidablePermissionRequestsHandler(fakeUoW{}, w.reqs, w.members, w.roles, anyPersons{}, awClock)
+	owner, peer := w.member(t, w.owner), w.member(t, w.admin)
+	for _, perm := range []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign, p.Tasks.WorkItems.Reassign, p.Users.View, p.Roles.View} {
+		w.pending(t, owner, perm, 0)
+		w.pending(t, peer, perm, 0)
+	}
+	mgrs := w.pending(t, c.mgr, p.Crm.Leads.ReadAll, 0)
+	left := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusInactive})
+	leftReq := w.pending(t, left, p.Crm.Leads.Read, 0)
+	w.pending(t, c.admin, p.Crm.Leads.Assign, 0) // the caller's own: never theirs to decide
+
+	admin := actorAs(t, c.admin.ID(), authority.RankAdmin)
+	res, err := h.Handle(t.Context(), command.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: admin, Rows: 5})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, res.Count, "only what the Administrator may decide: no request of a member they do not outrank, never their own")
+	require.False(t, res.Capped)
+	var got []permissionrequest.ID
+	for _, r := range res.Oldest {
+		got = append(got, r.ID())
+	}
+	require.Equal(t, []permissionrequest.ID{mgrs.ID(), leftReq.ID()}, got, "the rows are the counted set, oldest first")
+	var queued []permissionrequest.ID
+	for _, it := range w.queueAs(t, admin).Page.Items {
+		queued = append(queued, it.Request.ID())
+	}
+	require.ElementsMatch(t, queued, got, "the same requests the approver queue lists")
 }
 
 // The same authority rules as the queue: nothing for a caller who decides nothing, and only the

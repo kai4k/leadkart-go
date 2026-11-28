@@ -27,21 +27,21 @@ type OldestDecidablePermissionRequestsQuery struct {
 
 // OldestDecidablePermissionRequestsResult is the bounded summary of the approver queue.
 type OldestDecidablePermissionRequestsResult struct {
-	// Count is how many requests wait for the caller (their own excluded), counted up to the queue
-	// window by one bounded statement. When Capped it is a floor.
+	// Count is how many requests the caller may decide (the set the approver queue lists), counted
+	// up to the queue window. When Capped it is a floor.
 	Count int64
 	// Capped says more requests wait beyond the window, so Count is "at least".
 	Capped bool
-	// Oldest are the longest-waiting decidable requests, oldest first, at most Rows.
+	// Oldest are the longest-waiting of the counted requests, oldest first, at most Rows.
 	Oldest []*permissionrequest.Request
 }
 
 // OldestDecidablePermissionRequestsHandler is the approver queue's bounded summary for the Home
-// (review FG-I1): it reads ONE window of the oldest pending requests ([approverQueueWindow], one
-// extra row to know whether more wait) and applies the queue's own rules to it ([authority.Actor.MayDeny]
-// on the effective manager, never the caller's own request, the SQL's reports-to filter for a decider
-// below the Admin tier). Its cost is a fixed number of reads in one transaction however many
-// requests wait; the count is exact up to the window and a floor beyond it.
+// (reviews FG-I1, FA-I4): ONE store read of the requests the caller may decide ([decidableFilter]:
+// [authority.Actor.MayDeny] in the store's terms) answers both the count, up to
+// [approverQueueWindow] plus one row to know whether more wait, and the oldest Rows of that same
+// set, so the count and the rows never disagree. Its cost is a fixed number of reads in one
+// transaction however many requests wait; the count is exact up to the window and a floor beyond it.
 type OldestDecidablePermissionRequestsHandler struct {
 	uow      pg.UnitOfWork
 	requests permissionrequest.Repository
@@ -81,34 +81,13 @@ func (h OldestDecidablePermissionRequestsHandler) Handle(ctx context.Context, q 
 		if !actor.MayDecideAny(q.TenantID) {
 			return nil
 		}
-		scope := queueScope(actor, q.TenantID)
-		// The count is its own bounded statement (a LIMITed subquery), not a projection of the queue.
-		waiting, err := h.requests.CountPending(ctx, q.TenantID, scope, actor.MembershipID(), approverQueueWindow+1)
-		if err != nil {
-			return fmt.Errorf("count pending: %w", err)
-		}
-		out.Count, out.Capped = int64(min(waiting, approverQueueWindow)), waiting > approverQueueWindow
-		if waiting == 0 || q.Rows <= 0 {
-			return nil
-		}
-		// Only what the widget shows is read and projected: the oldest few, with a little slack for the
-		// ones the policy refuses (a request of a member above the caller's rank).
-		reqs, err := h.requests.ListOldestPending(ctx, q.TenantID, scope, q.Rows*2)
+		// One read of one set: the store keeps exactly what the caller may decide and answers both the
+		// count (up to one past the window) and the oldest rows of it, so the two never disagree.
+		got, err := h.requests.ListOldestPending(ctx, q.TenantID, decidableFilter(actor, q.TenantID), max(q.Rows, 0), approverQueueWindow+1)
 		if err != nil {
 			return fmt.Errorf("list oldest pending: %w", err)
 		}
-		members, err := h.facts.requesters(ctx, q.TenantID, actor, reqs, now)
-		if err != nil {
-			return err
-		}
-		for _, req := range reqs {
-			if m, ok := members[req.RequesterMembershipID()]; !ok || actor.MayDeny(m) != nil {
-				continue // not decidable, or the requester cannot be projected
-			}
-			if out.Oldest = append(out.Oldest, req); len(out.Oldest) == q.Rows {
-				break
-			}
-		}
+		out.Count, out.Capped, out.Oldest = int64(min(got.Waiting, approverQueueWindow)), got.Waiting > approverQueueWindow, got.Requests
 		return nil
 	})
 	if err != nil {

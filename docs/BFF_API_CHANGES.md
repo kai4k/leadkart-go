@@ -497,6 +497,14 @@ Corrections to 4r after the G5 review (RG2). The 4r rows above are corrected in 
 
 Pre-launch: migration `20261127200003` adds `dispatch.consignment_notes.customer_lead_id` NOT NULL with no backfill (it no longer reads `orders.orders`), so a development database that already holds consignment notes must be recreated, as 4r says for `20261126100030` to `100038`. `20261127200005` adds one partial index.
 
+## 4w. Pages final review fix wave (branch `fix/approvals-decidable-count`, after 4v; web review FA-I4)
+
+Corrects the 4v approvals row above: its "a request the policy would refuse the caller still counts" no longer holds.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `GET /home/summary` `widgets.approvals` | `count` is now the number of requests the caller may DECIDE, by the rule `items` and the approver queue use: never a request of a member the caller does not outrank (an Administrator does not count the owner's or another Administrator's requests), never their own. The count and the rows come from one read of one set, so `count` is `0` whenever `items` is empty and `items` holds `min(count, 5)` rows. A member who has left still counts (their request can still be denied; approving it answers `409`), as the queue lists it. Still exact up to 100; `count_capped` and `oldest_at` unchanged. The `permission_requests` row of `today` follows the same count. | `200` | Nothing on the wire. "{count} for you" is now true; an empty line under a non-zero count cannot happen. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
