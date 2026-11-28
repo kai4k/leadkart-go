@@ -110,22 +110,22 @@ func (n *needs) remind(rows int) {
 func (w wanted) needs() needs {
 	var n needs
 	n.stateCounts = w.ordersMonth
-	n.recent = pick(w.myOrders, myOrdersRows)
+	n.recent = pick(w.myOrders, HomeListRows)
 	n.collected = w.collections
-	n.payments = pick(w.activity, activityRows)
+	n.payments = pick(w.activity, HomeListRows)
 	n.topProducts = pick(w.topProducts, topProductRows)
-	n.dispatchRoad = pick(w.onTheRoad, roadRows)
-	n.stockPerKind = pick(w.stockAlerts, stockPerKind)
-	n.approvalRows = pick(w.approvals, approvalRows)
+	n.dispatchRoad = pick(w.onTheRoad, HomeListRows)
+	n.stockPerKind = pick(w.stockAlerts, HomeListRows)
+	n.approvalRows = pick(w.approvals, HomeListRows)
 	n.sellerRows = pick(w.teamPerf, teamRows)
 	if w.followUps || w.nextVisit {
-		n.remind(followUpRows)
+		n.remind(HomeListRows)
 	}
 	if w.ordersMonth || w.invoices || w.packing {
 		n.queues(1, orderStatePacked)
 	}
 	if w.invoices {
-		n.queues(invoiceQueueRows, orderStatePacked)
+		n.queues(HomeListRows, orderStatePacked)
 	}
 	if w.packing {
 		n.queues(1, orderStateConfirmed)
@@ -134,7 +134,7 @@ func (w wanted) needs() needs {
 		n.receivable(0)
 	}
 	if w.reminders {
-		n.receivable(reminderRows)
+		n.receivable(HomeListRows)
 	}
 	if w.campus {
 		w.campusNeeds(&n)
