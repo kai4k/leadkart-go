@@ -8,6 +8,34 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
+// PendingFilter is which Pending requests one decider may decide, in the
+// store's terms. The authority policy is the rule (ADR 0069 A6,
+// authority.Actor.MayDeny); the store applies the parts of it a count needs,
+// so a count of the queue is the set the policy lets the caller decide and
+// not every request in their scope (review FA-I4).
+type PendingFilter struct {
+	// ReportsTo, when non-zero, keeps only the requests of members whose
+	// effective manager is that membership (a decider below the Admin tier).
+	ReportsTo membership.ID
+	// Excluding, when non-zero, is a requester never kept (the caller:
+	// nobody decides their own request).
+	Excluding membership.ID
+	// RankBound keeps only the requests of members the caller outranks: whose
+	// rank (the most senior level among their live roles, 99 with none) is
+	// numerically above RankFloor. Unset, rank keeps everyone (an exempt
+	// caller). See authority.Actor.RequesterRankFloor.
+	RankBound bool
+	RankFloor int
+}
+
+// OldestPending is one bounded summary of a decider's queue.
+type OldestPending struct {
+	// Waiting is how many requests the filter keeps, counted up to the window.
+	Waiting int
+	// Requests are the longest-waiting of them, oldest first, at most rows.
+	Requests []*Request
+}
+
 // Repository persists [Request] aggregates. Per Cheney "accept
 // interfaces, return structs" the contract lives in the domain layer;
 // the concrete pgx/sqlc adapter lives in internal/identity/adapters/.
@@ -62,16 +90,13 @@ type Repository interface {
 		cursor pagination.Cursor,
 	) (pagination.Page[*Request], error)
 
-	// ListOldestPending returns the longest-waiting Pending requests of the
-	// tenant, oldest first (created_at ASC, id ASC), at most limit of them, one
-	// bounded read with no cursor (the Home's approvals widget, whose cost must
-	// not grow with the queue). reportsTo filters as for ListPendingInTenant.
-	ListOldestPending(ctx context.Context, tenantID tenant.ID, reportsTo membership.ID, limit int) ([]*Request, error)
-
-	// CountPending counts the tenant's Pending requests up to limit (a LIMITed subquery: it
-	// reads at most limit entries however long the queue is), with the reportsTo filter of
-	// ListPendingInTenant and never the requests of excluding (the caller's own).
-	CountPending(ctx context.Context, tenantID tenant.ID, reportsTo, excluding membership.ID, limit int) (int, error)
+	// ListOldestPending summarises the tenant's Pending requests that filter
+	// keeps (the Home's approvals widget, whose cost must not grow with the
+	// queue): how many wait, counted up to window (a LIMITed read), and the rows
+	// longest-waiting of them, oldest first (created_at ASC, id ASC). The count
+	// and the rows are ONE read of ONE set, so they never disagree; the count is
+	// taken even when rows is zero.
+	ListOldestPending(ctx context.Context, tenantID tenant.ID, filter PendingFilter, rows, window int) (OldestPending, error)
 
 	// ListByRequester returns the keyset-paginated history of every
 	// state for the supplied Requester Membership, scoped to tenantID.

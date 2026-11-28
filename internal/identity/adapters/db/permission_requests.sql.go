@@ -11,50 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countPendingPermissionRequestsInTenantCapped = `-- name: CountPendingPermissionRequestsInTenantCapped :one
-WITH RECURSIVE under AS (
-    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $3::uuid
-  UNION
-    SELECT c.id, c.status
-    FROM   identity.tenant_memberships c
-    JOIN   under u ON c.reports_to = u.id AND u.status <> 'active'
-)
-SELECT count(*)::bigint AS waiting
-FROM (
-    SELECT 1
-    FROM   identity.permission_requests pr
-    WHERE  pr.tenant_id = $1
-      AND  pr.state     = 'pending'
-      AND  ($4::uuid IS NULL OR pr.requester_membership_id <> $4::uuid)
-      AND  ($3::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
-    ORDER  BY pr.created_at ASC, pr.id ASC -- the order does not matter to a count; it pins the plan to the pending index walked from its start, never a scan of the table
-    LIMIT  $2
-) capped
-`
-
-type CountPendingPermissionRequestsInTenantCappedParams struct {
-	TenantID pgtype.UUID
-	Limit    int32
-	Column3  pgtype.UUID
-	Column4  pgtype.UUID
-}
-
-// How many pending requests wait for the caller, counted up to a cap ($2): the count is taken over a
-// LIMITed subquery, so it reads at most $2 index entries however long the queue is (review FG-I1).
-// Same filter as the queue ($3 nullable: only the requests of members whose effective manager is that
-// membership) and never the caller's own request ($4, a membership id).
-func (q *Queries) CountPendingPermissionRequestsInTenantCapped(ctx context.Context, arg CountPendingPermissionRequestsInTenantCappedParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countPendingPermissionRequestsInTenantCapped,
-		arg.TenantID,
-		arg.Limit,
-		arg.Column3,
-		arg.Column4,
-	)
-	var waiting int64
-	err := row.Scan(&waiting)
-	return waiting, err
-}
-
 const getPermissionRequestByID = `-- name: GetPermissionRequestByID :one
 SELECT id, tenant_id, requester_membership_id, permission_constant,
        duration_days, reason, state, approver_membership_id,
@@ -165,46 +121,105 @@ func (q *Queries) InsertPermissionRequest(ctx context.Context, arg InsertPermiss
 	return err
 }
 
-const listOldestPendingPermissionRequestsInTenant = `-- name: ListOldestPendingPermissionRequestsInTenant :many
+const listOldestDecidablePermissionRequestsInTenant = `-- name: ListOldestDecidablePermissionRequestsInTenant :many
 WITH RECURSIVE under AS (
-    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $3::uuid
+    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $2::uuid
   UNION
     SELECT c.id, c.status
     FROM   identity.tenant_memberships c
     JOIN   under u ON c.reports_to = u.id AND u.status <> 'active'
+), decidable AS (
+    SELECT pr.id, pr.tenant_id, pr.requester_membership_id, pr.permission_constant,
+           pr.duration_days, pr.reason, pr.state, pr.approver_membership_id,
+           pr.decided_at, pr.decision_reason, pr.granted_override_id, pr.expires_at,
+           pr.created_at, pr.updated_at
+    FROM   identity.permission_requests pr
+    WHERE  pr.tenant_id = $3
+      AND  pr.state     = 'pending'
+      AND  ($4::uuid IS NULL OR pr.requester_membership_id <> $4::uuid)
+      AND  ($2::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
+      AND  ($5::int IS NULL OR $5::int < COALESCE((
+               SELECT min(CASE WHEN r.hierarchy_level = 0
+                                AND NOT (r.is_system_default AND NOT r.is_super_admin AND r.name = 'Company Owner')
+                               THEN 50 ELSE r.hierarchy_level END)
+               FROM   identity.role_assignments ra
+               JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = ra.tenant_id
+               WHERE  ra.membership_id = pr.requester_membership_id
+                 AND  ra.tenant_id     = $3
+                 AND  r.is_active), 99))
+    ORDER  BY pr.created_at ASC, pr.id ASC
+    LIMIT  $6
 )
-SELECT pr.id, pr.tenant_id, pr.requester_membership_id, pr.permission_constant,
-       pr.duration_days, pr.reason, pr.state, pr.approver_membership_id,
-       pr.decided_at, pr.decision_reason, pr.granted_override_id, pr.expires_at,
-       pr.created_at, pr.updated_at
-FROM   identity.permission_requests pr
-WHERE  pr.tenant_id = $1
-  AND  pr.state     = 'pending'
-  AND  ($3::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
-ORDER  BY pr.created_at ASC, pr.id ASC
-LIMIT  $2
+SELECT d.id, d.tenant_id, d.requester_membership_id, d.permission_constant,
+       d.duration_days, d.reason, d.state, d.approver_membership_id,
+       d.decided_at, d.decision_reason, d.granted_override_id, d.expires_at,
+       d.created_at, d.updated_at,
+       (count(*) OVER ())::bigint AS waiting
+FROM   decidable d
+ORDER  BY d.created_at ASC, d.id ASC
+LIMIT  $1
 `
 
-type ListOldestPendingPermissionRequestsInTenantParams struct {
-	TenantID pgtype.UUID
-	Limit    int32
-	Column3  pgtype.UUID
+type ListOldestDecidablePermissionRequestsInTenantParams struct {
+	RowLimit   int32
+	ReportsTo  pgtype.UUID
+	TenantID   pgtype.UUID
+	Excluding  pgtype.UUID
+	RankFloor  *int32
+	WindowSize int32
 }
 
-// The longest-waiting pending requests of the tenant, ONE bounded window (created_at ASC, id ASC,
-// no cursor): what the Home's approvals widget reads, so its cost is a constant however many
-// requests wait (review FG-I1). The same filter as the queue above ($3 nullable: only the
-// requests of members whose effective manager is that membership), read backwards through the
-// same partial index idx_permission_requests_tenant_pending.
-func (q *Queries) ListOldestPendingPermissionRequestsInTenant(ctx context.Context, arg ListOldestPendingPermissionRequestsInTenantParams) ([]IdentityPermissionRequest, error) {
-	rows, err := q.db.Query(ctx, listOldestPendingPermissionRequestsInTenant, arg.TenantID, arg.Limit, arg.Column3)
+type ListOldestDecidablePermissionRequestsInTenantRow struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	RequesterMembershipID pgtype.UUID
+	PermissionConstant    string
+	DurationDays          int32
+	Reason                string
+	State                 string
+	ApproverMembershipID  pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
+	DecisionReason        *string
+	GrantedOverrideID     pgtype.UUID
+	ExpiresAt             pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	Waiting               int64
+}
+
+// The Home's approvals widget (reviews FG-I1, FA-I4): the pending requests of the tenant that ONE
+// decider may decide, read once. `decidable` is that set, oldest first, cut at window_size (the
+// queue window plus one, to know whether more wait), so it reads the pending partial index
+// idx_permission_requests_tenant_pending from its start and stops, however long the queue is.
+// Every row carries the size of that same set (`waiting`, a window count taken before the outer
+// LIMIT) and the outer LIMIT keeps its row_limit oldest: the count and the rows are one set by
+// construction. The filter is authority.Actor.MayDeny in the store's terms (command.decidableFilter):
+//
+//	excluding (nullable): never this requester (the caller's own request).
+//	reports_to (nullable): only the members whose EFFECTIVE manager is that membership: the direct
+//	  reports, plus the reports of any report who has left, at any depth (as the queue above).
+//	rank_floor (nullable): only the members the caller strictly outranks, whose rank is numerically
+//	  above it. A rank is authority.RankOf: the most senior effective level among the member's LIVE
+//	  roles, 99 (role.HierarchyLevelNoRole) with none; a level-0 role other than the Company Owner
+//	  system role counts as the user tier, 50 (authority.levelOf). Levels are CHECKed to 0..99, so
+//	  nothing needs clamping. One key probe per examined row: the requester's assignments by
+//	  role_assignments_pkey, each role by its (tenant_id, id) key uq_roles_tenant_id.
+func (q *Queries) ListOldestDecidablePermissionRequestsInTenant(ctx context.Context, arg ListOldestDecidablePermissionRequestsInTenantParams) ([]ListOldestDecidablePermissionRequestsInTenantRow, error) {
+	rows, err := q.db.Query(ctx, listOldestDecidablePermissionRequestsInTenant,
+		arg.RowLimit,
+		arg.ReportsTo,
+		arg.TenantID,
+		arg.Excluding,
+		arg.RankFloor,
+		arg.WindowSize,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []IdentityPermissionRequest
+	var items []ListOldestDecidablePermissionRequestsInTenantRow
 	for rows.Next() {
-		var i IdentityPermissionRequest
+		var i ListOldestDecidablePermissionRequestsInTenantRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -220,6 +235,7 @@ func (q *Queries) ListOldestPendingPermissionRequestsInTenant(ctx context.Contex
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Waiting,
 		); err != nil {
 			return nil, err
 		}

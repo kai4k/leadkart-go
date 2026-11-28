@@ -75,3 +75,54 @@ func TestE2E_HomeSummary_ApprovalsAreTheCallersApproverQueue(t *testing.T) {
 	_, execTok := w.exec(t)
 	require.Nil(t, home(execTok).Widgets.Approvals)
 }
+
+// Review FA-I4 over the real routes: the badge counts only what the caller may decide. An
+// Administrator outranks neither the owner nor another Administrator, so their requests are in
+// neither the Administrator's queue nor their count; a member who has left can still be denied, so
+// their request stays in both. The owner's count covers everyone but the owner.
+func TestE2E_HomeSummary_ApprovalsCountOnlyWhatTheCallerMayDecide(t *testing.T) {
+	w := newPRE2E(t)
+	f := w.f
+	p := permission.IdentityPermissions
+	peer := f.createMember(t, w.owner, "peeradmin")
+	f.assignRole(t, w.owner.AccessToken, peer.membershipID, f.roleIDByName(t, w.owner.AccessToken, rolesTenant.Administrator))
+	leaver, leaverTok := w.exec(t)
+	for name, tok := range map[string]string{
+		"owner": w.owner.AccessToken, "peer administrator": f.loginToken(t, peer.email, peer.password),
+		"sales manager": w.mgrTok, "leaver": leaverTok,
+	} {
+		if sub, _ := f.requestElevation(t, tok, p.Tasks.WorkItems.Reassign); sub.status != http.StatusCreated {
+			t.Fatalf("%s submits: %d %s", name, sub.status, sub.body)
+		}
+	}
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", w.owner.AccessToken,
+		identityports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+		t.Fatalf("deactivate: %d %s", r.status, r.body)
+	}
+
+	for name, c := range map[string]struct {
+		tok  string
+		want int
+	}{
+		"Administrator": {w.adTok, 2},             // the sales manager's and the leaver's
+		"owner":         {w.owner.AccessToken, 3}, // everyone's but the owner's own
+	} {
+		st, body := f.homeSummary(t, c.tok, "owner")
+		require.Equal(t, http.StatusOK, st, string(body))
+		var s ports.SummaryDto
+		require.NoError(t, json.Unmarshal(body, &s))
+		require.NotNil(t, s.Widgets.Approvals, name)
+		var queued, shown []string
+		for _, r := range f.approverQueue(t, c.tok).Requests {
+			queued = append(queued, r.ID)
+		}
+		for _, it := range s.Widgets.Approvals.Items {
+			shown = append(shown, it.ID)
+		}
+		slices.Sort(queued)
+		slices.Sort(shown)
+		require.EqualValues(t, len(queued), s.Widgets.Approvals.Count, "%s: the badge counts the queue the click opens", name)
+		require.Equal(t, queued, shown, "%s: the rows are the counted requests", name)
+		require.EqualValues(t, c.want, s.Widgets.Approvals.Count, name)
+	}
+}
