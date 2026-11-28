@@ -19,19 +19,23 @@ const (
 	vanRows             = 8
 	peekRows            = 3
 
-	invoiceQueueRows = 4
-	myOrdersRows     = 4
-	reminderRows     = 4
-	activityRows     = 6
-	topProductRows   = 5
-	roadRows         = 8
-	stockPerKind     = 3
-	followUpRows     = 3
-	approvalRows     = 5
-	teamRows         = 5
-	kindPayment      = "payment_received"
-	kindPermission   = "permission"
+	topProductRows = 5
+	teamRows       = 5
+	kindPayment    = "payment_received"
+	kindPermission = "permission"
 )
+
+// HomeListRows is how many rows a Home list card shows: the top of its list, the rest one click away
+// ("View all" in the web). One number for every list (approvals, activity, on the road, stock alerts,
+// follow-ups, my orders, invoices to raise, payment reminders), so the web's Home fits its screen at
+// the cap (owner decision 2026-11-28). The bar cards (top products, team) and the campus peeks are not
+// lists of rows and keep their own sizes.
+const HomeListRows = 2
+
+// head is the first n of a list: what a Home list card keeps of the rows the shared facts read.
+func head[T any](s []T, n int) []T {
+	return s[:min(len(s), n)]
+}
 
 // orderStateRank is the order's lifecycle, the order its states are listed in.
 var orderStateRank = map[string]int{
@@ -157,8 +161,9 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 }
 
 func followUps(clk clock, a homefacts.Agenda) *FollowUps {
-	out := &FollowUps{Count: a.DueToday, Items: make([]FollowUpItem, 0, len(a.Rows))}
-	for _, r := range a.Rows {
+	rows := head(a.Rows, HomeListRows)
+	out := &FollowUps{Count: a.DueToday, Items: make([]FollowUpItem, 0, len(rows))}
+	for _, r := range rows {
 		out.Items = append(out.Items, FollowUpItem{
 			ID: r.ID, Name: r.LeadName, At: r.DueAt.In(clk.loc).Format(time.RFC3339), Stage: r.Stage, Temperature: r.Temperature,
 		})
@@ -175,8 +180,9 @@ func nextVisit(clk clock, r homefacts.Reminder) *NextVisit {
 // approvals lists the permission requests waiting for the caller; Go has no discount or
 // write-off approvals, so permission is the only kind.
 func approvals(clk clock, a homefacts.Approvals) *Approvals {
-	out := &Approvals{Count: a.Count, CountCapped: a.CountCapped, Items: make([]ApprovalItem, 0, len(a.Oldest))}
-	for i, r := range a.Oldest {
+	oldest := head(a.Oldest, HomeListRows)
+	out := &Approvals{Count: a.Count, CountCapped: a.CountCapped, Items: make([]ApprovalItem, 0, len(oldest))}
+	for i, r := range oldest {
 		if i == 0 {
 			out.OldestAt = r.CreatedAt.In(clk.loc).Format(time.RFC3339)
 		}
@@ -217,7 +223,8 @@ func ordersMonth(clk clock, g gathered) *OrdersMonth {
 	}
 }
 
-func myOrders(rows []homefacts.OrderRow, nm resolved) *MyOrders {
+func myOrders(all []homefacts.OrderRow, nm resolved) *MyOrders {
+	rows := head(all, HomeListRows)
 	out := &MyOrders{Items: make([]OrderLine, 0, len(rows))}
 	for _, r := range rows {
 		out.Items = append(out.Items, OrderLine{ID: r.ID, Ref: r.Number, Name: nm.lead(r.CustomerLeadID).Name, TotalPaise: r.TotalPaise, State: r.State})
@@ -226,8 +233,9 @@ func myOrders(rows []homefacts.OrderRow, nm resolved) *MyOrders {
 }
 
 func invoicesToRaise(clk clock, w homefacts.WaitingOrders, nm resolved) *InvoicesToRaise {
-	out := &InvoicesToRaise{Count: w.Total, Items: make([]InvoiceToRaise, 0, len(w.Oldest))}
-	for _, r := range w.Oldest {
+	oldest := head(w.Oldest, HomeListRows)
+	out := &InvoicesToRaise{Count: w.Total, Items: make([]InvoiceToRaise, 0, len(oldest))}
+	for _, r := range oldest {
 		n := nm.lead(r.CustomerLeadID)
 		it := InvoiceToRaise{ID: r.ID, Ref: r.Number, Name: n.Name, Place: n.City, Items: r.Items, AmountPaise: r.TotalPaise}
 		if r.At.Before(clk.cutoff) {
@@ -272,8 +280,9 @@ func collections(clk clock, got []homefacts.DayAmount) *Collections {
 // paymentReminders lists the overdue invoices, oldest first: due is issued plus the default
 // terms (business time), days is how many whole days past it.
 func paymentReminders(clk clock, rc homefacts.Receivables, nm resolved) *PaymentReminders {
-	out := &PaymentReminders{Count: rc.OverdueInvoices, Items: make([]PaymentReminder, 0, len(rc.Oldest))}
-	for _, r := range rc.Oldest {
+	oldest := head(rc.Oldest, HomeListRows)
+	out := &PaymentReminders{Count: rc.OverdueInvoices, Items: make([]PaymentReminder, 0, len(oldest))}
+	for _, r := range oldest {
 		out.Items = append(out.Items, PaymentReminder{
 			ID: r.InvoiceID, Ref: r.InvoiceNumber, Name: nm.lead(r.CustomerLeadID).Name,
 			Due: dueDate(clk, r.IssuedAt).Format(time.DateOnly), Days: daysOverdue(clk, r.IssuedAt), AmountPaise: r.OutstandingPaise,
@@ -282,7 +291,8 @@ func paymentReminders(clk clock, rc homefacts.Receivables, nm resolved) *Payment
 	return out
 }
 
-func recentActivity(clk clock, payments []homefacts.PaymentRow, nm resolved) *RecentActivity {
+func recentActivity(clk clock, all []homefacts.PaymentRow, nm resolved) *RecentActivity {
+	payments := head(all, HomeListRows)
 	out := &RecentActivity{Items: make([]Activity, 0, len(payments))}
 	for _, p := range payments {
 		out.Items = append(out.Items, Activity{
@@ -310,7 +320,8 @@ func lateDays(now, expected time.Time) int64 {
 }
 
 // onTheRoad names each consignment on the road by the customer lead the note carries.
-func onTheRoad(clk clock, road []homefacts.Consignment, nm resolved) *OnTheRoad {
+func onTheRoad(clk clock, all []homefacts.Consignment, nm resolved) *OnTheRoad {
+	road := head(all, HomeListRows)
 	out := &OnTheRoad{Items: make([]RoadItem, 0, len(road))}
 	for _, c := range road {
 		lead := nm.lead(c.CustomerLeadID)
@@ -327,8 +338,9 @@ func onTheRoad(clk clock, road []homefacts.Consignment, nm resolved) *OnTheRoad 
 // product; Days is the days left to the printed expiry (or past it, for an expired batch).
 func stockAlerts(clk clock, a homefacts.StockAlerts) *StockAlerts {
 	today := clk.today
-	out := &StockAlerts{Items: make([]Row, 0, len(a.Items))}
-	for _, it := range a.Items {
+	items := head(a.Items, HomeListRows)
+	out := &StockAlerts{Items: make([]Row, 0, len(items))}
+	for _, it := range items {
 		row := Row{ID: it.BatchID, Kind: it.Kind, Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber}}
 		switch it.Kind {
 		case homefacts.AlertBatchExpiring:
