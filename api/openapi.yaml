@@ -8517,7 +8517,7 @@ components:
                 waiting_over_24h_for_invoice: { type: integer, format: int64 }
             my_orders:
               type: object
-              description: 'Rep, `orders.orders.read`. The three newest orders in the caller''s scope; `name` is the customer''s name, `state` Go''s order state.'
+              description: 'Rep, `orders.orders.read`. The two newest orders in the caller''s scope; `name` is the customer''s name, `state` Go''s order state.'
               required: [items]
               properties:
                 items:
@@ -8534,7 +8534,7 @@ components:
                       state: { type: string }
             invoices_to_raise:
               type: object
-              description: 'Accounts, `orders.invoices.read`. Packed orders waiting for an invoice, oldest first, at most three; `id` is the order id.'
+              description: 'Accounts, `orders.invoices.read`. Packed orders waiting for an invoice, oldest first, at most two; `id` is the order id.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
@@ -8641,7 +8641,7 @@ components:
                 customers_over_30: { type: integer, format: int64 }
             approvals:
               type: object
-              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting three (the Home''s list rows, one number for every list card), oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `count` is the number of requests the caller may decide, by the same rule as `items` and the queue (never a request of a member the caller does not outrank, never their own; a member who has left still counts, since their request can still be denied), so it is never more than zero while `items` is empty. The Home reads one bounded set, so its cost does not grow with the queue: `count` is exact up to 100, and when more wait than that `count_capped` is true and `count` is "at least" (show it as `100+`). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
+              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting two (the Home''s list rows, one number for every list card), oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `count` is the number of requests the caller may decide, by the same rule as `items` and the queue (never a request of a member the caller does not outrank, never their own; a member who has left still counts, since their request can still be denied), so it is never more than zero while `items` is empty. The Home reads one bounded set, so its cost does not grow with the queue: `count` is exact up to 100, and when more wait than that `count_capped` is true and `count` is "at least" (show it as `100+`). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
@@ -8694,7 +8694,7 @@ components:
                       sold_paise: { type: integer, format: int64 }
             recent_activity:
               type: object
-              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The three newest payments received (`kind` `payment_received`), inside the caller''s orders scope; other kinds are not produced yet.'
+              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope; other kinds are not produced yet.'
               required: [items]
               properties:
                 items:
@@ -8730,13 +8730,13 @@ components:
                       of: { type: integer, format: int64 }
             stock_alerts:
               type: object
-              description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most three in all (the most urgent first: expired and expiring, then held, then low); `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
+              description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most two in all (the most urgent first: expired and expiring, then held, then low); `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
               required: [items]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
             on_the_road:
               type: object
-              description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most three, inside the caller''s orders lead scope (the dispatch list''s scope).'
+              description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most two, inside the caller''s orders lead scope (the dispatch list''s scope).'
               required: [items]
               properties:
                 items:
@@ -8766,7 +8766,7 @@ components:
                 lead_id: { type: string, format: uuid }
             follow_ups:
               type: object
-              description: 'Rep, `crm.leads.read`. The caller''s own pending reminders due by the end of today (overdue ones included), the earliest three.'
+              description: 'Rep, `crm.leads.read`. The caller''s own pending reminders due by the end of today (overdue ones included), the earliest two.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
@@ -8801,7 +8801,7 @@ components:
                       paise: { type: integer, format: int64 }
             payment_reminders:
               type: object
-              description: 'Accounts, `orders.payments.read`. Invoices past the company''s default credit terms, oldest first, at most three; `due` is issued plus the terms, `days` whole days past it.'
+              description: 'Accounts, `orders.payments.read`. Invoices past the company''s default credit terms, oldest first, at most two; `due` is issued plus the terms, `days` whole days past it.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }

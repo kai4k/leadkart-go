@@ -30,7 +30,7 @@ const (
 // follow-ups, my orders, invoices to raise, payment reminders), so the web's Home fits its screen at
 // the cap (owner decision 2026-11-28). The bar cards (top products, team) and the campus peeks are not
 // lists of rows and keep their own sizes.
-const HomeListRows = 3
+const HomeListRows = 2
 
 // head is the first n of a list: what a Home list card keeps of the rows the shared facts read.
 func head[T any](s []T, n int) []T {

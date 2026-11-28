@@ -89,7 +89,6 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_FromTheNoteItself_InOneCall(t *tes
 	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 2, Late: 1, Road: []homefacts.Consignment{
 		{ID: "c1", OrderID: "o1", CustomerLeadID: "l1", ExpectedAt: now.AddDate(0, 0, -2)},
 		{ID: "c2", OrderID: "o2", CustomerLeadID: "l2", ExpectedAt: now.AddDate(0, 0, 1)},
-		{ID: "c3", OrderID: "o2", CustomerLeadID: "l2"},
 	}}}
 	o := &fakeOrders{offset: 330}
 	l := &fakeLeads{names: leadNames{"l1": {Name: "Sanjivani Medicals", City: "Latur"}, "l2": {Name: "Mahalaxmi", City: "Sangli"}}}
@@ -97,7 +96,6 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_FromTheNoteItself_InOneCall(t *tes
 	require.Equal(t, []query.RoadItem{
 		{ID: "c1", Name: "Sanjivani Medicals", City: "Latur", LateDays: 2, ETA: "2026-11-22"},
 		{ID: "c2", Name: "Mahalaxmi", City: "Sangli", ETA: "2026-11-25"},
-		{ID: "c3", Name: "Mahalaxmi", City: "Sangli"},
 	}, s.Widgets.OnTheRoad.Items)
 	require.EqualValues(t, 1, l.calls.Load(), "one names call for the whole answer")
 	require.Empty(t, o.gotR, "no order is read to name a note")
@@ -150,17 +148,20 @@ func TestStockAlerts_AreRows_FlaggedByKind(t *testing.T) {
 	i := &fakeInventory{alerts: homefacts.StockAlerts{Items: []homefacts.StockAlert{
 		{Kind: "batch_expiring", ProductName: "Azee 250", BatchNumber: "B7", Expiry: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), BatchID: "b1"},
 		{Kind: "batch_expired", ProductName: "Cefix", BatchNumber: "B2", Expiry: time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC), BatchID: "b2"},
-		{Kind: "low_stock", ProductName: "Dolo", ProductID: "p3"},
 	}}}
 	s := askWith(t, deps{i: i}, query.KindOffice, "inventory.stock.read")
 	rows := s.Widgets.StockAlerts.Items
-	require.Len(t, rows, 3)
+	require.Len(t, rows, 2)
 	require.Equal(t, query.Row{ID: "b1", Kind: "batch_expiring", Flag: new("expiring"), Subject: query.Subject{Product: "Azee 250", Batch: "B7", Days: new(int64(37))}}, rows[0])
 	require.Equal(t, query.Row{ID: "b2", Kind: "batch_expired", Flag: new("expired"), Subject: query.Subject{Product: "Cefix", Batch: "B2", Days: new(int64(10))}}, rows[1])
-	require.Equal(t, query.Row{ID: "p3", Kind: "low_stock", Flag: new("low"), Subject: query.Subject{Product: "Dolo"}}, rows[2])
-	held := &fakeInventory{alerts: homefacts.StockAlerts{Items: []homefacts.StockAlert{{Kind: "batch_held", ProductName: "Zinc", BatchNumber: "B9", BatchID: "b4"}}}}
-	require.Equal(t, []query.Row{{ID: "b4", Kind: "batch_held", Flag: new("held"), Subject: query.Subject{Product: "Zinc", Batch: "B9"}}},
-		askWith(t, deps{i: held}, query.KindOffice, "inventory.stock.read").Widgets.StockAlerts.Items)
+	other := &fakeInventory{alerts: homefacts.StockAlerts{Items: []homefacts.StockAlert{
+		{Kind: "low_stock", ProductName: "Dolo", ProductID: "p3"},
+		{Kind: "batch_held", ProductName: "Zinc", BatchNumber: "B9", BatchID: "b4"},
+	}}}
+	require.Equal(t, []query.Row{
+		{ID: "p3", Kind: "low_stock", Flag: new("low"), Subject: query.Subject{Product: "Dolo"}},
+		{ID: "b4", Kind: "batch_held", Flag: new("held"), Subject: query.Subject{Product: "Zinc", Batch: "B9"}},
+	}, askWith(t, deps{i: other}, query.KindOffice, "inventory.stock.read").Widgets.StockAlerts.Items)
 	require.Nil(t, askWith(t, deps{i: i}, query.KindOffice).Widgets.StockAlerts)
 }
 

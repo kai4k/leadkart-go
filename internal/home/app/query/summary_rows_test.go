@@ -18,7 +18,7 @@ const surplus = 2 * query.HomeListRows
 
 func TestHomeListRows_AreFew_AndTheSameForEveryList(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, 3, query.HomeListRows, "the web's Home fits its lists at this many rows (owner decision 2026-11-28)")
+	require.Equal(t, 2, query.HomeListRows, "the web's Home fits its lists at this many rows (owner decision 2026-11-28)")
 }
 
 func TestEveryHomeList_IsCutToTheRowBudget_WhateverTheFactsHold(t *testing.T) {
@@ -90,5 +90,5 @@ func TestStockAlerts_KeepTheFirstOnesTheFactsList_AcrossKinds(t *testing.T) {
 	for _, row := range s.Widgets.StockAlerts.Items {
 		got = append(got, row.ID)
 	}
-	require.Equal(t, []string{"b1", "b2", "b3"}, got)
+	require.Equal(t, []string{"b1", "b2"}, got)
 }

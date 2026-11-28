@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/home/app/query"
 	"github.com/leadkart/leadkart-go/internal/home/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -66,7 +67,11 @@ func TestE2E_HomeSummary_ApprovalsAreTheCallersApproverQueue(t *testing.T) {
 			got = append(got, it.ID)
 		}
 		slices.Sort(got)
-		require.Equal(t, want, got, "%s: the same requests", name)
+		// the rows are the top of the counted queue (the Home lists HomeListRows of it, the rest is "View all")
+		require.Len(t, got, min(len(want), query.HomeListRows), "%s: the top rows of the queue", name)
+		for _, id := range got {
+			require.Contains(t, want, id, "%s: a row is a request of the queue", name)
+		}
 	}
 	require.EqualValues(t, 1, home(w.tlTok).Widgets.Approvals.Count, "a Team Lead decides only for their own report")
 	require.EqualValues(t, 2, home(w.owner.AccessToken).Widgets.Approvals.Count, "the owner decides for the whole company")
@@ -122,7 +127,10 @@ func TestE2E_HomeSummary_ApprovalsCountOnlyWhatTheCallerMayDecide(t *testing.T) 
 		slices.Sort(queued)
 		slices.Sort(shown)
 		require.EqualValues(t, len(queued), s.Widgets.Approvals.Count, "%s: the badge counts the queue the click opens", name)
-		require.Equal(t, queued, shown, "%s: the rows are the counted requests", name)
+		require.Len(t, shown, min(len(queued), query.HomeListRows), "%s: the rows are the top of the counted requests", name)
+		for _, id := range shown {
+			require.Contains(t, queued, id, "%s: a row is a counted request", name)
+		}
 		require.EqualValues(t, c.want, s.Widgets.Approvals.Count, name)
 	}
 }
