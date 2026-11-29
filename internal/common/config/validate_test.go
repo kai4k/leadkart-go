@@ -264,9 +264,11 @@ func TestValidate_TrustedProxies(t *testing.T) {
 func TestValidate_RateLimitRoutesNeedPositiveRateAndBurst(t *testing.T) {
 	t.Parallel()
 	set := map[string]func(*config.RateLimitConfig, config.RouteLimit){
-		"login":                  func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
-		"refresh":                func(r *config.RateLimitConfig, l config.RouteLimit) { r.Refresh = l },
-		"password_reset_request": func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordResetRequest = l },
+		"login":                         func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
+		"login_client":                  func(r *config.RateLimitConfig, l config.RouteLimit) { r.LoginClient = l },
+		"refresh":                       func(r *config.RateLimitConfig, l config.RouteLimit) { r.Refresh = l },
+		"password_reset_request":        func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordResetRequest = l },
+		"password_reset_request_client": func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordResetRequestClient = l },
 		"password_reset":         func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordReset = l },
 		"email_change_confirm":   func(r *config.RateLimitConfig, l config.RouteLimit) { r.EmailChangeConfirm = l },
 		"tenant_registration":    func(r *config.RateLimitConfig, l config.RouteLimit) { r.TenantRegistration = l },
@@ -349,9 +351,42 @@ func TestValidate_RateLimitRejectsNonFiniteRatesAndHugeBursts(t *testing.T) {
 		}
 	}
 	c := validBaseConfig()
-	c.RateLimit.Login = config.RouteLimit{PerMinute: 30, Burst: 1000}
+	c.RateLimit.Refresh = config.RouteLimit{PerMinute: 30, Burst: 1000}
 	if err := config.Validate(c); err != nil {
 		t.Errorf("Burst 1000 is the ceiling and must pass: %v", err)
+	}
+}
+
+// Both sign-in buckets one person's attempts from one address meet (the pair limit and
+// the per-address ceiling) must let them reach the account lockout's 423 before any
+// 429: each burst covers MaxFailedLogins wrong passwords plus two more answers.
+func TestValidate_TheSignInLimitsReachTheLockout(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(*config.RateLimitConfig, int){
+		"login":        func(r *config.RateLimitConfig, b int) { r.Login.Burst = b },
+		"login_client": func(r *config.RateLimitConfig, b int) { r.LoginClient.Burst = b },
+	} {
+		c := validBaseConfig()
+		set(&c.RateLimit, config.MinLoginPairBurst-1)
+		err := config.Validate(c)
+		if err == nil || !strings.Contains(err.Error(), "RateLimit."+name+" ") || !strings.Contains(err.Error(), "lockout") {
+			t.Errorf("%s burst %d: err = %v, want a RateLimit.%s lockout error", name, config.MinLoginPairBurst-1, err, name)
+		}
+		set(&c.RateLimit, config.MinLoginPairBurst)
+		if err := config.Validate(c); err != nil {
+			t.Errorf("%s burst %d: %v", name, config.MinLoginPairBurst, err)
+		}
+	}
+}
+
+// A local runbook that relaxed only the pair limit (LOGIN 600 / 200, as docs/LOCAL_BACKEND.md
+// did before the ceiling existed) still boots: a ceiling below its pair is moot, not unsafe.
+func TestValidate_ARelaxedPairOverTheDefaultCeilingStillBoots(t *testing.T) {
+	t.Parallel()
+	c := validBaseConfig()
+	c.RateLimit.Login = config.RouteLimit{PerMinute: 600, Burst: 200}
+	if err := config.Validate(c); err != nil {
+		t.Fatal(err)
 	}
 }
 

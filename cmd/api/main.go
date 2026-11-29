@@ -54,6 +54,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
@@ -498,6 +499,13 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 	if len(trustedProxies) == 0 {
 		logger.Warn("no trusted proxies: X-Forwarded-For is ignored, so behind a BFF all clients share one rate-limit bucket (set LEADKART_HTTP__TRUSTED_PROXIES; production refuses to start without a decision)")
 	}
+	secret, _, err := pseudonymSecret(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(secret) == 0 {
+		return nil, errors.New("rate limit: no server secret to key accounts with (set LEADKART_IDENTITY__LOCKOUT_KEY or LEADKART_JWT__SIGNING_KEY)")
+	}
 	return httpmw.Chain(argonClientContext(trustedProxies), httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           logger,
 		IdempotencyStore: store,
@@ -506,11 +514,32 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 			RatePerSecond: apiIPRatePerSecond,
 			Burst:         apiIPRateBurst,
 		},
-		TrustedProxies:   trustedProxies,
-		RouteRateLimits:  routeRateLimits(cfg.RateLimit),
-		IdempotencyKeyer: authn.IdempotencyCallerKeyer(verifier),
-		MemberKey:        authn.MemberKey(verifier),
+		TrustedProxies:    trustedProxies,
+		RouteRateLimits:   routeRateLimits(cfg.RateLimit),
+		AccountRateLimits: accountRateLimits(cfg.RateLimit),
+		AccountKeyer:      httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
+		IdempotencyKeyer:  authn.IdempotencyCallerKeyer(verifier),
+		MemberKey:         authn.MemberKey(verifier),
 	})), nil
+}
+
+// accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the
+// phantom counter's under the same server secret.
+const accountLimitKeyLabel = "leadkart/rate-limit/account/v1"
+
+// pseudonymSecret is the server secret of the email stand-ins (ADR 0068 D12): the
+// phantom failed-login rows and the account key of the sign-in limit. It is
+// LEADKART_IDENTITY__LOCKOUT_KEY; outside production an unset key falls back to the
+// JWT signing key (fromSigningKey reports it; production requires the dedicated key).
+func pseudonymSecret(cfg config.AppConfig) (secret []byte, fromSigningKey bool, err error) {
+	key, err := cfg.Identity.LockoutKeyBytes()
+	if err != nil {
+		return nil, false, err
+	}
+	if key != nil {
+		return key, false, nil
+	}
+	return []byte(cfg.JWT.SigningKey), true, nil
 }
 
 // argonClientContext names the caller (the rate-limit key: the forwarded client,
@@ -527,18 +556,32 @@ func argonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 // routeRateLimits maps the per-route settings onto the exact "METHOD /path"
 // patterns the host registers (TestRouteRateLimits_KeysAreRegisteredRoutes pins
 // each key to a real route, so a renamed path cannot silently lose its limit).
+// The two routes whose body names an account have their per-client ceiling here and
+// their per-(client, account) bucket in [accountRateLimits].
 func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
-	perSecond := func(l config.RouteLimit) httpmw.LimiterConfig {
-		return httpmw.LimiterConfig{RatePerSecond: l.PerMinute / 60, Burst: l.Burst}
-	}
 	return httpmw.RouteRateLimits{
-		"POST /api/v1/auth/login":                  perSecond(rl.Login),
+		"POST /api/v1/auth/login":                  perSecond(rl.LoginClient),
 		"POST /api/v1/auth/refresh":                perSecond(rl.Refresh),
-		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequest),
+		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequestClient),
 		"POST /api/v1/auth/reset-password":         perSecond(rl.PasswordReset),
 		"POST /api/v1/auth/confirm-email-change":   perSecond(rl.EmailChangeConfirm),
 		"POST /api/v1/tenants":                     perSecond(rl.TenantRegistration),
 	}
+}
+
+// accountRateLimits are the per-(client, account) buckets of the credential routes
+// whose body names an account by email (owner decision 2026-11-29, ADR 0068 D11
+// addendum). Refresh, reset-password and confirm-email-change carry a high-entropy
+// token, not an account name, so they stay per client.
+func accountRateLimits(rl config.RateLimitConfig) httpmw.AccountRateLimits {
+	return httpmw.AccountRateLimits{
+		"POST /api/v1/auth/login":                  perSecond(rl.Login),
+		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequest),
+	}
+}
+
+func perSecond(l config.RouteLimit) httpmw.LimiterConfig {
+	return httpmw.LimiterConfig{RatePerSecond: l.PerMinute / 60, Burst: l.Burst}
 }
 
 // newServer builds the public HTTP handler tree per Mat Ryer 2024.
@@ -791,13 +834,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	// A dedicated key (LEADKART_IDENTITY__LOCKOUT_KEY) so that rotating the JWT signing
 	// key does not reset the phantom counters while real accounts stay locked. Outside
 	// production an unset key falls back to the signing key, with a WARN.
-	lockoutKey, err := cfg.Identity.LockoutKeyBytes()
+	lockoutKey, fromSigningKey, err := pseudonymSecret(cfg)
 	if err != nil {
 		return identityWiring{}, err
 	}
-	if lockoutKey == nil {
+	if fromSigningKey {
 		slog.Warn("LEADKART_IDENTITY__LOCKOUT_KEY is not set: the phantom lockout key is derived from the JWT signing key, so a signing-key rotation resets the phantom counters while real accounts stay locked (a short 423-vs-401 oracle). Required in production.")
-		lockoutKey = []byte(cfg.JWT.SigningKey)
 	}
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 
