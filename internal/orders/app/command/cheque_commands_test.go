@@ -63,7 +63,9 @@ func newChequeRig(t *testing.T) *chequeRig {
 	return r
 }
 
-func (r *chequeRig) clock() func() time.Time { return func() time.Time { return r.today.Add(6 * time.Hour) } }
+func (r *chequeRig) clock() func() time.Time {
+	return func() time.Time { return r.today.Add(6 * time.Hour) }
+}
 
 func (r *chequeRig) newCmd(number string, alloc ...command.AllocationInput) command.RecordChequeCommand {
 	return command.RecordChequeCommand{

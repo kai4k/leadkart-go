@@ -266,8 +266,8 @@ func TestSteps_AreDatedInOrder(t *testing.T) {
 			must(t, c.Clear(day("2026-12-13")))
 			return c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")})
 		}},
-		"notice before the memo": {func(t *testing.T) error { return bounced(t).SendNotice(day("2026-12-12"), nil, "m1") }},
-		"settled before the bounce": {func(t *testing.T) error { return bounced(t).Settle(day("2026-12-13")) }},
+		"notice before the memo":         {func(t *testing.T) error { return bounced(t).SendNotice(day("2026-12-12"), nil, "m1") }},
+		"settled before the bounce":      {func(t *testing.T) error { return bounced(t).Settle(day("2026-12-13")) }},
 		"re-presented before the bounce": {func(t *testing.T) error { return bounced(t).Represent(day("2026-12-13")) }},
 		"handed back before it was received": {func(t *testing.T) error {
 			return mustNew(t, nil).ReturnToDrawer(day("2026-11-30"), "paid by UPI")
