@@ -14,7 +14,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
-	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -199,10 +198,20 @@ func normaliseIdentity(d Details) (Details, error) {
 			return d, fmt.Errorf("%w: pan: %w", ErrInvalid, err)
 		}
 	}
-	if d.StateCode == "" || !gststate.IsKnownCode(d.StateCode) {
+	if !knownStateCode(d.StateCode) {
 		return d, fmt.Errorf("%w: a GSTIN or a known state_code is required", ErrInvalid)
 	}
 	return d, nil
+}
+
+// knownStateCode reports whether code is a GST state code: 01 to 38 (states and union territories) or
+// 96 to 99 (special jurisdictions, other territory, foreign), as the GSTIN structure allows.
+func knownStateCode(code string) bool {
+	if len(code) != 2 || code[0] < '0' || code[0] > '9' || code[1] < '0' || code[1] > '9' {
+		return false
+	}
+	n := int(code[0]-'0')*10 + int(code[1]-'0')
+	return (n >= 1 && n <= 38) || (n >= 96 && n <= 99)
 }
 
 // normaliseLicences checks the drug licences; a manufacturer must hold both.

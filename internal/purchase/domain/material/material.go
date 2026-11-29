@@ -86,6 +86,7 @@ type Material struct {
 	version   int64
 	createdAt time.Time
 	updatedAt time.Time
+	createdBy membership.ID
 	events    []Event
 	pending   []Movement
 }
@@ -94,6 +95,7 @@ type Material struct {
 type NewInput struct {
 	ID       ID
 	TenantID tenant.ID
+	Actor    membership.ID
 	Details  Details
 	Now      time.Time
 }
@@ -129,12 +131,15 @@ func New(in NewInput) (*Material, error) {
 	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
+	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+		return nil, err
+	}
 	d, err := normalise(in.Details)
 	if err != nil {
 		return nil, err
 	}
 	now := in.Now.UTC()
-	m := &Material{id: in.ID, tenantID: in.TenantID, d: d, nameKey: NameKey(d.Name), active: true, createdAt: now, updatedAt: now}
+	m := &Material{id: in.ID, tenantID: in.TenantID, d: d, nameKey: NameKey(d.Name), active: true, createdAt: now, updatedAt: now, createdBy: in.Actor}
 	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionCreated, At: now})
 	return m, nil
 }
@@ -232,13 +237,17 @@ type Snapshot struct {
 	Version   int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	CreatedBy membership.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Material {
 	return &Material{id: s.ID, tenantID: s.TenantID, d: s.Details, nameKey: NameKey(s.Details.Name), onHand: s.OnHand,
-		active: s.Active, version: s.Version, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt}
+		active: s.Active, version: s.Version, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy}
 }
+
+// CreatedBy returns the member that created the material.
+func (m *Material) CreatedBy() membership.ID { return m.createdBy }
 
 // ID returns the primary key.
 func (m *Material) ID() ID { return m.id }

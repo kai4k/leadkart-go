@@ -66,7 +66,7 @@ func (q *Queries) BillsOfReceipt(ctx context.Context, arg BillsOfReceiptParams) 
 const getBillByID = `-- name: GetBillByID :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by
+       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 `
@@ -100,7 +100,7 @@ func (q *Queries) GetBillByID(ctx context.Context, id pgtype.UUID) (PurchaseBill
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
@@ -108,7 +108,7 @@ func (q *Queries) GetBillByID(ctx context.Context, id pgtype.UUID) (PurchaseBill
 const getBillByIDForUpdate = `-- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by
+       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 FOR UPDATE
@@ -143,7 +143,7 @@ func (q *Queries) GetBillByIDForUpdate(ctx context.Context, id pgtype.UUID) (Pur
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
@@ -153,7 +153,7 @@ const insertBill = `-- name: InsertBill :exec
 INSERT INTO purchase.bills (
     id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
     itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-    total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by
+    total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18,
@@ -162,32 +162,32 @@ INSERT INTO purchase.bills (
 `
 
 type InsertBillParams struct {
-	ID               pgtype.UUID
-	TenantID         pgtype.UUID
-	NumberSeq        int64
-	SupplierID       pgtype.UUID
-	InvoiceNo        string
-	InvoiceKey       string
-	FiscalYear       string
-	BillDate         pgtype.Date
-	DueOn            pgtype.Date
-	Review           string
-	ItcEligible      bool
-	SupplierState    string
-	CompanyState     string
-	Lines            []byte
-	TaxablePaise     int64
-	CgstPaise        int64
-	SgstPaise        int64
-	IgstPaise        int64
-	TotalPaise       int64
-	PaidPaise        int64
-	DebitedPaise     int64
-	OutstandingPaise int64
-	Version          int64
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	CreatedBy        pgtype.UUID
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             int64
+	SupplierID            pgtype.UUID
+	InvoiceNo             string
+	InvoiceKey            string
+	FiscalYear            string
+	BillDate              pgtype.Date
+	DueOn                 pgtype.Date
+	Review                string
+	ItcEligible           bool
+	SupplierState         string
+	CompanyState          string
+	Lines                 []byte
+	TaxablePaise          int64
+	CgstPaise             int64
+	SgstPaise             int64
+	IgstPaise             int64
+	TotalPaise            int64
+	PaidPaise             int64
+	DebitedPaise          int64
+	OutstandingPaise      int64
+	Version               int64
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Purchase module — purchase-bill queries and the payables reads. The bill row IS the payables
@@ -220,7 +220,7 @@ func (q *Queries) InsertBill(ctx context.Context, arg InsertBillParams) error {
 		arg.Version,
 		arg.CreatedAt,
 		arg.UpdatedAt,
-		arg.CreatedBy,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }

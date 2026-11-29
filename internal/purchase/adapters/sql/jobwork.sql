@@ -3,18 +3,18 @@
 -- name: InsertJobworkChallan :exec
 INSERT INTO purchase.jobwork_challans (
     id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-    version, created_at, updated_at, created_by
+    version, created_at, updated_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
 
 -- name: GetJobworkChallanByID :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by
+       version, created_at, updated_at, created_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1;
 
 -- name: GetJobworkChallanByIDForUpdate :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by
+       version, created_at, updated_at, created_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 FOR UPDATE;

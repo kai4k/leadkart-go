@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -66,7 +65,7 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 			SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
 			CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, TotalPaise: b.Total(), PaidPaise: b.Paid(),
 			DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), Version: b.Version(),
-			CreatedAt: pgconv.PgRequiredTimestamp(b.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()), CreatedBy: pgconv.PgUUID(by),
+			CreatedAt: pgconv.PgRequiredTimestamp(b.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
 			if isUnique(err, uqBillInvoice) {
 				return bill.ErrDuplicate
@@ -139,9 +138,9 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		InvoiceKey: row.InvoiceKey, FiscalYear: row.FiscalYear, BillDate: pgconv.TimeFromPgDate(row.BillDate),
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), Review: bill.Review(row.Review), ITCEligible: row.ItcEligible,
 		SupplierState: row.SupplierState, CompanyState: row.CompanyState, Lines: lines,
-		Tax:     gsttax.Split{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
+		Tax:     bill.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
 		Taxable: row.TaxablePaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedBy).String()),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

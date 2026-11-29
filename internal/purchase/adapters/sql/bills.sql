@@ -6,7 +6,7 @@
 INSERT INTO purchase.bills (
     id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
     itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-    total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by
+    total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18,
@@ -16,14 +16,14 @@ INSERT INTO purchase.bills (
 -- name: GetBillByID :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by
+       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1;
 
 -- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by
+       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 FOR UPDATE;

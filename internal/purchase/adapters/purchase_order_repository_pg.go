@@ -57,7 +57,7 @@ func (r *PurchaseOrderRepository) Add(ctx context.Context, po *purchaseorder.Pur
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: po.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			State: string(po.State()), ExpectedOn: datePtr(po.ExpectedOn()), Notes: po.Notes(), Reason: po.Reason(), Lines: lines,
 			TotalPaise: po.Total(), Version: po.Version(), CreatedAt: pgconv.PgRequiredTimestamp(po.CreatedAt()),
-			UpdatedAt: pgconv.PgRequiredTimestamp(po.UpdatedAt()), CreatedBy: pgconv.PgUUID(by),
+			UpdatedAt: pgconv.PgRequiredTimestamp(po.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
 			return fmt.Errorf("purchase order repo: insert: %w", err)
 		}
@@ -135,6 +135,6 @@ func rowToPurchaseOrder(row db.PurchasePurchaseOrder) (*purchaseorder.PurchaseOr
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), State: purchaseorder.State(row.State),
 		ExpectedOn: dateOrNil(row.ExpectedOn), Notes: row.Notes, Reason: row.Reason, Lines: lines, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedBy).String()),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

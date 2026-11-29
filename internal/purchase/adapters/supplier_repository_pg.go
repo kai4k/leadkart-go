@@ -53,7 +53,7 @@ func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) erro
 			Gstin: textOrNil(d.GSTIN), Pan: textOrNil(d.PAN), StateCode: d.StateCode, Address: d.Address, Phone: d.Phone, Email: d.Email,
 			PaymentTermsDays: int32(d.PaymentTermsDays), MsmeUdyam: d.MSMEUdyam, MsmeCategory: string(d.MSMECategory), //nolint:gosec // bounded 0..365 by the aggregate
 			DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(), Version: s.Version(),
-			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()), CreatedBy: pgconv.PgUUID(by),
+			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		})
 		if err != nil {
 			if isUnique(err, uqLiveGSTIN) {
@@ -134,6 +134,6 @@ func rowToSupplier(row db.PurchaseSupplier) *supplier.Supplier {
 			MSMEUdyam: row.MsmeUdyam, MSMECategory: supplier.MSMECategory(row.MsmeCategory), DrugLicence: row.DrugLicence, MfgLicence: row.MfgLicence,
 		},
 		Active: row.IsActive, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedBy).String()),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	})
 }

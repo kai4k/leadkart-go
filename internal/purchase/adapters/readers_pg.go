@@ -31,7 +31,7 @@ func NewReader(pool *pgxpool.Pool, tx *pg.Transactor) *Reader {
 	return &Reader{tx: tx, q: db.New(pool)}
 }
 
-var _ query.Names = (*Reader)(nil)
+var _ query.SupplierNamer = (*Reader)(nil)
 
 // read runs fn on a tenant-scoped transaction (joining the caller's).
 func (r *Reader) read(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -25,9 +26,17 @@ func input(terms bill.Terms, lines ...bill.LineInput) bill.NewInput {
 		BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, Terms: terms, Lines: lines, Now: now}
 }
 
+// splitFor is the tax rule the app layer injects: common/gsttax for the two states.
+func splitFor(supplierState, companyState string) func(int64, int) (bill.Tax, error) {
+	return func(taxable int64, rateBps int) (bill.Tax, error) {
+		s, err := gsttax.Compute(supplierState, companyState, taxable, rateBps)
+		return bill.Tax{CGST: s.CGST, SGST: s.SGST, IGST: s.IGST}, err
+	}
+}
+
 var (
-	inState    = bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, RateToleranceBps: 200}
-	otherState = bill.Terms{SupplierState: "06", CompanyState: "29", PaymentTermsDays: 30, RateToleranceBps: 200}
+	inState    = bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, RateToleranceBps: 200, Split: splitFor("29", "29")}
+	otherState = bill.Terms{SupplierState: "06", CompanyState: "29", PaymentTermsDays: 30, RateToleranceBps: 200, Split: splitFor("06", "29")}
 )
 
 func TestNew_IntraStateSplitsCGSTAndSGST(t *testing.T) {
@@ -109,6 +118,8 @@ func TestNew_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, bill.ErrInvalid, "an invoice number with no letter or digit has no key")
 	_, err = bill.New(input(inState))
 	require.ErrorIs(t, err, bill.ErrInvalid, "a bill without lines")
-	_, err = bill.New(input(bill.Terms{CompanyState: "29"}, line(5000, 0)))
+	_, err = bill.New(input(bill.Terms{CompanyState: "29", Split: splitFor("", "29")}, line(5000, 0)))
 	require.ErrorIs(t, err, bill.ErrInvalid, "the supplier's state is required for the tax split")
+	_, err = bill.New(input(bill.Terms{SupplierState: "29", CompanyState: "29"}, line(5000, 0)))
+	require.ErrorIs(t, err, bill.ErrInvalid, "a bill without its tax rule is refused")
 }

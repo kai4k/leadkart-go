@@ -73,7 +73,7 @@ type PostGoodsReceiptHandler struct {
 }
 
 // NewPostGoodsReceiptHandler wires the handler; both ID factories are required, now nil → time.Now.
-func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, materials material.Repository, products ProductCatalogue, stock StockReceiver, numbers docnumber.Allocator, now func() time.Time, newID func() goodsreceipt.ID, newMoveID func() string) PostGoodsReceiptHandler {
+func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, materials material.Repository, products ProductFinder, stock StockReceiver, numbers docnumber.Allocator, now func() time.Time, newID func() goodsreceipt.ID, newMoveID func() string) PostGoodsReceiptHandler {
 	if newID == nil || newMoveID == nil {
 		panic("command: NewPostGoodsReceiptHandler ID factories required")
 	}
@@ -102,7 +102,7 @@ func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceip
 		if err != nil {
 			return err
 		}
-		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, docnumber.KindGoodsReceipt)
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindGoodsReceipt)
 		if err != nil {
 			return fmt.Errorf("post goods receipt: %w", err)
 		}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -52,14 +53,14 @@ type PostBillHandler struct {
 	receipts  goodsreceipt.Repository
 	orders    purchaseorder.Repository
 	suppliers supplier.Repository
-	company   CompanyStates
+	company   CompanyStateResolver
 	numbers   docnumber.Allocator
 	now       func() time.Time
 	newID     func() bill.ID
 }
 
 // NewPostBillHandler wires the handler; newID is required, now nil → time.Now.
-func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStates, numbers docnumber.Allocator, now func() time.Time, newID func() bill.ID) PostBillHandler {
+func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, now func() time.Time, newID func() bill.ID) PostBillHandler {
 	if newID == nil {
 		panic("command: NewPostBillHandler newID required")
 	}
@@ -91,7 +92,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		if err != nil {
 			return err
 		}
-		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, docnumber.KindBill)
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindBill)
 		if err != nil {
 			return fmt.Errorf("post bill: %w", err)
 		}
@@ -99,7 +100,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		b, err := bill.New(bill.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, SupplierID: cmd.SupplierID,
 			InvoiceNo: cmd.InvoiceNo, BillDate: cmd.BillDate, ITCEligible: cmd.ITCEligible, Lines: lines, Now: h.now(),
 			Terms: bill.Terms{SupplierState: d.StateCode, CompanyState: companyState, PaymentTermsDays: d.PaymentTermsDays,
-				MSMECapped: d.MSMECategory.DueDateCapped(), RateToleranceBps: RateToleranceBps}})
+				MSMECapped: d.MSMECategory.DueDateCapped(), RateToleranceBps: RateToleranceBps, Split: gstSplitter(d.StateCode, companyState)}})
 		if err != nil {
 			return err
 		}
@@ -110,6 +111,14 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		return nil
 	})
 	return out, err
+}
+
+// gstSplitter is the bill's tax rule: CGST + SGST within one state, IGST between two (common/gsttax).
+func gstSplitter(supplierState, companyState string) func(int64, int) (bill.Tax, error) {
+	return func(taxablePaise int64, rateBps int) (bill.Tax, error) {
+		s, err := gsttax.Compute(supplierState, companyState, taxablePaise, rateBps)
+		return bill.Tax{CGST: s.CGST, SGST: s.SGST, IGST: s.IGST}, err
+	}
 }
 
 // takeFromReceipts locks each receipt the bill covers (in id order), moves its billing progress and

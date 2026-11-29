@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -66,6 +67,7 @@ func Format(k Kind, seq int64) string {
 // inside the transaction carried by ctx, so the allocation commits or rolls back with the document;
 // called outside a transaction it fails rather than leak a number.
 type Allocator interface {
-	// Allocate returns the next sequence value (1 for the first document of the kind).
-	Allocate(ctx context.Context, tenantID tenant.ID, kind Kind) (int64, error)
+	// Allocate returns the next sequence value (1 for the first document of the kind). actor is the
+	// member whose document asks: the counter keeps the author of the first one.
+	Allocate(ctx context.Context, tenantID tenant.ID, actor membership.ID, kind Kind) (int64, error)
 }

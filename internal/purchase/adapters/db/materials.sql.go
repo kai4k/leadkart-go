@@ -13,7 +13,7 @@ import (
 
 const getMaterialByID = `-- name: GetMaterialByID :one
 SELECT id, tenant_id, name, name_key, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand,
-       is_active, version, created_at, updated_at
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.materials
 WHERE  id = $1
 `
@@ -35,13 +35,14 @@ func (q *Queries) GetMaterialByID(ctx context.Context, id pgtype.UUID) (Purchase
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
 
 const getMaterialByIDForUpdate = `-- name: GetMaterialByIDForUpdate :one
 SELECT id, tenant_id, name, name_key, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand,
-       is_active, version, created_at, updated_at
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.materials
 WHERE  id = $1
 FOR UPDATE
@@ -64,6 +65,7 @@ func (q *Queries) GetMaterialByIDForUpdate(ctx context.Context, id pgtype.UUID) 
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
@@ -72,24 +74,25 @@ const insertMaterial = `-- name: InsertMaterial :exec
 
 INSERT INTO purchase.materials (
     id, tenant_id, name, name_key, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand,
-    is_active, version, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    is_active, version, created_at, updated_at, created_by_membership_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 `
 
 type InsertMaterialParams struct {
-	ID             pgtype.UUID
-	TenantID       pgtype.UUID
-	Name           string
-	NameKey        string
-	Unit           string
-	Hsn            string
-	GstRateBps     int32
-	ReorderLevel   int64
-	QuantityOnHand int64
-	IsActive       bool
-	Version        int64
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Name                  string
+	NameKey               string
+	Unit                  string
+	Hsn                   string
+	GstRateBps            int32
+	ReorderLevel          int64
+	QuantityOnHand        int64
+	IsActive              bool
+	Version               int64
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Purchase module — packing material and its append-only ledger.
@@ -108,26 +111,27 @@ func (q *Queries) InsertMaterial(ctx context.Context, arg InsertMaterialParams) 
 		arg.Version,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }
 
 const insertMaterialMovement = `-- name: InsertMaterialMovement :exec
 INSERT INTO purchase.material_movements (
-    id, tenant_id, material_id, kind, quantity, on_hand_after, reference, occurred_at, actor_membership_id
+    id, tenant_id, material_id, kind, quantity, on_hand_after, reference, occurred_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertMaterialMovementParams struct {
-	ID                pgtype.UUID
-	TenantID          pgtype.UUID
-	MaterialID        pgtype.UUID
-	Kind              string
-	Quantity          int64
-	OnHandAfter       int64
-	Reference         string
-	OccurredAt        pgtype.Timestamptz
-	ActorMembershipID pgtype.UUID
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	MaterialID            pgtype.UUID
+	Kind                  string
+	Quantity              int64
+	OnHandAfter           int64
+	Reference             string
+	OccurredAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 func (q *Queries) InsertMaterialMovement(ctx context.Context, arg InsertMaterialMovementParams) error {
@@ -140,7 +144,7 @@ func (q *Queries) InsertMaterialMovement(ctx context.Context, arg InsertMaterial
 		arg.OnHandAfter,
 		arg.Reference,
 		arg.OccurredAt,
-		arg.ActorMembershipID,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }
@@ -316,37 +320,6 @@ func (q *Queries) ListMaterialsPage(ctx context.Context, arg ListMaterialsPagePa
 			&i.IsActive,
 			&i.CreatedAt,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const materialNames = `-- name: MaterialNames :many
-SELECT id, name
-FROM   purchase.materials
-WHERE  id = ANY($1::uuid[])
-`
-
-type MaterialNamesRow struct {
-	ID   pgtype.UUID
-	Name string
-}
-
-func (q *Queries) MaterialNames(ctx context.Context, ids []pgtype.UUID) ([]MaterialNamesRow, error) {
-	rows, err := q.db.Query(ctx, materialNames, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []MaterialNamesRow
-	for rows.Next() {
-		var i MaterialNamesRow
-		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

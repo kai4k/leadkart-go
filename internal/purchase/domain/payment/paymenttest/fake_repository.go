@@ -1,0 +1,40 @@
+// Package paymenttest provides the in-memory FakeRepository implementing [payment.Repository]
+// (append-only): a missing or foreign-tenant payment is ErrNotFound and events are drained on Add.
+// One fake per test: it carries no lock, so it must not be shared across parallel tests.
+package paymenttest
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+)
+
+// FakeRepository is the in-memory [payment.Repository].
+type FakeRepository struct {
+	// Payments is the store by id.
+	Payments map[payment.ID]*payment.Payment
+}
+
+// NewFakeRepository returns an empty repository.
+func NewFakeRepository() *FakeRepository {
+	return &FakeRepository{Payments: map[payment.ID]*payment.Payment{}}
+}
+
+var _ payment.Repository = (*FakeRepository)(nil)
+
+// Add stores the payment.
+func (r *FakeRepository) Add(_ context.Context, p *payment.Payment) error {
+	_ = p.PullEvents()
+	r.Payments[p.ID()] = p
+	return nil
+}
+
+// GetByID returns the payment of the tenant or payment.ErrNotFound.
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id payment.ID) (*payment.Payment, error) {
+	p, ok := r.Payments[id]
+	if !ok || p.TenantID() != tenantID {
+		return nil, payment.ErrNotFound
+	}
+	return p, nil
+}

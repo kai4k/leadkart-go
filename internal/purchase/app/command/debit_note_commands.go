@@ -68,7 +68,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		if _, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID)); err != nil {
 			return err
 		}
-		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, docnumber.KindDebitNote)
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindDebitNote)
 		if err != nil {
 			return fmt.Errorf("issue debit note: %w", err)
 		}

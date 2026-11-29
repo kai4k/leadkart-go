@@ -13,6 +13,7 @@ import (
 // CreateMaterialCommand is the input of POST /purchase/materials.
 type CreateMaterialCommand struct {
 	TenantID tenant.ID
+	Actor    membership.ID
 	Details  material.Details
 }
 
@@ -42,7 +43,7 @@ func (h CreateMaterialHandler) Handle(ctx context.Context, cmd CreateMaterialCom
 	if err := requireTenant("create material", cmd.TenantID); err != nil {
 		return CreateMaterialResult{}, err
 	}
-	m, err := material.New(material.NewInput{ID: h.newID(), TenantID: cmd.TenantID, Details: cmd.Details, Now: h.now()})
+	m, err := material.New(material.NewInput{ID: h.newID(), TenantID: cmd.TenantID, Actor: cmd.Actor, Details: cmd.Details, Now: h.now()})
 	if err != nil {
 		return CreateMaterialResult{}, err
 	}

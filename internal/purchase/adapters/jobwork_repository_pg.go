@@ -61,7 +61,7 @@ func (r *JobWorkRepository) Add(ctx context.Context, c *jobwork.Challan) error {
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: c.NumberSeq(), JobWorkerID: pgconv.PgUUID(worker),
 			ChallanDate: pgconv.PgDate(c.ChallanDate()), Purpose: c.Purpose(), State: string(c.State()), Lines: lines, Receipts: receipts,
 			TotalValuePaise: c.TotalValue(), Version: c.Version(), CreatedAt: pgconv.PgRequiredTimestamp(c.CreatedAt()),
-			UpdatedAt: pgconv.PgRequiredTimestamp(c.UpdatedAt()), CreatedBy: pgconv.PgUUID(by),
+			UpdatedAt: pgconv.PgRequiredTimestamp(c.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
 			return fmt.Errorf("job work repo: insert: %w", err)
 		}
@@ -142,6 +142,6 @@ func rowToChallan(row db.PurchaseJobworkChallan) (*jobwork.Challan, error) {
 		NumberSeq: row.NumberSeq, JobWorkerID: pgconv.UUIDFromPg(row.JobWorkerID).String(), ChallanDate: pgconv.TimeFromPgDate(row.ChallanDate),
 		Purpose: row.Purpose, State: jobwork.State(row.State), Lines: lines, Receipts: receipts, TotalValue: row.TotalValuePaise,
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedBy).String()),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

@@ -47,9 +47,9 @@ type ItemFacts struct {
 	Active     bool
 }
 
-// ProductCatalogue answers what the Inventory catalogue says of a product. ErrProductNotFound when the
+// ProductFinder answers what the Inventory catalogue says of a product. ErrProductNotFound when the
 // product is not the company's.
-type ProductCatalogue interface {
+type ProductFinder interface {
 	Product(ctx context.Context, tenantID tenant.ID, productID string) (ItemFacts, error)
 }
 
@@ -98,8 +98,8 @@ type StockReturner interface {
 	ReturnStock(ctx context.Context, r ReturnStockRequest) error
 }
 
-// CompanyStates answers the company's own GST state code (the first two digits of its GSTIN).
-type CompanyStates interface {
+// CompanyStateResolver answers the company's own GST state code (the first two digits of its GSTIN).
+type CompanyStateResolver interface {
 	StateCode(ctx context.Context, tenantID tenant.ID) (string, error)
 }
 

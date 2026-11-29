@@ -14,7 +14,7 @@ import (
 const getSupplierByID = `-- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.suppliers
 WHERE  id = $1
 `
@@ -42,7 +42,7 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
@@ -50,7 +50,7 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 const getSupplierByIDForUpdate = `-- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE
@@ -79,7 +79,7 @@ func (q *Queries) GetSupplierByIDForUpdate(ctx context.Context, id pgtype.UUID) 
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
@@ -89,7 +89,7 @@ const insertSupplier = `-- name: InsertSupplier :exec
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by
+    is_active, version, created_at, updated_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
@@ -98,26 +98,26 @@ INSERT INTO purchase.suppliers (
 `
 
 type InsertSupplierParams struct {
-	ID               pgtype.UUID
-	TenantID         pgtype.UUID
-	Name             string
-	Kind             string
-	Gstin            *string
-	Pan              *string
-	StateCode        string
-	Address          string
-	Phone            string
-	Email            string
-	PaymentTermsDays int32
-	MsmeUdyam        string
-	MsmeCategory     string
-	DrugLicence      string
-	MfgLicence       string
-	IsActive         bool
-	Version          int64
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	CreatedBy        pgtype.UUID
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Name                  string
+	Kind                  string
+	Gstin                 *string
+	Pan                   *string
+	StateCode             string
+	Address               string
+	Phone                 string
+	Email                 string
+	PaymentTermsDays      int32
+	MsmeUdyam             string
+	MsmeCategory          string
+	DrugLicence           string
+	MfgLicence            string
+	IsActive              bool
+	Version               int64
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Purchase module — supplier queries. Tenant scoping is enforced by RLS (the adapter binds
@@ -143,7 +143,7 @@ func (q *Queries) InsertSupplier(ctx context.Context, arg InsertSupplierParams) 
 		arg.Version,
 		arg.CreatedAt,
 		arg.UpdatedAt,
-		arg.CreatedBy,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }

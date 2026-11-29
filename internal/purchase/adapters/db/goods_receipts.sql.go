@@ -13,7 +13,7 @@ import (
 
 const getGoodsReceiptByID = `-- name: GetGoodsReceiptByID :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by
+       version, created_at, created_by_membership_id
 FROM   purchase.goods_receipts
 WHERE  id = $1
 `
@@ -34,14 +34,14 @@ func (q *Queries) GetGoodsReceiptByID(ctx context.Context, id pgtype.UUID) (Purc
 		&i.Lines,
 		&i.Version,
 		&i.CreatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
 
 const getGoodsReceiptByIDForUpdate = `-- name: GetGoodsReceiptByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by
+       version, created_at, created_by_membership_id
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE
@@ -63,7 +63,7 @@ func (q *Queries) GetGoodsReceiptByIDForUpdate(ctx context.Context, id pgtype.UU
 		&i.Lines,
 		&i.Version,
 		&i.CreatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
@@ -72,24 +72,24 @@ const insertGoodsReceipt = `-- name: InsertGoodsReceipt :exec
 
 INSERT INTO purchase.goods_receipts (
     id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-    version, created_at, created_by
+    version, created_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 type InsertGoodsReceiptParams struct {
-	ID              pgtype.UUID
-	TenantID        pgtype.UUID
-	NumberSeq       int64
-	SupplierID      pgtype.UUID
-	PurchaseOrderID pgtype.UUID
-	SupplierRef     string
-	ReceivedOn      pgtype.Date
-	Billing         string
-	Notes           string
-	Lines           []byte
-	Version         int64
-	CreatedAt       pgtype.Timestamptz
-	CreatedBy       pgtype.UUID
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             int64
+	SupplierID            pgtype.UUID
+	PurchaseOrderID       pgtype.UUID
+	SupplierRef           string
+	ReceivedOn            pgtype.Date
+	Billing               string
+	Notes                 string
+	Lines                 []byte
+	Version               int64
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Purchase module — goods receipt (GRN) queries.
@@ -107,7 +107,7 @@ func (q *Queries) InsertGoodsReceipt(ctx context.Context, arg InsertGoodsReceipt
 		arg.Lines,
 		arg.Version,
 		arg.CreatedAt,
-		arg.CreatedBy,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }

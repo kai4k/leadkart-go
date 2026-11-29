@@ -26,6 +26,8 @@ CREATE TABLE purchase.document_counters (
     tenant_id uuid   NOT NULL,
     kind      text   NOT NULL CHECK (kind IN ('purchase_order','goods_receipt','bill','payment','debit_note','job_work')),
     last_used bigint NOT NULL DEFAULT 0 CHECK (last_used >= 0),
+    -- who opened the counter: the author of the first document of the kind
+    created_by_membership_id uuid NOT NULL,
     PRIMARY KEY (tenant_id, kind)
 );
 
@@ -36,7 +38,7 @@ CREATE TABLE purchase.suppliers (
     kind                text        NOT NULL CHECK (kind IN ('manufacturer','packing','other')),
     gstin               text        NULL CHECK (gstin IS NULL OR length(gstin) = 15),
     pan                 text        NULL CHECK (pan IS NULL OR length(pan) = 10),
-    state_code          text        NOT NULL CHECK (state_code ~ '^[0-9]{2}$'),
+    state_code          varchar(2)  NOT NULL CHECK (state_code ~ '^[0-9]{2}$'),
     address             text        NOT NULL DEFAULT '' CHECK (length(address) <= 500),
     phone               text        NOT NULL DEFAULT '' CHECK (length(phone) <= 30),
     email               text        NOT NULL DEFAULT '' CHECK (length(email) <= 200),
@@ -49,7 +51,7 @@ CREATE TABLE purchase.suppliers (
     version             bigint      NOT NULL DEFAULT 0,
     created_at          timestamptz NOT NULL,
     updated_at          timestamptz NOT NULL,
-    created_by          uuid        NOT NULL,
+    created_by_membership_id uuid   NOT NULL,
     -- a manufacturer is only as good as its licences: they are stamped on every batch it supplies
     CHECK (kind <> 'manufacturer' OR (drug_licence <> '' AND mfg_licence <> ''))
 );
@@ -71,6 +73,7 @@ CREATE TABLE purchase.materials (
     version           bigint      NOT NULL DEFAULT 0,
     created_at        timestamptz NOT NULL,
     updated_at        timestamptz NOT NULL,
+    created_by_membership_id uuid NOT NULL,
     UNIQUE (tenant_id, name_key)
 );
 CREATE INDEX idx_purchase_materials_tenant_created ON purchase.materials (tenant_id, created_at DESC, id DESC);
@@ -85,7 +88,7 @@ CREATE TABLE purchase.material_movements (
     on_hand_after     bigint      NOT NULL CHECK (on_hand_after >= 0),
     reference         text        NOT NULL DEFAULT '' CHECK (length(reference) <= 200),
     occurred_at       timestamptz NOT NULL,
-    actor_membership_id uuid      NOT NULL
+    created_by_membership_id uuid NOT NULL
 );
 CREATE INDEX idx_purchase_material_movements_material ON purchase.material_movements (tenant_id, material_id, occurred_at DESC, id DESC);
 
@@ -103,7 +106,7 @@ CREATE TABLE purchase.purchase_orders (
     version       bigint      NOT NULL DEFAULT 0,
     created_at    timestamptz NOT NULL,
     updated_at    timestamptz NOT NULL,
-    created_by    uuid        NOT NULL,
+    created_by_membership_id uuid NOT NULL,
     UNIQUE (tenant_id, number_seq)
 );
 CREATE INDEX idx_purchase_po_tenant_created ON purchase.purchase_orders (tenant_id, created_at DESC, id DESC);
@@ -124,7 +127,7 @@ CREATE TABLE purchase.goods_receipts (
     lines              jsonb       NOT NULL,
     version            bigint      NOT NULL DEFAULT 0,
     created_at         timestamptz NOT NULL,
-    created_by         uuid        NOT NULL,
+    created_by_membership_id uuid  NOT NULL,
     UNIQUE (tenant_id, number_seq)
 );
 CREATE INDEX idx_purchase_grn_tenant_created ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC);
@@ -143,8 +146,8 @@ CREATE TABLE purchase.bills (
     due_on              date        NOT NULL,
     review              text        NOT NULL CHECK (review IN ('ok','needs_review')),
     itc_eligible        boolean     NOT NULL DEFAULT true,
-    supplier_state      text        NOT NULL,
-    company_state       text        NOT NULL,
+    supplier_state      varchar(2)  NOT NULL,
+    company_state       varchar(2)  NOT NULL,
     lines               jsonb       NOT NULL,
     taxable_paise       bigint      NOT NULL CHECK (taxable_paise >= 0),
     cgst_paise          bigint      NOT NULL CHECK (cgst_paise >= 0),
@@ -157,7 +160,7 @@ CREATE TABLE purchase.bills (
     version             bigint      NOT NULL DEFAULT 0,
     created_at          timestamptz NOT NULL,
     updated_at          timestamptz NOT NULL,
-    created_by          uuid        NOT NULL,
+    created_by_membership_id uuid   NOT NULL,
     UNIQUE (tenant_id, number_seq),
     -- the same supplier bill cannot be entered twice in a fiscal year
     UNIQUE (tenant_id, supplier_id, invoice_key, fiscal_year),
@@ -183,7 +186,7 @@ CREATE TABLE purchase.supplier_payments (
     allocations       jsonb       NOT NULL,
     on_account_paise  bigint      NOT NULL CHECK (on_account_paise >= 0),
     created_at        timestamptz NOT NULL,
-    created_by        uuid        NOT NULL,
+    created_by_membership_id uuid NOT NULL,
     UNIQUE (tenant_id, number_seq)
 );
 CREATE INDEX idx_purchase_payments_tenant_created ON purchase.supplier_payments (tenant_id, created_at DESC, id DESC);
@@ -200,7 +203,7 @@ CREATE TABLE purchase.debit_notes (
     lines              jsonb       NOT NULL,
     amount_paise       bigint      NOT NULL CHECK (amount_paise > 0),
     created_at         timestamptz NOT NULL,
-    created_by         uuid        NOT NULL,
+    created_by_membership_id uuid  NOT NULL,
     UNIQUE (tenant_id, number_seq)
 );
 CREATE INDEX idx_purchase_dn_tenant_created ON purchase.debit_notes (tenant_id, created_at DESC, id DESC);
@@ -221,7 +224,7 @@ CREATE TABLE purchase.jobwork_challans (
     version        bigint      NOT NULL DEFAULT 0,
     created_at     timestamptz NOT NULL,
     updated_at     timestamptz NOT NULL,
-    created_by     uuid        NOT NULL,
+    created_by_membership_id uuid  NOT NULL,
     UNIQUE (tenant_id, number_seq)
 );
 CREATE INDEX idx_purchase_jw_tenant_created ON purchase.jobwork_challans (tenant_id, created_at DESC, id DESC);

@@ -56,7 +56,7 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 		if err := r.q.WithTx(tx).InsertSupplierPayment(ctx, db.InsertSupplierPaymentParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: p.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: pgconv.PgDate(p.PaidOn()),
-			Allocations: allocs, OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedBy: pgconv.PgUUID(by),
+			Allocations: allocs, OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
 			return fmt.Errorf("payment repo: insert: %w", err)
 		}
@@ -88,7 +88,7 @@ func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 			NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,
 			Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
 			Allocations: allocs, OnAccount: row.OnAccountPaise, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-			CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedBy).String()),
+			CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		})
 		return nil
 	})

@@ -3,12 +3,12 @@
 -- name: InsertSupplierPayment :exec
 INSERT INTO purchase.supplier_payments (
     id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
-    on_account_paise, created_at, created_by
+    on_account_paise, created_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: GetSupplierPaymentByID :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
-       on_account_paise, created_at, created_by
+       on_account_paise, created_at, created_by_membership_id
 FROM   purchase.supplier_payments
 WHERE  id = $1;
 
@@ -35,16 +35,16 @@ AND    method = 'cash';
 
 -- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
-    id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by
+    id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 
 -- name: GetDebitNoteByID :one
-SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1;
 
 -- name: GetDebitNoteByIDForUpdate :one
-SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE;

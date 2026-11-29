@@ -80,7 +80,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		if err != nil {
 			return err
 		}
-		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, docnumber.KindPayment)
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindPayment)
 		if err != nil {
 			return fmt.Errorf("record payment: %w", err)
 		}

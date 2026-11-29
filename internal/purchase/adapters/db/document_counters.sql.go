@@ -13,22 +13,23 @@ import (
 
 const allocatePurchaseNumber = `-- name: AllocatePurchaseNumber :one
 
-INSERT INTO purchase.document_counters AS s (tenant_id, kind, last_used)
-VALUES ($1, $2, 1)
+INSERT INTO purchase.document_counters AS s (tenant_id, kind, last_used, created_by_membership_id)
+VALUES ($1, $2, 1, $3)
 ON CONFLICT (tenant_id, kind) DO UPDATE SET last_used = s.last_used + 1
 RETURNING last_used
 `
 
 type AllocatePurchaseNumberParams struct {
-	TenantID pgtype.UUID
-	Kind     string
+	TenantID              pgtype.UUID
+	Kind                  string
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Gap-free PO-/GRN-/PB-/PAY-/DN-/JW- numbering. The allocator runs this one statement inside the
 // document's own transaction: the upsert takes the (tenant, kind) row lock, so concurrent creates of
 // one kind queue behind each other until the first commits, and a rollback undoes the increment.
 func (q *Queries) AllocatePurchaseNumber(ctx context.Context, arg AllocatePurchaseNumberParams) (int64, error) {
-	row := q.db.QueryRow(ctx, allocatePurchaseNumber, arg.TenantID, arg.Kind)
+	row := q.db.QueryRow(ctx, allocatePurchaseNumber, arg.TenantID, arg.Kind, arg.CreatedByMembershipID)
 	var last_used int64
 	err := row.Scan(&last_used)
 	return last_used, err

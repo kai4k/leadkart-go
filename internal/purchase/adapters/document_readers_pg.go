@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -145,7 +146,7 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.Pa
 	if err != nil {
 		return pagination.Page[query.PayableRow]{}, err
 	}
-	due, cid := payablesFirstDue, pgtype.UUID{Valid: true}
+	due, cid := payablesFirstDue, pgconv.PgUUID(uuid.Nil)
 	if p.Cursor.ID != "" {
 		u, perr := optUUID(p.Cursor.ID)
 		if perr != nil {

@@ -3,18 +3,18 @@
 -- name: InsertGoodsReceipt :exec
 INSERT INTO purchase.goods_receipts (
     id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-    version, created_at, created_by
+    version, created_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
 
 -- name: GetGoodsReceiptByID :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by
+       version, created_at, created_by_membership_id
 FROM   purchase.goods_receipts
 WHERE  id = $1;
 
 -- name: GetGoodsReceiptByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by
+       version, created_at, created_by_membership_id
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE;

@@ -65,7 +65,7 @@ func (r *GoodsReceiptRepository) Add(ctx context.Context, g *goodsreceipt.GoodsR
 		if err := r.q.WithTx(tx).InsertGoodsReceipt(ctx, db.InsertGoodsReceiptParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: g.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			PurchaseOrderID: po, SupplierRef: g.SupplierRef(), ReceivedOn: pgconv.PgDate(g.ReceivedOn()), Billing: string(g.Billing()),
-			Notes: g.Notes(), Lines: lines, Version: g.Version(), CreatedAt: pgconv.PgRequiredTimestamp(g.CreatedAt()), CreatedBy: pgconv.PgUUID(by),
+			Notes: g.Notes(), Lines: lines, Version: g.Version(), CreatedAt: pgconv.PgRequiredTimestamp(g.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
 			return fmt.Errorf("goods receipt repo: insert: %w", err)
 		}
@@ -141,6 +141,6 @@ func rowToGoodsReceipt(row db.PurchaseGoodsReceipt) (*goodsreceipt.GoodsReceipt,
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), PurchaseOrderID: po,
 		SupplierRef: row.SupplierRef, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Billing: goodsreceipt.Billing(row.Billing),
 		Notes: row.Notes, Lines: lines, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedBy).String()),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

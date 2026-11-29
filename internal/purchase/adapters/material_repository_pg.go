@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -43,11 +44,16 @@ func (r *MaterialRepository) Add(ctx context.Context, m *material.Material) erro
 		if err != nil {
 			return err
 		}
+		by, err := parseID("created_by", m.CreatedBy().String())
+		if err != nil {
+			return err
+		}
 		d := m.Details()
 		err = r.q.WithTx(tx).InsertMaterial(ctx, db.InsertMaterialParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), Name: d.Name, NameKey: m.NameKey(), Unit: d.Unit, Hsn: d.HSN,
 			GstRateBps: int32(d.GSTRateBps), ReorderLevel: d.ReorderLevel, QuantityOnHand: m.OnHand(), IsActive: m.IsActive(), //nolint:gosec // bounded 0..2800 by the aggregate
 			Version: m.Version(), CreatedAt: pgconv.PgRequiredTimestamp(m.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(m.UpdatedAt()),
+			CreatedByMembershipID: pgconv.PgUUID(by),
 		})
 		if err != nil {
 			if isUnique(err, uqMaterialName) {
@@ -123,7 +129,7 @@ func (r *MaterialRepository) UpdateByID(ctx context.Context, tenantID tenant.ID,
 			if err := q.InsertMaterialMovement(ctx, db.InsertMaterialMovementParams{
 				ID: pgconv.PgUUID(mid), TenantID: pgconv.PgUUID(tid), MaterialID: pgconv.PgUUID(uid), Kind: string(mv.Kind),
 				Quantity: mv.Quantity, OnHandAfter: mv.OnHandAfter, Reference: mv.Reference,
-				OccurredAt: pgconv.PgRequiredTimestamp(mv.OccurredAt), ActorMembershipID: pgconv.PgUUID(actor),
+				OccurredAt: pgconv.PgRequiredTimestamp(mv.OccurredAt), CreatedByMembershipID: pgconv.PgUUID(actor),
 			}); err != nil {
 				return fmt.Errorf("material repo: insert movement: %w", err)
 			}
@@ -145,5 +151,6 @@ func rowToMaterial(row db.PurchaseMaterial) *material.Material {
 		Details: material.Details{Name: row.Name, Unit: row.Unit, HSN: row.Hsn, GSTRateBps: int(row.GstRateBps), ReorderLevel: row.ReorderLevel},
 		OnHand:  row.QuantityOnHand, Active: row.IsActive, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	})
 }

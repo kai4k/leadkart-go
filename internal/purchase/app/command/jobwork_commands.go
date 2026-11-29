@@ -75,7 +75,7 @@ func (h SendJobWorkHandler) Handle(ctx context.Context, cmd SendJobWorkCommand) 
 		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.JobWorkerID); err != nil {
 			return err
 		}
-		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, docnumber.KindJobWork)
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindJobWork)
 		if err != nil {
 			return fmt.Errorf("send job work: %w", err)
 		}

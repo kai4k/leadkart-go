@@ -19,7 +19,7 @@ var (
 
 func carton(t *testing.T) *material.Material {
 	t.Helper()
-	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Actor: actor,
 		Details: material.Details{Name: "  Carton 10x10  ", Unit: "nos", HSN: "4819", GSTRateBps: 1200, ReorderLevel: 500}, Now: now})
 	require.NoError(t, err)
 	return m
@@ -31,7 +31,7 @@ func TestNew(t *testing.T) {
 	require.Equal(t, "Carton 10x10", m.Details().Name)
 	require.Equal(t, "carton 10x10", m.NameKey())
 	require.Zero(t, m.OnHand())
-	_, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+	_, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Actor: actor,
 		Details: material.Details{Name: "", Unit: "nos"}, Now: now})
 	require.ErrorIs(t, err, material.ErrInvalid)
 }

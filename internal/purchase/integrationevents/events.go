@@ -244,3 +244,18 @@ func (e JobWorkChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 func (e JobWorkChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var _ = register(JobWorkChangedV1{})
+
+// Every Purchase event belongs to one company: the compile-time scope assertions the routing and the
+// audit enrichment rely on.
+var _ TenantScoped = PurchaseOrderPlacedV1{}
+var _ TenantScoped = PurchaseOrderChangedV1{}
+var _ TenantScoped = GoodsReceivedV1{}
+var _ TenantScoped = GoodsReceiptBilledV1{}
+var _ TenantScoped = BillPostedV1{}
+var _ TenantScoped = BillChangedV1{}
+var _ TenantScoped = SupplierPaidV1{}
+var _ TenantScoped = DebitNoteIssuedV1{}
+var _ TenantScoped = DebitNoteChangedV1{}
+var _ TenantScoped = SupplierChangedV1{}
+var _ TenantScoped = MaterialChangedV1{}
+var _ TenantScoped = JobWorkChangedV1{}

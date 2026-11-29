@@ -3,18 +3,18 @@
 -- name: InsertMaterial :exec
 INSERT INTO purchase.materials (
     id, tenant_id, name, name_key, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand,
-    is_active, version, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+    is_active, version, created_at, updated_at, created_by_membership_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
 
 -- name: GetMaterialByID :one
 SELECT id, tenant_id, name, name_key, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand,
-       is_active, version, created_at, updated_at
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.materials
 WHERE  id = $1;
 
 -- name: GetMaterialByIDForUpdate :one
 SELECT id, tenant_id, name, name_key, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand,
-       is_active, version, created_at, updated_at
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.materials
 WHERE  id = $1
 FOR UPDATE;
@@ -27,7 +27,7 @@ WHERE id = $1;
 
 -- name: InsertMaterialMovement :exec
 INSERT INTO purchase.material_movements (
-    id, tenant_id, material_id, kind, quantity, on_hand_after, reference, occurred_at, actor_membership_id
+    id, tenant_id, material_id, kind, quantity, on_hand_after, reference, occurred_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: ListMaterialsPage :many
@@ -58,8 +58,3 @@ AND    material_id = sqlc.arg('material_id')
 AND    (occurred_at, id) < (sqlc.arg('cursor_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY occurred_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
-
--- name: MaterialNames :many
-SELECT id, name
-FROM   purchase.materials
-WHERE  id = ANY(sqlc.arg('ids')::uuid[]);

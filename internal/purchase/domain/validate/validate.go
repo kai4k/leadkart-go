@@ -4,6 +4,7 @@
 package validate
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,8 +13,20 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 )
 
+// ErrInvalid is the sentinel of a value one of these checks refuses when the caller names no sentinel of
+// its own (a nil base). Each aggregate passes its own ErrInvalid, so a refusal matches the aggregate's.
+var ErrInvalid = errors.New("validate: invalid")
+
+func orDefault(base error) error {
+	if base == nil {
+		return ErrInvalid
+	}
+	return base
+}
+
 // UUID refuses a value that is not a UUID.
 func UUID(base error, name, val string) error {
+	base = orDefault(base)
 	if _, err := uuid.Parse(strings.TrimSpace(val)); err != nil {
 		return fmt.Errorf("%w: %s must be a uuid", base, name)
 	}
@@ -23,6 +36,7 @@ func UUID(base error, name, val string) error {
 // Text trims s and checks it holds between 1 (or 0 when optional) and max characters. It returns
 // the trimmed text.
 func Text(base error, name, s string, maxChars int, optional bool) (string, error) {
+	base = orDefault(base)
 	t := strings.TrimSpace(s)
 	if t == "" {
 		if optional {
@@ -38,6 +52,7 @@ func Text(base error, name, s string, maxChars int, optional bool) (string, erro
 
 // NonNegative refuses a negative amount or quantity.
 func NonNegative(base error, name string, v int64) error {
+	base = orDefault(base)
 	if v < 0 {
 		return fmt.Errorf("%w: %s must be >= 0 (got %d)", base, name, v)
 	}
@@ -46,6 +61,7 @@ func NonNegative(base error, name string, v int64) error {
 
 // Positive refuses a zero or negative amount or quantity.
 func Positive(base error, name string, v int64) error {
+	base = orDefault(base)
 	if v <= 0 {
 		return fmt.Errorf("%w: %s must be > 0 (got %d)", base, name, v)
 	}

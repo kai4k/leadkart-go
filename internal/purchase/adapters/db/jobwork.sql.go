@@ -13,7 +13,7 @@ import (
 
 const getJobworkChallanByID = `-- name: GetJobworkChallanByID :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by
+       version, created_at, updated_at, created_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 `
@@ -35,14 +35,14 @@ func (q *Queries) GetJobworkChallanByID(ctx context.Context, id pgtype.UUID) (Pu
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
 
 const getJobworkChallanByIDForUpdate = `-- name: GetJobworkChallanByIDForUpdate :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by
+       version, created_at, updated_at, created_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 FOR UPDATE
@@ -65,7 +65,7 @@ func (q *Queries) GetJobworkChallanByIDForUpdate(ctx context.Context, id pgtype.
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.CreatedBy,
+		&i.CreatedByMembershipID,
 	)
 	return i, err
 }
@@ -74,25 +74,25 @@ const insertJobworkChallan = `-- name: InsertJobworkChallan :exec
 
 INSERT INTO purchase.jobwork_challans (
     id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-    version, created_at, updated_at, created_by
+    version, created_at, updated_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 `
 
 type InsertJobworkChallanParams struct {
-	ID              pgtype.UUID
-	TenantID        pgtype.UUID
-	NumberSeq       int64
-	JobWorkerID     pgtype.UUID
-	ChallanDate     pgtype.Date
-	Purpose         string
-	State           string
-	Lines           []byte
-	Receipts        []byte
-	TotalValuePaise int64
-	Version         int64
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	CreatedBy       pgtype.UUID
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             int64
+	JobWorkerID           pgtype.UUID
+	ChallanDate           pgtype.Date
+	Purpose               string
+	State                 string
+	Lines                 []byte
+	Receipts              []byte
+	TotalValuePaise       int64
+	Version               int64
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Purchase module — job-work challans, balances with the job worker, and the ITC-04 reads.
@@ -111,7 +111,7 @@ func (q *Queries) InsertJobworkChallan(ctx context.Context, arg InsertJobworkCha
 		arg.Version,
 		arg.CreatedAt,
 		arg.UpdatedAt,
-		arg.CreatedBy,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }

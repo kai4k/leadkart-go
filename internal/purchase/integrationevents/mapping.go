@@ -21,11 +21,11 @@ import (
 var ErrInvalidUUID = errors.New("purchase integrationevents: invalid uuid")
 
 // ids parses a document id, the company and the supplier of one event.
-func ids(doc, tenantID, supplierID string) (d, t, s uuid.UUID, err error) {
+func ids(doc, company, supplierID string) (d, t, s uuid.UUID, err error) {
 	if d, err = parseUUID("id", doc); err != nil {
 		return
 	}
-	if t, err = parseUUID("tenant_id", tenantID); err != nil {
+	if t, err = parseUUID("tenant_id", company); err != nil {
 		return
 	}
 	if supplierID != "" {

@@ -18,7 +18,7 @@ import (
 // itemStamper reads the facts a document line stamps from its master: the product catalogue (through
 // the port) or the packing-material master (the module's own repository).
 type itemStamper struct {
-	products  ProductCatalogue
+	products  ProductFinder
 	materials material.Repository
 }
 
@@ -128,7 +128,7 @@ type CreatePurchaseOrderHandler struct {
 }
 
 // NewCreatePurchaseOrderHandler wires the handler; newID is required, now nil → time.Now.
-func NewCreatePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductCatalogue, materials material.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() purchaseorder.ID) CreatePurchaseOrderHandler {
+func NewCreatePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() purchaseorder.ID) CreatePurchaseOrderHandler {
 	if newID == nil {
 		panic("command: NewCreatePurchaseOrderHandler newID required")
 	}
@@ -154,7 +154,7 @@ func (h CreatePurchaseOrderHandler) Handle(ctx context.Context, cmd CreatePurcha
 		if err != nil {
 			return err
 		}
-		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, docnumber.KindPurchaseOrder)
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindPurchaseOrder)
 		if err != nil {
 			return fmt.Errorf("create purchase order: %w", err)
 		}
@@ -209,7 +209,7 @@ type ChangePurchaseOrderHandler struct {
 }
 
 // NewChangePurchaseOrderHandler wires the handler; now nil → time.Now.
-func NewChangePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductCatalogue, materials material.Repository, now func() time.Time) ChangePurchaseOrderHandler {
+func NewChangePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, now func() time.Time) ChangePurchaseOrderHandler {
 	if now == nil {
 		now = time.Now
 	}

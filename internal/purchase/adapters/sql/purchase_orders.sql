@@ -3,18 +3,18 @@
 -- name: InsertPurchaseOrder :exec
 INSERT INTO purchase.purchase_orders (
     id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-    version, created_at, updated_at, created_by
+    version, created_at, updated_at, created_by_membership_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
 
 -- name: GetPurchaseOrderByID :one
 SELECT id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-       version, created_at, updated_at, created_by
+       version, created_at, updated_at, created_by_membership_id
 FROM   purchase.purchase_orders
 WHERE  id = $1;
 
 -- name: GetPurchaseOrderByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-       version, created_at, updated_at, created_by
+       version, created_at, updated_at, created_by_membership_id
 FROM   purchase.purchase_orders
 WHERE  id = $1
 FOR UPDATE;

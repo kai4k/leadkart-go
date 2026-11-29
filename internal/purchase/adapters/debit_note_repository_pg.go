@@ -65,7 +65,7 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 		if err := r.q.WithTx(tx).InsertDebitNote(ctx, db.InsertDebitNoteParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: d.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			BillID: billID, Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, AmountPaise: d.Amount(),
-			CreatedAt: pgconv.PgRequiredTimestamp(d.CreatedAt()), CreatedBy: pgconv.PgUUID(by),
+			CreatedAt: pgconv.PgRequiredTimestamp(d.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
 			return fmt.Errorf("debit note repo: insert: %w", err)
 		}
@@ -136,6 +136,6 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 		ID: debitnote.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Lines: lines,
-		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedBy).String()),
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

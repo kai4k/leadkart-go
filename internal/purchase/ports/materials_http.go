@@ -62,7 +62,7 @@ func (s server) readMaterial(ctx context.Context, tid tenant.ID, id string) (Mat
 }
 
 func (s server) createMaterial(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	actor, tid, ok := actorTenant(w, r)
 	if !ok {
 		return
 	}
@@ -70,7 +70,7 @@ func (s server) createMaterial(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	out, err := s.a.Commands.CreateMaterial.Handle(r.Context(), command.CreateMaterialCommand{TenantID: tid, Details: materialDetailsOf(req, material.Details{})})
+	out, err := s.a.Commands.CreateMaterial.Handle(r.Context(), command.CreateMaterialCommand{TenantID: tid, Actor: actor, Details: materialDetailsOf(req, material.Details{})})
 	if err != nil {
 		s.fail(w, r, err, "create material")
 		return

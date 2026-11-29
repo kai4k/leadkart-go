@@ -85,7 +85,7 @@ type PurchaseProducts struct {
 	Products product.Repository
 }
 
-var _ purchasecommand.ProductCatalogue = PurchaseProducts{}
+var _ purchasecommand.ProductFinder = PurchaseProducts{}
 
 // Product answers the catalogue facts a document line stamps.
 func (b PurchaseProducts) Product(ctx context.Context, tenantID tenant.ID, productID string) (purchasecommand.ItemFacts, error) {
@@ -105,7 +105,7 @@ type PurchaseCompany struct {
 	Tenants tenant.Repository
 }
 
-var _ purchasecommand.CompanyStates = PurchaseCompany{}
+var _ purchasecommand.CompanyStateResolver = PurchaseCompany{}
 
 // StateCode answers the company's GST state code, or ErrCompanyStateUnknown when it has no GSTIN.
 func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (string, error) {

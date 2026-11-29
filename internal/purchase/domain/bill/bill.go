@@ -8,7 +8,9 @@
 //   - The same supplier invoice cannot be entered twice in a fiscal year (unique key).
 //   - A line whose rate differs from the order's by more than the tolerance holds the bill as
 //     needs_review until a manager accepts the variance; a held bill takes no payment.
-//   - The tax is CGST + SGST within the company's state and IGST between states (common/gsttax).
+//   - The tax is CGST + SGST within the company's state and IGST between states. The split is
+//     common/gsttax, injected through [Terms.Split]: the domain stays free of it, and the one function
+//     serves the buy side and (when it adopts it) the sell side.
 //   - The due date is the bill date plus the supplier's terms, capped at 45 days for a micro or small
 //     supplier (MSMED Act s.15; Income Tax s.43B(h)).
 //   - outstanding = total - paid - debited, never below zero; payments and debit notes lower it.
@@ -20,7 +22,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -91,10 +92,28 @@ type LineInput struct {
 	PORatePaise int64
 }
 
+// Tax is the GST of a line or of a bill, by head.
+type Tax struct {
+	CGST int64
+	SGST int64
+	IGST int64
+}
+
+// Total is the sum of the three heads.
+func (t Tax) Total() int64 { return t.CGST + t.SGST + t.IGST }
+
+// Add returns the head-wise sum.
+func (t Tax) Add(o Tax) Tax {
+	return Tax{CGST: t.CGST + o.CGST, SGST: t.SGST + o.SGST, IGST: t.IGST + o.IGST}
+}
+
 // Terms are what the bill needs to know of the supplier and the company.
 type Terms struct {
-	SupplierState    string
-	CompanyState     string
+	SupplierState string
+	CompanyState  string
+	// Split computes the tax of one line (the taxable amount in paise at a rate in basis points) for
+	// the two states above. Required.
+	Split            func(taxablePaise int64, rateBps int) (Tax, error)
 	PaymentTermsDays int
 	MSMECapped       bool
 	// RateToleranceBps is the variance against the order rate a bill accepts without review.
@@ -132,7 +151,7 @@ type Bill struct {
 	supplierState string
 	companyState  string
 	lines         []Line
-	tax           gsttax.Split
+	tax           Tax
 	taxable       int64
 	paid          int64
 	debited       int64
@@ -174,7 +193,10 @@ func DueOn(billDate time.Time, termsDays int, msmeCapped bool) time.Time {
 	return billDate.AddDate(0, 0, days)
 }
 
-func buildLines(in []LineInput, t Terms) (lines []Line, tax gsttax.Split, taxable int64, held bool, err error) {
+func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, held bool, err error) {
+	if t.Split == nil {
+		return nil, tax, 0, false, fmt.Errorf("%w: a tax splitter is required", ErrInvalid)
+	}
 	if len(in) == 0 || len(in) > MaxLines {
 		return nil, tax, 0, false, fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
 	}
@@ -196,7 +218,7 @@ func buildLines(in []LineInput, t Terms) (lines []Line, tax gsttax.Split, taxabl
 			return nil, tax, 0, false, fmt.Errorf("%w: %s: grn_line_no required", ErrInvalid, pre)
 		}
 		base := l.Qty * l.RatePaise
-		sp, gerr := gsttax.Compute(t.SupplierState, t.CompanyState, base, l.GSTRateBps)
+		sp, gerr := t.Split(base, l.GSTRateBps)
 		if gerr != nil {
 			return nil, tax, 0, false, fmt.Errorf("%w: %s: %w", ErrInvalid, pre, gerr)
 		}
@@ -336,7 +358,7 @@ type Snapshot struct {
 	SupplierState string
 	CompanyState  string
 	Lines         []Line
-	Tax           gsttax.Split
+	Tax           Tax
 	Taxable       int64
 	Paid          int64
 	Debited       int64
@@ -399,7 +421,7 @@ func (b *Bill) CompanyState() string { return b.companyState }
 func (b *Bill) Lines() []Line { return append([]Line(nil), b.lines...) }
 
 // Tax returns the GST by head.
-func (b *Bill) Tax() gsttax.Split { return b.tax }
+func (b *Bill) Tax() Tax { return b.tax }
 
 // Taxable returns the amount before GST.
 func (b *Bill) Taxable() int64 { return b.taxable }

@@ -5,7 +5,7 @@
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by
+    is_active, version, created_at, updated_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
@@ -15,14 +15,14 @@ INSERT INTO purchase.suppliers (
 -- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.suppliers
 WHERE  id = $1;
 
 -- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by
+       is_active, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE;
