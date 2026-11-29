@@ -37,7 +37,7 @@ func TestEveryHomeList_IsCutToTheRowBudget_WhateverTheFactsHold(t *testing.T) {
 		names[id] = leadcontact.Contact{Name: id, City: "Pune"}
 		orders = append(orders, homefacts.OrderRow{ID: id, Number: id, CustomerLeadID: id, At: now.Add(-time.Duration(i) * time.Hour)})
 		payments = append(payments, homefacts.PaymentRow{ID: id, CustomerLeadID: id, At: now})
-		recv = append(recv, homefacts.ReceivableRow{InvoiceID: id, InvoiceNumber: id, CustomerLeadID: id, IssuedAt: due.AddDate(0, 0, -60)})
+		recv = append(recv, homefacts.ReceivableRow{InvoiceID: id, InvoiceNumber: id, CustomerLeadID: id, DueOn: due.AddDate(0, 0, -30)})
 		road = append(road, homefacts.Consignment{ID: id, OrderID: id, CustomerLeadID: id})
 		reminders = append(reminders, homefacts.Reminder{ID: id, LeadID: id, LeadName: id, DueAt: due})
 		pending = append(pending, homefacts.PendingRequest{ID: id, RequesterName: id, CreatedAt: due})

@@ -318,7 +318,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			"tenant_id": tid.String(), "placed_from": monthFrom, "placed_to": monthFrom.AddDate(0, 1, 0), "cutoff": newest.AddDate(0, 0, -1),
 			"restrict_leads": restricted, "lead_ids": leads, "row_limit": int32(4), "order_ids": someOrders,
 			"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
-			"due_cutoff": newest.AddDate(0, 0, -30), "cut_16": newest.AddDate(0, 0, -16), "cut_31": newest.AddDate(0, 0, -31), "cut_61": newest.AddDate(0, 0, -61),
+			"today": time.Date(newest.Year(), newest.Month(), newest.Day(), 0, 0, 0, 0, time.UTC),
 			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": newest.AddDate(0, 0, -7),
 		}
 	}
@@ -353,12 +353,12 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeReceivablesTotals": {
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}},
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true},
 		},
 		"HomeOverdueReceivables": {
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, noSort: true},
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true, noSort: true},
 		},
 		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true}},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},

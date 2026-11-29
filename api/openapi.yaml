@@ -9369,6 +9369,7 @@ components:
         customer_lead_id: { type: string, format: uuid }
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         note:  { type: string }
+        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Credit terms this quotation asks for; the order carries them to the confirm, where longer than the customer''s standard needs `orders.credit.manage`. Absent = the standard terms.' }
 
     CreateQuotationResponse:
       type: object
@@ -9382,6 +9383,7 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         note:  { type: string }
+        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Replaces the credit terms the quotation asks for; absent keeps them.' }
 
     RejectQuotationRequest:
       type: object
@@ -9433,6 +9435,7 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         rejection_reason: { type: string }
         created_at:       { type: string, format: date-time }
+        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the quotation asks for; absent = the customer''s standard terms.' }
 
     HomeSummary:
       type: object
@@ -9573,7 +9576,7 @@ components:
                 count: { type: integer, format: int64 }
             payments_age:
               type: object
-              description: 'Owner and accounts, `orders.payments.read`. Aged by the invoice''s age in days since issue; `overdue_paise` is what is past the company''s DEFAULT credit terms (`credit.default_terms_days`; per-customer terms do not exist), from the receivables projection.'
+              description: 'Owner and accounts, `orders.payments.read`. Aged by whole days PAST each invoice''s stored due date (`not_due`, `1-30`, `31-60`, `61-90`, `90+`; they add up to `to_collect_paise`); `overdue_paise` is every past-due bucket, `customers_over_30` the distinct customers with an invoice more than 30 days past due. From the receivables projection, through `idx_orders_receivables_tenant_open_due`. The amount owed on an invoice includes the customer''s cheque bounce charge.'
               required: [to_collect_paise, overdue_paise, buckets, customers_over_30]
               properties:
                 to_collect_paise: { type: integer, format: int64 }
@@ -9584,7 +9587,7 @@ components:
                     type: object
                     required: [id, paise]
                     properties:
-                      id: { type: string, enum: ['0-15', '16-30', '31-60', '60+'] }
+                      id: { type: string, enum: ['not_due', '1-30', '31-60', '61-90', '90+'] }
                       paise: { type: integer, format: int64 }
                 customers_over_30: { type: integer, format: int64 }
             approvals:

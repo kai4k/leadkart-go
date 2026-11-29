@@ -56,7 +56,7 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	deposit := command.NewDepositChequeHandler(cheques, policy, nil)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
-	bounce := command.NewBounceChequeHandler(tx, cheques, payments, policy, nil, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
 	represent := command.NewRepresentChequeHandler(cheques, policy, nil)
 
 	cmd := command.RecordChequeCommand{
@@ -78,10 +78,11 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	require.Equal(t, total, r.OutstandingPaise, "and is not subtracted from what is owed")
 
 	require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
-	require.NoError(t, bounce.Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, BankChargePaise: 500}))
+	charge := int64(700)
+	require.NoError(t, bounce.Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, BankChargePaise: 500, CustomerChargePaise: &charge}))
 	r, _ = store.Get(ctx, tid, invID.String())
 	require.Zero(t, r.InChequesPaise, "a bounced cheque is no longer promised money")
-	require.Equal(t, total, r.OutstandingPaise)
+	require.Equal(t, total+charge, r.OutstandingPaise, "the customer's bounce charge is owed on top of the bill")
 	got, err := cheques.GetByID(ctx, tid, id)
 	require.NoError(t, err)
 	require.Len(t, got.Returns(), 1)
@@ -96,7 +97,7 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	r, _ = store.Get(ctx, tid, invID.String())
 	require.Zero(t, r.InChequesPaise)
 	require.Equal(t, total, r.ReceivedPaise, "clearance wrote the payment")
-	require.Zero(t, r.OutstandingPaise)
+	require.Equal(t, charge, r.OutstandingPaise, "the bill is paid; the bounce charge is still owed")
 	paid, err := payments.ListByOrder(ctx, tid, inv.OrderID())
 	require.NoError(t, err)
 	require.Len(t, paid, 1)
@@ -168,7 +169,7 @@ func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
 	record := command.NewRecordChequeHandler(cheques, orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
 	deposit := command.NewDepositChequeHandler(cheques, policy, nil)
 	clear := command.NewClearChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID)
-	bounce := command.NewBounceChequeHandler(tx, cheques, payments, policy, nil, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID)
 	represent := command.NewRepresentChequeHandler(cheques, policy, nil)
 
 	id, err := record.Handle(ctx, command.RecordChequeCommand{

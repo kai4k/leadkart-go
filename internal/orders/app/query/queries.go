@@ -93,6 +93,8 @@ type QuotationView struct {
 	GrandTotalPaise int64
 	RejectionReason string
 	CreatedAt       time.Time
+	// CreditTermsDays is the credit terms the quotation asks for (nil = the customer's standard terms).
+	CreditTermsDays *int
 }
 
 // InvoiceView is the read projection of an Invoice aggregate.
@@ -405,5 +407,6 @@ func QuotationViewOf(quo *quotation.Quotation) QuotationView {
 		Items:           lineItemsView(rev.Items),
 		RejectionReason: quo.RejectionReason(),
 		CreatedAt:       quo.CreatedAt(),
+		CreditTermsDays: quo.CreditTermsDays(),
 	}
 }

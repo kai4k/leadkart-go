@@ -162,12 +162,10 @@ func (h *HomeFacts) Recent(ctx context.Context, tenantID tenancy.ID, r homefacts
 
 // Receivables satisfies [homefacts.OrdersFacts]: one aggregate and one short oldest-first
 // list, both over the rows of the receivables projection that are still owed.
-func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, asOf time.Time, termsDays, rows int) (homefacts.Receivables, error) {
+func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, today time.Time, rows int) (homefacts.Receivables, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (homefacts.Receivables, error) {
-		ago := func(days int) pgtype.Timestamptz { return pgconv.PgRequiredTimestamp(asOf.AddDate(0, 0, -days)) }
-		dueCutoff := ago(termsDays)
 		t, err := q.HomeReceivablesTotals(ctx, db.HomeReceivablesTotalsParams{
-			DueCutoff: dueCutoff, Cut16: ago(16), Cut31: ago(31), Cut61: ago(61),
+			Today:    pgconv.PgDate(today),
 			TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 		})
 		if err != nil {
@@ -175,14 +173,14 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 		}
 		out := homefacts.Receivables{
 			ToCollectPaise: t.ToCollect, OverduePaise: t.Overdue,
-			Buckets:      homefacts.ReceivableBuckets{D0to15: t.Age015, D16to30: t.Age1630, D31to60: t.Age3160, Over60: t.AgeOver60},
+			Buckets:      homefacts.ReceivableBuckets{NotDue: t.AgeNotDue, D1to30: t.Age130, D31to60: t.Age3160, D61to90: t.Age6190, Over90: t.AgeOver90},
 			OpenInvoices: t.OpenInvoices, OverdueInvoices: t.OverdueInvoices, OverdueCustomers: t.OverdueCustomers, CustomersOver30: t.CustomersOver30,
 		}
 		if rows == 0 || t.Overdue == 0 {
 			return out, nil
 		}
 		list, err := q.HomeOverdueReceivables(ctx, db.HomeOverdueReceivablesParams{
-			TenantID: s.tenant, DueCutoff: dueCutoff, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+			TenantID: s.tenant, Today: pgconv.PgDate(today), RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 			//nolint:gosec // rows is a small constant chosen by the Home (at most a handful)
 			RowLimit: int32(rows),
 		})
@@ -192,7 +190,7 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 		for _, row := range list {
 			out.Oldest = append(out.Oldest, homefacts.ReceivableRow{
 				InvoiceID: id(row.InvoiceID), InvoiceNumber: row.InvoiceNumber, CustomerLeadID: id(row.CustomerLeadID),
-				IssuedAt: row.IssuedAt.Time, OutstandingPaise: row.OutstandingPaise,
+				DueOn: pgconv.TimeFromPgDate(row.DueOn), OutstandingPaise: row.OutstandingPaise,
 			})
 		}
 		return out, nil

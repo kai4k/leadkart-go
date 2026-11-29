@@ -91,14 +91,9 @@ func vans(clk clock, road []homefacts.Consignment, nm resolved) []Van {
 	return out
 }
 
-// dueDate is when an invoice falls due: issued plus the default credit terms, business time.
-func dueDate(clk clock, issued time.Time) time.Time {
-	return issued.In(clk.loc).AddDate(0, 0, clk.policy.CreditTermsDays)
-}
-
-// daysOverdue is how many whole days past the default credit terms an invoice is.
-func daysOverdue(clk clock, issued time.Time) int64 {
-	return int64(clk.started.Sub(dueDate(clk, issued)).Hours() / 24)
+// daysOverdue is how many whole days past its stored due date an invoice is (both are calendar dates).
+func daysOverdue(clk clock, due time.Time) int64 {
+	return int64(clk.today.Sub(due).Hours() / 24)
 }
 
 func paymentsPeek(clk clock, g gathered, nm resolved) *PaymentsPeek {
@@ -106,7 +101,7 @@ func paymentsPeek(clk clock, g gathered, nm resolved) *PaymentsPeek {
 	for _, r := range g.recv.Oldest {
 		rows = append(rows, PeekRow{
 			ID: r.InvoiceID, Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber,
-			Days: new(daysOverdue(clk, r.IssuedAt)), AmountPaise: new(r.OutstandingPaise),
+			Days: new(daysOverdue(clk, r.DueOn)), AmountPaise: new(r.OutstandingPaise),
 		})
 	}
 	var today int64
@@ -251,7 +246,7 @@ func overdueRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
 	}
 	r := rc.Oldest[0]
 	return Row{ID: r.InvoiceID, Kind: kind, Flag: new("overdue"), AmountPaise: new(rc.OverduePaise), Subject: Subject{
-		Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.IssuedAt)), Items: new(rc.OverdueInvoices),
+		Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.DueOn)), Items: new(rc.OverdueInvoices),
 	}}, true
 }
 

@@ -337,14 +337,15 @@ type BounceChequeHandler struct {
 	uow      pg.UnitOfWork
 	cheques  cheque.Repository
 	payments payment.Repository
+	orders   order.Repository
 	policy   ChequePolicyReader
 	clock    chequeClock
 	newPayID func() payment.ID
 }
 
 // NewBounceChequeHandler wires the handler.
-func NewBounceChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, policy ChequePolicyReader, now func() time.Time, newPaymentID func() payment.ID) BounceChequeHandler {
-	return BounceChequeHandler{uow: uow, cheques: cheques, payments: payments, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
+func NewBounceChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, policy ChequePolicyReader, now func() time.Time, newPaymentID func() payment.ID) BounceChequeHandler {
+	return BounceChequeHandler{uow: uow, cheques: cheques, payments: payments, orders: orders, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
 }
 
 // Handle records the return facts; the legal clock is derived from them on read.
@@ -407,6 +408,23 @@ func (h BounceChequeHandler) reverseClearance(ctx context.Context, cmd BounceChe
 		received = now
 	}
 	for _, a := range allocs {
+		// the order row is locked first (every payment writer takes it). When this presentation's payment
+		// was the TOKEN, the order leaves token_paid again.
+		paid, err := h.payments.ListByOrder(ctx, cmd.TenantID, order.ID(a.OrderID))
+		if err != nil {
+			return fmt.Errorf("read the payments a cheque made: %w", err)
+		}
+		wasToken := slices.ContainsFunc(paid, func(p *payment.Payment) bool {
+			return p.Kind() == payment.KindToken && p.ChequeID() == c.ID().String() && p.ChequePresentation() == presentation
+		})
+		if err := h.orders.UpdateByID(ctx, cmd.TenantID, order.ID(a.OrderID), func(o *order.Order) (bool, error) {
+			if !wasToken {
+				return false, nil
+			}
+			return o.ReopenToken(cmd.By, now)
+		}); err != nil {
+			return fmt.Errorf("take back the token an order was paid: %w", err)
+		}
 		p, err := payment.New(payment.NewInput{
 			ID: h.newPayID(), TenantID: cmd.TenantID, OrderID: order.ID(a.OrderID), Kind: payment.KindChequeReturn,
 			Method: payment.MethodCheque, AmountPaise: a.AmountPaise, Notes: "Cheque " + c.Number() + " returned after clearance",

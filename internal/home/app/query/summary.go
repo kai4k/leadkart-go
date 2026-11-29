@@ -289,7 +289,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.receivables {
 		group.Go(func() error {
-			v, err := h.orders.Receivables(gctx, q.TenantID, r, clk.started, clk.policy.CreditTermsDays, n.receivableRows)
+			v, err := h.orders.Receivables(gctx, q.TenantID, r, clk.today, n.receivableRows)
 			recv = v
 			return wrap("receivables", err)
 		})

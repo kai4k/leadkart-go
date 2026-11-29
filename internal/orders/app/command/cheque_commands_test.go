@@ -58,7 +58,7 @@ func newChequeRig(t *testing.T) *chequeRig {
 	company := terms30()
 	company.bounceCharge = 5000
 	r.clear = command.NewClearChequeHandler(fakeUoW{}, r.cheques, r.payments, r.orders, terms30(), clock, newPayID)
-	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, r.cheques, r.payments, company, clock, newPayID)
+	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, r.cheques, r.payments, r.orders, company, clock, newPayID)
 	r.represent = command.NewRepresentChequeHandler(r.cheques, terms30(), clock)
 	return r
 }
@@ -157,7 +157,7 @@ func TestCheque_BounceAfterClearanceReversesThePayments(t *testing.T) {
 	for _, p := range got {
 		if p.ChequePresentation() == 2 {
 			second++
-			require.Equal(t, payment.KindFull, p.Kind(), "the order has its token by now, so the second clearance is a balance payment")
+			require.Equal(t, payment.KindToken, p.Kind(), "the bounce took the token back, so the second clearance pays it again")
 		}
 	}
 	require.Equal(t, 1, second)
@@ -180,6 +180,48 @@ func TestCheque_ClearingATokenChequeAdvancesTheOrder(t *testing.T) {
 	got, _ := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
 	require.Len(t, got, 1)
 	require.Equal(t, payment.KindToken, got[0].Kind())
+}
+
+// A TOKEN cheque that bounces after clearance takes the token back: the order leaves token_paid for
+// quotation_approved, and clearing the re-presented cheque advances it again.
+func TestCheque_TokenChequeBouncingAfterClearanceReopensTheToken(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004526", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 25000}))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+	o, _ := r.orders.GetByID(t.Context(), r.tid, r.orderID)
+	require.Equal(t, order.StateTokenPaid, o.State())
+
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
+	o, _ = r.orders.GetByID(t.Context(), r.tid, r.orderID)
+	require.Equal(t, order.StateQuotationApproved, o.State(), "the token was taken back")
+
+	require.NoError(t, r.represent.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+	o, _ = r.orders.GetByID(t.Context(), r.tid, r.orderID)
+	require.Equal(t, order.StateTokenPaid, o.State(), "the second clearance pays the token again")
+}
+
+// A cheque that paid the balance of an order already past its token leaves the order's state alone.
+func TestCheque_BalanceChequeBouncingAfterClearanceKeepsTheOrderState(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(x *order.Order) (bool, error) {
+		if err := x.RecordTokenPayment(r.actor, now()); err != nil {
+			return false, err
+		}
+		return true, x.Confirm(r.actor, now())
+	}))
+	id, err := r.record.Handle(t.Context(), r.newCmd("004527", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 25000}))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
+	got, _ := r.orders.GetByID(t.Context(), r.tid, r.orderID)
+	require.NotEqual(t, order.StateQuotationApproved, got.State())
 }
 
 func TestCheque_RecordRules(t *testing.T) {

@@ -34,6 +34,8 @@ type CreateQuotationCommand struct {
 	Items                 []CreateQuotationLineItem
 	Note                  string
 	CreatedByMembershipID membership.ID
+	// CreditTermsDays asks for credit terms for the order (nil = the customer's standard terms).
+	CreditTermsDays *int
 }
 
 // CreateQuotationHandler creates the draft.
@@ -78,6 +80,7 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 			CreatedByMembershipID: cmd.CreatedByMembershipID,
 			Now:                   h.now().UTC(),
 			NumberSeq:             seq,
+			CreditTermsDays:       cmd.CreditTermsDays,
 		})
 		if err != nil {
 			return err
@@ -99,6 +102,8 @@ type ReviseQuotationCommand struct {
 	Items               []CreateQuotationLineItem
 	Note                string
 	RevisedByMembership membership.ID
+	// CreditTermsDays replaces the credit terms the quotation asks for; nil keeps them.
+	CreditTermsDays *int
 }
 
 // ReviseQuotationHandler runs the revise transition.
@@ -123,6 +128,7 @@ func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationC
 			Note:                cmd.Note,
 			RevisedByMembership: cmd.RevisedByMembership,
 			Now:                 h.now().UTC(),
+			CreditTermsDays:     cmd.CreditTermsDays,
 		}); err != nil {
 			return false, fmt.Errorf("orders revise_quotation: %w", err)
 		}

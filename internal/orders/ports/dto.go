@@ -33,6 +33,9 @@ type CreateQuotationRequest struct {
 	CustomerLeadID string        `json:"customer_lead_id"`
 	Items          []LineItemDto `json:"items"`
 	Note           string        `json:"note,omitzero"`
+	// CreditTermsDays asks for credit terms for the order; longer than the customer's standard
+	// needs orders.credit.manage when the order is confirmed.
+	CreditTermsDays *int `json:"credit_terms_days,omitzero"`
 }
 
 // CreateQuotationResponse returns the new quotation ID.
@@ -44,6 +47,8 @@ type CreateQuotationResponse struct {
 type ReviseQuotationRequest struct {
 	Items []LineItemDto `json:"items"`
 	Note  string        `json:"note,omitzero"`
+	// CreditTermsDays replaces the credit terms the quotation asks for; absent keeps them.
+	CreditTermsDays *int `json:"credit_terms_days,omitzero"`
 }
 
 // RejectQuotationRequest is the body for POST /quotations/{id}/reject.
@@ -72,6 +77,8 @@ type QuotationDto struct {
 	GrandTotalPaise   int64         `json:"grand_total_paise"`
 	RejectionReason   string        `json:"rejection_reason,omitzero"`
 	CreatedAt         time.Time     `json:"created_at"`
+	// CreditTermsDays is the credit terms the quotation asks for; absent means the customer's standard terms.
+	CreditTermsDays *int `json:"credit_terms_days,omitzero"`
 }
 
 // ----- Order ----------------------------------------------------------------

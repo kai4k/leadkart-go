@@ -845,6 +845,7 @@ type OrdersQuotation struct {
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
+	CreditTermsDays        *int32
 }
 
 // What customers owe, one row per invoice: billed, received (payments less refunds), credited and outstanding. A projection written in the transaction of the invoice, payment or credit note that changes it; read by the Home summary.

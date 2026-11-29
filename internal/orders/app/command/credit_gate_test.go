@@ -37,12 +37,20 @@ func creditOn(limit int64, enforcement string) fakeRules {
 
 // confirmWithoutCredit is the confirm handler of a company with no credit rules (the gate off).
 func confirmWithoutCredit(uow fakeUoW, orders order.Repository, enq command.OutboxEnqueuer) command.ConfirmOrderHandler {
-	return command.NewConfirmOrderHandler(uow, orders, enq, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now)
+	return command.NewConfirmOrderHandler(uow, orders, quotationtest.NewFakeRepository(), enq, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now)
 }
 
 // tokenPaid drives quote → approve → token and returns the order of a fresh customer; its grand
 // total is 106,200 paise (10 x 9,000 plus 18%... see sampleItem: 12% GST).
 func tokenPaid(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.ID, membership.ID, string) {
+	t.Helper()
+	orders, _, tid, orderID, actor, lead := tokenPaidQuoted(t, nil)
+	return orders, tid, orderID, actor, lead
+}
+
+// tokenPaidQuoted is [tokenPaid] for a quotation that asked for the given credit terms; it also returns
+// the quotations the order was approved from.
+func tokenPaidQuoted(t *testing.T, terms *int) (*ordertest.FakeRepository, *quotationtest.FakeRepository, tenant.ID, order.ID, membership.ID, string) {
 	t.Helper()
 	tid := tenant.ID(uuid.NewString())
 	actor := membership.ID(uuid.NewString())
@@ -53,7 +61,7 @@ func tokenPaid(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.ID, me
 	numbers := documentnumbertest.NewFakeAllocator()
 	quotes := quotationtest.NewFakeRepository()
 	quoteID, err := command.NewCreateQuotationHandler(uow, quotes, numbers, now, qID).Handle(ctx, command.CreateQuotationCommand{
-		TenantID: tid, CustomerLeadID: lead, Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
+		TenantID: tid, CustomerLeadID: lead, Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor, CreditTermsDays: terms,
 	})
 	require.NoError(t, err)
 	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
@@ -63,7 +71,7 @@ func tokenPaid(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.ID, me
 	require.NoError(t, command.NewRecordTokenPaymentHandler(uow, orders, paymenttest.NewFakeRepository(), now, payID).Handle(ctx, command.RecordTokenPaymentCommand{
 		TenantID: tid, OrderID: appr.OrderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
 	}))
-	return orders, tid, appr.OrderID, actor, lead
+	return orders, quotes, tid, appr.OrderID, actor, lead
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -76,6 +84,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 		rules      fakeRules
 		exposure   customeraccount.Exposure
 		account    *customeraccount.ChangeInput
+		quoted     *int // the credit terms the quotation asked for
 		cmd        func(*command.ConfirmOrderCommand)
 		wantHold   []customeraccount.Reason
 		wantWarn   []string
@@ -132,11 +141,23 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			name: "shorter terms need nothing", rules: creditOff(),
 			cmd: func(c *command.ConfirmOrderCommand) { c.TermsDays = ptr(15) }, wantTerms: 15,
 		},
+		{
+			name: "the quotation's terms are carried to the order", rules: creditOff(), quoted: ptr(45),
+			cmd: func(c *command.ConfirmOrderCommand) { c.CanManageCredit = true }, wantTerms: 45,
+		},
+		{
+			name: "the quotation's longer terms need credit.manage at confirm", rules: creditOff(), quoted: ptr(45),
+			wantErr: command.ErrTermsNeedManage,
+		},
+		{
+			name: "the confirm's own terms beat the quotation's", rules: creditOff(), quoted: ptr(45),
+			cmd: func(c *command.ConfirmOrderCommand) { c.TermsDays = ptr(10) }, wantTerms: 10,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			orders, tid, orderID, actor, lead := tokenPaid(t)
+			orders, quotes, tid, orderID, actor, lead := tokenPaidQuoted(t, tc.quoted)
 			accounts := customeraccounttest.NewFakeRepository()
 			if tc.account != nil {
 				in := *tc.account
@@ -148,7 +169,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			exposure := customeraccounttest.NewFakeExposure()
 			exposure.ByLead[lead] = tc.exposure
 			enq := &fakeEnqueuer{}
-			h := command.NewConfirmOrderHandler(fakeUoW{}, orders, enq, accounts, exposure, tc.rules, now)
+			h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotes, enq, accounts, exposure, tc.rules, now)
 			cmd := command.ConfirmOrderCommand{TenantID: tid, OrderID: orderID, ConfirmedByMembership: actor}
 			if tc.cmd != nil {
 				tc.cmd(&cmd)
@@ -184,7 +205,7 @@ func TestConfirmOrder_AnAlreadyConfirmedOrderIsNotJudgedAgain(t *testing.T) {
 	t.Parallel()
 	orders, tid, orderID, actor, lead := tokenPaid(t)
 	exposure := customeraccounttest.NewFakeExposure()
-	h := command.NewConfirmOrderHandler(fakeUoW{}, orders, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), exposure, creditOn(10_000_000, "block"), now)
+	h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotationtest.NewFakeRepository(), &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), exposure, creditOn(10_000_000, "block"), now)
 	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: tid, OrderID: orderID, ConfirmedByMembership: actor})
 	require.NoError(t, err)
 	exposure.ByLead[lead] = customeraccount.Exposure{ReceivablePaise: 1 << 40}

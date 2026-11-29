@@ -177,7 +177,7 @@ func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 			_, err := orders.Queues(t.Context(), tid, all, now.AddDate(0, 0, -1), []string{"confirmed", "packed", "invoiced"}, 4)
 			return err
 		},
-		"orders.Receivables(3 rows)": func() error { _, err := orders.Receivables(t.Context(), tid, all, now, 30, 3); return err },
+		"orders.Receivables(3 rows)": func() error { _, err := orders.Receivables(t.Context(), tid, all, now, 3); return err },
 		"orders.CollectedByDay(week)": func() error {
 			_, err := orders.CollectedByDay(t.Context(), tid, all, now.AddDate(0, 0, -7), now, 330)
 			return err

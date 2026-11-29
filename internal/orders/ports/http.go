@@ -276,7 +276,7 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		}
 		id, err := a.Commands.CreateQuotation.Handle(r.Context(), command.CreateQuotationCommand{
 			TenantID: tid, CustomerLeadID: lead,
-			Items: items, Note: req.Note, CreatedByMembershipID: actor,
+			Items: items, Note: req.Note, CreatedByMembershipID: actor, CreditTermsDays: req.CreditTermsDays,
 		})
 		switch {
 		case err == nil:
@@ -334,7 +334,7 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
-			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor,
+			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor, CreditTermsDays: req.CreditTermsDays,
 		})
 		writeQuotationResult(w, log, r, a, tid, id, "revise quotation", err)
 	})

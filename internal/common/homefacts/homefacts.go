@@ -63,16 +63,17 @@ type BusinessPolicy struct {
 	CreditTermsDays int
 }
 
-// ReceivableBuckets is how many paise are owed, by the age of the invoice in whole days
-// since it was issued: 0-15, 16-30, 31-60 and over 60.
-type ReceivableBuckets struct{ D0to15, D16to30, D31to60, Over60 int64 }
+// ReceivableBuckets is how many paise are owed, by whole days past the invoice's due date:
+// not yet due, 1-30, 31-60, 61-90 and over 90.
+type ReceivableBuckets struct{ NotDue, D1to30, D31to60, D61to90, Over90 int64 }
 
-// ReceivableRow is one invoice that is overdue by the default credit terms.
+// ReceivableRow is one invoice that is past its due date.
 type ReceivableRow struct {
 	InvoiceID      string
 	InvoiceNumber  string
 	CustomerLeadID string
-	IssuedAt       time.Time
+	// DueOn is the invoice's stored due date (a UTC-midnight calendar date).
+	DueOn time.Time
 	// OutstandingPaise is what is still owed on the invoice.
 	OutstandingPaise int64
 }
@@ -167,9 +168,9 @@ type OrdersFacts interface {
 	Queues(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, cutoff time.Time, states []string, perState int) (map[string]WaitingOrders, error)
 	// Recent returns the newest orders placed, at most limit.
 	Recent(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]OrderRow, error)
-	// Receivables reads what is owed as of the instant, ageing it by the invoice's
-	// age and calling an invoice overdue once termsDays have passed since it was issued.
-	Receivables(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, asOf time.Time, termsDays, rows int) (Receivables, error)
+	// Receivables reads what is owed as of the business day today (a UTC-midnight date), ageing it by
+	// days past each invoice's stored due date; an invoice is overdue once its due date has passed.
+	Receivables(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, today time.Time, rows int) (Receivables, error)
 	// Cheques reads the cheque register's counters and first rows as of the business day today.
 	Cheques(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, today time.Time) (Cheques, error)
 	// CollectedByDay is what came in per business day over [from, to), days with

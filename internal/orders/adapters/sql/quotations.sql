@@ -6,19 +6,19 @@ INSERT INTO orders.quotations (
     id, tenant_id, customer_lead_id, state, revisions,
     approved_at, approved_by_membership_id,
     rejected_at, rejected_by_membership_id, rejection_reason,
-    created_at, created_by_membership_id, number_seq
+    created_at, created_by_membership_id, number_seq, credit_terms_days
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
     $8, $9, $10,
-    $11, $12, $13
+    $11, $12, $13, $14
 );
 
 -- name: GetQuotationByID :one
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, credit_terms_days
 FROM   orders.quotations
 WHERE  id = $1;
 
@@ -28,7 +28,7 @@ WHERE  id = $1;
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, credit_terms_days
 FROM   orders.quotations
 WHERE  id = $1
 FOR UPDATE;
@@ -42,7 +42,8 @@ UPDATE orders.quotations SET
     approved_by_membership_id = $5,
     rejected_at               = $6,
     rejected_by_membership_id = $7,
-    rejection_reason          = $8
+    rejection_reason          = $8,
+    credit_terms_days         = $9
 WHERE id = $1;
 
 -- name: ListQuotationsPage :many
@@ -53,7 +54,7 @@ WHERE id = $1;
 SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, credit_terms_days
 FROM   orders.quotations
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))

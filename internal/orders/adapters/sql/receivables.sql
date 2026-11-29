@@ -23,7 +23,7 @@ INSERT INTO orders.receivables (
     due_on, in_cheques_paise
 )
 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at,
-       i.grand_total_paise, pay.net, cn.total, i.grand_total_paise - pay.net - cn.total, now(), i.issued_by_membership_id,
+       i.grand_total_paise, pay.net, cn.total, i.grand_total_paise - pay.net - cn.total + bc.total, now(), i.issued_by_membership_id,
        i.due_on, chq.total
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
@@ -42,6 +42,15 @@ CROSS  JOIN LATERAL (
          JOIN   orders.cheques k ON k.tenant_id = a.tenant_id AND k.id = a.cheque_id
          WHERE  a.tenant_id = i.tenant_id AND a.order_id = i.order_id
          AND    k.state IN ('in_hand', 'deposited')) chq
+CROSS  JOIN LATERAL (
+         -- the customer's bounce charge is owed on top of the bill: each return's charge lands on the
+         -- cheque's first order (lowest id) so a cheque over several orders charges once
+         SELECT COALESCE(SUM(r.customer_charge_paise), 0)::bigint AS total
+         FROM   orders.cheque_allocations a
+         JOIN   orders.cheque_returns r ON r.tenant_id = a.tenant_id AND r.cheque_id = a.cheque_id
+         WHERE  a.tenant_id = i.tenant_id AND a.order_id = i.order_id
+         AND    NOT EXISTS (SELECT 1 FROM orders.cheque_allocations a2
+                            WHERE  a2.tenant_id = a.tenant_id AND a2.cheque_id = a.cheque_id AND a2.order_id < a.order_id)) bc
 WHERE  i.tenant_id = sqlc.arg('tenant_id')
 AND    i.order_id  = sqlc.arg('order_id')
 ON CONFLICT (tenant_id, invoice_id) DO UPDATE SET

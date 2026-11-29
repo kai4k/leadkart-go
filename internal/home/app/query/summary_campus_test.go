@@ -22,7 +22,7 @@ func ownerScenario() deps {
 		counts: []homefacts.StateCount{{State: "quotation_approved", Count: 5}, {State: "confirmed", Count: 3}, {State: "cancelled", Count: 2}},
 		recv: homefacts.Receivables{
 			ToCollectPaise: 62000000, OverduePaise: 18000000, OpenInvoices: 9, OverdueInvoices: 3, OverdueCustomers: 3,
-			Oldest: []homefacts.ReceivableRow{{InvoiceID: "i1", InvoiceNumber: "INV-1", CustomerLeadID: "l2", IssuedAt: now.AddDate(0, 0, -68), OutstandingPaise: 6000000}},
+			Oldest: []homefacts.ReceivableRow{{InvoiceID: "i1", InvoiceNumber: "INV-1", CustomerLeadID: "l2", DueOn: time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC), OutstandingPaise: 6000000}},
 		},
 		collected: []homefacts.DayAmount{{Date: "2026-11-24", Paise: 1200000}},
 		customers: map[string]homefacts.OrderRow{"o2": {Items: 2}, "o3": {Items: 3}}, // only the size is read from the orders

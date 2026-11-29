@@ -380,19 +380,19 @@ func (q *Queries) HomeOrderStateCounts(ctx context.Context, arg HomeOrderStateCo
 }
 
 const homeOverdueReceivables = `-- name: HomeOverdueReceivables :many
-SELECT invoice_id, invoice_number, customer_lead_id, issued_at, outstanding_paise
+SELECT invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id = $1
-AND    outstanding_paise > 0
-AND    issued_at < $2::timestamptz
+AND    outstanding_paise >= 1
+AND    due_on < $2::date
 AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
-ORDER  BY issued_at, invoice_id
+ORDER  BY due_on, invoice_id
 LIMIT  $5
 `
 
 type HomeOverdueReceivablesParams struct {
 	TenantID      pgtype.UUID
-	DueCutoff     pgtype.Timestamptz
+	Today         pgtype.Date
 	RestrictLeads bool
 	LeadIds       []pgtype.UUID
 	RowLimit      int32
@@ -402,15 +402,15 @@ type HomeOverdueReceivablesRow struct {
 	InvoiceID        pgtype.UUID
 	InvoiceNumber    string
 	CustomerLeadID   pgtype.UUID
-	IssuedAt         pgtype.Timestamptz
+	DueOn            pgtype.Date
 	OutstandingPaise int64
 }
 
-// The oldest invoices past the default terms: the same partial index, oldest first, LIMIT.
+// The longest-overdue invoices: the same partial index, due date order, LIMIT.
 func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueReceivablesParams) ([]HomeOverdueReceivablesRow, error) {
 	rows, err := q.db.Query(ctx, homeOverdueReceivables,
 		arg.TenantID,
-		arg.DueCutoff,
+		arg.Today,
 		arg.RestrictLeads,
 		arg.LeadIds,
 		arg.RowLimit,
@@ -426,7 +426,7 @@ func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueRec
 			&i.InvoiceID,
 			&i.InvoiceNumber,
 			&i.CustomerLeadID,
-			&i.IssuedAt,
+			&i.DueOn,
 			&i.OutstandingPaise,
 		); err != nil {
 			return nil, err
@@ -531,26 +531,24 @@ func (q *Queries) HomeQueues(ctx context.Context, arg HomeQueuesParams) ([]HomeQ
 
 const homeReceivablesTotals = `-- name: HomeReceivablesTotals :one
 SELECT COALESCE(sum(outstanding_paise), 0)::bigint AS to_collect,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at < $1::timestamptz), 0))::bigint AS overdue,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at > $2::timestamptz), 0))::bigint AS age_0_15,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= $2::timestamptz AND issued_at > $3::timestamptz), 0))::bigint AS age_16_30,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= $3::timestamptz AND issued_at > $4::timestamptz), 0))::bigint AS age_31_60,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= $4::timestamptz), 0))::bigint AS age_over_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date), 0))::bigint AS overdue,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on >= $1::date), 0))::bigint AS age_not_due,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date AND due_on >= $1::date - 30), 0))::bigint AS age_1_30,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date - 30 AND due_on >= $1::date - 60), 0))::bigint AS age_31_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date - 60 AND due_on >= $1::date - 90), 0))::bigint AS age_61_90,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date - 90), 0))::bigint AS age_over_90,
        (count(*))::bigint AS open_invoices,
-       (count(*) FILTER (WHERE issued_at < $1::timestamptz))::bigint AS overdue_invoices,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at < $1::timestamptz))::bigint AS overdue_customers,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at <= $3::timestamptz))::bigint AS customers_over_30
+       (count(*) FILTER (WHERE due_on < $1::date))::bigint AS overdue_invoices,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < $1::date))::bigint AS overdue_customers,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < $1::date - 30))::bigint AS customers_over_30
 FROM   orders.receivables
-WHERE  tenant_id = $5
-AND    outstanding_paise > 0
-AND    (NOT $6::boolean OR customer_lead_id = ANY($7::uuid[]))
+WHERE  tenant_id = $2
+AND    outstanding_paise >= 1
+AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
 `
 
 type HomeReceivablesTotalsParams struct {
-	DueCutoff     pgtype.Timestamptz
-	Cut16         pgtype.Timestamptz
-	Cut31         pgtype.Timestamptz
-	Cut61         pgtype.Timestamptz
+	Today         pgtype.Date
 	TenantID      pgtype.UUID
 	RestrictLeads bool
 	LeadIds       []pgtype.UUID
@@ -559,10 +557,11 @@ type HomeReceivablesTotalsParams struct {
 type HomeReceivablesTotalsRow struct {
 	ToCollect        int64
 	Overdue          int64
-	Age015           int64
-	Age1630          int64
+	AgeNotDue        int64
+	Age130           int64
 	Age3160          int64
-	AgeOver60        int64
+	Age6190          int64
+	AgeOver90        int64
 	OpenInvoices     int64
 	OverdueInvoices  int64
 	OverdueCustomers int64
@@ -570,15 +569,12 @@ type HomeReceivablesTotalsRow struct {
 }
 
 // What is owed, from the receivables projection (the rows still owed only, through
-// idx_orders_receivables_tenant_open_issued): the total, the part past the default terms
-// (issued before due_cutoff), the age buckets by whole days since issue (cut_16/31/61 are
-// the instants 16, 31 and 61 days before now), and the distinct customers behind them.
+// idx_orders_receivables_tenant_open_due): the total, the part past its due date, the ageing
+// by whole days PAST DUE (not due, 1-30, 31-60, 61-90, over 90; `today` is the business date),
+// and the distinct customers behind them. `>= 1` spells the index's predicate.
 func (q *Queries) HomeReceivablesTotals(ctx context.Context, arg HomeReceivablesTotalsParams) (HomeReceivablesTotalsRow, error) {
 	row := q.db.QueryRow(ctx, homeReceivablesTotals,
-		arg.DueCutoff,
-		arg.Cut16,
-		arg.Cut31,
-		arg.Cut61,
+		arg.Today,
 		arg.TenantID,
 		arg.RestrictLeads,
 		arg.LeadIds,
@@ -587,10 +583,11 @@ func (q *Queries) HomeReceivablesTotals(ctx context.Context, arg HomeReceivables
 	err := row.Scan(
 		&i.ToCollect,
 		&i.Overdue,
-		&i.Age015,
-		&i.Age1630,
+		&i.AgeNotDue,
+		&i.Age130,
 		&i.Age3160,
-		&i.AgeOver60,
+		&i.Age6190,
+		&i.AgeOver90,
 		&i.OpenInvoices,
 		&i.OverdueInvoices,
 		&i.OverdueCustomers,

@@ -48,33 +48,34 @@ ORDER BY state, rn;
 
 -- name: HomeReceivablesTotals :one
 -- What is owed, from the receivables projection (the rows still owed only, through
--- idx_orders_receivables_tenant_open_issued): the total, the part past the default terms
--- (issued before due_cutoff), the age buckets by whole days since issue (cut_16/31/61 are
--- the instants 16, 31 and 61 days before now), and the distinct customers behind them.
+-- idx_orders_receivables_tenant_open_due): the total, the part past its due date, the ageing
+-- by whole days PAST DUE (not due, 1-30, 31-60, 61-90, over 90; `today` is the business date),
+-- and the distinct customers behind them. `>= 1` spells the index's predicate.
 SELECT COALESCE(sum(outstanding_paise), 0)::bigint AS to_collect,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz), 0))::bigint AS overdue,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at > sqlc.arg('cut_16')::timestamptz), 0))::bigint AS age_0_15,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_16')::timestamptz AND issued_at > sqlc.arg('cut_31')::timestamptz), 0))::bigint AS age_16_30,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz AND issued_at > sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_31_60,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_over_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date), 0))::bigint AS overdue,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on >= sqlc.arg('today')::date), 0))::bigint AS age_not_due,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date AND due_on >= sqlc.arg('today')::date - 30), 0))::bigint AS age_1_30,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 30 AND due_on >= sqlc.arg('today')::date - 60), 0))::bigint AS age_31_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 60 AND due_on >= sqlc.arg('today')::date - 90), 0))::bigint AS age_61_90,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 90), 0))::bigint AS age_over_90,
        (count(*))::bigint AS open_invoices,
-       (count(*) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_invoices,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_customers,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz))::bigint AS customers_over_30
+       (count(*) FILTER (WHERE due_on < sqlc.arg('today')::date))::bigint AS overdue_invoices,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < sqlc.arg('today')::date))::bigint AS overdue_customers,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < sqlc.arg('today')::date - 30))::bigint AS customers_over_30
 FROM   orders.receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    outstanding_paise > 0
+AND    outstanding_paise >= 1
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
 
 -- name: HomeOverdueReceivables :many
--- The oldest invoices past the default terms: the same partial index, oldest first, LIMIT.
-SELECT invoice_id, invoice_number, customer_lead_id, issued_at, outstanding_paise
+-- The longest-overdue invoices: the same partial index, due date order, LIMIT.
+SELECT invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    outstanding_paise > 0
-AND    issued_at < sqlc.arg('due_cutoff')::timestamptz
+AND    outstanding_paise >= 1
+AND    due_on < sqlc.arg('today')::date
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-ORDER  BY issued_at, invoice_id
+ORDER  BY due_on, invoice_id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeCollectedByDay :many

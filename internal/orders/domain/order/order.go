@@ -360,6 +360,27 @@ func (o *Order) RecordTokenPayment(actor membership.ID, now time.Time) error {
 	return o.advance(StateTokenPaid, actor, now)
 }
 
+// ReopenToken takes a token payment back: token_paid → quotation_approved, when the cheque that paid
+// the token bounced after it cleared. Any other state is left alone (the order has moved on, or never
+// had the token) and false is returned.
+func (o *Order) ReopenToken(actor membership.ID, now time.Time) (bool, error) {
+	if o.state != StateTokenPaid {
+		return false, nil
+	}
+	if actor == "" {
+		return false, fmt.Errorf("%w: actor required", ErrInvalid)
+	}
+	if now.IsZero() {
+		return false, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	o.state = StateQuotationApproved
+	o.recordEvent(AdvancedEvent{
+		OrderID: o.id, TenantID: o.tenantID, PriorState: StateTokenPaid, NewState: StateQuotationApproved,
+		TransitionedAt: now, TransitionedByMembership: actor,
+	})
+	return true, nil
+}
+
 // Confirm transitions token_paid → confirmed, stamping confirmedAt. Idempotent
 // on self. Downstream: subscribers to the emitted event reserve Inventory stock.
 func (o *Order) Confirm(actor membership.ID, now time.Time) error {

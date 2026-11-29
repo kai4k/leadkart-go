@@ -21,20 +21,20 @@ func ask(t *testing.T, o *fakeOrders, l *fakeLeads, kind query.Kind, perms ...st
 	return s
 }
 
-func TestPaymentsAge_ReadsTheReceivables_ByAgeBucket_AndTheCompanysDefaultTerms(t *testing.T) {
+func TestPaymentsAge_ReadsTheReceivables_ByDaysPastDue(t *testing.T) {
 	t.Parallel()
 	o := &fakeOrders{offset: 330, terms: 30, recv: homefacts.Receivables{
 		ToCollectPaise: 62000000, OverduePaise: 18000000, CustomersOver30: 3,
-		Buckets: homefacts.ReceivableBuckets{D0to15: 29000000, D16to30: 15000000, D31to60: 12000000, Over60: 6000000},
+		Buckets: homefacts.ReceivableBuckets{NotDue: 29000000, D1to30: 15000000, D31to60: 12000000, D61to90: 4000000, Over90: 2000000},
 	}}
 	for _, kind := range []query.Kind{query.KindOwner, query.KindAccounts} {
 		s := ask(t, o, &fakeLeads{}, kind, "orders.payments.read")
 		require.Equal(t, &query.PaymentsAge{
 			ToCollectPaise: 62000000, OverduePaise: 18000000, CustomersOver30: 3,
-			Buckets: []query.Bucket{{ID: "0-15", Paise: 29000000}, {ID: "16-30", Paise: 15000000}, {ID: "31-60", Paise: 12000000}, {ID: "60+", Paise: 6000000}},
+			Buckets: []query.Bucket{{ID: "not_due", Paise: 29000000}, {ID: "1-30", Paise: 15000000}, {ID: "31-60", Paise: 12000000}, {ID: "61-90", Paise: 4000000}, {ID: "90+", Paise: 2000000}},
 		}, s.Widgets.PaymentsAge, kind)
 	}
-	require.Equal(t, now, o.gotAsOf, "aged as of the instant the request began")
+	require.Equal(t, time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC), o.gotAsOf, "aged as of the business date the request began on")
 
 	require.Nil(t, ask(t, o, &fakeLeads{}, query.KindOwner).Widgets.PaymentsAge, "no payments permission, absent")
 	require.Nil(t, ask(t, o, &fakeLeads{}, query.KindRep, "orders.payments.read").Widgets.PaymentsAge, "the rep Home has no such widget")
@@ -59,16 +59,16 @@ func TestCollections_LaysTheWeekOutOldestFirst_QuietDaysAreZero(t *testing.T) {
 	require.Equal(t, expiry.DayStart(today.AddDate(0, 0, 1), 330), o.gotTo)
 }
 
-func TestPaymentReminders_NameTheOverdueInvoices_DueIsIssuedPlusTerms(t *testing.T) {
+func TestPaymentReminders_NameTheOverdueInvoices_DueIsTheStoredDueDate(t *testing.T) {
 	t.Parallel()
-	issued := time.Date(2026, 9, 2, 6, 0, 0, 0, time.UTC)
+	due := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
 	o := &fakeOrders{offset: 330, terms: 30, recv: homefacts.Receivables{OverdueInvoices: 3, Oldest: []homefacts.ReceivableRow{
-		{InvoiceID: "i1", InvoiceNumber: "INV/2026-27/00041", CustomerLeadID: "l1", IssuedAt: issued, OutstandingPaise: 6000000},
+		{InvoiceID: "i1", InvoiceNumber: "INV/2026-27/00041", CustomerLeadID: "l1", DueOn: due, OutstandingPaise: 6000000},
 	}}}
 	l := &fakeLeads{names: leadNames{"l1": {Name: "Samarth Agencies", City: "Pune"}}}
 	s := ask(t, o, l, query.KindAccounts, "orders.payments.read")
 	require.Equal(t, &query.PaymentReminders{Count: 3, Items: []query.PaymentReminder{
-		{ID: "i1", Ref: "INV/2026-27/00041", Name: "Samarth Agencies", Due: "2026-10-02", Days: 52, AmountPaise: 6000000},
+		{ID: "i1", Ref: "INV/2026-27/00041", Name: "Samarth Agencies", Due: "2026-10-02", Days: 53, AmountPaise: 6000000},
 	}}, s.Widgets.PaymentReminders)
 }
 

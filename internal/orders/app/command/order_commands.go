@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -120,9 +121,10 @@ type ConfirmOrderResult struct {
 
 // ConfirmOrderHandler runs the confirm flow.
 type ConfirmOrderHandler struct {
-	uow      pg.UnitOfWork
-	orders   order.Repository
-	enqueuer OutboxEnqueuer
+	uow        pg.UnitOfWork
+	orders     order.Repository
+	quotations quotation.Repository
+	enqueuer   OutboxEnqueuer
 	accounts customeraccount.Repository
 	exposure customeraccount.ExposureReader
 	rules    CreditRulesReader
@@ -131,16 +133,16 @@ type ConfirmOrderHandler struct {
 
 // NewConfirmOrderHandler wires the handler.
 func NewConfirmOrderHandler(
-	uow pg.UnitOfWork, orders order.Repository, enqueuer OutboxEnqueuer,
+	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, enqueuer OutboxEnqueuer,
 	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time,
 ) ConfirmOrderHandler {
-	if accounts == nil || exposure == nil || rules == nil {
-		panic("command: NewConfirmOrderHandler needs the customer accounts, the exposure reader and the credit rules")
+	if accounts == nil || exposure == nil || rules == nil || quotations == nil {
+		panic("command: NewConfirmOrderHandler needs the quotations, the customer accounts, the exposure reader and the credit rules")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ConfirmOrderHandler{uow: uow, orders: orders, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
+	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
 }
 
 // Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
@@ -188,11 +190,22 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	}
 	standard := customeraccount.ResolveTerms(nil, acc, rules.DefaultTermsDays)
 	terms := standard
-	if cmd.TermsDays != nil {
-		if *cmd.TermsDays > standard && !cmd.CanManageCredit {
+	// the terms asked for: the confirm's own request, else the quotation's
+	asked := cmd.TermsDays
+	if asked == nil {
+		days, ok, qerr := h.quotedTerms(ctx, cmd.TenantID, o)
+		if qerr != nil {
+			return nil, qerr
+		}
+		if ok {
+			asked = &days
+		}
+	}
+	if asked != nil {
+		if *asked > standard && !cmd.CanManageCredit {
 			return nil, ErrTermsNeedManage
 		}
-		terms = *cmd.TermsDays
+		terms = *asked
 	}
 	if err := o.SnapshotCreditTerms(terms); err != nil {
 		return nil, err
@@ -218,6 +231,21 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 		warnings[i] = string(r)
 	}
 	return warnings, nil
+}
+
+// quotedTerms is the credit terms the order's approved quotation asked for (nil = none asked).
+func (h ConfirmOrderHandler) quotedTerms(ctx context.Context, tid tenant.ID, o *order.Order) (days int, asked bool, err error) {
+	q, err := h.quotations.GetByID(ctx, tid, o.ApprovedQuotationID())
+	if err != nil {
+		if errors.Is(err, quotation.ErrNotFound) {
+			return 0, false, nil
+		}
+		return 0, false, fmt.Errorf("read the quotation's credit terms: %w", err)
+	}
+	if t := q.CreditTermsDays(); t != nil {
+		return *t, true, nil
+	}
+	return 0, false, nil
 }
 
 func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) integrationevents.OrderConfirmedV1 {

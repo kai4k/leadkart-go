@@ -156,7 +156,7 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewOutboxEnqueuer(), accounts, accounts, policy, time.Now)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, policy, time.Now)
 
 	ids := []order.ID{tokenPaidOrder(t, tx, tid, lead, actor), tokenPaidOrder(t, tx, tid, lead, actor)}
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))

@@ -15,7 +15,7 @@ const getQuotationByID = `-- name: GetQuotationByID :one
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, credit_terms_days
 FROM   orders.quotations
 WHERE  id = $1
 `
@@ -37,6 +37,7 @@ func (q *Queries) GetQuotationByID(ctx context.Context, id pgtype.UUID) (OrdersQ
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
+		&i.CreditTermsDays,
 	)
 	return i, err
 }
@@ -45,7 +46,7 @@ const getQuotationByIDForUpdate = `-- name: GetQuotationByIDForUpdate :one
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, credit_terms_days
 FROM   orders.quotations
 WHERE  id = $1
 FOR UPDATE
@@ -70,6 +71,7 @@ func (q *Queries) GetQuotationByIDForUpdate(ctx context.Context, id pgtype.UUID)
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
+		&i.CreditTermsDays,
 	)
 	return i, err
 }
@@ -80,12 +82,12 @@ INSERT INTO orders.quotations (
     id, tenant_id, customer_lead_id, state, revisions,
     approved_at, approved_by_membership_id,
     rejected_at, rejected_by_membership_id, rejection_reason,
-    created_at, created_by_membership_id, number_seq
+    created_at, created_by_membership_id, number_seq, credit_terms_days
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
     $8, $9, $10,
-    $11, $12, $13
+    $11, $12, $13, $14
 )
 `
 
@@ -103,6 +105,7 @@ type InsertQuotationParams struct {
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
+	CreditTermsDays        *int32
 }
 
 // Orders module — Quotation queries (ADR 0063). Tenant scoping via RLS (the
@@ -122,6 +125,7 @@ func (q *Queries) InsertQuotation(ctx context.Context, arg InsertQuotationParams
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
 		arg.NumberSeq,
+		arg.CreditTermsDays,
 	)
 	return err
 }
@@ -130,7 +134,7 @@ const listQuotationsPage = `-- name: ListQuotationsPage :many
 SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, credit_terms_days
 FROM   orders.quotations
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -170,6 +174,7 @@ type ListQuotationsPageRow struct {
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
+	CreditTermsDays        *int32
 }
 
 // Read model for the quotation list. Keyset on (created_at, id) DESC per ADR
@@ -210,6 +215,7 @@ func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPage
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 			&i.NumberSeq,
+			&i.CreditTermsDays,
 		); err != nil {
 			return nil, err
 		}
@@ -229,7 +235,8 @@ UPDATE orders.quotations SET
     approved_by_membership_id = $5,
     rejected_at               = $6,
     rejected_by_membership_id = $7,
-    rejection_reason          = $8
+    rejection_reason          = $8,
+    credit_terms_days         = $9
 WHERE id = $1
 `
 
@@ -242,6 +249,7 @@ type UpdateQuotationParams struct {
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
 	RejectionReason        string
+	CreditTermsDays        *int32
 }
 
 // Persists the mutable columns. Identity + creation facts never change.
@@ -255,6 +263,7 @@ func (q *Queries) UpdateQuotation(ctx context.Context, arg UpdateQuotationParams
 		arg.RejectedAt,
 		arg.RejectedByMembershipID,
 		arg.RejectionReason,
+		arg.CreditTermsDays,
 	)
 	return err
 }

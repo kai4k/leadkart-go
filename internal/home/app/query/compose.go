@@ -252,14 +252,14 @@ func invoicesToRaise(clk clock, w homefacts.WaitingOrders, nm resolved) *Invoice
 	return out
 }
 
-// paymentsAge reads what is owed. The buckets are the age of the invoice since it was
-// issued; "overdue" is past the company's default credit terms (the only due date Go has).
+// paymentsAge reads what is owed. The buckets are days past each invoice's stored due date
+// (not_due, 1-30, 31-60, 61-90, 90+); "overdue" is every past-due bucket.
 func paymentsAge(rc homefacts.Receivables) *PaymentsAge {
 	return &PaymentsAge{
 		ToCollectPaise: rc.ToCollectPaise, OverduePaise: rc.OverduePaise, CustomersOver30: rc.CustomersOver30,
 		Buckets: []Bucket{
-			{ID: "0-15", Paise: rc.Buckets.D0to15}, {ID: "16-30", Paise: rc.Buckets.D16to30},
-			{ID: "31-60", Paise: rc.Buckets.D31to60}, {ID: "60+", Paise: rc.Buckets.Over60},
+			{ID: "not_due", Paise: rc.Buckets.NotDue}, {ID: "1-30", Paise: rc.Buckets.D1to30},
+			{ID: "31-60", Paise: rc.Buckets.D31to60}, {ID: "61-90", Paise: rc.Buckets.D61to90}, {ID: "90+", Paise: rc.Buckets.Over90},
 		},
 	}
 }
@@ -289,15 +289,15 @@ func collections(clk clock, got []homefacts.DayAmount) *Collections {
 	return out
 }
 
-// paymentReminders lists the overdue invoices, oldest first: due is issued plus the default
-// terms (business time), days is how many whole days past it.
+// paymentReminders lists the overdue invoices, longest overdue first: due is the stored due
+// date, days is how many whole days past it.
 func paymentReminders(clk clock, rc homefacts.Receivables, nm resolved) *PaymentReminders {
 	oldest := head(rc.Oldest, HomeListRows)
 	out := &PaymentReminders{Count: rc.OverdueInvoices, Items: make([]PaymentReminder, 0, len(oldest))}
 	for _, r := range oldest {
 		out.Items = append(out.Items, PaymentReminder{
 			ID: r.InvoiceID, Ref: r.InvoiceNumber, Name: nm.lead(r.CustomerLeadID).Name,
-			Due: dueDate(clk, r.IssuedAt).Format(time.DateOnly), Days: daysOverdue(clk, r.IssuedAt), AmountPaise: r.OutstandingPaise,
+			Due: r.DueOn.Format(time.DateOnly), Days: daysOverdue(clk, r.DueOn), AmountPaise: r.OutstandingPaise,
 		})
 	}
 	return out
