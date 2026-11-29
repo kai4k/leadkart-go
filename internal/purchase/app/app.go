@@ -1,0 +1,66 @@
+// Package app holds the Purchase Application facade, the mirror of internal/inventory/app per the TDL
+// Wild Workouts layout: an Application{Commands, Queries} struct aggregates concrete handler structs.
+// HTTP calls app.Commands.X.Handle(...) directly: no service interface, no mediator.
+package app
+
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+)
+
+// Application is the Purchase facade.
+type Application struct {
+	Commands Commands
+	Queries  Queries
+	// Now is the clock the HTTP layer reads for "today" (payables ageing, the summary). Nil is time.Now.
+	Now func() time.Time
+}
+
+// Commands aggregates all Purchase command handlers.
+type Commands struct {
+	CreateSupplier      command.CreateSupplierHandler
+	ChangeSupplier      command.ChangeSupplierHandler
+	CreateMaterial      command.CreateMaterialHandler
+	ChangeMaterial      command.ChangeMaterialHandler
+	CreatePurchaseOrder command.CreatePurchaseOrderHandler
+	ChangePurchaseOrder command.ChangePurchaseOrderHandler
+	PostGoodsReceipt    command.PostGoodsReceiptHandler
+	PostBill            command.PostBillHandler
+	AcceptBillVariance  command.AcceptBillVarianceHandler
+	RecordPayment       command.RecordPaymentHandler
+	IssueDebitNote      command.IssueDebitNoteHandler
+	RecordCreditNote    command.RecordCreditNoteHandler
+	SendJobWork         command.SendJobWorkHandler
+	ReceiveJobWork      command.ReceiveJobWorkHandler
+}
+
+// Queries aggregates all Purchase query handlers.
+type Queries struct {
+	ListSuppliers         query.ListSuppliersHandler
+	SupplierOptions       query.SupplierOptionsHandler
+	GetSupplier           query.GetSupplierHandler
+	SupplierStatement     query.SupplierStatementHandler
+	ListMaterials         query.ListMaterialsHandler
+	MaterialOptions       query.MaterialOptionsHandler
+	GetMaterial           query.GetMaterialHandler
+	ListMaterialMovements query.ListMaterialMovementsHandler
+	ListOrders            query.ListOrdersHandler
+	GetOrder              query.GetOrderHandler
+	ListReceipts          query.ListReceiptsHandler
+	GetReceipt            query.GetReceiptHandler
+	ListBills             query.ListBillsHandler
+	GetBill               query.GetBillHandler
+	ListPayables          query.ListPayablesHandler
+	PayablesAgeing        query.PayablesAgeingHandler
+	ListPayments          query.ListPaymentsHandler
+	GetPayment            query.GetPaymentHandler
+	ListDebitNotes        query.ListDebitNotesHandler
+	GetDebitNote          query.GetDebitNoteHandler
+	ListChallans          query.ListChallansHandler
+	GetChallan            query.GetChallanHandler
+	JobWorkBalances       query.JobWorkBalancesHandler
+	Itc04                 query.Itc04Handler
+	Summary               query.SummaryHandler
+}

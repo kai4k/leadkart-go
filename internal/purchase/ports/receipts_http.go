@@ -1,0 +1,120 @@
+package ports
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+)
+
+// receiptRoutes registers goods in:
+//
+//	POST /api/v1/purchase/goods-receipts                 post a receipt (purchase.receipts.manage; without an order also purchase.receipts.direct)
+//	GET  /api/v1/purchase/goods-receipts                 list (keyset; ?to_bill=true&supplier_id=)
+//	GET  /api/v1/purchase/goods-receipts/{receiptId}     read, with the bills that cover it
+func (s server) receiptRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
+	mux.Handle("POST /api/v1/purchase/goods-receipts", h(manage, s.postReceipt))
+	mux.Handle("GET /api/v1/purchase/goods-receipts", h(read, s.listReceipts))
+	mux.Handle("GET /api/v1/purchase/goods-receipts/{receiptId}", h(read, s.getReceipt))
+}
+
+func (s server) readReceipt(ctx context.Context, tid tenant.ID, id string) (GoodsReceiptDto, error) {
+	v, err := s.a.Queries.GetReceipt.Handle(ctx, query.GetReceiptQuery{TenantID: tid, ReceiptID: goodsreceipt.ID(id)})
+	if err != nil {
+		return GoodsReceiptDto{}, err
+	}
+	return receiptDto(v), nil
+}
+
+// receiptLines turns the request lines into the command's, answering 400 for a malformed date.
+func receiptLines(w http.ResponseWriter, in []ReceiptLineRequest) ([]command.ReceiptLine, bool) {
+	out := make([]command.ReceiptLine, 0, len(in))
+	for _, l := range in {
+		mfg, ok := dateField(w, "mfg_date", l.MfgDate)
+		if !ok {
+			return nil, false
+		}
+		exp, ok := dateField(w, "expiry_date", l.ExpiryDate)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, command.ReceiptLine{Kind: goodsreceipt.LineKind(l.Kind), ItemID: l.ItemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber,
+			MfgDate: mfg, ExpiryDate: exp, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty})
+	}
+	return out, true
+}
+
+func (s server) postReceipt(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	var req GoodsReceiptRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	// a receipt without an order is the PO-less permission's (owner decision 2026-11-30)
+	if req.PurchaseOrderID == "" && !hasPermission(r, permission.IdentityPermissions.Purchase.Receipts.Direct) {
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeDirectNotAllowed, "a receipt without a purchase order needs the purchase.receipts.direct permission")
+		return
+	}
+	receivedOn, ok := dateField(w, "received_on", req.ReceivedOn)
+	if !ok {
+		return
+	}
+	lines, ok := receiptLines(w, req.Lines)
+	if !ok {
+		return
+	}
+	out, err := s.a.Commands.PostGoodsReceipt.Handle(r.Context(), command.PostGoodsReceiptCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
+		PurchaseOrderID: req.PurchaseOrderID, SupplierRef: req.SupplierRef, ReceivedOn: receivedOn, Notes: req.Notes, Lines: lines})
+	if err != nil {
+		s.fail(w, r, err, "post goods receipt")
+		return
+	}
+	created(w, out.ReceiptID.String(), out.Number, out.Warnings)
+}
+
+func (s server) getReceipt(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "receiptId")
+	if !ok {
+		return
+	}
+	dto, err := s.readReceipt(r.Context(), tid, id)
+	if err != nil {
+		s.fail(w, r, err, "get goods receipt")
+		return
+	}
+	writeOK(w, dto)
+}
+
+func (s server) listReceipts(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	p, ok := pageQuery(w, r)
+	if !ok {
+		return
+	}
+	supplierID, ok := optionalID(w, r, "supplier_id")
+	if !ok {
+		return
+	}
+	page, err := s.a.Queries.ListReceipts.Handle(r.Context(), query.ListReceiptsQuery{TenantID: tid, Page: p,
+		Filter: query.ReceiptFilter{ToBill: r.URL.Query().Get("to_bill") == "true", Supplier: supplierID}})
+	if err != nil {
+		s.fail(w, r, err, "list goods receipts")
+		return
+	}
+	writeOK(w, listOf(page, receiptRowDto))
+}

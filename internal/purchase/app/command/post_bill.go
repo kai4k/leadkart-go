@@ -75,13 +75,15 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 	if err := requireTenant("post bill", cmd.TenantID); err != nil {
 		return PostBillResult{}, err
 	}
+	// The company's state is read BEFORE the transaction opens: it comes from Identity on a connection
+	// of its own, and taking a second connection inside the bill's transaction is the pool-deadlock shape.
+	companyState, err := h.company.StateCode(ctx, cmd.TenantID)
+	if err != nil {
+		return PostBillResult{}, err
+	}
 	var out PostBillResult
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
-		if err != nil {
-			return err
-		}
-		companyState, err := h.company.StateCode(ctx, cmd.TenantID)
 		if err != nil {
 			return err
 		}

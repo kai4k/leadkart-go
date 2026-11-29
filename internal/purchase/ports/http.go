@@ -1,0 +1,174 @@
+package ports
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/purchase/app"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+)
+
+// server carries what every Purchase handler needs: the logger and the application facade.
+type server struct {
+	log *slog.Logger
+	a   app.Application
+}
+
+// AddRoutes registers the Purchase HTTP handlers on mux per Mat Ryer 2024 canon, all under /api/v1/purchase/.
+//
+// Per-handler permission gates (the closed catalogue, ADR 0036):
+//
+//	suppliers   purchase.suppliers.read / .manage
+//	orders      purchase.orders.read / .manage
+//	receipts    purchase.orders.read (GET) / purchase.receipts.manage (POST; purchase.receipts.direct to post without an order)
+//	bills       purchase.bills.read / .manage (debit notes take .manage too)
+//	payments    purchase.payments.read / .record (payables take .read)
+//	materials   purchase.materials.read / .manage
+//	job work    purchase.jobwork.read / .manage
+//	summary     any purchase read permission
+//
+// There is no purchase-order approval (owner decision 2026-11-30): placing an order needs only .manage.
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+	if verifier == nil || stampValidator == nil {
+		return
+	}
+	if a.Now == nil {
+		a.Now = time.Now
+	}
+	s := server{log: log, a: a}
+	pu := permission.IdentityPermissions.Purchase
+	gate := func(name string) func(http.Handler) http.Handler {
+		return authn.RequirePermission(verifier, stampValidator, name)
+	}
+	h := func(name string, fn http.HandlerFunc) http.Handler { return gate(name)(fn) }
+
+	s.supplierRoutes(mux, h, pu.Suppliers.Read, pu.Suppliers.Manage)
+	s.materialRoutes(mux, h, pu.Materials.Read, pu.Materials.Manage)
+	s.orderRoutes(mux, h, pu.Orders.Read, pu.Orders.Manage)
+	s.receiptRoutes(mux, h, pu.Orders.Read, pu.Receipts.Manage)
+	s.billRoutes(mux, h, pu.Bills.Read, pu.Bills.Manage)
+	s.paymentRoutes(mux, h, pu.Payments.Read, pu.Payments.Record)
+	s.debitNoteRoutes(mux, h, pu.Bills.Read, pu.Bills.Manage)
+	s.jobWorkRoutes(mux, h, pu.JobWork.Read, pu.JobWork.Manage)
+	mux.Handle("GET /api/v1/purchase/summary", authn.RequireAnyPermission(verifier, stampValidator,
+		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read, pu.Materials.Read, pu.JobWork.Read)(http.HandlerFunc(s.getSummary)))
+}
+
+// routeAdder is how an area registers its routes: it wraps a handler in its permission gate.
+type routeAdder = func(permission string, fn http.HandlerFunc) http.Handler
+
+// ----- shared handler helpers ------------------------------------------------------------
+
+// actorTenant resolves the caller's membership and company, writing 401 and returning ok=false on failure.
+func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, bool) {
+	c, ok := authn.ClaimsFromContext(r.Context())
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return "", "", false
+	}
+	eff, ok := authn.EffectiveTenantID(r.Context())
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return "", "", false
+	}
+	return membership.ID(c.MembershipID), tenant.ID(eff), true
+}
+
+// pathID reads a canonical UUID path value, answering 400 for anything else.
+func pathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	id, ok := authn.CanonicalID(r.PathValue(name))
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidID, name+" must be a UUID")
+		return "", false
+	}
+	return id, true
+}
+
+// optionalID reads an optional canonical UUID query value ("" = none), answering 400 for a bad one.
+func optionalID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return "", true
+	}
+	id, ok := authn.CanonicalID(raw)
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidID, name+" must be a UUID")
+		return "", false
+	}
+	return id, true
+}
+
+// decode reads a JSON body, answering 400 for malformed input. Unknown fields are refused: a typo in a
+// field name must not silently drop a quantity or a rate.
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON for this route")
+		return false
+	}
+	return true
+}
+
+// dateField parses a required-or-optional YYYY-MM-DD body field, answering 400 for a malformed one.
+func dateField(w http.ResponseWriter, field, raw string) (time.Time, bool) {
+	d, parsed := parseDay(raw)
+	if !parsed {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidDate, errDate(field))
+		return time.Time{}, false
+	}
+	return d, true
+}
+
+// pageQuery reads the keyset position of a list from the query string, answering 400 for a bad cursor or page size.
+func pageQuery(w http.ResponseWriter, r *http.Request) (query.Page, bool) {
+	q := r.URL.Query()
+	cursor, err := pagination.Decode(q.Get("cursor"))
+	if err != nil {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+		return query.Page{}, false
+	}
+	size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+	if !ok {
+		return query.Page{}, false
+	}
+	return query.Page{Cursor: cursor, PageSize: size}, true
+}
+
+// created answers a create: 201 with the new id, its number and any warnings (ADR 0074's own envelope for a create).
+func created(w http.ResponseWriter, id, number string, warnings []string) {
+	httpanswer.WriteJSON(w, http.StatusCreated, CreatedResponse{ID: id, Number: number, Warnings: warnings})
+}
+
+// answerWrite answers a write on an existing resource (ADR 0074): the resource as its GET returns it to a
+// caller who holds the GET's permission, else 204; a read that fails after the commit is logged and answers 204.
+func answerWrite[T any](w http.ResponseWriter, r *http.Request, s server, readPerm, op string, err error, read func(ctx context.Context) (T, error)) { // arch-test:bare-any-generic — carries the response DTO; T is only marshalled.
+	httpanswer.Answer(w, r, httpanswer.Mutation[T]{
+		Log: s.log, What: "purchase: read after " + op, Status: http.StatusOK, Err: err,
+		MapErr:    func(w http.ResponseWriter, err error) { writeRefusal(w, s.log, r, err, op) },
+		MayRead:   func(ctx context.Context) bool { return authn.Satisfies(ctx, readPerm) },
+		Read:      read,
+		Hidden:    isNotFound,
+		WriteJSON: httpanswer.WriteJSON,
+	})
+}
+
+// writeOK answers 200 with a JSON body.
+func writeOK(w http.ResponseWriter, body any) { httpanswer.WriteJSON(w, http.StatusOK, body) }
+
+// fail logs and answers a failed read or command.
+func (s server) fail(w http.ResponseWriter, r *http.Request, err error, op string) {
+	writeRefusal(w, s.log, r, err, op)
+}
+
+// hasPermission reports whether the caller holds the permission.
+func hasPermission(r *http.Request, name string) bool { return authn.Satisfies(r.Context(), name) }

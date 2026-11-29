@@ -1,0 +1,15 @@
+package ports
+
+// Closed catalogue of the generic error codes the Purchase HTTP layer emits. Wire-stable. The codes of
+// domain refusals live beside their sentinels in refusals.go.
+const (
+	errCodeInvalidBody      = "invalid_body"
+	errCodeInvalidID        = "invalid_id"
+	errCodeInvalidCursor    = "invalid_cursor"
+	errCodeInvalidFilter    = "invalid_filter"
+	errCodeInvalidDate      = "invalid_date"
+	errCodeDirectNotAllowed = "direct_receipt_not_allowed"
+	errCodeForbidden        = "forbidden"
+	errCodeUnauthenticated  = "unauthenticated"
+	errCodeInternalError    = "internal_error"
+)

@@ -1,0 +1,261 @@
+package ports
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+)
+
+// day renders a date-only value ("2026-11-30"); the zero time renders "".
+func day(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.DateOnly)
+}
+
+func dayPtr(t *time.Time) *string {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	s := day(*t)
+	return &s
+}
+
+func dayZeroNil(t time.Time) *string { return dayPtr(&t) }
+
+func number(k docnumber.Kind, seq int64) string { return docnumber.Format(k, seq) }
+
+// parseDay parses a YYYY-MM-DD request field; ok is false for a malformed value. An empty value is the zero time.
+func parseDay(s string) (time.Time, bool) {
+	if s == "" {
+		return time.Time{}, true
+	}
+	t, err := time.Parse(time.DateOnly, s)
+	return t, err == nil
+}
+
+// listOf maps a keyset page of rows to its wire envelope.
+func listOf[R, D any](p pagination.Page[R], conv func(R) D) ListResponse[D] { // arch-test:bare-any-generic — a JSON envelope mapper; both types are only marshalled.
+	out := ListResponse[D]{Items: make([]D, 0, len(p.Items)), HasMore: p.HasMore, NextCursor: p.NextCursor}
+	for _, r := range p.Items {
+		out.Items = append(out.Items, conv(r))
+	}
+	return out
+}
+
+func linked(in []query.LinkedDoc) []LinkedDocDto {
+	out := make([]LinkedDocDto, 0, len(in))
+	for _, d := range in {
+		kind := docnumber.KindGoodsReceipt
+		if d.Kind == "bill" {
+			kind = docnumber.KindBill
+		}
+		out = append(out, LinkedDocDto{Kind: d.Kind, ID: d.ID, Number: number(kind, d.Number), Label: d.Label})
+	}
+	return out
+}
+
+func supplierDto(v query.SupplierView) SupplierDto {
+	s, d := v.Supplier, v.Supplier.Details()
+	return SupplierDto{ID: s.ID().String(), Name: d.Name, Kind: string(d.Kind), GSTIN: d.GSTIN, PAN: d.PAN, StateCode: d.StateCode, Address: d.Address,
+		Phone: d.Phone, Email: d.Email, PaymentTermsDays: d.PaymentTermsDays, MSMEUdyam: d.MSMEUdyam, MSMECategory: string(d.MSMECategory),
+		DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(), OutstandingPaise: v.OutstandingPaise, OnAccountPaise: v.OnAccountPaise,
+		Version: s.Version(), CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt()}
+}
+
+func supplierRowDto(r query.SupplierRow) SupplierRowDto {
+	return SupplierRowDto{ID: r.ID, Name: r.Name, Kind: r.Kind, GSTIN: r.GSTIN, StateCode: r.StateCode, Phone: r.Phone, PaymentTermsDays: r.PaymentTermsDays,
+		MSMECategory: r.MSMECategory, IsActive: r.Active, CreatedAt: r.CreatedAt}
+}
+
+func ledgerRowDto(r query.LedgerRow) LedgerRowDto {
+	kind := docnumber.KindBill
+	switch r.Kind {
+	case "payment":
+		kind = docnumber.KindPayment
+	case "debit_note":
+		kind = docnumber.KindDebitNote
+	}
+	return LedgerRowDto{Kind: r.Kind, DocumentID: r.DocID, Number: number(kind, r.Number), Date: day(r.DocDate), DebitPaise: r.DebitPaise,
+		CreditPaise: r.CreditPaise, CreatedAt: r.CreatedAt}
+}
+
+func materialDto(v query.MaterialStock) MaterialDto {
+	m, d := v.Material, v.Material.Details()
+	return MaterialDto{ID: m.ID().String(), Name: d.Name, Unit: d.Unit, HSN: d.HSN, GSTRateBps: d.GSTRateBps, ReorderLevel: d.ReorderLevel,
+		QuantityOnHand: m.OnHand(), IsActive: m.IsActive(), Version: m.Version(), CreatedAt: m.CreatedAt(), UpdatedAt: m.UpdatedAt()}
+}
+
+func materialRowDto(r query.MaterialRow) MaterialRowDto {
+	return MaterialRowDto{ID: r.ID, Name: r.Name, Unit: r.Unit, HSN: r.HSN, GSTRateBps: r.GSTRateBps, ReorderLevel: r.ReorderLevel,
+		QuantityOnHand: r.OnHand, IsActive: r.Active, CreatedAt: r.CreatedAt}
+}
+
+func movementDto(r query.MovementRow) MovementDto {
+	return MovementDto{ID: r.ID, Kind: r.Kind, Quantity: r.Quantity, OnHandAfter: r.OnHandAfter, Reference: r.Reference, OccurredAt: r.OccurredAt}
+}
+
+func orderDto(v query.OrderView) PurchaseOrderDto {
+	po := v.Order
+	lines := make([]POLineDto, 0, len(po.Lines()))
+	for _, l := range po.Lines() {
+		lines = append(lines, POLineDto{LineNo: l.LineNo, Kind: string(l.Kind), ItemID: l.ItemID, Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps,
+			OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, ReceivedFreeQty: l.ReceivedFreeQty})
+	}
+	return PurchaseOrderDto{ID: po.ID().String(), Number: number(docnumber.KindPurchaseOrder, po.NumberSeq()), SupplierID: po.SupplierID(), SupplierName: v.SupplierName,
+		State: string(po.State()), ExpectedOn: dayPtr(po.ExpectedOn()), Notes: po.Notes(), Reason: po.Reason(), Lines: lines, TotalPaise: po.Total(),
+		Receipts: linked(v.Receipts), Version: po.Version(), CreatedAt: po.CreatedAt(), UpdatedAt: po.UpdatedAt()}
+}
+
+func orderRowDto(r query.OrderRow) PurchaseOrderRowDto {
+	return PurchaseOrderRowDto{ID: r.ID, Number: number(docnumber.KindPurchaseOrder, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName,
+		State: r.State, ExpectedOn: dayPtr(r.ExpectedOn), TotalPaise: r.TotalPaise, CreatedAt: r.CreatedAt}
+}
+
+func receiptDto(v query.ReceiptView) GoodsReceiptDto {
+	g := v.Receipt
+	lines := make([]ReceiptLineDto, 0, len(g.Lines()))
+	for _, l := range g.Lines() {
+		lines = append(lines, ReceiptLineDto{LineNo: l.LineNo, Kind: string(l.Kind), ItemID: l.ItemID, Description: l.Description, POLineNo: l.POLineNo, HSN: l.HSN,
+			GSTRateBps: l.GSTRateBps, BatchNumber: l.BatchNumber, MfgDate: dayZeroNil(l.MfgDate), ExpiryDate: dayZeroNil(l.ExpiryDate), MRPPaise: l.MRPPaise,
+			RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty, BatchID: l.BatchID, BilledQty: l.BilledQty})
+	}
+	return GoodsReceiptDto{ID: g.ID().String(), Number: number(docnumber.KindGoodsReceipt, g.NumberSeq()), SupplierID: g.SupplierID(), SupplierName: v.SupplierName,
+		PurchaseOrderID: g.PurchaseOrderID(), SupplierRef: g.SupplierRef(), ReceivedOn: day(g.ReceivedOn()), Billing: string(g.Billing()), Notes: g.Notes(),
+		Lines: lines, Bills: linked(v.Bills), Version: g.Version(), CreatedAt: g.CreatedAt()}
+}
+
+func receiptRowDto(r query.ReceiptRow) GoodsReceiptRowDto {
+	return GoodsReceiptRowDto{ID: r.ID, Number: number(docnumber.KindGoodsReceipt, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName,
+		PurchaseOrderID: r.PurchaseOrderID, SupplierRef: r.SupplierRef, ReceivedOn: day(r.ReceivedOn), Billing: r.Billing, CreatedAt: r.CreatedAt}
+}
+
+func billDto(v query.BillView) BillDto {
+	b := v.Bill
+	lines := make([]BillLineDto, 0, len(b.Lines()))
+	for _, l := range b.Lines() {
+		lines = append(lines, BillLineDto{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description, HSN: l.HSN,
+			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
+	}
+	t := b.Tax()
+	return BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
+		InvoiceNo: b.InvoiceNo(), FiscalYear: b.FiscalYear(), BillDate: day(b.BillDate()), DueOn: day(b.DueOn()), Review: string(b.Review()),
+		ITCEligible: b.ITCEligible(), SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
+		CGSTPaise: t.CGST, SGSTPaise: t.SGST, IGSTPaise: t.IGST, TotalPaise: b.Total(), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
+		OutstandingPaise: b.Outstanding(), Version: b.Version(), CreatedAt: b.CreatedAt(), UpdatedAt: b.UpdatedAt()}
+}
+
+func billRowDto(r query.BillRow) BillRowDto {
+	return BillRowDto{ID: r.ID, Number: number(docnumber.KindBill, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, InvoiceNo: r.InvoiceNo,
+		BillDate: day(r.BillDate), DueOn: day(r.DueOn), Review: r.Review, TotalPaise: r.TotalPaise, OutstandingPaise: r.OutstandingPaise, CreatedAt: r.CreatedAt}
+}
+
+func payableRowDto(r query.PayableRow) PayableRowDto {
+	return PayableRowDto{ID: r.ID, Number: number(docnumber.KindBill, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, InvoiceNo: r.InvoiceNo,
+		BillDate: day(r.BillDate), DueOn: day(r.DueOn), Review: r.Review, TotalPaise: r.TotalPaise, OutstandingPaise: r.OutstandingPaise, DaysPastDue: r.DaysPastDue}
+}
+
+func bucketDto(b query.Bucket) BucketDto {
+	return BucketDto{Count: b.Count, AmountPaise: b.AmountPaise}
+}
+
+func ageingDto(a query.Ageing) AgeingDto {
+	return AgeingDto{NotDue: bucketDto(a.NotDue), Days1To15: bucketDto(a.Days1To15), Days16To30: bucketDto(a.Days16To30), Days31To60: bucketDto(a.Days31To60),
+		Over60: bucketDto(a.Over60), DueSoon: bucketDto(a.DueSoon)}
+}
+
+func paymentDto(v query.PaymentView) PaymentDto {
+	p := v.Payment
+	allocs := make([]AllocationDto, 0, len(p.Allocations()))
+	for _, a := range p.Allocations() {
+		allocs = append(allocs, AllocationDto{BillID: a.BillID, AmountPaise: a.AmountPaise})
+	}
+	return PaymentDto{ID: p.ID().String(), Number: number(docnumber.KindPayment, p.NumberSeq()), SupplierID: p.SupplierID(), SupplierName: v.SupplierName,
+		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()), Allocations: allocs,
+		OnAccountPaise: p.OnAccountPaise(), CreatedAt: p.CreatedAt()}
+}
+
+func paymentRowDto(r query.PaymentRow) PaymentRowDto {
+	return PaymentRowDto{ID: r.ID, Number: number(docnumber.KindPayment, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, AmountPaise: r.AmountPaise,
+		Method: r.Method, Reference: r.Reference, PaidOn: day(r.PaidOn), OnAccountPaise: r.OnAccountPaise, CreatedAt: r.CreatedAt}
+}
+
+func debitNoteDto(v query.DebitNoteView) DebitNoteDto {
+	d := v.Note
+	lines := make([]DebitNoteLineDto, 0, len(d.Lines()))
+	for _, l := range d.Lines() {
+		lines = append(lines, DebitNoteLineDto{LineNo: l.LineNo, ProductID: l.ProductID, BatchID: l.BatchID, Description: l.Description, HSN: l.HSN,
+			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise})
+	}
+	return DebitNoteDto{ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
+		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, AmountPaise: d.Amount(), CreatedAt: d.CreatedAt()}
+}
+
+func debitNoteRowDto(r query.DebitNoteRow) DebitNoteRowDto {
+	return DebitNoteRowDto{ID: r.ID, Number: number(docnumber.KindDebitNote, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, BillID: r.BillID,
+		Reason: r.Reason, SupplierCreditRef: r.SupplierCreditRef, AmountPaise: r.AmountPaise, CreatedAt: r.CreatedAt}
+}
+
+func challanDto(v query.ChallanView) ChallanDto {
+	c := v.Challan
+	lines := make([]ChallanLineDto, 0, len(c.Lines()))
+	for _, l := range c.Lines() {
+		lines = append(lines, ChallanLineDto{LineNo: l.LineNo, MaterialID: l.MaterialID, Description: l.Description, HSN: l.HSN, UQC: l.UQC, QtySent: l.QtySent,
+			ValuePaise: l.ValuePaise, QtyReturned: l.QtyReturned, QtyConsumed: l.QtyConsumed, Balance: l.Balance()})
+	}
+	receipts := make([]ChallanReceiptDto, 0, len(c.Receipts()))
+	for _, r := range c.Receipts() {
+		rl := make([]ChallanReceiptLineDto, 0, len(r.Lines))
+		for _, x := range r.Lines {
+			rl = append(rl, ChallanReceiptLineDto{LineNo: x.LineNo, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed})
+		}
+		receipts = append(receipts, ChallanReceiptDto{ReceiptNo: r.ReceiptNo, ReceivedOn: day(r.ReceivedOn), ChallanRef: r.ChallanRef, Lines: rl,
+			FGDescription: r.FGDescription, FGQty: r.FGQty, GRNID: r.GRNID})
+	}
+	return ChallanDto{ID: c.ID().String(), Number: number(docnumber.KindJobWork, c.NumberSeq()), JobWorkerID: c.JobWorkerID(), JobWorkerName: v.JobWorkerName,
+		ChallanDate: day(c.ChallanDate()), ReturnDueOn: day(c.ReturnDueOn()), Purpose: c.Purpose(), State: string(c.State()), Lines: lines, Receipts: receipts,
+		TotalValue: c.TotalValue(), Version: c.Version(), CreatedAt: c.CreatedAt(), UpdatedAt: c.UpdatedAt()}
+}
+
+func challanRowDto(r query.ChallanRow) ChallanRowDto {
+	return ChallanRowDto{ID: r.ID, Number: number(docnumber.KindJobWork, r.Number), JobWorkerID: r.JobWorkerID, JobWorkerName: r.JobWorkerName,
+		ChallanDate: day(r.ChallanDate), State: r.State, ValuePaise: r.ValuePaise, CreatedAt: r.CreatedAt}
+}
+
+func balanceDto(r query.BalanceRow) BalanceDto {
+	return BalanceDto{JobWorkerID: r.JobWorkerID, JobWorkerName: r.JobWorkerName, MaterialID: r.MaterialID, Description: r.Description, UQC: r.UQC,
+		QtySent: r.QtySent, QtyReturned: r.QtyReturned, QtyConsumed: r.QtyConsumed, Balance: r.Balance, OldestChallanDate: dayPtr(r.OldestChallanDate)}
+}
+
+func itc04Dto(v query.Itc04) Itc04Dto {
+	out := Itc04Dto{From: day(v.From), To: day(v.To), Sent: make([]Itc04SentDto, 0, len(v.Sent)), Received: make([]Itc04ReceivedDto, 0, len(v.Received))}
+	for _, s := range v.Sent {
+		out.Sent = append(out.Sent, Itc04SentDto{ChallanNo: s.ChallanNo, ChallanDate: day(s.ChallanDate), GSTIN: s.GSTIN, StateCode: s.StateCode, JobWorker: s.JobWorker,
+			LineNo: s.LineNo, Description: s.Description, HSN: s.HSN, UQC: s.UQC, Qty: s.Qty, ValuePaise: s.ValuePaise})
+	}
+	for _, r := range v.Received {
+		out.Received = append(out.Received, Itc04ReceivedDto{ChallanNo: r.ChallanNo, ChallanDate: day(r.ChallanDate), GSTIN: r.GSTIN, StateCode: r.StateCode, JobWorker: r.JobWorker,
+			ReceiptNo: r.ReceiptNo, ReceivedOn: day(r.ReceivedOn), ReceiptRef: r.ReceiptRef, LineNo: r.LineNo, Description: r.Description, HSN: r.HSN, UQC: r.UQC,
+			QtyReturned: r.QtyReturned, QtyConsumed: r.QtyConsumed})
+	}
+	return out
+}
+
+func summaryDto(s query.Summary) SummaryDto {
+	out := SummaryDto{OrdersAwaiting: s.OrdersAwaiting, OrdersLate: s.OrdersLate, OrdersDueToday: s.OrdersDueToday, ReceiptsToBill: s.ReceiptsToBill, BillsHeld: s.BillsHeld,
+		MaterialsBelowReorder: s.MaterialsBelowReorder, Ageing: ageingDto(s.Ageing), Awaiting: make([]PurchaseOrderRowDto, 0, len(s.Awaiting)), Due: make([]PayableRowDto, 0, len(s.Due))}
+	for _, o := range s.Awaiting {
+		out.Awaiting = append(out.Awaiting, orderRowDto(o))
+	}
+	for _, d := range s.Due {
+		out.Due = append(out.Due, payableRowDto(d))
+	}
+	return out
+}
+
+// errDate is the 400 detail of a malformed date field.
+func errDate(field string) string { return fmt.Sprintf("%s must be a date as YYYY-MM-DD", field) }
