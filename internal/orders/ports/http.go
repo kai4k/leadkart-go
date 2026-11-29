@@ -277,10 +277,13 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		id, err := a.Commands.CreateQuotation.Handle(r.Context(), command.CreateQuotationCommand{
 			TenantID: tid, CustomerLeadID: lead,
 			Items: items, Note: req.Note, CreatedByMembershipID: actor, CreditTermsDays: req.CreditTermsDays,
+			CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})
 		switch {
 		case err == nil:
 			httpanswer.WriteJSON(w, http.StatusCreated, CreateQuotationResponse{QuotationID: id.String()})
+		case errors.Is(err, command.ErrTermsNeedManage):
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -335,6 +338,7 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
 			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor, CreditTermsDays: req.CreditTermsDays,
+			CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})
 		writeQuotationResult(w, log, r, a, tid, id, "revise quotation", err)
 	})

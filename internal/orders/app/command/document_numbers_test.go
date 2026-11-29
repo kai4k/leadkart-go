@@ -32,10 +32,11 @@ func TestQuotationHandlers_PanicOnAMissingDependency(t *testing.T) {
 	qid := func() quotation.ID { return quotation.ID(uuid.NewString()) }
 	oid := func() order.ID { return order.ID(uuid.NewString()) }
 	for name, build := range map[string]func(){
-		"create, no uow":       func() { command.NewCreateQuotationHandler(nil, quotes, numbers, nil, qid) },
-		"create, no store":     func() { command.NewCreateQuotationHandler(fakeUoW{}, nil, numbers, nil, qid) },
-		"create, no numbers":   func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, nil, nil, qid) },
-		"create, no ids":       func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, nil, nil) },
+		"create, no uow":       func() { command.NewCreateQuotationHandler(nil, quotes, numbers, std30(), nil, qid) },
+		"create, no store":     func() { command.NewCreateQuotationHandler(fakeUoW{}, nil, numbers, std30(), nil, qid) },
+		"create, no numbers":   func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, nil, std30(), nil, qid) },
+		"create, no ids":       func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, std30(), nil, nil) },
+		"create, no terms":     func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, nil, nil, qid) },
 		"approve, no uow":      func() { command.NewApproveQuotationHandler(nil, quotes, orders, numbers, nil, oid) },
 		"approve, no quotes":   func() { command.NewApproveQuotationHandler(fakeUoW{}, nil, orders, numbers, nil, oid) },
 		"approve, no orders":   func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, nil, numbers, nil, oid) },
@@ -56,7 +57,7 @@ func TestDocumentNumbers_QuotationsAndOrdersCountSeparately(t *testing.T) {
 	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
 	quotes, orders := quotationtest.NewFakeRepository(), ordertest.NewFakeRepository()
 	numbers := documentnumbertest.NewFakeAllocator()
-	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, func() quotation.ID { return quotation.ID(uuid.NewString()) })
+	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, std30(), now, func() quotation.ID { return quotation.ID(uuid.NewString()) })
 	approve := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, now, func() order.ID { return order.ID(uuid.NewString()) })
 
 	first, err := create.Handle(t.Context(), quoteCommand(tid, actor))
@@ -80,7 +81,7 @@ func TestDocumentNumbers_AFailedAllocationStoresNothing(t *testing.T) {
 	quotes := quotationtest.NewFakeRepository()
 	numbers := documentnumbertest.NewFakeAllocator()
 	numbers.Err = errors.New("sequence unavailable")
-	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, func() quotation.ID { return quotation.ID(uuid.NewString()) })
+	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, std30(), now, func() quotation.ID { return quotation.ID(uuid.NewString()) })
 	_, err := create.Handle(t.Context(), quoteCommand(tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())))
 	require.ErrorIs(t, err, numbers.Err)
 	require.Empty(t, quotes.Store)

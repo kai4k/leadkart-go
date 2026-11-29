@@ -77,7 +77,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 
 	// Create + approve quotation → order seeded.
 	numbers := documentnumbertest.NewFakeAllocator()
-	createQuote := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID)
+	createQuote := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, std30(), now, qID)
 	customerLead := uuid.NewString()
 	quoteID, err := createQuote.Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: customerLead,
@@ -175,7 +175,7 @@ func TestCancelOrder(t *testing.T) {
 	uow := fakeUoW{}
 
 	numbers := documentnumbertest.NewFakeAllocator()
-	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID).Handle(ctx, command.CreateQuotationCommand{
+	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, std30(), now, qID).Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(),
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})

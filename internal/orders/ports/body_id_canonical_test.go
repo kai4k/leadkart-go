@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -27,6 +28,11 @@ import (
 )
 
 // inlineUoW runs the closure on the same context: the fakes have no transaction.
+// standard30 is a customer on 30-day standard terms.
+type standard30 struct{}
+
+func (standard30) StandardTerms(context.Context, tenant.ID, string) (int, error) { return 30, nil }
+
 type inlineUoW struct{}
 
 func (inlineUoW) WithinTx(ctx context.Context, _ pg.TxScope, fn func(ctx context.Context) error) error {
@@ -51,8 +57,8 @@ func newBodyIDWorld() *bodyIDWorld {
 		tid:  uuid.NewString(),
 		repo: repo,
 		app: app.Application{Leads: knownLeadSource{unusedLeadSource{}}, Commands: app.Commands{
-			CreateQuotation: command.NewCreateQuotationHandler(inlineUoW{}, repo, documentnumbertest.NewFakeAllocator(), now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
-			ReviseQuotation: command.NewReviseQuotationHandler(repo, now),
+			CreateQuotation: command.NewCreateQuotationHandler(inlineUoW{}, repo, documentnumbertest.NewFakeAllocator(), standard30{}, now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
+			ReviseQuotation: command.NewReviseQuotationHandler(repo, standard30{}, now),
 		}, Queries: app.Queries{
 			GetQuotation: query.NewGetQuotationHandler(repo, unusedLeadSource{}),
 		}},

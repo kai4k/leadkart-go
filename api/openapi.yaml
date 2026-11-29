@@ -5650,14 +5650,18 @@ paths:
       description: |
         Runs the credit gate first (only when the company turned `credit.enabled` on), inside the
         confirm transaction with the customer's credit lock held: the customer's exposure (open
-        receivables plus orders confirmed but not yet invoiced) plus this order against the limit, any
-        receivable past due plus `credit.overdue_grace_days` (when `credit.block_on_overdue`), and a
-        manual hold. Under `credit.enforcement=block` a hold is 409 `credit_hold` with the `reasons`
-        (`over_limit`, `overdue`, `on_hold`), `exposure_paise` and `limit_paise`; under `warn` the confirm
-        goes ahead and the answer carries `credit_warnings`. The body is optional: `credit_override_reason`
-        confirms past a hold and needs `orders.credit.override` (without it the hold stands);
-        `credit_terms_days` asks for credit terms for this order, and longer than the customer's standard
-        needs `orders.credit.manage` (403 `credit_terms_need_manage`). The order stores the terms it was
+        receivables plus orders confirmed but not yet invoiced, net of their payments) plus what is still
+        UNPAID of this order (its grand total less the payments it already has: an advance or a token is
+        no credit) against the limit, any receivable past due plus `credit.overdue_grace_days` (when
+        `credit.block_on_overdue`), and a manual hold. Under `credit.enforcement=block` a hold is 409
+        `credit_hold` with the `reasons` (`over_limit`, `overdue`, `on_hold`), `exposure_paise` and
+        `limit_paise`; under `warn` the confirm goes ahead and the answer carries `credit_warnings`. The
+        body is optional: `credit_override_reason` confirms past a hold and needs `orders.credit.override`
+        (a held confirm that carries a reason from a caller without it is 403 `credit_override_denied`);
+        `credit_terms_days` asks for credit terms for this order (else the quotation's), and longer than
+        the customer's standard needs `orders.credit.manage` of the CONFIRMER (403
+        `credit_terms_need_manage`; the standard may have changed since the quotation, so it is checked
+        again here). A confirmer without it may send the customer's standard terms instead. The order stores the terms it was
         confirmed under (`credit_terms_days`) and the invoice copies them; an override is recorded on the
         order (`credit_override`).
       parameters:
@@ -9383,7 +9387,7 @@ components:
         customer_lead_id: { type: string, format: uuid }
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         note:  { type: string }
-        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Credit terms this quotation asks for; the order carries them to the confirm, where longer than the customer''s standard needs `orders.credit.manage`. Absent = the standard terms.' }
+        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Credit terms this quotation asks for. Longer than the customer''s standard (the account''s own terms, else the company default) needs `orders.credit.manage` of the writer: 403 `credit_terms_need_manage` here, where they are typed; the confirm checks again against the confirmer. The order carries them to the confirm. Absent = the standard terms.' }
 
     CreateQuotationResponse:
       type: object
@@ -9397,7 +9401,7 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         note:  { type: string }
-        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Replaces the credit terms the quotation asks for; absent keeps them.' }
+        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'The credit terms this revision asks for. A revision is whole, like its items: absent goes back to the customer''s standard terms (send the current value to keep it). Longer than the standard needs `orders.credit.manage` (403 `credit_terms_need_manage`).' }
 
     RejectQuotationRequest:
       type: object

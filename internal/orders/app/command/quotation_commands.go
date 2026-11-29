@@ -34,8 +34,11 @@ type CreateQuotationCommand struct {
 	Items                 []CreateQuotationLineItem
 	Note                  string
 	CreatedByMembershipID membership.ID
-	// CreditTermsDays asks for credit terms for the order (nil = the customer's standard terms).
+	// CreditTermsDays asks for credit terms for the order (nil = the customer's standard terms). Longer
+	// than the customer's standard needs CanManageCredit (orders.credit.manage), so the rep learns it
+	// where they typed it; the confirm checks again, against the confirmer (RCV-I11).
 	CreditTermsDays *int
+	CanManageCredit bool
 }
 
 // CreateQuotationHandler creates the draft.
@@ -43,20 +46,21 @@ type CreateQuotationHandler struct {
 	uow        pg.UnitOfWork
 	quotations quotation.Repository
 	numbers    documentnumber.Allocator
+	standard   StandardTermsReader
 	now        func() time.Time
 	newID      func() quotation.ID
 }
 
 // NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
 // transaction that stores it, so a create that fails gives its number back (LB-8).
-func NewCreateQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
-	if uow == nil || quotations == nil || numbers == nil || newID == nil {
-		panic("command: NewCreateQuotationHandler uow, quotations, numbers and newID required")
+func NewCreateQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, standard StandardTermsReader, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
+	if uow == nil || quotations == nil || numbers == nil || newID == nil || standard == nil {
+		panic("command: NewCreateQuotationHandler uow, quotations, numbers, standard terms and newID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return CreateQuotationHandler{uow: uow, quotations: quotations, numbers: numbers, now: now, newID: newID}
+	return CreateQuotationHandler{uow: uow, quotations: quotations, numbers: numbers, standard: standard, now: now, newID: newID}
 }
 
 // Handle creates + persists the quotation, returning its new ID. The number is allocated and the
@@ -67,6 +71,9 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 	}
 	id := h.newID()
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := checkAskedTerms(ctx, h.standard, cmd.TenantID, cmd.CustomerLeadID, cmd.CreditTermsDays, cmd.CanManageCredit); err != nil {
+			return err
+		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindQuotation)
 		if err != nil {
 			return fmt.Errorf("allocate number: %w", err)
@@ -102,27 +109,37 @@ type ReviseQuotationCommand struct {
 	Items               []CreateQuotationLineItem
 	Note                string
 	RevisedByMembership membership.ID
-	// CreditTermsDays replaces the credit terms the quotation asks for; nil keeps them.
+	// CreditTermsDays is the credit terms the revision asks for: a revision is whole, like its items, so
+	// nil goes back to the customer's standard terms. Longer than the standard needs CanManageCredit.
 	CreditTermsDays *int
+	CanManageCredit bool
 }
 
 // ReviseQuotationHandler runs the revise transition.
 type ReviseQuotationHandler struct {
 	quotations quotation.Repository
+	standard   StandardTermsReader
 	now        func() time.Time
 }
 
 // NewReviseQuotationHandler wires the handler.
-func NewReviseQuotationHandler(quotations quotation.Repository, now func() time.Time) ReviseQuotationHandler {
+func NewReviseQuotationHandler(quotations quotation.Repository, standard StandardTermsReader, now func() time.Time) ReviseQuotationHandler {
+	if standard == nil {
+		panic("command: NewReviseQuotationHandler needs the standard terms")
+	}
 	if now == nil {
 		now = time.Now
 	}
-	return ReviseQuotationHandler{quotations: quotations, now: now}
+	return ReviseQuotationHandler{quotations: quotations, standard: standard, now: now}
 }
 
-// Handle appends the revision via the UpdateFn.
+// Handle appends the revision via the UpdateFn; [ErrTermsNeedManage] for terms beyond the customer's
+// standard from a caller without orders.credit.manage.
 func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationCommand) error {
 	return h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
+		if err := checkAskedTerms(ctx, h.standard, cmd.TenantID, string(q.CustomerLeadID()), cmd.CreditTermsDays, cmd.CanManageCredit); err != nil {
+			return false, fmt.Errorf("orders revise_quotation: %w", err)
+		}
 		if err := q.Revise(quotation.ReviseInput{
 			Items:               toDomainLineItems(cmd.Items),
 			Note:                cmd.Note,

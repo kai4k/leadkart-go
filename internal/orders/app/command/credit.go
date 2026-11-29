@@ -15,7 +15,61 @@ import (
 
 // ErrTermsNeedManage is returned when a confirm asks for credit terms longer than the customer's
 // standard terms without holding orders.credit.manage. Map to HTTP 403.
-var ErrTermsNeedManage = errors.New("orders confirm_order: terms longer than the customer's standard need orders.credit.manage")
+var ErrTermsNeedManage = errors.New("orders: credit terms longer than the customer's standard need orders.credit.manage")
+
+// ErrCreditOverrideDenied is returned when a held confirm carries an override reason from a caller
+// without orders.credit.override (rather than answering the hold as if no override was asked). Map to
+// HTTP 403.
+var ErrCreditOverrideDenied = errors.New("orders confirm_order: overriding a credit hold needs orders.credit.override")
+
+// StandardTermsReader answers a customer's standard credit terms (the account's own, else the company
+// default): terms asked for beyond them need orders.credit.manage, at the quotation and again at confirm.
+type StandardTermsReader interface {
+	StandardTerms(ctx context.Context, tenantID tenant.ID, customerLeadID string) (int, error)
+}
+
+// standardTerms is the [StandardTermsReader] over the customer accounts and the company's credit rules.
+type standardTerms struct {
+	accounts customeraccount.Repository
+	rules    CreditRulesReader
+}
+
+// NewStandardTerms wires a [StandardTermsReader].
+func NewStandardTerms(accounts customeraccount.Repository, rules CreditRulesReader) StandardTermsReader {
+	if accounts == nil || rules == nil {
+		panic("command: NewStandardTerms needs the customer accounts and the credit rules")
+	}
+	return standardTerms{accounts: accounts, rules: rules}
+}
+
+// StandardTerms implements [StandardTermsReader].
+func (s standardTerms) StandardTerms(ctx context.Context, tid tenant.ID, lead string) (int, error) {
+	rules, err := s.rules.CreditRules(ctx, tid)
+	if err != nil {
+		return 0, fmt.Errorf("read credit rules: %w", err)
+	}
+	acc, err := s.accounts.Get(ctx, tid, lead)
+	if err != nil {
+		return 0, fmt.Errorf("read customer account: %w", err)
+	}
+	return customeraccount.ResolveTerms(nil, acc, rules.DefaultTermsDays), nil
+}
+
+// checkAskedTerms refuses terms longer than the customer's standard from a caller without
+// orders.credit.manage ([ErrTermsNeedManage]); nil asks for nothing.
+func checkAskedTerms(ctx context.Context, standard StandardTermsReader, tid tenant.ID, lead string, asked *int, canManage bool) error {
+	if asked == nil || canManage {
+		return nil
+	}
+	days, err := standard.StandardTerms(ctx, tid, lead)
+	if err != nil {
+		return err
+	}
+	if *asked > days {
+		return ErrTermsNeedManage
+	}
+	return nil
+}
 
 // CreditHoldError is the credit gate stopping a confirm (HTTP 409 credit_hold): the reasons, the
 // customer's exposure and the limit it was judged against.

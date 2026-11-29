@@ -27,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -156,7 +157,7 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, policy, time.Now)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewPaymentRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, policy, time.Now)
 
 	ids := []order.ID{tokenPaidOrder(t, tx, tid, lead, actor), tokenPaidOrder(t, tx, tid, lead, actor)}
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -182,6 +183,37 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 		held++
 	}
 	require.Equal(t, 1, held, "exactly one of the two confirms is held: %v", errs)
+}
+
+// The gate judges what is still unpaid of the order, read in the confirm's own transaction: an order paid
+// in advance asks for no credit (RCV-I5). Unpaid, the 100,800 order breaks a 90,000 limit; paid in full
+// in advance, the same confirm goes through.
+func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	lead := uuid.NewString()
+	storeCreditPolicy(t, tx, tid, 90_000)
+	orders := adapters.NewOrderRepository(pool, tx)
+	accounts := adapters.NewCustomerAccountRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), payments, adapters.NewOutboxEnqueuer(), accounts, accounts, adapters.NewPolicyReplicaRepository(pool, tx), time.Now)
+	id := tokenPaidOrder(t, tx, tid, lead, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+
+	_, err := confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: id, ConfirmedByMembership: actor})
+	var hold *command.CreditHoldError
+	require.ErrorAs(t, err, &hold, "unpaid, the order is over the limit")
+
+	p, err := payment.New(payment.NewInput{
+		ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: id, Kind: payment.KindFull, Method: payment.MethodUPI, AmountPaise: 100_800,
+		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: actor,
+	})
+	require.NoError(t, err)
+	require.NoError(t, payments.Add(ctx, p))
+	_, err = confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: id, ConfirmedByMembership: actor})
+	require.NoError(t, err, "paid in advance, it asks for no credit")
 }
 
 // The shipped exposure statement reads each part through its own index under a custom and a generic

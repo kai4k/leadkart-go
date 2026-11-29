@@ -245,6 +245,8 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 	case errors.Is(err, quotation.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+	case errors.Is(err, command.ErrTermsNeedManage):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -273,6 +275,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		})
 	case errors.Is(err, command.ErrTermsNeedManage):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
+	case errors.Is(err, command.ErrCreditOverrideDenied):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeCreditOverrideDenied, err.Error())
 	case errors.Is(err, order.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 	case errors.Is(err, order.ErrTokenAlreadyRecorded):

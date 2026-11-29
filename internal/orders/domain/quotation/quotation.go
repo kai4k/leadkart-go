@@ -381,7 +381,8 @@ type ReviseInput struct {
 	Note                string
 	RevisedByMembership membership.ID
 	Now                 time.Time
-	// CreditTermsDays replaces the credit terms the quotation asks for; nil keeps them.
+	// CreditTermsDays is the credit terms the revision asks for, like its items: a revision is whole,
+	// so nil goes back to the customer's standard terms (RCV-M12).
 	CreditTermsDays *int
 }
 
@@ -431,9 +432,7 @@ func (q *Quotation) Revise(in ReviseInput) error {
 		RevisedByMembership: in.RevisedByMembership,
 	}
 	q.revisions = append(q.revisions, rev)
-	if in.CreditTermsDays != nil {
-		q.creditTermsDays = in.CreditTermsDays
-	}
+	q.creditTermsDays = in.CreditTermsDays
 	q.recordEvent(RevisedEvent{
 		QuotationID:         q.id,
 		TenantID:            q.tenantID,

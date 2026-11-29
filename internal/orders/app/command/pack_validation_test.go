@@ -33,7 +33,7 @@ func confirmedOrder(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.I
 	uow := fakeUoW{}
 
 	numbers := documentnumbertest.NewFakeAllocator()
-	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID).Handle(ctx, command.CreateQuotationCommand{
+	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, std30(), now, qID).Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(),
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})

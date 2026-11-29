@@ -76,6 +76,20 @@ func (k Kind) IsValid() bool {
 // IsNegative reports whether the kind takes money out of what an order has received.
 func (k Kind) IsNegative() bool { return k == KindRefund || k == KindChequeReturn }
 
+// NetPaise is what payments add up to for an order: receipts less refunds and cheque returns (the
+// receivables projection's `net`, in Go).
+func NetPaise(payments []*Payment) int64 {
+	var net int64
+	for _, p := range payments {
+		if p.Kind().IsNegative() {
+			net -= p.AmountPaise()
+		} else {
+			net += p.AmountPaise()
+		}
+	}
+	return net
+}
+
 // Method is the payment instrument used.
 type Method string
 

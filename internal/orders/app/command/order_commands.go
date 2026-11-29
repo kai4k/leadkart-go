@@ -124,6 +124,7 @@ type ConfirmOrderHandler struct {
 	uow        pg.UnitOfWork
 	orders     order.Repository
 	quotations quotation.Repository
+	payments   payment.Repository
 	enqueuer   OutboxEnqueuer
 	accounts   customeraccount.Repository
 	exposure   customeraccount.ExposureReader
@@ -131,18 +132,19 @@ type ConfirmOrderHandler struct {
 	now        func() time.Time
 }
 
-// NewConfirmOrderHandler wires the handler.
+// NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid:
+// the gate judges only the part still unpaid (RCV-I5).
 func NewConfirmOrderHandler(
-	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, enqueuer OutboxEnqueuer,
+	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, enqueuer OutboxEnqueuer,
 	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time,
 ) ConfirmOrderHandler {
-	if accounts == nil || exposure == nil || rules == nil || quotations == nil {
-		panic("command: NewConfirmOrderHandler needs the quotations, the customer accounts, the exposure reader and the credit rules")
+	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil {
+		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the customer accounts, the exposure reader and the credit rules")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
+	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
 }
 
 // Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
@@ -214,12 +216,21 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err != nil {
 		return nil, fmt.Errorf("read customer exposure: %w", err)
 	}
-	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, o.GrandTotalPaise(), now))
+	// the credit this order asks for is what is still unpaid of it (an advance or a token is no credit),
+	// read under the order's row lock, as the other unbilled orders are judged net of their payments
+	paid, err := h.payments.ListByOrder(ctx, cmd.TenantID, o.ID())
+	if err != nil {
+		return nil, fmt.Errorf("read the order's payments: %w", err)
+	}
+	unpaid := max(o.GrandTotalPaise()-payment.NetPaise(paid), 0)
+	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid, now))
 	switch {
 	case d.Blocked && cmd.OverrideReason != "" && cmd.CanOverride:
 		if err := o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now); err != nil {
 			return nil, err
 		}
+	case d.Blocked && cmd.OverrideReason != "":
+		return nil, ErrCreditOverrideDenied
 	case d.Blocked:
 		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise}
 	}

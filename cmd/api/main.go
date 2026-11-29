@@ -1325,6 +1325,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	policyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	customerAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
 	depositSlips := ordersadapters.NewDepositSlipRepository(pool, tx)
+	standardTerms := orderscommand.NewStandardTerms(customerAccounts, policyReplica)
 	// Company settings own the bank accounts a slip is paid into; Orders cannot read that schema, so the
 	// composition root binds the port to the company settings query.
 	bankAccountQuery := companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))
@@ -1338,12 +1339,12 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		LeadTeam: newProductionHierarchyReader(tx),
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
-			CreateQuotation:    orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, now, newQuotationID),
-			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
+			CreateQuotation:    orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, standardTerms, now, newQuotationID),
+			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, standardTerms, now),
 			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, now, newOrderID),
 			RejectQuotation:    orderscommand.NewRejectQuotationHandler(quotations, now),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
-			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, quotations, enqueuer, customerAccounts, customerAccounts, policyReplica, now),
+			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, enqueuer, customerAccounts, customerAccounts, policyReplica, now),
 			PackOrder:          orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
 			InvoiceOrder:       orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, stockGuard, ordersadapters.NewPolicyReplicaRepository(pool, tx), now, newInvoiceID),
 			AttachConsignment:  orderscommand.NewAttachConsignmentHandler(orders),
