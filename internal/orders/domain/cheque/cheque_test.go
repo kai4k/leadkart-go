@@ -228,6 +228,64 @@ func TestBounceAfterClearance(t *testing.T) {
 	}
 }
 
+// Every step is dated on or after the fact it follows: the Section 138 clocks run from these dates.
+func TestSteps_AreDatedInOrder(t *testing.T) {
+	t.Parallel()
+	bounced := func(t *testing.T) *cheque.Cheque {
+		t.Helper()
+		c := mustNew(t, nil)
+		must(t, c.Deposit(day("2026-12-11")))
+		must(t, c.Bounce(cheque.BounceInput{On: day("2026-12-14"), Reason: cheque.ReasonInsufficientFunds, MemoReceivedOn: day("2026-12-13")}))
+		return c
+	}
+	for name, tc := range map[string]struct {
+		step func(t *testing.T) error
+	}{
+		"deposited before it was received": {func(t *testing.T) error {
+			c := mustNew(t, func(in *cheque.NewInput) { in.ChequeDate, in.ReceivedOn = day("2026-11-20"), day("2026-12-01") })
+			return c.Deposit(day("2026-11-30"))
+		}},
+		"cleared before the deposit": {func(t *testing.T) error {
+			c := mustNew(t, nil)
+			must(t, c.Deposit(day("2026-12-11")))
+			return c.Clear(day("2026-12-10"))
+		}},
+		"bounced before the deposit": {func(t *testing.T) error {
+			c := mustNew(t, nil)
+			must(t, c.Deposit(day("2026-12-11")))
+			return c.Bounce(cheque.BounceInput{On: day("2026-12-10"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-11")})
+		}},
+		"memo dated before the deposit": {func(t *testing.T) error {
+			c := mustNew(t, nil)
+			must(t, c.Deposit(day("2026-12-11")))
+			return c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-10")})
+		}},
+		"returned after clearance before it cleared": {func(t *testing.T) error {
+			c := mustNew(t, nil)
+			must(t, c.Deposit(day("2026-12-11")))
+			must(t, c.Clear(day("2026-12-13")))
+			return c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")})
+		}},
+		"notice before the memo": {func(t *testing.T) error { return bounced(t).SendNotice(day("2026-12-12"), nil, "m1") }},
+		"settled before the bounce": {func(t *testing.T) error { return bounced(t).Settle(day("2026-12-13")) }},
+		"re-presented before the bounce": {func(t *testing.T) error { return bounced(t).Represent(day("2026-12-13")) }},
+		"handed back before it was received": {func(t *testing.T) error {
+			return mustNew(t, nil).ReturnToDrawer(day("2026-11-30"), "paid by UPI")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if err := tc.step(t); !errors.Is(err, cheque.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+	// the same days are fine
+	c := bounced(t)
+	must(t, c.SendNotice(day("2026-12-13"), nil, "m1"))
+	must(t, c.Settle(day("2026-12-14")))
+}
+
 func TestClockOf(t *testing.T) {
 	t.Parallel()
 	memo := day("2026-12-12")

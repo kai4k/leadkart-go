@@ -275,9 +275,21 @@ func (c *Cheque) presentable(today time.Time) error {
 	return nil
 }
 
+// notBefore refuses a step dated before the fact it follows (a deposit before the cheque arrived, a
+// notice before the return memo): the Section 138 clocks run from these dates.
+func notBefore(on time.Time, after *time.Time, what string) error {
+	if after != nil && on.Before(*after) {
+		return invalid("%s", what)
+	}
+	return nil
+}
+
 // Deposit puts an in-hand cheque to the bank on day on (the business date).
 func (c *Cheque) Deposit(on time.Time) error {
 	if err := c.requireState(StateInHand, "deposit"); err != nil {
+		return err
+	}
+	if err := notBefore(on, &c.receivedOn, "deposited before it was received"); err != nil {
 		return err
 	}
 	if err := c.presentable(on); err != nil {
@@ -293,8 +305,8 @@ func (c *Cheque) Clear(on time.Time) error {
 	if err := c.requireState(StateDeposited, "clear"); err != nil {
 		return err
 	}
-	if c.depositedOn != nil && on.Before(*c.depositedOn) {
-		return invalid("cleared before it was deposited")
+	if err := notBefore(on, c.depositedOn, "cleared before it was deposited"); err != nil {
+		return err
 	}
 	c.state, c.clearedOn = StateCleared, &on
 	c.recordEvent(ClearedEvent{base: c.stamp(on), AmountPaise: c.amountPaise})
@@ -331,6 +343,19 @@ func (c *Cheque) Bounce(in BounceInput) error {
 	case in.BankChargePaise < 0 || in.CustomerChargePaise < 0:
 		return invalid("charges cannot be negative")
 	}
+	for _, rule := range []struct {
+		on    time.Time
+		after *time.Time
+		what  string
+	}{
+		{in.On, c.depositedOn, "bounced before it was deposited"},
+		{in.MemoReceivedOn, c.depositedOn, "the return memo is dated before the deposit"},
+		{in.On, c.clearedOnIf(afterClearance), "returned after clearance before the day it cleared"},
+	} {
+		if err := notBefore(rule.on, rule.after, rule.what); err != nil {
+			return err
+		}
+	}
 	c.state, c.bouncedOn = StateBounced, &in.On
 	c.returns = append(c.returns, Return{
 		Presentation: c.presentations, Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(),
@@ -344,9 +369,19 @@ func (c *Cheque) Bounce(in BounceInput) error {
 	return nil
 }
 
+func (c *Cheque) clearedOnIf(cleared bool) *time.Time {
+	if !cleared {
+		return nil
+	}
+	return c.clearedOn
+}
+
 // Represent takes a bounced cheque back into hand to present it again (if it is not stale).
 func (c *Cheque) Represent(today time.Time) error {
 	if err := c.requireState(StateBounced, "re-present"); err != nil {
+		return err
+	}
+	if err := notBefore(today, c.bouncedOn, "re-presented before the bounce"); err != nil {
 		return err
 	}
 	if today.After(c.StaleOn()) {
@@ -365,6 +400,9 @@ func (c *Cheque) ReturnToDrawer(on time.Time, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || len([]rune(reason)) > 300 {
 		return invalid("a reason is required (at most 300 characters)")
+	}
+	if err := notBefore(on, &c.receivedOn, "handed back before it was received"); err != nil {
+		return err
 	}
 	c.state, c.returnedOn, c.returnedReason = StateReturned, &on, reason
 	c.recordEvent(ReturnedToDrawerEvent{base: c.stamp(on), Reason: reason})
@@ -391,6 +429,9 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership
 	if servedOn != nil && servedOn.Before(sentOn) {
 		return invalid("the notice cannot be served before it was sent")
 	}
+	if err := notBefore(sentOn, &r.MemoReceivedOn, "the notice cannot be sent before the return memo"); err != nil {
+		return err
+	}
 	r.NoticeSentOn, r.NoticeServedOn = &sentOn, servedOn
 	c.recordEvent(NoticeSentEvent{base: c.stamp(sentOn), SentOn: sentOn, ServedOn: servedOn, By: by})
 	return nil
@@ -400,6 +441,9 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership
 func (c *Cheque) Settle(on time.Time) error {
 	r, err := c.openReturn("settle")
 	if err != nil {
+		return err
+	}
+	if err := notBefore(on, c.bouncedOn, "settled before the bounce"); err != nil {
 		return err
 	}
 	r.SettledOn = &on

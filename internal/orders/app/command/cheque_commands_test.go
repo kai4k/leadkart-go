@@ -63,6 +63,8 @@ func newChequeRig(t *testing.T) *chequeRig {
 	return r
 }
 
+func (r *chequeRig) clock() func() time.Time { return func() time.Time { return r.today.Add(6 * time.Hour) } }
+
 func (r *chequeRig) newCmd(number string, alloc ...command.AllocationInput) command.RecordChequeCommand {
 	return command.RecordChequeCommand{
 		TenantID: r.tid, CustomerLeadID: r.lead, Number: number, DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
@@ -222,6 +224,42 @@ func TestCheque_BalanceChequeBouncingAfterClearanceKeepsTheOrderState(t *testing
 	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
 	got, _ := r.orders.GetByID(t.Context(), r.tid, r.orderID)
 	require.NotEqual(t, order.StateQuotationApproved, got.State())
+}
+
+// A date the client sends is never after the company's business day: a PDC cannot be deposited "on its
+// date" ahead of time, and no memo, notice or settlement is dated tomorrow (RCV-I4).
+func TestCheque_DatesAfterTheBusinessDayAreRefused(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	tomorrow := r.today.AddDate(0, 0, 1)
+
+	future := r.newCmd("004540")
+	future.ReceivedOn = tomorrow
+	_, err := r.record.Handle(t.Context(), future)
+	require.ErrorIs(t, err, command.ErrFutureDate, "received tomorrow")
+
+	pdc := r.newCmd("004541")
+	pdc.ChequeDate = tomorrow
+	id, err := r.record.Handle(t.Context(), pdc)
+	require.NoError(t, err)
+	require.ErrorIs(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id, On: tomorrow}), command.ErrFutureDate,
+		"a PDC deposited 'on its date' before that day comes")
+	require.ErrorIs(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}), cheque.ErrNotDue)
+
+	due, err := r.record.Handle(t.Context(), r.newCmd("004542"))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: due}))
+	require.ErrorIs(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: due, On: tomorrow, By: r.actor}), command.ErrFutureDate)
+	require.ErrorIs(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: due, Reason: cheque.ReasonTechnical, MemoReceivedOn: tomorrow, By: r.actor}), command.ErrFutureDate,
+		"a memo received tomorrow")
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: due, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
+	notice := command.NewChequeNoticeHandler(r.cheques, terms30(), r.clock())
+	require.ErrorIs(t, notice.Handle(t.Context(), command.ChequeNoticeCommand{TenantID: r.tid, ChequeID: due, ServedOn: &tomorrow, By: r.actor}), command.ErrFutureDate,
+		"served tomorrow")
+	settle := command.NewSettleChequeHandler(r.cheques, terms30(), r.clock())
+	require.ErrorIs(t, settle.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: due, On: tomorrow}), command.ErrFutureDate)
+	c, _ := r.cheques.GetByID(t.Context(), r.tid, due)
+	require.Nil(t, c.Returns()[0].NoticeServedOn, "a refused step changes nothing")
 }
 
 func TestCheque_RecordRules(t *testing.T) {

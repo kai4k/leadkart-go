@@ -21,6 +21,10 @@ import (
 // customer's (or does not exist): a cheque pays its own customer's orders only.
 var ErrAllocationOrder = errors.New("orders cheque: allocation order is not this customer's order")
 
+// ErrFutureDate is returned when a cheque or slip step is dated after the company's business day.
+// Map to HTTP 422 invalid_date.
+var ErrFutureDate = errors.New("orders cheque: the date is after the business day")
+
 // chequeClock gives the cheque handlers the company's business date (the cheque's date rules
 // are judged on it, never on the UTC date).
 type chequeClock struct {
@@ -36,12 +40,30 @@ func (c chequeClock) today(ctx context.Context, tid tenant.ID) (time.Time, error
 	return expiry.BusinessDay(c.now(), offset), nil
 }
 
-// dayOr is d, or the business date when d is unset.
+// dayOr is d, or the business date when d is unset. A d after the business date is
+// [ErrFutureDate]: a deposit, a return memo or a notice cannot happen tomorrow, and the cheque's
+// date rules (not due, stale) and the Section 138 clocks are judged on these dates.
 func (c chequeClock) dayOr(ctx context.Context, tid tenant.ID, d time.Time) (time.Time, error) {
-	if !d.IsZero() {
-		return d, nil
+	today, err := c.today(ctx, tid)
+	if err != nil {
+		return time.Time{}, err
 	}
-	return c.today(ctx, tid)
+	if d.IsZero() {
+		return today, nil
+	}
+	if d.After(today) {
+		return time.Time{}, fmt.Errorf("%w: %s is after %s", ErrFutureDate, d.Format(time.DateOnly), today.Format(time.DateOnly))
+	}
+	return d, nil
+}
+
+// notFuture refuses an optional date after the business date (nil passes).
+func (c chequeClock) notFuture(ctx context.Context, tid tenant.ID, d *time.Time) error {
+	if d == nil {
+		return nil
+	}
+	_, err := c.dayOr(ctx, tid, *d)
+	return err
 }
 
 func newChequeClock(terms InvoiceTermsReader, now func() time.Time) chequeClock {
@@ -358,6 +380,8 @@ func (h BounceChequeHandler) Handle(ctx context.Context, cmd BounceChequeCommand
 		memo := cmd.MemoReceivedOn
 		if memo.IsZero() {
 			memo = on
+		} else if err := h.clock.notFuture(ctx, cmd.TenantID, &memo); err != nil {
+			return err
 		}
 		charge, err := h.customerCharge(ctx, cmd)
 		if err != nil {
@@ -522,6 +546,9 @@ func NewChequeNoticeHandler(cheques cheque.Repository, terms InvoiceTermsReader,
 func (h ChequeNoticeHandler) Handle(ctx context.Context, cmd ChequeNoticeCommand) error {
 	sent, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.SentOn)
 	if err != nil {
+		return fmt.Errorf("orders cheque_notice: %w", err)
+	}
+	if err := h.clock.notFuture(ctx, cmd.TenantID, cmd.ServedOn); err != nil {
 		return fmt.Errorf("orders cheque_notice: %w", err)
 	}
 	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {

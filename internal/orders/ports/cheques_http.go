@@ -126,6 +126,8 @@ func mapChequeError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationExceeds, "")
 	case errors.Is(err, command.ErrAllocationOrder):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationOrder, "")
+	case errors.Is(err, command.ErrFutureDate):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidChequeDate, err.Error())
 	case errors.Is(err, cheque.ErrInvalid):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 	default:

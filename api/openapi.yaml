@@ -10241,7 +10241,7 @@ components:
     ChequeDayRequest:
       type: object
       properties:
-        on: { type: string, format: date, description: 'The day it happened; defaults to the business date.' }
+        on: { type: string, format: date, description: 'The day it happened; defaults to the business date. A day after the business date is 422 `invalid_date`, and so is a day before the step it follows (a deposit before the cheque was received, a clearance or bounce before the deposit, a settlement before the bounce).' }
 
     BounceChequeRequest:
       type: object
@@ -10249,7 +10249,7 @@ components:
       properties:
         on:                    { type: string, format: date }
         reason:                { type: string, enum: [insufficient_funds, exceeds_arrangement, payment_stopped, account_closed, signature_mismatch, technical] }
-        memo_received_on:      { type: string, format: date, description: 'Defaults to `on`.' }
+        memo_received_on:      { type: string, format: date, description: 'Defaults to `on`. Not after the business date and not before the deposit (422 `invalid_date` / `validation_failed`).' }
         bank_charge_paise:     { type: integer, format: int64, minimum: 0 }
         customer_charge_paise: { type: integer, format: int64, minimum: 0, description: 'The charge owed by the customer; omitted = the company''s `payment.cheque_bounce_charge_paise`.' }
 
@@ -10263,8 +10263,8 @@ components:
     ChequeNoticeRequest:
       type: object
       properties:
-        sent_on:   { type: string, format: date, description: 'Defaults to the business date.' }
-        served_on: { type: string, format: date }
+        sent_on:   { type: string, format: date, description: 'Defaults to the business date. Not after the business date (422 `invalid_date`), not before the return memo.' }
+        served_on: { type: string, format: date, description: 'Not after the business date (422 `invalid_date`), not before `sent_on`.' }
 
     CreditNoteDto:
       type: object
