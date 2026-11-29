@@ -248,6 +248,8 @@ Sign-in counts per (address, account) under a per-address ceiling (ADR 0068 D11 
 so relax `LOGIN` and `LOGIN_CLIENT` together: a `docker/.env` that relaxes only `LOGIN` still
 boots, but every sign-in from the host then meets the default ceiling (300 a minute, burst 60).
 With the defaults, ten wrong passwords for one persona reach the `423` lock before any `429`.
+The api refuses to boot when either login bucket's burst is under 12 or it cannot refill its
+burst within the 15-minute lock (`PER_MINUTE` × 15 ≥ `BURST`).
 Other per-route limits (password reset request,
 reset, email-change confirm, tenant registration) keep their defaults; the same
 `LEADKART_RATE_LIMIT__<ROUTE>__PER_MINUTE` / `__BURST` variables are passed through for

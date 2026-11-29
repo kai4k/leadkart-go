@@ -66,3 +66,12 @@ func TestMinLoginPairBurst_IsTheLockoutThresholdPlusTwo(t *testing.T) {
 		t.Fatalf("config.MinLoginPairBurst = %d, want person.MaxFailedLogins + 2 = %d", config.MinLoginPairBurst, person.MaxFailedLogins+2)
 	}
 }
+
+// The refill floor of the sign-in buckets is the time the lockout holds an account (the
+// lock's length, not its counting window): pinned here for the same reason.
+func TestLoginLockoutDuration_IsTheLockoutsLength(t *testing.T) {
+	t.Parallel()
+	if config.LoginLockoutDuration != person.LockoutDuration {
+		t.Fatalf("config.LoginLockoutDuration = %v, want person.LockoutDuration = %v", config.LoginLockoutDuration, person.LockoutDuration)
+	}
+}

@@ -379,6 +379,33 @@ func TestValidate_TheSignInLimitsReachTheLockout(t *testing.T) {
 	}
 }
 
+// Both sign-in buckets must also be full again by the time the account lock lifts: a
+// person who waits out the 15-minute lock is not then met by a 429 because the bucket
+// they emptied reaching it has barely refilled (PerMinute x lockout >= Burst).
+func TestValidate_TheSignInLimitsRefillWithinTheLockout(t *testing.T) {
+	t.Parallel()
+	minutes := config.LoginLockoutDuration.Minutes()
+	for name, set := range map[string]func(*config.RateLimitConfig, config.RouteLimit){
+		"login":        func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
+		"login_client": func(r *config.RateLimitConfig, l config.RouteLimit) { r.LoginClient = l },
+	} {
+		c := validBaseConfig()
+		set(&c.RateLimit, config.RouteLimit{PerMinute: 0.01, Burst: config.MinLoginPairBurst})
+		err := config.Validate(c)
+		if err == nil || !strings.Contains(err.Error(), "RateLimit."+name+" ") || !strings.Contains(err.Error(), "lockout") {
+			t.Errorf("%s 0.01/min burst %d: err = %v, want a RateLimit.%s lockout refill error", name, config.MinLoginPairBurst, err, name)
+		}
+		set(&c.RateLimit, config.RouteLimit{PerMinute: 40 / minutes, Burst: 41})
+		if err := config.Validate(c); err == nil {
+			t.Errorf("%s refilling 40 of a 41 burst within the lockout passed", name)
+		}
+		set(&c.RateLimit, config.RouteLimit{PerMinute: float64(config.MinLoginPairBurst) / minutes, Burst: config.MinLoginPairBurst})
+		if err := config.Validate(c); err != nil {
+			t.Errorf("%s refilling exactly its burst within the lockout: %v", name, err)
+		}
+	}
+}
+
 // A local runbook that relaxed only the pair limit (LOGIN 600 / 200, as docs/LOCAL_BACKEND.md
 // did before the ceiling existed) still boots: a ceiling below its pair is moot, not unsafe.
 func TestValidate_ARelaxedPairOverTheDefaultCeilingStillBoots(t *testing.T) {
