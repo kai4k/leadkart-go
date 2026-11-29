@@ -91,6 +91,7 @@ func (r *AuthRouterPG) ResolveByEmail(
 			GloballySuspendedAt:         row.GloballySuspendedAt,
 			PasswordResetTokenHash:      row.PasswordResetTokenHash,
 			PasswordResetExpiresAt:      row.PasswordResetExpiresAt,
+			PasswordResetRequestedAt:    row.PasswordResetRequestedAt,
 			PendingEmailChangeNewEmail:  row.PendingEmailChangeNewEmail,
 			PendingEmailChangeTokenHash: row.PendingEmailChangeTokenHash,
 			PendingEmailChangeExpiresAt: row.PendingEmailChangeExpiresAt,

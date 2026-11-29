@@ -423,6 +423,11 @@ paths:
         never looked up, so the `429` is the same for a registered, unregistered or malformed
         email. The `204` stays
         empty and is never refused by a rule about the address.
+
+        One person gets at most one reset email a minute, whoever asks and from wherever: a
+        request within 60 s of the person's pending reset answers the same `204` and sends
+        nothing, and the link already sent stays the valid one. After 60 s a new request
+        sends a fresh link and the earlier one stops working.
       security: []
       requestBody:
         required: true

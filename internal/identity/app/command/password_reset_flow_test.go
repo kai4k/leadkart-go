@@ -140,6 +140,50 @@ func TestRequestPasswordReset_HappyPath_PersistsAndEmitsEmailEvent(t *testing.T)
 	}
 }
 
+// A repeat inside the resend interval answers success like any other request and sends
+// nothing: the first link stays the pending one and only one email event is drained.
+// Once the interval has passed, the next request mints and sends a fresh link (review
+// LLR-M4).
+func TestRequestPasswordReset_ARepeatInsideTheResendIntervalIsASilentSuccess(t *testing.T) {
+	t.Parallel()
+	addr, err := email.New("alice@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPersonWithPassword(t, "current-pw")
+	repo := newResettableRepo(t, p)
+	now := testNow
+	h := command.NewRequestPasswordResetHandler(repo, func() time.Time { return now })
+	emails := func() int {
+		n := 0
+		for _, e := range repo.drainedEvents {
+			if _, ok := e.(person.PasswordResetEmailRequestedEvent); ok {
+				n++
+			}
+		}
+		return n
+	}
+
+	if err := h.Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
+		t.Fatal(err)
+	}
+	first := p.PendingPasswordReset().Hash()
+	now = testNow.Add(person.PasswordResetResendInterval - time.Second)
+	if err := h.Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
+		t.Fatalf("a repeat inside the interval: %v, want a silent success", err)
+	}
+	if emails() != 1 || !p.PendingPasswordReset().Hash().Equal(first) {
+		t.Fatalf("a repeat inside the interval: %d emails, pending replaced = %v; want 1 and the first link kept", emails(), !p.PendingPasswordReset().Hash().Equal(first))
+	}
+	now = testNow.Add(person.PasswordResetResendInterval)
+	if err := h.Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
+		t.Fatal(err)
+	}
+	if emails() != 2 || p.PendingPasswordReset().Hash().Equal(first) {
+		t.Fatalf("after the interval: %d emails, want 2 and a fresh link", emails())
+	}
+}
+
 func TestRequestPasswordReset_UnknownEmail_SilentSuccess(t *testing.T) {
 	t.Parallel()
 	repo := newResettableRepo(t, nil) // no Person seeded

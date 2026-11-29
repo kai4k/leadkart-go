@@ -347,16 +347,88 @@ func TestRequestPasswordReset_NewRequestSupersedesOld(t *testing.T) {
 	_ = p.PullEvents()
 
 	second := mustResetHash(t, "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
-	if err := p.RequestPasswordReset("plaintext-second", second, 30*time.Minute, testNow); err != nil {
+	later := testNow.Add(person.PasswordResetResendInterval)
+	if err := p.RequestPasswordReset("plaintext-second", second, 30*time.Minute, later); err != nil {
 		t.Fatalf("second request: %v", err)
 	}
 	pending := p.PendingPasswordReset()
 	if !pending.Hash().Equal(second) {
 		t.Error("second request did not supersede first")
 	}
-	expectedExpiry := testNow.Add(30 * time.Minute)
+	expectedExpiry := later.Add(30 * time.Minute)
 	if !pending.ExpiresAt().Equal(expectedExpiry) {
 		t.Errorf("ExpiresAt = %v, want %v", pending.ExpiresAt(), expectedExpiry)
+	}
+	if !pending.RequestedAt().Equal(later) {
+		t.Errorf("RequestedAt = %v, want %v", pending.RequestedAt(), later)
+	}
+}
+
+// A person's reset email is sent at most once per PasswordResetResendInterval, however
+// many addresses ask for it (review LLR-M4: the per-(address, account) limit is the only
+// other per-victim throttle, and it fails open when its map is full). A repeat inside
+// the interval changes nothing and records no event: the first link stays valid.
+func TestRequestPasswordReset_ARepeatInsideTheResendIntervalSendsNothing(t *testing.T) {
+	t.Parallel()
+	p := newPerson(t)
+	first := mustResetHash(t, validResetHash)
+	if err := p.RequestPasswordReset("plaintext-first", first, time.Hour, testNow); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.PullEvents()
+
+	second := mustResetHash(t, "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
+	for _, at := range []time.Time{testNow, testNow.Add(person.PasswordResetResendInterval - time.Nanosecond)} {
+		if err := p.RequestPasswordReset("plaintext-second", second, time.Hour, at); !errors.Is(err, person.ErrPasswordResetTooSoon) {
+			t.Fatalf("a repeat at +%v: err = %v, want ErrPasswordResetTooSoon", at.Sub(testNow), err)
+		}
+	}
+	if pending := p.PendingPasswordReset(); !pending.Hash().Equal(first) || !pending.ExpiresAt().Equal(testNow.Add(time.Hour)) || !pending.RequestedAt().Equal(testNow) {
+		t.Fatal("a repeat inside the interval changed the pending reset")
+	}
+	if evs := p.PullEvents(); len(evs) != 0 {
+		t.Fatalf("a repeat inside the interval recorded %d events, want none (no email)", len(evs))
+	}
+	if err := p.RequestPasswordReset("plaintext-second", second, time.Hour, testNow.Add(person.PasswordResetResendInterval)); err != nil {
+		t.Fatalf("a request once the interval passed: %v", err)
+	}
+	if evs := p.PullEvents(); len(evs) != 2 {
+		t.Fatalf("%d events once the interval passed, want the audit and the email", len(evs))
+	}
+}
+
+// The interval is about the pending reset: once it is consumed, cancelled or expired a
+// new request is served at once, and a pending reset rehydrated without its request
+// instant (none recorded) does not hold one back.
+func TestRequestPasswordReset_TheResendIntervalEndsWithThePendingReset(t *testing.T) {
+	t.Parallel()
+	h := mustResetHash(t, validResetHash)
+	p := newPerson(t)
+	if err := p.RequestPasswordReset("plaintext", h, time.Hour, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.CancelPasswordReset("operator-cleared-stuck-reset", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.RequestPasswordReset("plaintext", h, time.Hour, testNow); err != nil {
+		t.Fatalf("a request after the cancellation: %v", err)
+	}
+
+	snap := person.Snapshot{
+		ID: p.ID(), Email: p.Email(), FirstName: p.FirstName(), LastName: p.LastName(),
+		PasswordHash: p.PasswordHash(), SecurityStamp: p.SecurityStamp(), IsActive: true,
+		PasswordResetTokenHash: h, PasswordResetExpiresAt: testNow.Add(time.Hour),
+	}
+	if err := person.UnmarshalFromDB(snap).RequestPasswordReset("plaintext", h, time.Hour, testNow); err != nil {
+		t.Fatalf("a pending reset with no request instant: %v", err)
+	}
+	snap.PasswordResetRequestedAt = testNow
+	rehydrated := person.UnmarshalFromDB(snap)
+	if !rehydrated.PendingPasswordReset().RequestedAt().Equal(testNow) {
+		t.Fatalf("RequestedAt did not survive rehydration: %v", rehydrated.PendingPasswordReset().RequestedAt())
+	}
+	if err := rehydrated.RequestPasswordReset("plaintext", h, time.Hour, testNow.Add(time.Second)); !errors.Is(err, person.ErrPasswordResetTooSoon) {
+		t.Fatalf("a rehydrated pending reset: err = %v, want ErrPasswordResetTooSoon", err)
 	}
 }
 

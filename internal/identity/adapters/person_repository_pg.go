@@ -456,6 +456,7 @@ func applyPendingResetTo(p *db.InsertPersonParams, pr person.PendingPasswordRese
 	hash := pr.Hash().String()
 	p.PasswordResetTokenHash = &hash
 	p.PasswordResetExpiresAt = pgconv.PgTimestamp(pr.ExpiresAt())
+	p.PasswordResetRequestedAt = pgconv.PgTimestamp(pr.RequestedAt())
 	p.PasswordResetFailedAttempts = int32(pr.FailedAttempts()) //nolint:gosec // bounded by command.PasswordResetMaxAttempts (=5)
 }
 
@@ -477,6 +478,7 @@ func applyPendingResetToUpdate(p *db.UpdatePersonParams, pr person.PendingPasswo
 	hash := pr.Hash().String()
 	p.PasswordResetTokenHash = &hash
 	p.PasswordResetExpiresAt = pgconv.PgTimestamp(pr.ExpiresAt())
+	p.PasswordResetRequestedAt = pgconv.PgTimestamp(pr.RequestedAt())
 	p.PasswordResetFailedAttempts = int32(pr.FailedAttempts()) //nolint:gosec // bounded by command.PasswordResetMaxAttempts (=5)
 }
 
@@ -582,6 +584,7 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 		}
 		snap.PasswordResetTokenHash = resetHash
 		snap.PasswordResetExpiresAt = pgconv.TimeFromPg(row.PasswordResetExpiresAt)
+		snap.PasswordResetRequestedAt = pgconv.TimeFromPg(row.PasswordResetRequestedAt)
 		snap.PasswordResetFailedAttempts = int(row.PasswordResetFailedAttempts)
 	}
 	if row.PendingEmailChangeTokenHash != nil && row.PendingEmailChangeNewEmail != nil {

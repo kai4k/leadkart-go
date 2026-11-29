@@ -532,6 +532,14 @@ Sign-in was limited per client address (30 a minute, burst 10), so an office or 
 | `POST /auth/refresh` | Per address: 300 a minute, burst 60 (was 120 / 30), sized for a 200-rep office's morning. | `429` later | Nothing. |
 | `POST /auth/reset-password` | Per address: 20 a minute, burst 10 (was 10 / 5), matching the reset-request ceiling. | `429` later | Nothing. |
 
+## 4aa. One reset email a minute per person (branch `fix/login-limit-minors`, after 4z; login-limit review LLR-M4)
+
+The per-(address, email) reset-request limit is per address, and it lets new pairs through when its key map is full, so a botnet could email-bomb one person. The account itself now records when its pending reset was requested, and a repeat within 60 s of it (`person.PasswordResetResendInterval`, Supabase Auth's per-user recovery frequency) sends nothing, whoever asks and from wherever. The answer does not change: still `204`, after the same 300 ms floor, so it reveals nothing about the account. The link already sent stays the valid one; once 60 s have passed a new request supersedes it as before.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/request-password-reset` | A request within 60 s of the person's pending reset sends no email and keeps the link already sent. The per-address `429` resend pause (at most 12 s) is unchanged. | `204` (unchanged), `429` (unchanged) | Nothing in code. A "resend" pressed within a minute of the first email sends nothing: if the screen offers resend, count it down from 60 s rather than from `Retry-After` alone, or say "the link we sent still works". A live or e2e test that requests two resets for one person and waits for the second email must wait 60 s between them. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

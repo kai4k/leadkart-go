@@ -34,7 +34,8 @@ SELECT p.id                              AS person_id,
        p.locked_until,
        p.last_failed_login_at,
        p.password_reset_failed_attempts,
-       m.id                              AS membership_id,
+       p.password_reset_requested_at,
+       m.id                             AS membership_id,
        m.tenant_id,
        m.status                          AS membership_status,
        m.joined_at,
@@ -73,6 +74,7 @@ type GetPersonAndActiveMembershipByEmailRow struct {
 	LockedUntil                 pgtype.Timestamptz
 	LastFailedLoginAt           pgtype.Timestamptz
 	PasswordResetFailedAttempts int32
+	PasswordResetRequestedAt    pgtype.Timestamptz
 	MembershipID                pgtype.UUID
 	TenantID                    pgtype.UUID
 	MembershipStatus            *string
@@ -128,6 +130,7 @@ func (q *Queries) GetPersonAndActiveMembershipByEmail(ctx context.Context, email
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.PasswordResetFailedAttempts,
+		&i.PasswordResetRequestedAt,
 		&i.MembershipID,
 		&i.TenantID,
 		&i.MembershipStatus,
@@ -151,7 +154,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  email = $1
 `
@@ -182,6 +185,7 @@ func (q *Queries) GetPersonByEmail(ctx context.Context, email string) (IdentityP
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.PasswordResetFailedAttempts,
+		&i.PasswordResetRequestedAt,
 	)
 	return i, err
 }
@@ -195,7 +199,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  pending_email_change_token_hash = $1
 `
@@ -227,6 +231,7 @@ func (q *Queries) GetPersonByEmailChangeTokenHash(ctx context.Context, pendingEm
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.PasswordResetFailedAttempts,
+		&i.PasswordResetRequestedAt,
 	)
 	return i, err
 }
@@ -240,7 +245,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = $1
 `
@@ -271,6 +276,7 @@ func (q *Queries) GetPersonByID(ctx context.Context, id pgtype.UUID) (IdentityPe
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.PasswordResetFailedAttempts,
+		&i.PasswordResetRequestedAt,
 	)
 	return i, err
 }
@@ -284,7 +290,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE
@@ -325,6 +331,7 @@ func (q *Queries) GetPersonByIDForShare(ctx context.Context, id pgtype.UUID) (Id
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.PasswordResetFailedAttempts,
+		&i.PasswordResetRequestedAt,
 	)
 	return i, err
 }
@@ -338,7 +345,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -376,6 +383,7 @@ func (q *Queries) GetPersonByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.PasswordResetFailedAttempts,
+		&i.PasswordResetRequestedAt,
 	)
 	return i, err
 }
@@ -389,7 +397,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  password_reset_token_hash = $1
 `
@@ -423,6 +431,7 @@ func (q *Queries) GetPersonByPasswordResetTokenHash(ctx context.Context, passwor
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.PasswordResetFailedAttempts,
+		&i.PasswordResetRequestedAt,
 	)
 	return i, err
 }
@@ -436,7 +445,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = ANY($1::uuid[])
 `
@@ -476,6 +485,7 @@ func (q *Queries) GetPersonsByIDs(ctx context.Context, ids []pgtype.UUID) ([]Ide
 			&i.LockedUntil,
 			&i.LastFailedLoginAt,
 			&i.PasswordResetFailedAttempts,
+			&i.PasswordResetRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -498,7 +508,7 @@ INSERT INTO identity.persons (
     pending_email_change_expires_at,
     created_by_person_id,
     must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    password_reset_failed_attempts
+    password_reset_failed_attempts, password_reset_requested_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11,
@@ -506,7 +516,7 @@ INSERT INTO identity.persons (
     $14, $15, $16,
     $17,
     $18, $19, $20, $21,
-    $22
+    $22, $23
 )
 `
 
@@ -533,6 +543,7 @@ type InsertPersonParams struct {
 	LockedUntil                 pgtype.Timestamptz
 	LastFailedLoginAt           pgtype.Timestamptz
 	PasswordResetFailedAttempts int32
+	PasswordResetRequestedAt    pgtype.Timestamptz
 }
 
 // Person queries — identity.persons is non-RLS (global identity).
@@ -562,6 +573,7 @@ func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) erro
 		arg.LockedUntil,
 		arg.LastFailedLoginAt,
 		arg.PasswordResetFailedAttempts,
+		arg.PasswordResetRequestedAt,
 	)
 	return err
 }
@@ -815,7 +827,8 @@ SET    email                            = $2,
        failed_login_count               = $17,
        locked_until                     = $18,
        last_failed_login_at             = $19,
-       password_reset_failed_attempts   = $20
+       password_reset_failed_attempts   = $20,
+       password_reset_requested_at      = $21
 WHERE  id = $1
 `
 
@@ -840,6 +853,7 @@ type UpdatePersonParams struct {
 	LockedUntil                 pgtype.Timestamptz
 	LastFailedLoginAt           pgtype.Timestamptz
 	PasswordResetFailedAttempts int32
+	PasswordResetRequestedAt    pgtype.Timestamptz
 }
 
 // General-purpose update covering ChangePassword + global
@@ -869,6 +883,7 @@ func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) erro
 		arg.LockedUntil,
 		arg.LastFailedLoginAt,
 		arg.PasswordResetFailedAttempts,
+		arg.PasswordResetRequestedAt,
 	)
 	return err
 }

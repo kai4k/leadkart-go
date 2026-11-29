@@ -324,6 +324,8 @@ type IdentityPerson struct {
 	LastFailedLoginAt pgtype.Timestamptz
 	// Refused presentations of the pending password-reset token (policy / breach list); the token is invalidated at command.PasswordResetMaxAttempts. 0 when no reset is pending.
 	PasswordResetFailedAttempts int32
+	// When the pending password reset was requested (its email sent); a repeat inside person.PasswordResetResendInterval sends nothing. NULL when no reset is pending.
+	PasswordResetRequestedAt pgtype.Timestamptz
 }
 
 // A person's saved look (palette, mode, dock, density, transparency). One row per person across all companies; never deleted.

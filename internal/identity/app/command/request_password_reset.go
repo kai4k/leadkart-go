@@ -70,6 +70,10 @@ func NewRequestPasswordResetHandler(persons person.Repository, now func() time.T
 //  4. UpdateByID closure: Person.RequestPasswordReset(plaintext, hash, ttl).
 //     The aggregate records the AUDIT event AND the EMAIL-DISPATCH
 //     event (carrying the plaintext). Both ride the same outbox tx.
+//     A repeat within [person.PasswordResetResendInterval] of the pending
+//     reset is [person.ErrPasswordResetTooSoon]: nothing is written or
+//     sent and the request SUCCEEDS SILENTLY like step 2, so one person
+//     gets at most one reset email a minute whoever asks.
 //  5. Return — no synchronous send. The email subscriber drains the
 //     outbox + delivers.
 //
@@ -112,6 +116,11 @@ func (h RequestPasswordResetHandler) Handle(ctx context.Context, cmd RequestPass
 	now := h.now()
 	if err := h.persons.UpdateByID(ctx, p.ID(), func(loaded *person.Person) (bool, error) {
 		if err := loaded.RequestPasswordReset(plaintext, tokenHash, PasswordResetTokenTTL, now); err != nil {
+			if errors.Is(err, person.ErrPasswordResetTooSoon) {
+				// A link went out moments ago: nothing to write or send, and the
+				// answer stays the same as for any other request.
+				return false, nil
+			}
 			return false, err
 		}
 		return true, nil
