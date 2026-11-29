@@ -11,24 +11,36 @@ import "time"
 
 // ----- Shared line item -----------------------------------------------------
 
-// LineItemDto is one product line on a quotation / order / invoice.
+// LineItemDto is one product line on a quotation / order / invoice, as Go priced it from the
+// product master: list_rate_paise is the rate the discount is measured against.
 type LineItemDto struct {
 	ProductID     string `json:"product_id"`
 	SKU           string `json:"sku"`
 	Description   string `json:"description,omitzero"`
 	Quantity      int32  `json:"quantity"`
 	UnitMrpPaise  int64  `json:"unit_mrp_paise,omitzero"`
+	ListRatePaise int64  `json:"list_rate_paise,omitzero"`
+	DiscountBps   int32  `json:"discount_bps"`
 	UnitSalePaise int64  `json:"unit_sale_paise"`
 	GstRateBps    int32  `json:"gst_rate_bps"`
+}
+
+// QuotationLineRequest is one line a caller asks for: the product, how many, and the discount off its
+// list rate. Every price comes from the product master; a body that carries a price, an MRP, a GST
+// rate, a SKU or a description is refused (400 invalid_body), never trusted.
+type QuotationLineRequest struct {
+	ProductID   string `json:"product_id"`
+	Quantity    int32  `json:"quantity"`
+	DiscountBps int32  `json:"discount_bps,omitzero"`
 }
 
 // ----- Quotation ------------------------------------------------------------
 
 // CreateQuotationRequest is the body for POST /quotations.
 type CreateQuotationRequest struct {
-	CustomerLeadID string        `json:"customer_lead_id"`
-	Items          []LineItemDto `json:"items"`
-	Note           string        `json:"note,omitzero"`
+	CustomerLeadID string                 `json:"customer_lead_id"`
+	Items          []QuotationLineRequest `json:"items"`
+	Note           string                 `json:"note,omitzero"`
 }
 
 // CreateQuotationResponse returns the new quotation ID.
@@ -38,8 +50,33 @@ type CreateQuotationResponse struct {
 
 // ReviseQuotationRequest is the body for POST /quotations/{id}/revise.
 type ReviseQuotationRequest struct {
-	Items []LineItemDto `json:"items"`
-	Note  string        `json:"note,omitzero"`
+	Items []QuotationLineRequest `json:"items"`
+	Note  string                 `json:"note,omitzero"`
+}
+
+// QuotationDiscountDto is the current revision's discount (its largest line discount) against the
+// CALLER's own limit, and the approval request on that revision, if any.
+type QuotationDiscountDto struct {
+	Bps      int32                         `json:"bps"`
+	LimitBps int32                         `json:"limit_bps"`
+	Approval *QuotationDiscountApprovalDto `json:"approval,omitzero"`
+}
+
+// QuotationDiscountApprovalDto is the newest request on the revision.
+type QuotationDiscountApprovalDto struct {
+	RequestID      string `json:"request_id"`
+	State          string `json:"state"`
+	DecisionReason string `json:"decision_reason,omitzero"`
+}
+
+// RequestDiscountApprovalRequest is the body for POST /quotations/{id}/discount-approval.
+type RequestDiscountApprovalRequest struct {
+	Reason string `json:"reason"`
+}
+
+// CreatedIDResponse is the answer of a create whose envelope is just the new id (ADR 0074).
+type CreatedIDResponse struct {
+	ID string `json:"id"`
 }
 
 // RejectQuotationRequest is the body for POST /quotations/{id}/reject.
@@ -68,6 +105,8 @@ type QuotationDto struct {
 	GrandTotalPaise   int64         `json:"grand_total_paise"`
 	RejectionReason   string        `json:"rejection_reason,omitzero"`
 	CreatedAt         time.Time     `json:"created_at"`
+	// Discount is on the single read and every write answer; the list leaves it out.
+	Discount *QuotationDiscountDto `json:"discount,omitzero"`
 }
 
 // ----- Order ----------------------------------------------------------------
@@ -208,6 +247,77 @@ type ListCreditNotesResponse struct {
 type MintCreditNoteRequest struct {
 	Reason      string `json:"reason"`
 	AmountPaise int64  `json:"amount_paise"`
+}
+
+// ----- Write-offs and approvals -----------------------------------------------
+
+// PostWriteOffRequest is the body for POST /orders/orders/{orderId}/write-offs.
+type PostWriteOffRequest struct {
+	AmountPaise int64  `json:"amount_paise"`
+	Reason      string `json:"reason"`
+}
+
+// PostWriteOffResponse is status posted (id is the write-off) or pending_approval (id is the request).
+type PostWriteOffResponse struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+
+// WriteOffDto is one write-off of an order.
+type WriteOffDto struct {
+	ID                string    `json:"id"`
+	OrderID           string    `json:"order_id"`
+	InvoiceID         string    `json:"invoice_id"`
+	NumberDisplay     string    `json:"number_display"`
+	AmountPaise       int64     `json:"amount_paise"`
+	Reason            string    `json:"reason"`
+	ApprovalRequestID string    `json:"approval_request_id,omitzero"`
+	IssuedAt          time.Time `json:"issued_at"`
+}
+
+// ListWriteOffsResponse wraps an order's write-offs, oldest first.
+type ListWriteOffsResponse struct {
+	WriteOffs []WriteOffDto `json:"write_offs"`
+}
+
+// ApprovalDto is one discount or write-off request, with the caller's say on it.
+type ApprovalDto struct {
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`  // discount | write_off
+	State          string `json:"state"` // pending | approved | rejected | withdrawn | superseded
+	Ref            string `json:"ref"`   // QT-0935 | SO-1042
+	QuotationID    string `json:"quotation_id,omitzero"`
+	RevisionNumber int64  `json:"revision_number,omitzero"`
+	OrderID        string `json:"order_id,omitzero"`
+	InvoiceID      string `json:"invoice_id,omitzero"`
+	CustomerLeadID string `json:"customer_lead_id"`
+	CustomerName   string `json:"customer_name"`
+	// Value and Limit are basis points for a discount, paise for a write-off.
+	Value          int64      `json:"value"`
+	Limit          int64      `json:"limit"`
+	RequesterID    string     `json:"requester_membership_id"`
+	RequesterName  string     `json:"requester_name"`
+	Reason         string     `json:"reason"`
+	DecidedByID    string     `json:"decided_by_membership_id,omitzero"`
+	DecidedByName  string     `json:"decided_by_name,omitzero"`
+	DecidedAt      *time.Time `json:"decided_at,omitzero"`
+	DecisionReason string     `json:"decision_reason,omitzero"`
+	WriteOffID     string     `json:"write_off_id,omitzero"`
+	CreatedAt      time.Time  `json:"created_at"`
+	CanDecide      bool       `json:"can_decide"`
+	CanWithdraw    bool       `json:"can_withdraw"`
+}
+
+// ListApprovalsResponse is the keyset envelope of GET /orders/approvals.
+type ListApprovalsResponse struct {
+	Items      []ApprovalDto `json:"items"`
+	HasMore    bool          `json:"has_more"`
+	NextCursor string        `json:"next_cursor,omitempty"`
+}
+
+// RejectApprovalRequest is the body for POST /orders/approvals/{id}/reject.
+type RejectApprovalRequest struct {
+	Reason string `json:"reason"`
 }
 
 // MintCreditNoteResponse returns the new credit-note id + gapless display number.

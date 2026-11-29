@@ -48,32 +48,23 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 	post := func(path string, body any) httpResp { return f.authedJSON(t, http.MethodPost, path, tok, body) }
 
 	// ----- orders: quotations -------------------------------------------------
-	item := func(edit func(*ordersports.LineItemDto)) []ordersports.LineItemDto {
-		items := ordersSampleItems()
-		edit(&items[0])
-		return items
-	}
+	// A line's SKU and description are the product master's (price integrity): a line that carries
+	// either is refused before its text is looked at, so the NUL cases of those two fields are gone.
 	quotes := "/api/v1/orders/quotations"
 	lead := f.leadFor(t, tok) // the customer must exist: an unknown lead is 404 before the text is looked at
-	want("quotation note", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(), Note: nul}), "note_invalid_characters")
-	want("quotation item sku", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead,
-		Items: item(func(i *ordersports.LineItemDto) { i.SKU = nul })}), "sku_invalid_characters")
-	want("quotation item description", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead,
-		Items: item(func(i *ordersports.LineItemDto) { i.Description = nul })}), "description_invalid_characters")
+	want("quotation note", post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, tok), Note: nul}), "note_invalid_characters")
 	// An id is not free text: it was already refused as a malformed UUID.
 	if r := post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead,
-		Items: item(func(i *ordersports.LineItemDto) { i.ProductID = nul })}); r.status != http.StatusBadRequest || errorCode(t, r.body) != "invalid_body" {
+		Items: []ordersports.QuotationLineRequest{{ProductID: nul, Quantity: 1}}}); r.status != http.StatusBadRequest || errorCode(t, r.body) != "invalid_body" {
 		t.Errorf("quotation item product id: status %d body %s; want 400 invalid_body", r.status, r.body)
 	}
 
-	resp := post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems()})
+	resp := post(quotes, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, tok)})
 	var q ordersports.CreateQuotationResponse
 	if err := json.Unmarshal(resp.body, &q); err != nil || resp.status != http.StatusCreated {
 		t.Fatalf("create quotation: status %d body %s", resp.status, resp.body)
 	}
-	want("revise note", post(quotes+"/"+q.QuotationID+"/revise", ordersports.ReviseQuotationRequest{Items: ordersSampleItems(), Note: nul}), "note_invalid_characters")
-	want("revise item description", post(quotes+"/"+q.QuotationID+"/revise", ordersports.ReviseQuotationRequest{
-		Items: item(func(i *ordersports.LineItemDto) { i.Description = nul })}), "description_invalid_characters")
+	want("revise note", post(quotes+"/"+q.QuotationID+"/revise", ordersports.ReviseQuotationRequest{Items: ordersSampleItems(t, f, tok), Note: nul}), "note_invalid_characters")
 	want("reject reason", post(quotes+"/"+q.QuotationID+"/reject", ordersports.RejectQuotationRequest{Reason: nul}), "reason_invalid_characters")
 
 	// ----- orders: payments, cancel, pack, credit note --------------------------

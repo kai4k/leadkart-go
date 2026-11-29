@@ -104,6 +104,17 @@ var registry = []Setting{
 	{Key: "credit.overdue_grace_days", Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.OverdueGraceDays }},
 
 	{Key: "drug_schedule.mode", TaxManage: true, Kind: KindEnum, Options: []string{DrugScheduleOff, DrugScheduleOptional, DrugScheduleRequired}, ptr: func(p *Policy) any { return &p.DrugSchedule.Mode }},
+
+	// The approval limits per rank tier (orders.approval_requests). Tiers are monotone (validated);
+	// the discount cap bounds every discount tier at use.
+	{Key: "approvals.discount_limit_bps.default", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.Default }},
+	{Key: "approvals.discount_limit_bps.team_lead", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.TeamLead }},
+	{Key: "approvals.discount_limit_bps.manager", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.Manager }},
+	{Key: "approvals.discount_limit_bps.senior_manager", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.SeniorManager }},
+	{Key: "approvals.write_off_limit_paise.default", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.Default }},
+	{Key: "approvals.write_off_limit_paise.team_lead", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.TeamLead }},
+	{Key: "approvals.write_off_limit_paise.manager", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.Manager }},
+	{Key: "approvals.write_off_limit_paise.senior_manager", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.SeniorManager }},
 }
 
 // ManagedElsewhereKey is the policy key of the GST rate list, which a patch may
@@ -272,6 +283,8 @@ func Validate(p Policy) FieldErrors {
 		errs.add("doc.invoice_prefix", CodeDuplicate)
 		errs.add("doc.credit_note_prefix", CodeDuplicate)
 	}
+	validateTierOrder(errs, "approvals.discount_limit_bps", c.Approvals.DiscountLimitBps)
+	validateTierOrder(errs, "approvals.write_off_limit_paise", c.Approvals.WriteOffLimitPaise)
 	for _, code := range validateGSTRates(c.Tax.GSTRates) {
 		errs.add(ManagedElsewhereKey, code)
 	}

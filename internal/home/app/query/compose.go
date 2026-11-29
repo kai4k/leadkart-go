@@ -177,8 +177,8 @@ func nextVisit(clk clock, r homefacts.Reminder) *NextVisit {
 	}
 }
 
-// approvals lists the permission requests waiting for the caller; Go has no discount or
-// write-off approvals, so permission is the only kind.
+// approvals lists the requests waiting for the caller: permission requests, discount overrides and
+// write-offs, the oldest first across all three.
 func approvals(clk clock, a homefacts.Approvals) *Approvals {
 	oldest := head(a.Oldest, HomeListRows)
 	out := &Approvals{Count: a.Count, CountCapped: a.CountCapped, Items: make([]ApprovalItem, 0, len(oldest))}
@@ -186,9 +186,22 @@ func approvals(clk clock, a homefacts.Approvals) *Approvals {
 		if i == 0 {
 			out.OldestAt = r.CreatedAt.In(clk.loc).Format(time.RFC3339)
 		}
-		out.Items = append(out.Items, ApprovalItem{ID: r.ID, Kind: kindPermission, RequesterName: r.RequesterName})
+		out.Items = append(out.Items, approvalItem(r))
 	}
 	return out
+}
+
+func approvalItem(r homefacts.PendingRequest) ApprovalItem {
+	item := ApprovalItem{ID: r.ID, Kind: kindPermission, RequesterName: r.RequesterName, Ref: r.Ref}
+	switch r.Kind {
+	case homefacts.ApprovalKindDiscountOverride:
+		item.Kind = r.Kind
+		item.DetailPct, item.LimitPct = new(float64(r.DetailBps)/100), new(float64(r.LimitBps)/100)
+	case homefacts.ApprovalKindWriteOff:
+		item.Kind = r.Kind
+		item.AmountPaise = new(r.AmountPaise)
+	}
+	return item
 }
 
 // teamPerformance is what each member sold this month; Go stores no targets, so none is sent.

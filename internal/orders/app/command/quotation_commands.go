@@ -6,32 +6,84 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
-// ----- CreateQuotation ------------------------------------------------------
+// ----- Pricing --------------------------------------------------------------
 
-// CreateQuotationLineItem is the app-level input for one quotation line.
-type CreateQuotationLineItem struct {
-	ProductID     string
-	SKU           string
-	Description   string
-	Quantity      int32
-	UnitMrpPaise  int64
-	UnitSalePaise int64
-	GstRateBps    int32
+// CatalogReader reads the company's product master: what each product sells for, its MRP and GST
+// rate. Every price on a quotation line comes from here, never from the caller. Orders owns the
+// question; the composition root binds it to an Inventory read, because modules never import each
+// other. A product the company does not have is absent from the answer.
+type CatalogReader interface {
+	CatalogPrices(ctx context.Context, tenantID tenant.ID, productIDs []string) (map[string]quotation.CatalogPrice, error)
 }
+
+// PolicyReader reads Orders' replica of the company commerce policy (ADR 0070) through the
+// transaction on ctx, if any.
+type PolicyReader interface {
+	ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error)
+}
+
+// QuotationLine is the caller's say on one line: which product, how many, and the discount off its
+// list rate. The prices come from the product master.
+type QuotationLine struct {
+	ProductID   string
+	Quantity    int32
+	DiscountBps int32
+}
+
+// priceLines prices the caller's lines from the product master (one read) and applies the
+// company's discount switch and cap, which bind everyone before any approval.
+func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenant.ID, lines []QuotationLine) ([]quotation.LineItem, error) {
+	if len(lines) > quotation.MaxLineItems {
+		return nil, fmt.Errorf("%w: at most %d lines (got %d)", quotation.ErrInvalid, quotation.MaxLineItems, len(lines))
+	}
+	reqs := make([]quotation.LineRequest, len(lines))
+	ids := make([]string, 0, len(lines))
+	seen := make(map[string]bool, len(lines))
+	for i, l := range lines {
+		reqs[i] = quotation.LineRequest{ProductID: l.ProductID, Quantity: l.Quantity, DiscountBps: l.DiscountBps}
+		if l.ProductID != "" && !seen[l.ProductID] {
+			seen[l.ProductID] = true
+			ids = append(ids, l.ProductID)
+		}
+	}
+	catalogue := map[string]quotation.CatalogPrice{}
+	if len(ids) > 0 {
+		var err error
+		if catalogue, err = prices.CatalogPrices(ctx, tenantID, ids); err != nil {
+			return nil, fmt.Errorf("read product prices: %w", err)
+		}
+	}
+	items, err := quotation.PriceLines(reqs, catalogue)
+	if err != nil {
+		return nil, err
+	}
+	p, err := policy.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("read policy: %w", err)
+	}
+	if err := quotation.CheckDiscountPolicy(items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// ----- CreateQuotation ------------------------------------------------------
 
 // CreateQuotationCommand drives a fresh draft quotation (revision 1).
 type CreateQuotationCommand struct {
 	TenantID              tenant.ID
 	CustomerLeadID        string
-	Items                 []CreateQuotationLineItem
+	Items                 []QuotationLine
 	Note                  string
 	CreatedByMembershipID membership.ID
 }
@@ -41,20 +93,23 @@ type CreateQuotationHandler struct {
 	uow        pg.UnitOfWork
 	quotations quotation.Repository
 	numbers    documentnumber.Allocator
+	prices     CatalogReader
+	policy     PolicyReader
 	now        func() time.Time
 	newID      func() quotation.ID
 }
 
 // NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
-// transaction that stores it, so a create that fails gives its number back (LB-8).
-func NewCreateQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
-	if uow == nil || quotations == nil || numbers == nil || newID == nil {
-		panic("command: NewCreateQuotationHandler uow, quotations, numbers and newID required")
+// transaction that stores it, so a create that fails gives its number back (LB-8). The lines are
+// priced from the product master (prices) under the company's discount rules (policy).
+func NewCreateQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, prices CatalogReader, policy PolicyReader, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
+	if uow == nil || quotations == nil || numbers == nil || prices == nil || policy == nil || newID == nil {
+		panic("command: NewCreateQuotationHandler uow, quotations, numbers, prices, policy and newID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return CreateQuotationHandler{uow: uow, quotations: quotations, numbers: numbers, now: now, newID: newID}
+	return CreateQuotationHandler{uow: uow, quotations: quotations, numbers: numbers, prices: prices, policy: policy, now: now, newID: newID}
 }
 
 // Handle creates + persists the quotation, returning its new ID. The number is allocated and the
@@ -63,8 +118,13 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 	if cmd.TenantID == "" {
 		return "", errors.New("orders create_quotation: tenant id required")
 	}
+	// Priced before the transaction: the catalogue is another module's read and needs no lock here.
+	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items)
+	if err != nil {
+		return "", fmt.Errorf("orders create_quotation: %w", err)
+	}
 	id := h.newID()
-	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindQuotation)
 		if err != nil {
 			return fmt.Errorf("allocate number: %w", err)
@@ -73,7 +133,7 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 			ID:                    id,
 			TenantID:              cmd.TenantID,
 			CustomerLeadID:        quotation.CustomerLeadID(cmd.CustomerLeadID),
-			InitialItems:          toDomainLineItems(cmd.Items),
+			InitialItems:          items,
 			InitialNote:           cmd.Note,
 			CreatedByMembershipID: cmd.CreatedByMembershipID,
 			Now:                   h.now().UTC(),
@@ -96,38 +156,74 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 type ReviseQuotationCommand struct {
 	TenantID            tenant.ID
 	QuotationID         quotation.ID
-	Items               []CreateQuotationLineItem
+	Items               []QuotationLine
 	Note                string
 	RevisedByMembership membership.ID
 }
 
 // ReviseQuotationHandler runs the revise transition.
 type ReviseQuotationHandler struct {
+	uow        pg.UnitOfWork
 	quotations quotation.Repository
+	approvals  approval.Repository
+	prices     CatalogReader
+	policy     PolicyReader
 	now        func() time.Time
 }
 
-// NewReviseQuotationHandler wires the handler.
-func NewReviseQuotationHandler(quotations quotation.Repository, now func() time.Time) ReviseQuotationHandler {
+// NewReviseQuotationHandler wires the handler. A discount approval is tied to one revision, so a
+// revision supersedes the quotation's open approval requests in the same transaction.
+func NewReviseQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, approvals approval.Repository, prices CatalogReader, policy PolicyReader, now func() time.Time) ReviseQuotationHandler {
+	if uow == nil || quotations == nil || approvals == nil || prices == nil || policy == nil {
+		panic("command: NewReviseQuotationHandler uow, quotations, approvals, prices and policy required")
+	}
 	if now == nil {
 		now = time.Now
 	}
-	return ReviseQuotationHandler{quotations: quotations, now: now}
+	return ReviseQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, prices: prices, policy: policy, now: now}
 }
 
-// Handle appends the revision via the UpdateFn.
+// Handle prices the lines from the product master, appends the revision and supersedes the open
+// approval requests, in one transaction.
 func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationCommand) error {
-	return h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
-		if err := q.Revise(quotation.ReviseInput{
-			Items:               toDomainLineItems(cmd.Items),
-			Note:                cmd.Note,
-			RevisedByMembership: cmd.RevisedByMembership,
-			Now:                 h.now().UTC(),
+	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items)
+	if err != nil {
+		return fmt.Errorf("orders revise_quotation: %w", err)
+	}
+	now := h.now().UTC()
+	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
+			if err := q.Revise(quotation.ReviseInput{
+				Items:               items,
+				Note:                cmd.Note,
+				RevisedByMembership: cmd.RevisedByMembership,
+				Now:                 now,
+			}); err != nil {
+				return false, fmt.Errorf("orders revise_quotation: %w", err)
+			}
+			return true, nil
 		}); err != nil {
-			return false, fmt.Errorf("orders revise_quotation: %w", err)
+			return err
 		}
-		return true, nil
+		return supersedeDiscountRequests(ctx, h.approvals, cmd.TenantID, cmd.QuotationID, now)
 	})
+}
+
+// supersedeDiscountRequests retires the quotation's pending and approved discount requests: their
+// revision is no longer the tip (revise), or the quotation is closed (reject).
+func supersedeDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenant.ID, qid quotation.ID, now time.Time) error {
+	ids, err := approvals.ListOpenByQuotation(ctx, tid, qid.String())
+	if err != nil {
+		return fmt.Errorf("open approval requests: %w", err)
+	}
+	for _, id := range ids {
+		if err := approvals.UpdateByID(ctx, tid, id, func(r *approval.Request) (bool, error) {
+			return r.Supersede(now), nil
+		}); err != nil {
+			return fmt.Errorf("supersede approval request: %w", err)
+		}
+	}
+	return nil
 }
 
 // ----- RejectQuotation ------------------------------------------------------
@@ -142,25 +238,37 @@ type RejectQuotationCommand struct {
 
 // RejectQuotationHandler runs the reject transition.
 type RejectQuotationHandler struct {
+	uow        pg.UnitOfWork
 	quotations quotation.Repository
+	approvals  approval.Repository
 	now        func() time.Time
 }
 
-// NewRejectQuotationHandler wires the handler.
-func NewRejectQuotationHandler(quotations quotation.Repository, now func() time.Time) RejectQuotationHandler {
+// NewRejectQuotationHandler wires the handler. A rejected quotation's open discount requests are
+// superseded in the same transaction: nothing is left to decide.
+func NewRejectQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, approvals approval.Repository, now func() time.Time) RejectQuotationHandler {
+	if uow == nil || quotations == nil || approvals == nil {
+		panic("command: NewRejectQuotationHandler uow, quotations and approvals required")
+	}
 	if now == nil {
 		now = time.Now
 	}
-	return RejectQuotationHandler{quotations: quotations, now: now}
+	return RejectQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, now: now}
 }
 
 // Handle runs the reject via the UpdateFn.
 func (h RejectQuotationHandler) Handle(ctx context.Context, cmd RejectQuotationCommand) error {
-	return h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
-		if err := q.Reject(cmd.RejectedByMembership, cmd.Reason, h.now().UTC()); err != nil {
-			return false, fmt.Errorf("orders reject_quotation: %w", err)
+	now := h.now().UTC()
+	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
+			if err := q.Reject(cmd.RejectedByMembership, cmd.Reason, now); err != nil {
+				return false, fmt.Errorf("orders reject_quotation: %w", err)
+			}
+			return true, nil
+		}); err != nil {
+			return err
 		}
-		return true, nil
+		return supersedeDiscountRequests(ctx, h.approvals, cmd.TenantID, cmd.QuotationID, now)
 	})
 }
 
@@ -173,6 +281,9 @@ type ApproveQuotationCommand struct {
 	TenantID             tenant.ID
 	QuotationID          quotation.ID
 	ApprovedByMembership membership.ID
+	// ApproverRank is the converting member's rank (the token's claim; nil = none): their discount
+	// limit is their tier's.
+	ApproverRank *int
 }
 
 // ApproveQuotationResult returns the freshly-created Order's ID.
@@ -185,24 +296,54 @@ type ApproveQuotationHandler struct {
 	uow        pg.UnitOfWork
 	quotations quotation.Repository
 	orders     order.Repository
+	approvals  approval.Repository
 	numbers    documentnumber.Allocator
+	policy     PolicyReader
 	now        func() time.Time
 	newOrderID func() order.ID
 }
 
 // NewApproveQuotationHandler wires the handler. The order's human number is allocated in the same
-// transaction that approves the quotation and stores the order (LB-8).
+// transaction that approves the quotation and stores the order (LB-8). The conversion gate reads
+// the company's limits (policy) and the quotation's approval requests (approvals).
 func NewApproveQuotationHandler(
-	uow pg.UnitOfWork, quotations quotation.Repository, orders order.Repository, numbers documentnumber.Allocator,
-	now func() time.Time, newOrderID func() order.ID,
+	uow pg.UnitOfWork, quotations quotation.Repository, orders order.Repository, approvals approval.Repository,
+	numbers documentnumber.Allocator, policy PolicyReader, now func() time.Time, newOrderID func() order.ID,
 ) ApproveQuotationHandler {
-	if uow == nil || quotations == nil || orders == nil || numbers == nil || newOrderID == nil {
-		panic("command: NewApproveQuotationHandler uow, quotations, orders, numbers and newOrderID required")
+	if uow == nil || quotations == nil || orders == nil || approvals == nil || numbers == nil || policy == nil || newOrderID == nil {
+		panic("command: NewApproveQuotationHandler uow, quotations, orders, approvals, numbers, policy and newOrderID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ApproveQuotationHandler{uow: uow, quotations: quotations, orders: orders, numbers: numbers, now: now, newOrderID: newOrderID}
+	return ApproveQuotationHandler{uow: uow, quotations: quotations, orders: orders, approvals: approvals, numbers: numbers, policy: policy, now: now, newOrderID: newOrderID}
+}
+
+// mayConvert is the conversion gate: the tip's discount is within the converting member's own
+// limit (a manager converting their rep's quote within the manager's limit is approval by acting,
+// attributed to them as the order's creator), or the tip revision has an approved request. It runs
+// under the quotation's row lock, so a revise cannot slip in between.
+func (h ApproveQuotationHandler) mayConvert(ctx context.Context, cmd ApproveQuotationCommand, q *quotation.Quotation) error {
+	tip := q.CurrentRevision()
+	most := quotation.MaxDiscountBps(tip.Items)
+	if most == 0 {
+		return nil
+	}
+	p, err := h.policy.ReadPolicy(ctx, cmd.TenantID)
+	if err != nil {
+		return fmt.Errorf("read policy: %w", err)
+	}
+	if int(most) <= p.Policy.DiscountLimitBps(cmd.ApproverRank) {
+		return nil
+	}
+	approved, err := h.approvals.HasApprovedForRevision(ctx, cmd.TenantID, q.ID().String(), tip.Number)
+	if err != nil {
+		return fmt.Errorf("read approval: %w", err)
+	}
+	if !approved {
+		return quotation.ErrDiscountApprovalRequired
+	}
+	return nil
 }
 
 // Handle approves the quotation + creates the Order atomically.
@@ -217,6 +358,11 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 			leadID quotation.CustomerLeadID
 		)
 		if err := h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
+			if q.State() == quotation.StateDraft {
+				if err := h.mayConvert(ctx, cmd, q); err != nil {
+					return false, err
+				}
+			}
 			if err := q.Approve(cmd.ApprovedByMembership, h.now().UTC()); err != nil {
 				return false, fmt.Errorf("approve: %w", err)
 			}
@@ -253,17 +399,4 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 		return ApproveQuotationResult{}, fmt.Errorf("orders approve_quotation: %w", err)
 	}
 	return result, nil
-}
-
-// toDomainLineItems maps app line-item inputs to domain LineItems.
-func toDomainLineItems(in []CreateQuotationLineItem) []quotation.LineItem {
-	out := make([]quotation.LineItem, len(in))
-	for i, li := range in {
-		out[i] = quotation.LineItem{
-			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
-			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
-		}
-	}
-	return out
 }

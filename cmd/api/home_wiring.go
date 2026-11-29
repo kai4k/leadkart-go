@@ -19,6 +19,7 @@ import (
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // homeWiring is what newServer needs to serve the Home summary.
@@ -38,7 +39,11 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 		identityadapters.NewPermissionRequestRepository(pool, tx), identityadapters.NewMembershipRepository(pool, tx),
 		identityadapters.NewRoleRepository(pool, tx), identityadapters.NewPersonRepository(pool, tx), now)
 	return homeWiring{
-		approvals: homeApprovals{queue: approverQueue, names: identityFacts}.For,
+		approvals: homeApprovals{
+			queue:  approverQueue,
+			orders: ordersquery.NewOldestDecidableApprovalsHandler(buildOrdersApprovalReads(pool, tx)),
+			names:  identityFacts,
+		}.For,
 		handler: homequery.NewSummaryHandler(homequery.Deps{
 			Orders:    ordersadapters.NewHomeFacts(pool, tx),
 			Leads:     crmadapters.NewLeadDirectory(pool, tx),

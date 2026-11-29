@@ -26,6 +26,8 @@ type jsonLineItem struct {
 	Description   string `json:"description"`
 	Quantity      int32  `json:"quantity"`
 	UnitMrpPaise  int64  `json:"unit_mrp_paise"`
+	ListRatePaise int64  `json:"list_rate_paise"`
+	DiscountBps   int32  `json:"discount_bps"`
 	UnitSalePaise int64  `json:"unit_sale_paise"`
 	GstRateBps    int32  `json:"gst_rate_bps"`
 }
@@ -49,6 +51,7 @@ func lineItemToJSON(li quotation.LineItem) jsonLineItem {
 	return jsonLineItem{
 		ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 		Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
+		ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 		UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
 	}
 }
@@ -57,6 +60,7 @@ func lineItemFromJSON(j jsonLineItem) quotation.LineItem {
 	return quotation.LineItem{
 		ProductID: j.ProductID, SKU: j.SKU, Description: j.Description,
 		Quantity: j.Quantity, UnitMrpPaise: j.UnitMrpPaise,
+		ListRatePaise: j.ListRatePaise, DiscountBps: j.DiscountBps,
 		UnitSalePaise: j.UnitSalePaise, GstRateBps: j.GstRateBps,
 	}
 }

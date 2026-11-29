@@ -179,7 +179,7 @@ func confirmedOrderOn(t *testing.T, f e2eFixture, tok, productID, sku string) (o
 	t.Helper()
 	q := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
 		CustomerLeadID: f.leadFor(t, tok),
-		Items:          []ordersports.LineItemDto{{ProductID: productID, SKU: sku, Quantity: 10, UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 1200}},
+		Items:          []ordersports.QuotationLineRequest{{ProductID: productID, Quantity: 10}}, // priced from the product master
 	})
 	if q.status != http.StatusCreated {
 		t.Fatalf("create quotation: %d %s", q.status, q.body)

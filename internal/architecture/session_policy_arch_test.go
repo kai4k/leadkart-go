@@ -215,6 +215,9 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
 	"POST /api/v1/auth/request-email-change",
+	"POST /api/v1/orders/approvals/{approvalId}/approve",
+	"POST /api/v1/orders/approvals/{approvalId}/reject",
+	"POST /api/v1/orders/approvals/{approvalId}/withdraw",
 	"POST /api/v1/permission-requests",
 	"POST /api/v1/permission-requests/{requestId}/approve",
 	"POST /api/v1/permission-requests/{requestId}/cancel",
@@ -235,6 +238,8 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 var impersonationOpenSelfService = []string{
 	"GET /api/v1/auth/me/capabilities",
 	"GET /api/v1/home/summary",
+	"GET /api/v1/orders/approvals",
+	"GET /api/v1/orders/approvals/{approvalId}",
 	"GET /api/v1/permission-requests",
 	"GET /api/v1/permission-requests/{requestId}",
 }

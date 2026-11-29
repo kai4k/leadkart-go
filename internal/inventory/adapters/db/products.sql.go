@@ -304,6 +304,69 @@ func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) er
 	return err
 }
 
+const listProductPrices = `-- name: ListProductPrices :many
+SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
+       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise
+FROM   inventory.products p
+LEFT   JOIN LATERAL (
+           SELECT nb.mrp_paise
+           FROM   inventory.batches nb
+           WHERE  nb.tenant_id  = p.tenant_id
+           AND    nb.product_id = p.id
+           ORDER  BY nb.manufacture_date DESC, nb.created_at DESC, nb.id DESC
+           LIMIT  1
+       ) b ON true
+WHERE  p.tenant_id = $1
+AND    p.id = ANY($2::uuid[])
+`
+
+type ListProductPricesParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type ListProductPricesRow struct {
+	ID                   pgtype.UUID
+	Sku                  string
+	Name                 string
+	IsActive             bool
+	GstRateBps           int32
+	DefaultSaleRatePaise int64
+	MrpPaise             int64
+}
+
+// What the product master says each product sells for, for Orders' quotation pricing (price
+// integrity: a quotation line's prices come from here, never from the caller). One statement for
+// the whole quote. mrp_paise is the MRP of the product's newest batch (by manufacture date), 0 when
+// it has none; the lateral reads one product's batches through idx_batches_product.
+func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesParams) ([]ListProductPricesRow, error) {
+	rows, err := q.db.Query(ctx, listProductPrices, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductPricesRow
+	for rows.Next() {
+		var i ListProductPricesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Sku,
+			&i.Name,
+			&i.IsActive,
+			&i.GstRateBps,
+			&i.DefaultSaleRatePaise,
+			&i.MrpPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductStockPage = `-- name: ListProductStockPage :many
 SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
        p.gst_rate_bps, p.manufacturer, p.is_active, p.created_at, p.updated_at,

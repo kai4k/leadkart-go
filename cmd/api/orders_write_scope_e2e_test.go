@@ -49,7 +49,7 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 	otherLead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
 	_, orderID := f.quoteAndOrder(t, owner.AccessToken, otherLead)
 	cr := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", owner.AccessToken,
-		ordersports.CreateQuotationRequest{CustomerLeadID: otherLead, Items: ordersSampleItems()})
+		ordersports.CreateQuotationRequest{CustomerLeadID: otherLead, Items: ordersSampleItems(t, f, owner.AccessToken)})
 	var draft ordersports.CreateQuotationResponse
 	if cr.status != http.StatusCreated || json.Unmarshal(cr.body, &draft) != nil {
 		t.Fatalf("create draft quotation: %d %s", cr.status, cr.body)
@@ -70,7 +70,7 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		unknown, own string
 		wantCode     string
 	}{
-		{"revise", quote("revise"), ordersports.ReviseQuotationRequest{Items: ordersSampleItems()}, unknownQuote, quoteID, "quotation_not_found"},
+		{"revise", quote("revise"), ordersports.ReviseQuotationRequest{Items: ordersSampleItems(t, f, owner.AccessToken)}, unknownQuote, quoteID, "quotation_not_found"},
 		{"approve", quote("approve"), nil, unknownQuote, quoteID, "quotation_not_found"},
 		{"reject", quote("reject"), ordersports.RejectQuotationRequest{Reason: "no"}, unknownQuote, quoteID, "quotation_not_found"},
 		{"token-payment", order("token-payment"), ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found"},
@@ -122,7 +122,7 @@ func TestE2E_QuotationCreate_NeedsTheLeadInScope(t *testing.T) {
 	other := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
 	create := func(tok, lead string) httpResp {
 		return f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok,
-			ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems()})
+			ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, owner.AccessToken)})
 	}
 	if r := create(repTok, mine); r.status != http.StatusCreated {
 		t.Errorf("create on my lead: %d %s, want 201", r.status, r.body)

@@ -39,4 +39,35 @@ const (
 	errCodeCustomerQueryTooBroad = "customer_query_too_broad"
 	errCodeUnauthenticated       = "unauthenticated"
 	errCodeInternalError         = "internal_error"
+
+	// Price integrity: every price on a line comes from the product master (422).
+	errCodeProductNotFound = "product_not_found"
+	errCodeProductInactive = "product_inactive"
+	errCodeProductUnpriced = "product_unpriced"
+	// The company's discount rules, binding everyone (422).
+	errCodeDiscountDisabled       = "discount_disabled"
+	errCodeDiscountOverCompanyCap = "discount_over_company_cap"
+	// The conversion gate: the tip discount is above the converting member's limit with no approval (409).
+	errCodeDiscountApprovalRequired = "discount_approval_required"
+	// Approval requests.
+	errCodeWithinLimit        = "within_limit"     // 409: nothing to ask, the requester's own limit covers it
+	errCodeApprovalPending    = "approval_pending" // 409: one pending request per quotation / invoice
+	errCodeAlreadyApproved    = "already_approved" // 409: the revision's discount is already approved
+	errCodeApprovalNotFound   = "approval_not_found"
+	errCodeInvalidApprovalID  = "invalid_approval_id"
+	errCodeInvalidBox         = "invalid_box"
+	errCodeInvalidKind        = "invalid_kind"
+	errCodeSelfDecision       = "self_decision"       // 403
+	errCodeNotSenior          = "not_senior"          // 403: the decider does not outrank the requester
+	errCodeOverDeciderLimit   = "over_your_limit"     // 403: above the decider's own limit
+	errCodeNotPermitted       = "permission_required" // 403: the kind's approving permission
+	errCodeImpersonationNoAct = "impersonation_cannot_decide"
+	errCodeNotRequester       = "not_requester" // 403: only the requester withdraws
+	errCodeApprovalInvalid    = "approval_invalid"
+	// Write-offs.
+	errCodeExceedsOutstanding = "exceeds_outstanding" // 422
+	errCodeNoInvoice          = "no_invoice"          // 409: nothing is owed before the invoice
+	errCodeWriteOffInvalid    = "write_off_invalid"
+	// errCodeWriteOffLimitReached: the invoice already carries writeoff.MaxPerInvoice write-offs (422).
+	errCodeWriteOffLimitReached = "write_off_limit_reached"
 )

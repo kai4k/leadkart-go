@@ -131,12 +131,15 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	ordersdecide "github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
@@ -1282,6 +1285,15 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 // quote→order lifecycle, gapless FY invoice numbering, payments + credit
 // notes. Saga subscribers (auto-invoice, consignment-created/delivered) live
 // in cmd/worker.
+// buildOrdersApprovalReads is Orders' discount and write-off request reads: the Orders routes and
+// the Home's approvals window share them, so the queue the Home counts is the queue the box lists.
+func buildOrdersApprovalReads(pool *pgxpool.Pool, tx *pg.Transactor) ordersquery.ApprovalReads {
+	deciders := ordersdecide.New(newProductionHierarchyReader(tx), ordersadapters.NewPolicyReplicaRepository(pool, tx))
+	return ordersquery.NewApprovalReads(ordersadapters.NewApprovalRepository(pool, tx), deciders,
+		bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)},
+		ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx)))
+}
+
 func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Application {
 	tx := pg.NewTransactor(pool)
 	quotations := ordersadapters.NewQuotationRepository(pool, tx)
@@ -1311,15 +1323,30 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
 	leadAssignments := newCrmLeadAssignments(pool, tx)
+	team := newProductionHierarchyReader(tx)
+
+	// Price integrity: every price on a quotation line comes from Inventory's product master.
+	prices := bridges.CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx))}
+	policy := ordersadapters.NewPolicyReplicaRepository(pool, tx)
+	approvals := ordersadapters.NewApprovalRepository(pool, tx)
+	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)
+	deciders := ordersdecide.New(team, policy)
+	approvalReads := buildOrdersApprovalReads(pool, tx)
+	newApprovalID := func() approval.ID { return approval.ID(ids.NewV7().String()) }
+	newWriteOffID := func() writeoff.ID { return writeoff.ID(ids.NewV7().String()) }
 
 	return ordersapp.Application{
-		LeadTeam: newProductionHierarchyReader(tx),
+		LeadTeam: team,
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
-			CreateQuotation:    orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, now, newQuotationID),
-			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
-			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, now, newOrderID),
-			RejectQuotation:    orderscommand.NewRejectQuotationHandler(quotations, now),
+			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, prices, policy, now, newQuotationID),
+			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, prices, policy, now),
+			ApproveQuotation:        orderscommand.NewApproveQuotationHandler(tx, quotations, orders, approvals, documentNumbers, policy, now, newOrderID),
+			RejectQuotation:         orderscommand.NewRejectQuotationHandler(tx, quotations, approvals, now),
+			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policy, now, newApprovalID),
+			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, orders, writeOffs, approvals, writeOffs, documentNumbers, policy, now,
+				newWriteOffID, newApprovalID),
+			DecideApproval:     orderscommand.NewDecideApprovalHandler(tx, approvals, deciders, orders, writeOffs, writeOffs, documentNumbers, now, newWriteOffID),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, enqueuer, now),
 			PackOrder:          orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
@@ -1332,14 +1359,19 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
 		},
 		Queries: ordersapp.Queries{
-			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
-			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
-			GetInvoiceByOrder:      ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
-			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
-			ListCreditNotesByOrder: ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
-			GetPolicy:              ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			GetOrder:                 ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
+			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
+			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
+			ListPaymentsByOrder:      ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
+			ListCreditNotesByOrder:   ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
+			GetPolicy:                ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			ListApprovals:            ordersquery.NewListApprovalsHandler(approvalReads),
+			GetApproval:              ordersquery.NewGetApprovalHandler(approvalReads),
+			OldestDecidableApprovals: ordersquery.NewOldestDecidableApprovalsHandler(approvalReads),
+			QuotationDiscount:        ordersquery.NewQuotationDiscountHandler(approvalReads),
+			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 		},
 	}
 }

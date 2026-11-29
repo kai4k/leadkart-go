@@ -200,12 +200,23 @@ type ordersPaymentsPermissions struct{ Read, Record string }
 // ordersInvoicesPermissions cover the Invoice / CreditNote read surface.
 type ordersInvoicesPermissions struct{ Read string }
 
+// ordersDiscountsPermissions: Approve = decide a quotation discount request above the requester's
+// limit (within the decider's own limit, for a member below them).
+type ordersDiscountsPermissions struct{ Approve string }
+
+// ordersWriteOffsPermissions: Manage = post a write-off of an unpaid balance (within the caller's
+// limit, else it asks); Approve = decide a write-off request. Approve is money, so it is in the
+// Administrator tier's must-hold set.
+type ordersWriteOffsPermissions struct{ Manage, Approve string }
+
 // ordersPermissions groups the Orders bounded context surface (ADR 0063).
 type ordersPermissions struct {
 	Quotations ordersQuotationsPermissions
 	Orders     ordersOrdersPermissions
 	Payments   ordersPaymentsPermissions
 	Invoices   ordersInvoicesPermissions
+	Discounts  ordersDiscountsPermissions
+	WriteOffs  ordersWriteOffsPermissions
 }
 
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
@@ -392,6 +403,13 @@ var IdentityPermissions = struct {
 		Invoices: ordersInvoicesPermissions{
 			Read: "orders.invoices.read",
 		},
+		Discounts: ordersDiscountsPermissions{
+			Approve: "orders.discounts.approve",
+		},
+		WriteOffs: ordersWriteOffsPermissions{
+			Manage:  "orders.write_offs.manage",
+			Approve: "orders.write_offs.approve",
+		},
 	},
 
 	Notifications: notificationsPermissions{
@@ -450,6 +468,8 @@ func allNames() []string {
 		p.Orders.Orders.ReadTeam, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
+		p.Orders.Discounts.Approve,
+		p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve,
 
 		// Notifications bounded context (BRD §6.9).
 		p.Notifications.Inbox.Read, p.Notifications.Inbox.Manage,

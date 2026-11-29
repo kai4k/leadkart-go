@@ -584,6 +584,30 @@ type NotificationsNotification struct {
 	DismissedAt           pgtype.Timestamptz
 }
 
+// Discount and write-off approval requests: pending -> approved | rejected | withdrawn | superseded. requested_value / limit_at_request are bps (discount) or paise (write_off). The decider is never the requester.
+type OrdersApprovalRequest struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Kind                  string
+	QuotationID           pgtype.UUID
+	RevisionNumber        *int64
+	OrderID               pgtype.UUID
+	InvoiceID             pgtype.UUID
+	RequestedValue        int64
+	LimitAtRequest        int64
+	RequesterMembershipID pgtype.UUID
+	RequesterRank         int32
+	Reason                string
+	State                 string
+	DecidedByMembershipID pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
+	DecisionReason        string
+	WriteOffID            pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	SubjectRef            string
+	CustomerLeadID        pgtype.UUID
+}
+
 // CreditNote aggregate per BRD §A-014. Append-only; credit_note (post-delivery) stacks, cancellation_note (pre-delivery) at most one per invoice.
 type OrdersCreditNote struct {
 	ID                   pgtype.UUID
@@ -712,6 +736,21 @@ type OrdersReceivable struct {
 	OutstandingPaise      int64
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	WrittenOffPaise       int64
+}
+
+// Write-off vouchers (WO-0001): a non-GST settlement of an unpaid balance. Append-only; never a tax credit note.
+type OrdersWriteOff struct {
+	ID                   pgtype.UUID
+	TenantID             pgtype.UUID
+	OrderID              pgtype.UUID
+	InvoiceID            pgtype.UUID
+	NumberSeq            int64
+	AmountPaise          int64
+	Reason               string
+	ApprovalRequestID    pgtype.UUID
+	IssuedByMembershipID pgtype.UUID
+	IssuedAt             pgtype.Timestamptz
 }
 
 // Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.

@@ -41,6 +41,12 @@ type Commands struct {
 	CancelOrder        command.CancelOrderHandler
 	RecordPayment      command.RecordPaymentHandler
 	MintCreditNote     command.MintCreditNoteHandler
+	// RequestDiscountApproval asks for a quotation discount above the caller's limit.
+	RequestDiscountApproval command.RequestDiscountApprovalHandler
+	// PostWriteOff writes off an unpaid balance, or asks for it above the caller's limit.
+	PostWriteOff command.PostWriteOffHandler
+	// DecideApproval approves, rejects or withdraws a discount or write-off request.
+	DecideApproval command.DecideApprovalHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -55,4 +61,12 @@ type Queries struct {
 	ListCreditNotesByOrder query.ListCreditNotesByOrderHandler
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	GetPolicy query.GetPolicyHandler
+	// The discount and write-off request reads: a box, one request, the Home window and a
+	// quotation's discount summary.
+	ListApprovals            query.ListApprovalsHandler
+	GetApproval              query.GetApprovalHandler
+	OldestDecidableApprovals query.OldestDecidableApprovalsHandler
+	QuotationDiscount        query.QuotationDiscountHandler
+	// ListWriteOffsByOrder is an order's write-offs, oldest first.
+	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 }

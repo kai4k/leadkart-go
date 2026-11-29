@@ -197,12 +197,12 @@ func approvedOrder(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID
 	ctx := t.Context()
 	quotes := quotationtest.NewFakeRepository()
 	numbers := documentnumbertest.NewFakeAllocator()
-	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID).Handle(ctx, command.CreateQuotationCommand{
+	quoteID, err := newCreateQuote(quotes, numbers).Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(),
-		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
+		Items: []command.QuotationLine{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
-	appr, err := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
+	appr, err := newApproveQuote(quotes, orders, numbers).Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)

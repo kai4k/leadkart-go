@@ -32,7 +32,7 @@ func TestE2E_OrderWrites_AnswerTheGETBody(t *testing.T) {
 	tok := owner.AccessToken
 	create := func() string {
 		r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok,
-			ordersports.CreateQuotationRequest{CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems()})
+			ordersports.CreateQuotationRequest{CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems(t, f, tok)})
 		var c ordersports.CreateQuotationResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 			t.Fatalf("create quotation: %d %s", r.status, r.body)
@@ -41,7 +41,7 @@ func TestE2E_OrderWrites_AnswerTheGETBody(t *testing.T) {
 	}
 	q1, q2 := create(), create()
 	f.wantSameAsGet(t, "revise quotation", f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations/"+q1+"/revise", tok,
-		ordersports.ReviseQuotationRequest{Items: ordersSampleItems(), Note: "second look"}), "/api/v1/orders/quotations/"+q1, tok)
+		ordersports.ReviseQuotationRequest{Items: ordersSampleItems(t, f, tok), Note: "second look"}), "/api/v1/orders/quotations/"+q1, tok)
 	// the list reads only the current revision of a revised quotation, and still shows revision 2
 	_, quotes, body := listQuotations(t, f, tok, "", nil)
 	listed := false
@@ -78,7 +78,7 @@ func TestE2E_OrderWrites_WithoutReadPermission_Answer204(t *testing.T) {
 	// The quotation is on the writer's own lead: a write outside the scope is a 404 (ADR 0076 W1).
 	m, tok := f.writerWith(t, owner, "oview", []string{p.Quotations.Manage}, []string{p.Quotations.Read})
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", owner.AccessToken,
-		ordersports.CreateQuotationRequest{CustomerLeadID: f.seedLeadAssignedTo(t, owner.TenantID, m.membershipID), Items: ordersSampleItems()})
+		ordersports.CreateQuotationRequest{CustomerLeadID: f.seedLeadAssignedTo(t, owner.TenantID, m.membershipID), Items: ordersSampleItems(t, f, owner.AccessToken)})
 	var c ordersports.CreateQuotationResponse
 	if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 		t.Fatalf("create quotation: %d %s", r.status, r.body)

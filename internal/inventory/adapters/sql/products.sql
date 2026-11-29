@@ -201,6 +201,25 @@ AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.
 ORDER  BY p.created_at DESC, p.id DESC
 LIMIT  sqlc.arg('limit');
 
+-- name: ListProductPrices :many
+-- What the product master says each product sells for, for Orders' quotation pricing (price
+-- integrity: a quotation line's prices come from here, never from the caller). One statement for
+-- the whole quote. mrp_paise is the MRP of the product's newest batch (by manufacture date), 0 when
+-- it has none; the lateral reads one product's batches through idx_batches_product.
+SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
+       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise
+FROM   inventory.products p
+LEFT   JOIN LATERAL (
+           SELECT nb.mrp_paise
+           FROM   inventory.batches nb
+           WHERE  nb.tenant_id  = p.tenant_id
+           AND    nb.product_id = p.id
+           ORDER  BY nb.manufacture_date DESC, nb.created_at DESC, nb.id DESC
+           LIMIT  1
+       ) b ON true
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    p.id = ANY(sqlc.arg('ids')::uuid[]);
+
 -- name: CountProductsWithScheduleClass :one
 -- How many products carry a drug schedule class (any class). The company
 -- settings module asks before it lets the schedule mode go to off.

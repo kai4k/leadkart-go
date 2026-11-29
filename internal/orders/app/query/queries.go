@@ -36,6 +36,8 @@ type LineItemView struct {
 	Description   string
 	Quantity      int32
 	UnitMrpPaise  int64
+	ListRatePaise int64
+	DiscountBps   int32
 	UnitSalePaise int64
 	GstRateBps    int32
 }
@@ -119,6 +121,7 @@ func lineItemsView(items []quotation.LineItem) []LineItemView {
 		out[i] = LineItemView{
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
+			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
 		}
 	}

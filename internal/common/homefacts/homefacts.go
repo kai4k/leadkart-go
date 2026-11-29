@@ -255,14 +255,30 @@ type ReminderReader interface {
 	Agenda(ctx context.Context, tenantID tenancy.ID, membershipID string, now, dayEnd, cutoff time.Time, rows int) (Agenda, error)
 }
 
-// PendingRequest is a permission request waiting for a decision.
+// The kinds of request the Home's approvals widget lists besides permission requests ("" is a
+// permission request): a discount above the requester's limit, and a write-off of an unpaid
+// balance (Orders' approval requests).
+const (
+	ApprovalKindDiscountOverride = "discount_override"
+	ApprovalKindWriteOff         = "write_off"
+)
+
+// PendingRequest is a request waiting for a decision: a permission request (Kind ""), or one of
+// Orders' discount and write-off requests, which carry their document number (Ref) and value.
 type PendingRequest struct {
 	ID            string
+	Kind          string
 	RequesterName string
 	CreatedAt     time.Time
+	Ref           string
+	// DetailBps and LimitBps are a discount override's discount and the requester's own limit.
+	DetailBps int64
+	LimitBps  int64
+	// AmountPaise is a write-off's amount.
+	AmountPaise int64
 }
 
-// Approvals are the permission requests waiting for a decision.
+// Approvals are the requests waiting for a decision.
 type Approvals struct {
 	// Count is how many requests the caller may decide (the queue's own rule, review FA-I4),
 	// counted up to the queue's window: exact up to it, a floor when CountCapped.

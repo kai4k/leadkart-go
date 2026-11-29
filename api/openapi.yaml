@@ -4584,6 +4584,15 @@ paths:
         the caller's quotation scope (ADR 0076 W3): a lead outside it answers 404 `lead_not_found`,
         the same as a lead that does not exist, and nothing is written. Answers 201 `{ quotation_id }`
         whatever the caller may read.
+
+        Price integrity (approvals): a line is `{product_id, quantity, discount_bps}` only. Go prices it
+        from the product master: SKU, name, GST rate, MRP (the product's newest live batch) and list
+        rate (`default_sale_rate_paise`, else the MRP); the sale rate is the list rate less the
+        discount. A body carrying any other field (a price, an MRP, a GST rate, a SKU, a description)
+        is 400 `invalid_body` naming the field, and nothing is written. The company's discount rules
+        bind everyone: with `pricing.discount_enabled` off any discount is 422 `discount_disabled`; a
+        line above `pricing.discount_max_bps` is 422 `discount_over_company_cap`. Unknown, inactive
+        and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -4671,7 +4680,10 @@ paths:
       summary: Append a quotation revision
       description: |
         Every `items[].product_id` must be a UUID (any RFC 4122 spelling, stored in
-        canonical form); a malformed one is 400 `invalid_body`.
+        canonical form); a malformed one is 400 `invalid_body`. Lines are priced from the product
+        master exactly as on create (a client price is 400 `invalid_body`). A revision supersedes
+        the quotation's pending and approved discount requests in the same transaction: an approval
+        is tied to one revision.
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -4705,6 +4717,12 @@ paths:
     post:
       tags: [orders]
       summary: Approve a quotation (seeds the Order)
+      description: |
+        The conversion gate (approvals): when the current revision's discount is above the
+        converting member's own limit (their rank tier's `approvals.discount_limit_bps.*`, bounded
+        by the company cap) and the revision has no approved request, the answer is 409
+        `discount_approval_required` and nothing is written. A manager converting a rep's quote
+        within the manager's own limit is approval by acting, attributed to them.
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -4721,11 +4739,178 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Quotation already rejected
+          description: "`invalid_state_transition` (already rejected), `discount_approval_required`"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/quotations/{quotationId}/discount-approvals:
+    post:
+      tags: [orders]
+      summary: Ask for the current revision's discount to be approved
+      description: |
+        Raises a pending discount request on the quotation's current revision, for a discount
+        above the caller's own limit. Any member above the requester in the reporting tree (or of
+        the Administrator tier) who strictly outranks them, holds `orders.discounts.approve` and
+        whose own limit covers the discount may decide it (`/orders/approvals`). 409 `within_limit`
+        when the caller's own limit covers it (nothing to ask); 409 `approval_pending` when one is
+        already pending; 409 `already_approved`; 409 `invalid_state_transition` on a closed quotation.
+      x-required-permissions: [orders.quotations.manage]
+      parameters:
+        - { $ref: '#/components/parameters/QuotationId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestDiscountApprovalRequest' }
+      responses:
+        '201':
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedIdResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`within_limit`, `approval_pending`, `already_approved`, `invalid_state_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`approval_invalid` (the reason must be 10 to 1000 characters)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/approvals:
+    get:
+      tags: [orders]
+      summary: A box of discount and write-off approval requests, newest first (cursor-paginated)
+      description: |
+        `box=to_decide` (with `kind`, required): the pending requests the caller may decide right now
+        under the decide rule (a member below them in the reporting tree, or anyone for the
+        Administrator tier; strictly junior; within the caller's own limit; never their own; the
+        kind's approving permission held: `orders.discounts.approve` / `orders.write_offs.approve`).
+        A caller who may decide nothing of the kind gets an empty page. `box=mine`: the caller's own
+        requests, any state (`kind` optional). Signed-in only; the caller's own company (no operator
+        scope). 400 `invalid_box`, `invalid_kind`, `invalid_cursor`.
+      parameters:
+        - { name: box, in: query, required: true, schema: { type: string, enum: [to_decide, mine] } }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [discount, write_off] } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: A page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListApprovalsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/approvals/{approvalId}:
+    get:
+      tags: [orders]
+      summary: One discount or write-off approval request
+      description: Visible to the requester and to a member above them holding the kind's approving permission; anyone else gets 404 `approval_not_found` (out of scope = not found).
+      parameters:
+        - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/approvals/{approvalId}/approve:
+    post:
+      tags: [orders]
+      summary: Approve a discount or write-off request
+      description: |
+        The decide rule: 403 `self_decision`, `not_senior` (the caller does not strictly outrank the
+        requester), `over_your_limit`, `permission_required` (`orders.discounts.approve` /
+        `orders.write_offs.approve`), `impersonation_cannot_decide`; 404 `approval_not_found` for a
+        request outside the caller's chain. Approving a write-off posts it in the same transaction,
+        under the order lock, against the balance still outstanding (422 `exceeds_outstanding` when a
+        payment came in meanwhile). Answers the request as `GET` returns it (ADR 0074), else 204.
+      parameters:
+        - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+      responses:
+        '200':
+          description: The decided request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`self_decision`, `not_senior`, `over_your_limit`, `permission_required`, `impersonation_cannot_decide`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`invalid_state_transition` (no longer pending)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/approvals/{approvalId}/reject:
+    post:
+      tags: [orders]
+      summary: Reject a discount or write-off request (reason required)
+      description: The same decide rule as approve. A reason is required (422 `approval_invalid`).
+      parameters:
+        - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RejectApprovalRequest' }
+      responses:
+        '200':
+          description: The rejected request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "As approve", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`invalid_state_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`approval_invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/approvals/{approvalId}/withdraw:
+    post:
+      tags: [orders]
+      summary: Withdraw your own pending request
+      description: Only the requester (403 `not_requester`); only while pending (409 `invalid_state_transition`).
+      parameters:
+        - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+      responses:
+        '200':
+          description: The withdrawn request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`not_requester`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`invalid_state_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/quotations/{quotationId}/reject:
@@ -4781,8 +4966,10 @@ paths:
 
         Every widget is described under `HomeSummary.widgets`. NOT answered (and never sent as `null`):
         `sales_target` and `target` (Go stores no sales goals), `route` (no geo data), `cheques_to_deposit`
-        (no deposit state), the `discount_override` and `write_off` kinds of `approvals`, and
-        `team_performance.target_paise`. "Overdue" means past the company's default credit terms
+        (no deposit state), and `team_performance.target_paise`. `approvals` counts and lists the
+        caller's permission requests and Orders' discount and write-off requests together (approvals
+        design 2026-11-29): `count` the sum of the two queues, `count_capped` when either window is
+        full, `items` the two oldest across both. "Overdue" means past the company's default credit terms
         (`credit.default_terms_days`): invoices carry no due date of their own. Money owed is read from
         a projection kept in the transaction of every invoice, payment and credit note, never a scan
         of the invoices.
@@ -5195,6 +5382,65 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TenantNotActive' }
         '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/orders/{orderId}/write-offs:
+    get:
+      tags: [orders]
+      summary: List an order's write-offs, oldest first
+      description: The write-off vouchers (WO-0001) posted against the order's invoice. Follows the order's lead scope (404 `order_not_found` outside it). Gate `orders.invoices.read`.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: Write-offs, oldest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListWriteOffsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [orders]
+      summary: Write off part or all of an order's unpaid balance
+      description: |
+        A write-off is a non-GST settlement voucher (Tally's "Bad debts" / "Kasar" journal), never a
+        tax credit note: GSTR-1 does not change. The amount is checked against the invoice's
+        outstanding balance (billed − net payments − credit notes − write-offs) under the order lock:
+        422 `exceeds_outstanding` above it; 409 `no_invoice` before the invoice. Within the caller's
+        own limit (their rank tier's `approvals.write_off_limit_paise.*`; the Administrator tier has
+        none) it posts at once (`status: posted`, `id` the write-off); above it a request goes to
+        someone whose limit covers it (`status: pending_approval`, `id` the request), and posts in
+        the approver's transaction. 409 `approval_pending` when the invoice already has one pending.
+        Gate `orders.write_offs.manage`; the order's lead scope first (404 `order_not_found`).
+      x-required-permissions: [orders.write_offs.manage]
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostWriteOffRequest' }
+      responses:
+        '201':
+          description: Posted, or sent for approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostWriteOffResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`no_invoice`, `approval_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`exceeds_outstanding`, `write_off_invalid`, `approval_invalid` (a request's reason is 10 to 1000 characters)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}/lose:
@@ -8440,23 +8686,140 @@ components:
 
     OrderLineItemDto:
       type: object
-      required: [product_id, sku, quantity, unit_sale_paise, gst_rate_bps]
+      description: A line as Go priced it from the product master (approvals, price integrity). `list_rate_paise` is the rate the discount is measured against (the product's sale rate, else its MRP); `unit_sale_paise` is the list rate less `discount_bps`, rounded half up to the paisa.
+      required: [product_id, sku, quantity, unit_sale_paise, gst_rate_bps, discount_bps]
       properties:
         product_id:      { type: string, format: uuid }
         sku:             { type: string }
         description:     { type: string }
         quantity:        { type: integer, format: int32, minimum: 1 }
         unit_mrp_paise:  { type: integer, format: int64, minimum: 0 }
+        list_rate_paise: { type: integer, format: int64, minimum: 0 }
+        discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999 }
         unit_sale_paise: { type: integer, format: int64, minimum: 1 }
         gst_rate_bps:    { type: integer, format: int32, minimum: 0, maximum: 10000 }
 
+    QuotationLineRequest:
+      type: object
+      additionalProperties: false
+      description: One line a caller asks for. Every price comes from the product master; a line that carries any other field (a price, an MRP, a GST rate, a SKU, a description) is refused 400 `invalid_body`, never trusted.
+      required: [product_id, quantity]
+      properties:
+        product_id:   { type: string, format: uuid }
+        quantity:     { type: integer, format: int32, minimum: 1 }
+        discount_bps: { type: integer, format: int32, minimum: 0, maximum: 9999, description: 'The discount off the list rate, in basis points (500 = 5%). Bounded by the company''s `pricing.discount_enabled` and `pricing.discount_max_bps`; above the caller''s own limit the quotation needs an approval before it converts.' }
+
     CreateQuotationRequest:
       type: object
+      additionalProperties: false
       required: [customer_lead_id, items]
       properties:
         customer_lead_id: { type: string, format: uuid }
-        items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
+        items: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/QuotationLineRequest' } }
         note:  { type: string }
+
+    QuotationDiscount:
+      type: object
+      description: The current revision's discount (its largest line discount) against the CALLER's own limit (their rank tier's `approvals.discount_limit_bps.*`, bounded by the company cap), and the newest approval request on that revision.
+      required: [bps, limit_bps]
+      properties:
+        bps:       { type: integer, format: int32 }
+        limit_bps: { type: integer, format: int32 }
+        approval:
+          type: object
+          required: [request_id, state]
+          properties:
+            request_id:      { type: string, format: uuid }
+            state:           { type: string, enum: [pending, approved, rejected, withdrawn, superseded] }
+            decision_reason: { type: string }
+
+    RequestDiscountApprovalRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+
+    CreatedIdResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    PostWriteOffRequest:
+      type: object
+      required: [amount_paise, reason]
+      properties:
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        reason:       { type: string, minLength: 1, maxLength: 1000, description: 'At least 10 characters when the write-off goes for approval.' }
+
+    PostWriteOffResponse:
+      type: object
+      required: [id, status]
+      properties:
+        id:     { type: string, format: uuid, description: 'The write-off when posted, the approval request when pending.' }
+        status: { type: string, enum: [posted, pending_approval] }
+
+    WriteOffDto:
+      type: object
+      required: [id, order_id, invoice_id, number_display, amount_paise, reason, issued_at]
+      properties:
+        id:                  { type: string, format: uuid }
+        order_id:            { type: string, format: uuid }
+        invoice_id:          { type: string, format: uuid }
+        number_display:      { type: string, example: 'WO-0001' }
+        amount_paise:        { type: integer, format: int64 }
+        reason:              { type: string }
+        approval_request_id: { type: string, format: uuid, description: 'Absent when it was within the poster''s own limit.' }
+        issued_at:           { type: string, format: date-time }
+
+    ListWriteOffsResponse:
+      type: object
+      required: [write_offs]
+      properties:
+        write_offs: { type: array, items: { $ref: '#/components/schemas/WriteOffDto' } }
+
+    ApprovalDto:
+      type: object
+      description: A discount or write-off approval request, with the caller's say on it. `value` and `limit` (the requester's own limit when they asked) are basis points for a discount and paise for a write-off.
+      required: [id, kind, state, ref, customer_lead_id, customer_name, value, limit, requester_membership_id, requester_name, reason, created_at, can_decide, can_withdraw]
+      properties:
+        id:                       { type: string, format: uuid }
+        kind:                     { type: string, enum: [discount, write_off] }
+        state:                    { type: string, enum: [pending, approved, rejected, withdrawn, superseded] }
+        ref:                      { type: string, example: 'QT-0935', description: 'The quotation (discount) or order (write-off) number.' }
+        quotation_id:             { type: string, format: uuid }
+        revision_number:          { type: integer, format: int64 }
+        order_id:                 { type: string, format: uuid }
+        invoice_id:               { type: string, format: uuid }
+        customer_lead_id:         { type: string, format: uuid }
+        customer_name:            { type: string }
+        value:                    { type: integer, format: int64 }
+        limit:                    { type: integer, format: int64 }
+        requester_membership_id:  { type: string, format: uuid }
+        requester_name:           { type: string }
+        reason:                   { type: string }
+        decided_by_membership_id: { type: string, format: uuid }
+        decided_by_name:          { type: string }
+        decided_at:               { type: string, format: date-time }
+        decision_reason:          { type: string }
+        write_off_id:             { type: string, format: uuid }
+        created_at:               { type: string, format: date-time }
+        can_decide:               { type: boolean, description: 'The caller may approve or reject it now (the decide rule).' }
+        can_withdraw:             { type: boolean, description: 'The caller is the requester and it is pending.' }
+
+    ListApprovalsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ApprovalDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    RejectApprovalRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 1000 }
 
     CreateQuotationResponse:
       type: object
@@ -8466,9 +8829,10 @@ components:
 
     ReviseQuotationRequest:
       type: object
+      additionalProperties: false
       required: [items]
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
+        items: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/QuotationLineRequest' } }
         note:  { type: string }
 
     RejectQuotationRequest:
@@ -8521,6 +8885,7 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         rejection_reason: { type: string }
         created_at:       { type: string, format: date-time }
+        discount:         { $ref: '#/components/schemas/QuotationDiscount', description: 'On the single read and every write answer; absent from the list.' }
 
     HomeSummary:
       type: object
@@ -8692,9 +9057,13 @@ components:
                     type: object
                     required: [id, kind, requester_name]
                     properties:
-                      id: { type: string, format: uuid }
-                      kind: { type: string, enum: [permission] }
+                      id: { type: string, format: uuid, description: 'A permission request, or an Orders approval request (`/orders/approvals/{id}`).' }
+                      kind: { type: string, enum: [permission, discount_override, write_off] }
                       requester_name: { type: string }
+                      ref: { type: string, example: 'QT-0935', description: 'discount_override: the quotation number; write_off: the order number.' }
+                      detail_pct: { type: number, example: 8, description: 'discount_override: the discount asked, in percent.' }
+                      limit_pct: { type: number, example: 5, description: 'discount_override: the requester''s own limit, in percent.' }
+                      amount_paise: { type: integer, format: int64, description: 'write_off: the amount asked.' }
             top_products:
               type: object
               description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers, at most five, best first; `value_paise` is what was sold, measured as the value of the lines before tax (quantity times sale price), the same measure as `team_performance.sold_paise`; `of_paise` is null.'

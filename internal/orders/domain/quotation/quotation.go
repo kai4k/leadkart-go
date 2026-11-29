@@ -56,12 +56,17 @@ func (c CustomerLeadID) String() string { return string(c) }
 
 // LineItem is one product row on a revision. Prices are int64 paise
 // (ADR 0061); Quantity is in units (pack semantics live in app layer).
+// Every price comes from the product master ([PriceLine]); ListRatePaise is
+// the rate the line's discount is measured against, DiscountBps the discount
+// off it.
 type LineItem struct {
 	ProductID     string
 	SKU           string
 	Description   string
 	Quantity      int32
 	UnitMrpPaise  int64
+	ListRatePaise int64
+	DiscountBps   int32
 	UnitSalePaise int64
 	GstRateBps    int32 // basis points (12% = 1200)
 }
@@ -113,6 +118,12 @@ func (li LineItem) Validate() error {
 	}
 	if li.GstRateBps < 0 || li.GstRateBps > 10000 {
 		return fmt.Errorf("%w: line.gst_rate_bps must be 0..10000 (got %d)", ErrInvalid, li.GstRateBps)
+	}
+	if li.DiscountBps < 0 || li.DiscountBps >= FullDiscountBps {
+		return fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, li.DiscountBps)
+	}
+	if li.ListRatePaise > 0 && li.UnitSalePaise > li.ListRatePaise {
+		return fmt.Errorf("%w: line.unit_sale_paise (%d) exceeds line.list_rate_paise (%d)", ErrInvalid, li.UnitSalePaise, li.ListRatePaise)
 	}
 	return nil
 }
@@ -219,8 +230,8 @@ func New(in NewInput) (*Quotation, error) {
 	if in.NumberSeq <= 0 {
 		return nil, fmt.Errorf("%w: number_seq required (allocate via documentnumber.Allocator)", ErrInvalid)
 	}
-	if len(in.InitialItems) == 0 {
-		return nil, fmt.Errorf("%w: initial_items must be non-empty", ErrInvalid)
+	if len(in.InitialItems) == 0 || len(in.InitialItems) > MaxLineItems {
+		return nil, fmt.Errorf("%w: initial_items must hold 1..%d lines", ErrInvalid, MaxLineItems)
 	}
 	for i := range in.InitialItems {
 		if err := in.InitialItems[i].Validate(); err != nil {
@@ -374,8 +385,8 @@ func (q *Quotation) Revise(in ReviseInput) error {
 	if len(q.revisions) >= MaxRevisions {
 		return fmt.Errorf("%w: revision limit %d reached — raise a fresh quotation", ErrInvalid, MaxRevisions)
 	}
-	if len(in.Items) == 0 {
-		return fmt.Errorf("%w: revision items must be non-empty", ErrInvalid)
+	if len(in.Items) == 0 || len(in.Items) > MaxLineItems {
+		return fmt.Errorf("%w: revision items must hold 1..%d lines", ErrInvalid, MaxLineItems)
 	}
 	for i := range in.Items {
 		if err := in.Items[i].Validate(); err != nil {

@@ -32,6 +32,7 @@ type Policy struct {
 	Payment      Payment      `json:"payment"`
 	Credit       Credit       `json:"credit"`
 	DrugSchedule DrugSchedule `json:"drug_schedule"`
+	Approvals    Approvals    `json:"approvals"`
 }
 
 // Expiry rules. StopMonthsBefore is how many months before the printed expiry
@@ -217,6 +218,7 @@ func Default() Policy {
 			DefaultTermsDays: 30, BlockOnOverdue: true, OverdueGraceDays: 0,
 		},
 		DrugSchedule: DrugSchedule{Mode: DrugScheduleOptional, Classes: defaultData().scheduleClasses()},
+		Approvals:    defaultApprovals(),
 	}
 }
 

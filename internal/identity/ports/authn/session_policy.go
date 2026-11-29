@@ -67,7 +67,8 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //   - the self-service routes that act on "the caller": credential, email,
 //     sessions, activity and saved look (preferences) of the synthetic membership an impersonation token
 //     carries, and the permission-request commands (an impersonation session
-//     cannot submit, approve, deny or cancel; the command refuses it too).
+//     cannot submit, approve, deny or cancel; the command refuses it too), and the
+//     discount and write-off approval decisions likewise.
 //
 // Everything else is reachable with the Admin-equivalent authority the policy
 // grants a session (never owner-level, never tenant.admin: the authority policy,
@@ -84,6 +85,9 @@ var impersonationRefusedRoutes = []string{
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
 	"POST /api/v1/auth/request-email-change",
+	"POST /api/v1/orders/approvals/{approvalId}/approve",
+	"POST /api/v1/orders/approvals/{approvalId}/reject",
+	"POST /api/v1/orders/approvals/{approvalId}/withdraw",
 	"POST /api/v1/permission-requests",
 	"POST /api/v1/permission-requests/{requestId}/approve",
 	"POST /api/v1/permission-requests/{requestId}/cancel",

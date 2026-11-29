@@ -53,6 +53,12 @@ VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now())`, id, tenantI
 // whatever the caller's scope (review G4 M-1), so a flow that quotes needs a real customer.
 func (f e2eFixture) leadFor(t *testing.T, tok string) string {
 	t.Helper()
+	return f.seedLeadAssignedTo(t, tenantOfToken(t, tok), uuid.NewString())
+}
+
+// tenantOfToken is the company a token belongs to (its own tenant claim).
+func tenantOfToken(t *testing.T, tok string) string {
+	t.Helper()
 	parts := strings.Split(tok, ".")
 	if len(parts) != 3 {
 		t.Fatalf("not a JWT: %q", tok)
@@ -67,14 +73,14 @@ func (f e2eFixture) leadFor(t *testing.T, tok string) string {
 	if err := json.Unmarshal(payload, &claims); err != nil || claims.TenantID == "" {
 		t.Fatalf("token tenant claim: %v (%s)", err, payload)
 	}
-	return f.seedLeadAssignedTo(t, claims.TenantID, uuid.NewString())
+	return claims.TenantID
 }
 
 // quoteAndOrder has the owner quote lead and approve it; it returns both ids.
 func (f e2eFixture) quoteAndOrder(t *testing.T, ownerTok, lead string) (quotationID, orderID string) {
 	t.Helper()
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", ownerTok,
-		ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems()})
+		ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, ownerTok)})
 	var c ordersports.CreateQuotationResponse
 	if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 		t.Fatalf("create quotation: %d %s", r.status, r.body)

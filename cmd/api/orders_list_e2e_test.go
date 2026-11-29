@@ -38,7 +38,7 @@ func seedOrdersList(t *testing.T, f e2eFixture, tok string) listFixture {
 			out.lead = lead
 		}
 		resp := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
-			CustomerLeadID: lead, Items: ordersSampleItems(),
+			CustomerLeadID: lead, Items: ordersSampleItems(t, f, tok),
 		})
 		if resp.status != http.StatusCreated {
 			t.Fatalf("create quotation: %d %s", resp.status, resp.body)

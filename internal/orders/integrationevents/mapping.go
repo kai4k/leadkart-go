@@ -6,8 +6,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
 // ErrInvalidUUID is returned when a domain ID string fails to parse as a UUID.
@@ -62,6 +64,31 @@ func FromDomainEvent(d any) (Event, error) {
 	case quotation.CreatedEvent, quotation.RevisedEvent,
 		quotation.ApprovedEvent, quotation.RejectedEvent:
 		return nil, nil //nolint:nilnil // intentional suppression — quotation lifecycle is intra-module
+
+	// ----- Approvals and write-offs (the outbox is their audit, ADR 0027) ---
+	case approval.RequestedEvent:
+		r := e.Request
+		return ApprovalRequestedV1{
+			RequestID: r.ID.String(), TenantID: r.TenantID.String(), Kind: string(r.Kind),
+			QuotationID: r.Subject.QuotationID, RevisionNumber: r.Subject.RevisionNumber,
+			OrderID: r.Subject.OrderID, InvoiceID: r.Subject.InvoiceID,
+			RequestedValue: r.RequestedValue, LimitAtRequest: r.LimitAtRequest,
+			Requester: r.Requester.String(), RequestedAtUTC: r.At.UTC(),
+		}, nil
+	case approval.DecidedEvent:
+		r := e.Request
+		return ApprovalDecidedV1{
+			RequestID: r.ID.String(), TenantID: r.TenantID.String(), Kind: string(r.Kind), State: string(r.State),
+			QuotationID: r.Subject.QuotationID, OrderID: r.Subject.OrderID, RequestedValue: r.RequestedValue,
+			Requester: r.Requester.String(), DecidedBy: r.DecidedBy.String(), DecisionReason: r.DecisionReason,
+			WriteOffID: r.WriteOffID, DecidedAtUTC: r.At.UTC(),
+		}, nil
+	case writeoff.PostedEvent:
+		return WriteOffPostedV1{
+			WriteOffID: e.WriteOffID.String(), TenantID: e.TenantID.String(), OrderID: e.OrderID,
+			InvoiceID: e.InvoiceID, NumberSeq: e.NumberSeq, AmountPaise: e.AmountPaise,
+			ApprovalRequestID: e.ApprovalRequestID, IssuedBy: e.IssuedBy.String(), IssuedAtUTC: e.IssuedAt.UTC(),
+		}, nil
 
 	default:
 		panic(fmt.Sprintf("orders integrationevents: unmapped domain event %T", d))

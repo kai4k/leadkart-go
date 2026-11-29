@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -18,7 +19,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -96,6 +99,44 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+// decodeQuotationBody reads a quotation create or revise body strictly: an unknown field is a 400.
+// That is the price-integrity guard: a line carrying unit_sale_paise, unit_mrp_paise, gst_rate_bps,
+// sku or description is refused, never trusted, because every price comes from the product master.
+func decodeQuotationBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		detail := "request body is not valid JSON"
+		if strings.HasPrefix(err.Error(), "json: unknown field") {
+			detail = err.Error()[len("json: "):] + ": a line names its product, quantity and discount_bps only; every price comes from the product master"
+		}
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, detail)
+		return false
+	}
+	return true
+}
+
+// callerOf is the acting member as the verified token states it, for the approval rule.
+func callerOf(r *http.Request) decide.Caller {
+	c, ok := authn.ClaimsFromContext(r.Context())
+	if !ok || c == nil {
+		return decide.Caller{}
+	}
+	ctx := r.Context()
+	p := permission.IdentityPermissions.Orders
+	return decide.Caller{
+		MembershipID:  membership.ID(c.MembershipID),
+		Rank:          c.Rank,
+		Impersonating: c.IsImpersonation(),
+		MayApprove: func(k approval.Kind) bool {
+			if k == approval.KindDiscount {
+				return authn.Satisfies(ctx, p.Discounts.Approve)
+			}
+			return authn.Satisfies(ctx, p.WriteOffs.Approve)
+		},
+	}
+}
+
 func derefTime(t *time.Time) time.Time {
 	if t == nil {
 		return time.Time{}
@@ -162,7 +203,8 @@ func requireQuotationInScope(w http.ResponseWriter, log *slog.Logger, r *http.Re
 // readQuotationDto is the single-quotation read shared by GET
 // /orders/quotations/{id} and every quotation write's answer (ADR 0074), under
 // the same lead scope: a quotation on a lead outside it is query.ErrQuotationNotFound.
-func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID) (QuotationDto, error) {
+// It carries the current revision's discount against the caller's own limit.
+func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID, caller decide.Caller) (QuotationDto, error) {
 	scope, err := quotationScope(ctx, a)
 	if err != nil {
 		return QuotationDto{}, err
@@ -171,7 +213,22 @@ func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id 
 	if err != nil {
 		return QuotationDto{}, err
 	}
-	return quotationToDto(*v), nil
+	dto := quotationToDto(*v)
+	var most int32
+	for _, it := range v.Items {
+		most = max(most, it.DiscountBps)
+	}
+	d, err := a.Queries.QuotationDiscount.Handle(ctx, query.QuotationDiscountQuery{
+		TenantID: tid, QuotationID: v.ID, Revision: v.RevisionNumber, Bps: most, Caller: caller,
+	})
+	if err != nil {
+		return QuotationDto{}, err
+	}
+	dto.Discount = &QuotationDiscountDto{Bps: d.Bps, LimitBps: d.LimitBps}
+	if d.Approval != nil {
+		dto.Discount.Approval = &QuotationDiscountApprovalDto{RequestID: d.Approval.RequestID, State: d.Approval.State, DecisionReason: d.Approval.DecisionReason}
+	}
+	return dto, nil
 }
 
 // readOrderDto is [readQuotationDto] for an order (GET /orders/orders/{id}).
@@ -215,7 +272,7 @@ func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 			return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Quotations.Read)
 		},
 		Read: func(ctx context.Context) (QuotationDto, error) {
-			return readQuotationDto(ctx, a, tid, id)
+			return readQuotationDto(ctx, a, tid, id, callerOf(r))
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrQuotationNotFound) },
 		WriteJSON: httpanswer.WriteJSON,
@@ -245,6 +302,7 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 	case errors.Is(err, quotation.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+	case mapPricing(w, err):
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -253,6 +311,28 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 	default:
 		internal(w, log, r, op, err)
 	}
+}
+
+// mapPricing answers a pricing refusal of a quotation line (the product master and the company's
+// discount rules) and reports whether err was one.
+func mapPricing(w http.ResponseWriter, err error) bool {
+	code := ""
+	switch {
+	case errors.Is(err, quotation.ErrProductNotFound):
+		code = errCodeProductNotFound
+	case errors.Is(err, quotation.ErrProductInactive):
+		code = errCodeProductInactive
+	case errors.Is(err, quotation.ErrProductUnpriced):
+		code = errCodeProductUnpriced
+	case errors.Is(err, quotation.ErrDiscountDisabled):
+		code = errCodeDiscountDisabled
+	case errors.Is(err, quotation.ErrDiscountOverCap):
+		code = errCodeDiscountOverCompanyCap
+	default:
+		return false
+	}
+	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, code, err.Error())
+	return true
 }
 
 // mapOrderMutation maps a failed order write (err is never nil).
@@ -306,18 +386,14 @@ func canonicalBodyID(w http.ResponseWriter, field, raw string) (string, bool) {
 
 // toCmdItems maps line items, with every product_id in canonical form; a
 // malformed one is answered 400 and reported as !ok.
-func toCmdItems(w http.ResponseWriter, in []LineItemDto) ([]command.CreateQuotationLineItem, bool) {
-	out := make([]command.CreateQuotationLineItem, len(in))
+func toCmdItems(w http.ResponseWriter, in []QuotationLineRequest) ([]command.QuotationLine, bool) {
+	out := make([]command.QuotationLine, len(in))
 	for i, li := range in {
 		product, ok := canonicalBodyID(w, "items[].product_id", li.ProductID)
 		if !ok {
 			return nil, false
 		}
-		out[i] = command.CreateQuotationLineItem{
-			ProductID: product, SKU: li.SKU, Description: li.Description,
-			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
-		}
+		out[i] = command.QuotationLine{ProductID: product, Quantity: li.Quantity, DiscountBps: li.DiscountBps}
 	}
 	return out, true
 }
@@ -328,10 +404,22 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 		out[i] = LineItemDto{
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
+			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
 		}
 	}
 	return out
+}
+
+func approvalToDto(v query.ApprovalView) ApprovalDto {
+	return ApprovalDto{
+		ID: v.ID, Kind: v.Kind, State: v.State, Ref: v.Ref, QuotationID: v.QuotationID, RevisionNumber: v.RevisionNumber,
+		OrderID: v.OrderID, InvoiceID: v.InvoiceID, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName,
+		Value: v.RequestedValue, Limit: v.LimitAtRequest, RequesterID: v.RequesterID, RequesterName: v.RequesterName,
+		Reason: v.Reason, DecidedByID: v.DecidedByID, DecidedByName: v.DecidedByName, DecidedAt: v.DecidedAt,
+		DecisionReason: v.DecisionReason, WriteOffID: v.WriteOffID, CreatedAt: v.CreatedAt,
+		CanDecide: v.CanDecide, CanWithdraw: v.CanWithdraw,
+	}
 }
 
 func quotationToDto(v query.QuotationView) QuotationDto {

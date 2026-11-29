@@ -54,6 +54,12 @@ import (
 //	GET  orders/{orderId}/payments           list payments (orders.read)
 //	POST orders/{orderId}/payments           record payment (payments.record)
 //	POST orders/{orderId}/credit-notes       operator credit note / return (orders.manage)
+//	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
+//	POST orders/{orderId}/write-offs         write off, or ask for it  (write_offs.manage)
+//	GET  orders/{orderId}/write-offs         an order's write-offs     (invoices.read)
+//	GET  approvals?box=to_decide|mine&kind=  a box of requests         (signed in; the rule filters)
+//	GET  approvals/{approvalId}              one request               (signed in; the rule decides)
+//	POST approvals/{approvalId}/approve|reject|withdraw                (signed in; the rule decides)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -86,6 +92,22 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments", paymentRecord(handleRecordPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/credit-notes", orderManage(handleMintCreditNote(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
+
+	// Discount and write-off approvals (approvals_http.go).
+	// The approval reads and decisions are self-service routes (as permission requests are): the
+	// decide rule in the command and the reads is the authorisation (the kind's approving
+	// permission, the reporting chain, the rank and the limit), and they are the caller's own
+	// company's only.
+	writeOffsManage := authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Manage)
+	auth := authn.RequireFreshStamp(verifier, stampValidator)
+	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/discount-approvals", quoteManage(handleRequestDiscountApproval(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/write-offs", writeOffsManage(handlePostWriteOff(log, a)))
+	mux.Handle("GET /api/v1/orders/orders/{orderId}/write-offs", invoiceRead(handleListWriteOffs(log, a)))
+	mux.Handle("GET /api/v1/orders/approvals", authn.RejectTenantScope(auth(handleListApprovals(log, a))))
+	mux.Handle("GET /api/v1/orders/approvals/{approvalId}", authn.RejectTenantScope(auth(handleGetApproval(log, a))))
+	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/approve", authn.RejectTenantScope(auth(handleDecideApproval(log, a, command.ActionApprove))))
+	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/reject", authn.RejectTenantScope(auth(handleDecideApproval(log, a, command.ActionReject))))
+	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/withdraw", authn.RejectTenantScope(auth(handleDecideApproval(log, a, command.ActionWithdraw))))
 }
 
 // handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the
@@ -195,7 +217,7 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		var req CreateQuotationRequest
-		if !decode(w, r, &req) {
+		if !decodeQuotationBody(w, r, &req) {
 			return
 		}
 		lead, ok := canonicalBodyID(w, "customer_lead_id", req.CustomerLeadID)
@@ -236,6 +258,7 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		switch {
 		case err == nil:
 			httpanswer.WriteJSON(w, http.StatusCreated, CreateQuotationResponse{QuotationID: id.String()})
+		case mapPricing(w, err):
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -259,7 +282,7 @@ func handleGetQuotation(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		dto, err := readQuotationDto(r.Context(), a, tid, id)
+		dto, err := readQuotationDto(r.Context(), a, tid, id, callerOf(r))
 		switch {
 		case errors.Is(err, query.ErrQuotationNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
@@ -278,7 +301,7 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		var req ReviseQuotationRequest
-		if !decode(w, r, &req) {
+		if !decodeQuotationBody(w, r, &req) {
 			return
 		}
 		items, ok := toCmdItems(w, req.Items)
@@ -305,11 +328,13 @@ func handleApproveQuotation(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		res, err := a.Commands.ApproveQuotation.Handle(r.Context(), command.ApproveQuotationCommand{
-			TenantID: tid, QuotationID: id, ApprovedByMembership: actor,
+			TenantID: tid, QuotationID: id, ApprovedByMembership: actor, ApproverRank: callerOf(r).Rank,
 		})
 		switch {
 		case err == nil:
 			httpanswer.WriteJSON(w, http.StatusOK, ApproveQuotationResponse{OrderID: res.OrderID.String()})
+		case errors.Is(err, quotation.ErrDiscountApprovalRequired):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeDiscountApprovalRequired, "the discount is above your limit: ask for approval, or have someone whose limit covers it convert the quotation")
 		case errors.Is(err, quotation.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 		case errors.Is(err, quotation.ErrInvalidTransition):

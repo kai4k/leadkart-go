@@ -40,7 +40,7 @@ func TestE2E_OrdersCustomerNamesNumbersAndSearch(t *testing.T) {
 
 	quote := func(lead string) ordersports.QuotationDto {
 		t.Helper()
-		r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems()})
+		r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, tok)})
 		var c ordersports.CreateQuotationResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 			t.Fatalf("create quotation: %d %s", r.status, r.body)

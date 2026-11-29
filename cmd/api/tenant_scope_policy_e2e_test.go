@@ -46,7 +46,7 @@ func TestE2E_TenantScope_ForeignWritesReadOnlyByDefault(t *testing.T) {
 
 	for name, tok := range map[string]string{"super user": super, "non-super operator": nonSuper} {
 		q := f.doWithHeaders(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
-			CustomerLeadID: uuid.NewString(), Items: ordersSampleItems(), Note: "must not be written",
+			CustomerLeadID: uuid.NewString(), Items: []ordersports.QuotationLineRequest{{ProductID: uuid.NewString(), Quantity: 1}}, Note: "must not be written",
 		}, scopeHdr(a.TenantID))
 		if q.status != http.StatusForbidden || decodeErrorCode(t, q.body) != "tenant_scope_read_only" {
 			t.Errorf("%s: orders write under scope: %d %s, want 403 tenant_scope_read_only", name, q.status, q.body)

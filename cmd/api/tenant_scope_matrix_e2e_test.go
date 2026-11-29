@@ -148,7 +148,7 @@ func TestE2E_TenantScope_OrdersScopedRead(t *testing.T) {
 	op := f.mintPlatformTokenWith(t, nil, true)
 
 	created := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", a.AccessToken, ordersports.CreateQuotationRequest{
-		CustomerLeadID: f.leadFor(t, a.AccessToken), Items: ordersSampleItems(), Note: "scoped quote",
+		CustomerLeadID: f.leadFor(t, a.AccessToken), Items: ordersSampleItems(t, f, a.AccessToken), Note: "scoped quote",
 	})
 	if created.status != http.StatusCreated {
 		t.Fatalf("tenant A admin create quotation: %d %s", created.status, created.body)

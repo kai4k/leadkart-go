@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
@@ -38,7 +39,41 @@ func NewProductReader(pool *pgxpool.Pool, tx *pg.Transactor) *ProductReader {
 	return &ProductReader{tx: tx, q: db.New(pool)}
 }
 
-var _ query.ProductReader = (*ProductReader)(nil)
+var (
+	_ query.ProductReader      = (*ProductReader)(nil)
+	_ query.ProductPriceReader = (*ProductReader)(nil)
+)
+
+// ProductPrices satisfies [query.ProductPriceReader]: one statement for every product of a quote.
+func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.ProductPrice, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	pids := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		p, perr := pgconv.ParseUUID("product id", id)
+		if perr != nil {
+			return nil, perr
+		}
+		pids = append(pids, p)
+	}
+	var out []query.ProductPrice
+	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListProductPrices(ctx, db.ListProductPricesParams{TenantID: tid, Ids: pids})
+		if qerr != nil {
+			return fmt.Errorf("product reader: prices: %w", qerr)
+		}
+		for _, row := range rows {
+			out = append(out, query.ProductPrice{
+				ProductID: uuid.UUID(row.ID.Bytes).String(), SKU: row.Sku, Name: row.Name, Active: row.IsActive,
+				MrpPaise: row.MrpPaise, DefaultSaleRatePaise: row.DefaultSaleRatePaise, GstRateBps: row.GstRateBps,
+			})
+		}
+		return nil
+	})
+	return out, err
+}
 
 // GetProduct satisfies [query.ProductReader].
 func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w sellability.Window) (query.ProductView, error) {
