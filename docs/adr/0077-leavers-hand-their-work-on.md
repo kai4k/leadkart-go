@@ -19,13 +19,14 @@ The deactivation carries a handover plan (approach C of the design): identity's 
 - Auto picks, per kind, the lightest-loaded candidate: the leaver's active teammates (the team lead's other direct reports) who hold the permission to work that kind. Identity resolves the candidates and puts their ids on the event; the module that owns the records measures the load. The whole book goes to one person (a PCD book is a territory).
 - If the receiver cannot take the work when the job runs (it left in between), the chain is the team lead, then leaving the records in today's queue under the team lead's custody. The handover reads `needs_owner` and the web offers the manual tools.
 - A job is replay-safe: a bulk call moves only what the leaver still holds, and a result row is written once per kind.
-- History stays attributed: every move writes the module's own history rows, `assigned_by` the admin who deactivated, reason "Left the company: ...". When platform staff deactivate, the leaver is the stamp (the company cannot name the operator).
+- History stays attributed: every move writes the module's own history rows, `assigned_by` the admin who deactivated, reason "Left the company: ...". When platform staff deactivate (an operator in a foreign company, an impersonation session), the row names the operator's person in `act_operator_id` and no member (`assigned_by` is then NULL, exactly one by CHECK); the company-facing reads say `by_support` and never name the operator. The stamp is never the leaver.
 
 ## Consequences
 
 - The three manual steps remain for what is left (`needs_owner`) and for a rehire's territory, but are no longer the way to do a normal leave.
 - Quotations, orders, payments and consignment notes follow their lead and need no move. A request waiting on the leaver is already with the next manager up.
-- Known gaps, recorded: notification digests, the lead filter by handover id, and excluding lead-linked tasks from the Tasks job are not built; a lead-linked task is moved with the rest and may be moved again by its lead's own event. The receiver's permission to work the records is checked for auto candidates (identity resolved them) but not for a named member.
+- "The book X left" stays selectable: a lead filter and a bulk mode by handover id (index on `assignment_history(tenant_id, batch_id)`) hand a replacement hire the territory in one call. When the CRM and Tasks have both reported, identity emits `identity.member_handover_completed.v1` and Notifications sends the digests (admin, team lead, each moved report, the new approver), one notice each. The member list flags a leaver whose work still waits for an owner.
+- Shelved by the owner (2026-11-29): field work; the area-owner routing of a leaver's leads is not built, the preferred-assignee port stays a no-op default.
 
 ## Fitness function
 
