@@ -221,14 +221,23 @@ type ordersPermissions struct {
 //   - Materials: packing material as stock (Read / Manage).
 //   - JobWork: material sent to the job worker, its balance and the ITC-04 export (Read / Manage).
 type purchasePermissions struct {
-	Suppliers struct{ Read, Manage string }
-	Orders    struct{ Read, Manage string }
-	Receipts  struct{ Manage, Direct string }
-	Bills     struct{ Read, Manage string }
-	Payments  struct{ Read, Record string }
-	Materials struct{ Read, Manage string }
-	JobWork   struct{ Read, Manage string }
+	Suppliers purchaseReadManagePermissions
+	Orders    purchaseReadManagePermissions
+	Receipts  purchaseReceiptsPermissions
+	Bills     purchaseReadManagePermissions
+	Payments  purchasePaymentsPermissions
+	Materials purchaseReadManagePermissions
+	JobWork   purchaseReadManagePermissions
 }
+
+// purchaseReadManagePermissions is the Read / Manage pair most Purchase areas hold.
+type purchaseReadManagePermissions struct{ Read, Manage string }
+
+// purchaseReceiptsPermissions: Manage books goods in against an order, Direct books them without one.
+type purchaseReceiptsPermissions struct{ Manage, Direct string }
+
+// purchasePaymentsPermissions: Read lists payments and payables, Record pays a supplier.
+type purchasePaymentsPermissions struct{ Read, Record string }
 
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
 // Read = the policy, its history and the GST rate list; Manage = change the
@@ -434,13 +443,34 @@ var IdentityPermissions = struct {
 	},
 
 	Purchase: purchasePermissions{
-		Suppliers: struct{ Read, Manage string }{Read: "purchase.suppliers.read", Manage: "purchase.suppliers.manage"},
-		Orders:    struct{ Read, Manage string }{Read: "purchase.orders.read", Manage: "purchase.orders.manage"},
-		Receipts:  struct{ Manage, Direct string }{Manage: "purchase.receipts.manage", Direct: "purchase.receipts.direct"},
-		Bills:     struct{ Read, Manage string }{Read: "purchase.bills.read", Manage: "purchase.bills.manage"},
-		Payments:  struct{ Read, Record string }{Read: "purchase.payments.read", Record: "purchase.payments.record"},
-		Materials: struct{ Read, Manage string }{Read: "purchase.materials.read", Manage: "purchase.materials.manage"},
-		JobWork:   struct{ Read, Manage string }{Read: "purchase.jobwork.read", Manage: "purchase.jobwork.manage"},
+		Suppliers: purchaseReadManagePermissions{
+			Read:   "purchase.suppliers.read",
+			Manage: "purchase.suppliers.manage",
+		},
+		Orders: purchaseReadManagePermissions{
+			Read:   "purchase.orders.read",
+			Manage: "purchase.orders.manage",
+		},
+		Receipts: purchaseReceiptsPermissions{
+			Manage: "purchase.receipts.manage",
+			Direct: "purchase.receipts.direct",
+		},
+		Bills: purchaseReadManagePermissions{
+			Read:   "purchase.bills.read",
+			Manage: "purchase.bills.manage",
+		},
+		Payments: purchasePaymentsPermissions{
+			Read:   "purchase.payments.read",
+			Record: "purchase.payments.record",
+		},
+		Materials: purchaseReadManagePermissions{
+			Read:   "purchase.materials.read",
+			Manage: "purchase.materials.manage",
+		},
+		JobWork: purchaseReadManagePermissions{
+			Read:   "purchase.jobwork.read",
+			Manage: "purchase.jobwork.manage",
+		},
 	},
 }
 

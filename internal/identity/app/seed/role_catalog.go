@@ -154,22 +154,23 @@ func DefaultRoleCatalog() []RoleSpec {
 
 	// Purchase (purchase-design.md, owner answers 2026-11-30). Goods in belongs to the purchase team
 	// AND the godown (dispatch), by permission, not by role name. There is no PO approval flow.
-	pu := p.Purchase
-	purchaseView := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read}
+	purchaseView := []string{p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Bills.Read, p.Purchase.Payments.Read}
 	purchaseFull := []string{
-		pu.Suppliers.Read, pu.Suppliers.Manage, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage, pu.Receipts.Direct,
-		pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record,
-		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
+		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage, p.Purchase.Orders.Read, p.Purchase.Orders.Manage,
+		p.Purchase.Receipts.Manage, p.Purchase.Receipts.Direct,
+		p.Purchase.Bills.Read, p.Purchase.Bills.Manage, p.Purchase.Payments.Read, p.Purchase.Payments.Record,
+		p.Purchase.Materials.Read, p.Purchase.Materials.Manage, p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
 	}
 	purchaseExec := []string{
-		pu.Suppliers.Read, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage,
-		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
+		p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Orders.Manage, p.Purchase.Receipts.Manage,
+		p.Purchase.Materials.Read, p.Purchase.Materials.Manage, p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
 	}
 	// the godown books goods in against an order and sees what is on order
-	purchaseGodown := []string{pu.Orders.Read, pu.Receipts.Manage, pu.Materials.Read}
+	purchaseGodown := []string{p.Purchase.Orders.Read, p.Purchase.Receipts.Manage, p.Purchase.Materials.Read}
 	// accounts books the supplier's bill, pays it and files the job-work return
 	purchaseAccounts := []string{
-		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record, pu.JobWork.Read,
+		p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Bills.Read, p.Purchase.Bills.Manage,
+		p.Purchase.Payments.Read, p.Purchase.Payments.Record, p.Purchase.JobWork.Read,
 	}
 
 	specs := []RoleSpec{
