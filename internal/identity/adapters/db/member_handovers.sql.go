@@ -145,6 +145,58 @@ func (q *Queries) InsertMemberHandoverResult(ctx context.Context, arg InsertMemb
 	return err
 }
 
+const listLatestMemberHandovers = `-- name: ListLatestMemberHandovers :many
+SELECT DISTINCT ON (membership_id)
+       id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
+       work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
+       requests_cancelled, created_at
+FROM   identity.member_handovers
+WHERE  tenant_id = $1::uuid
+  AND  membership_id = ANY($2::uuid[])
+ORDER  BY membership_id, created_at DESC, id DESC
+`
+
+type ListLatestMemberHandoversParams struct {
+	TenantID      pgtype.UUID
+	MembershipIds []pgtype.UUID
+}
+
+// The latest handover of each of a page of members, in one read (the member list's "Work waiting" flag):
+// the (tenant_id, membership_id, created_at DESC, id DESC) index walks each listed member's handovers
+// newest first and DISTINCT ON keeps the first of each. One row per member that has a handover.
+func (q *Queries) ListLatestMemberHandovers(ctx context.Context, arg ListLatestMemberHandoversParams) ([]IdentityMemberHandover, error) {
+	rows, err := q.db.Query(ctx, listLatestMemberHandovers, arg.TenantID, arg.MembershipIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityMemberHandover
+	for rows.Next() {
+		var i IdentityMemberHandover
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MembershipID,
+			&i.CreatedByMembershipID,
+			&i.Reason,
+			&i.WorkTo,
+			&i.WorkTargetMembershipID,
+			&i.ReportsToMembershipID,
+			&i.ReportsMoved,
+			&i.ReportsSkipped,
+			&i.RequestsCancelled,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemberHandoverResults = `-- name: ListMemberHandoverResults :many
 SELECT handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining, created_at
 FROM   identity.member_handover_results
@@ -178,6 +230,60 @@ func (q *Queries) ListMemberHandoverResults(ctx context.Context, arg ListMemberH
 	var items []ListMemberHandoverResultsRow
 	for rows.Next() {
 		var i ListMemberHandoverResultsRow
+		if err := rows.Scan(
+			&i.HandoverID,
+			&i.TenantID,
+			&i.Kind,
+			&i.TargetMembershipID,
+			&i.Chosen,
+			&i.Assigned,
+			&i.Remaining,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemberHandoverResultsOf = `-- name: ListMemberHandoverResultsOf :many
+SELECT handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining, created_at
+FROM   identity.member_handover_results
+WHERE  tenant_id = $1::uuid
+  AND  handover_id = ANY($2::uuid[])
+ORDER  BY handover_id, kind
+`
+
+type ListMemberHandoverResultsOfParams struct {
+	TenantID    pgtype.UUID
+	HandoverIds []pgtype.UUID
+}
+
+type ListMemberHandoverResultsOfRow struct {
+	HandoverID         pgtype.UUID
+	TenantID           pgtype.UUID
+	Kind               string
+	TargetMembershipID pgtype.UUID
+	Chosen             string
+	Assigned           int32
+	Remaining          int32
+	CreatedAt          pgtype.Timestamptz
+}
+
+// The results of several handovers in one read (primary key (handover_id, kind)).
+func (q *Queries) ListMemberHandoverResultsOf(ctx context.Context, arg ListMemberHandoverResultsOfParams) ([]ListMemberHandoverResultsOfRow, error) {
+	rows, err := q.db.Query(ctx, listMemberHandoverResultsOf, arg.TenantID, arg.HandoverIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemberHandoverResultsOfRow
+	for rows.Next() {
+		var i ListMemberHandoverResultsOfRow
 		if err := rows.Scan(
 			&i.HandoverID,
 			&i.TenantID,

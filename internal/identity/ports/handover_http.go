@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -52,6 +53,29 @@ func parseHandoverRequest(w http.ResponseWriter, in *HandoverRequestDto) (*comma
 		return nil, false
 	}
 	return out, true
+}
+
+// attachHandovers puts each inactive member's latest handover on their row of a list page, so the
+// list can flag work still waiting for an owner: one batched read for the whole page (never one per
+// row), and none when the page holds nobody inactive (the default, active listing).
+func attachHandovers(ctx context.Context, a app.Application, tid tenant.ID, users []UserDto) error {
+	var left []membership.ID
+	for _, u := range users {
+		if u.Status == membership.StatusInactive.String() {
+			left = append(left, membership.ID(u.MembershipID))
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	handovers, err := a.Queries.GetHandovers.Handle(ctx, query.GetHandoversQuery{TenantID: tid, MembershipIDs: left})
+	if err != nil {
+		return err
+	}
+	for i := range users {
+		users[i].Handover = projectHandoverToDto(handovers[membership.ID(users[i].MembershipID)])
+	}
+	return nil
 }
 
 // projectHandoverToDto is the wire form of a leaver's handover; nil for none.

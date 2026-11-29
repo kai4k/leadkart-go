@@ -124,6 +124,72 @@ func (s *MemberHandoverPG) InsertResult(ctx context.Context, r command.HandoverR
 	return nil
 }
 
+func handoverViewOf(row db.IdentityMemberHandover) *query.HandoverView {
+	return &query.HandoverView{
+		ID: pgconv.UUIDFromPg(row.ID).String(), WorkTo: membership.HandoverTo(row.WorkTo),
+		WorkTarget:        idOrZero[membership.ID](row.WorkTargetMembershipID),
+		ReportsTo:         idOrZero[membership.ID](row.ReportsToMembershipID),
+		ReportsMoved:      int(row.ReportsMoved),
+		ReportsSkipped:    int(row.ReportsSkipped),
+		RequestsCancelled: int(row.RequestsCancelled),
+	}
+}
+
+func handoverResultView(kind string, target pgtype.UUID, chosen string, assigned, remaining int32) query.HandoverResultView {
+	return query.HandoverResultView{
+		Kind: kind, Target: idOrZero[membership.ID](target), Chosen: chosen, Assigned: int(assigned), Remaining: int(remaining),
+	}
+}
+
+// LatestOf satisfies [query.HandoverReader]: the newest handover of each of the members that has one,
+// in two reads whatever the number of members (the handovers, then all their results).
+func (s *MemberHandoverPG) LatestOf(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]*query.HandoverView, error) {
+	out := make(map[membership.ID]*query.HandoverView, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	tid, err := reqUUID(tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	members := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		m, perr := reqUUID(id.String())
+		if perr != nil {
+			return nil, perr
+		}
+		members = append(members, m)
+	}
+	err = s.run(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListLatestMemberHandovers(ctx, db.ListLatestMemberHandoversParams{TenantID: tid, MembershipIds: members})
+		if qerr != nil || len(rows) == 0 {
+			return qerr
+		}
+		handovers := make([]pgtype.UUID, 0, len(rows))
+		byHandover := make(map[string]*query.HandoverView, len(rows))
+		for _, row := range rows {
+			v := handoverViewOf(row)
+			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = v
+			byHandover[v.ID] = v
+			handovers = append(handovers, row.ID)
+		}
+		res, qerr := q.ListMemberHandoverResultsOf(ctx, db.ListMemberHandoverResultsOfParams{TenantID: tid, HandoverIds: handovers})
+		if qerr != nil {
+			return qerr
+		}
+		for _, r := range res {
+			if v := byHandover[pgconv.UUIDFromPg(r.HandoverID).String()]; v != nil {
+				v.Results = append(v.Results, handoverResultView(r.Kind, r.TargetMembershipID, r.Chosen, r.Assigned, r.Remaining))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("member handover: latest of members: %w", err)
+	}
+	return out, nil
+}
+
 // Latest satisfies [command.HandoverReader]: the member's newest handover with its results, or
 // (nil, nil) when the member never had one.
 func (s *MemberHandoverPG) Latest(ctx context.Context, tenantID tenant.ID, id membership.ID) (*query.HandoverView, error) {
@@ -146,19 +212,9 @@ func (s *MemberHandoverPG) Latest(ctx context.Context, tenantID tenant.ID, id me
 		if qerr != nil {
 			return qerr
 		}
-		v := &query.HandoverView{
-			ID: pgconv.UUIDFromPg(row.ID).String(), WorkTo: membership.HandoverTo(row.WorkTo),
-			WorkTarget:        idOrZero[membership.ID](row.WorkTargetMembershipID),
-			ReportsTo:         idOrZero[membership.ID](row.ReportsToMembershipID),
-			ReportsMoved:      int(row.ReportsMoved),
-			ReportsSkipped:    int(row.ReportsSkipped),
-			RequestsCancelled: int(row.RequestsCancelled),
-		}
+		v := handoverViewOf(row)
 		for _, r := range res {
-			v.Results = append(v.Results, query.HandoverResultView{
-				Kind: r.Kind, Target: idOrZero[membership.ID](r.TargetMembershipID), Chosen: r.Chosen,
-				Assigned: int(r.Assigned), Remaining: int(r.Remaining),
-			})
+			v.Results = append(v.Results, handoverResultView(r.Kind, r.TargetMembershipID, r.Chosen, r.Assigned, r.Remaining))
 		}
 		out = v
 		return nil

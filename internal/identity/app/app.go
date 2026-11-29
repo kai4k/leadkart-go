@@ -106,6 +106,7 @@ type Queries struct {
 	GetUserOverrides     query.GetUserOverridesHandler
 	GetReportingHistory  query.GetReportingHistoryHandler
 	GetHandover          query.GetHandoverHandler
+	GetHandovers         query.GetHandoversHandler
 	HandoverPreview      query.HandoverPreviewHandler
 	ResolveMemberNames   query.ResolveMemberNamesHandler
 	SearchMembers        query.SearchMembersHandler

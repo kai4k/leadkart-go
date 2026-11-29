@@ -107,4 +107,29 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users/"+rep.membershipID, owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &repUser) != nil || repUser.ReportsTo != manager.membershipID {
 		t.Fatalf("the report did not move under the team lead: %s", r.body)
 	}
+
+	// the member list carries the handover of each inactive row (the Team "Work waiting" flag), and an
+	// active page carries none
+	var inactive ports.ListUsersResponse
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=inactive", owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &inactive) != nil {
+		t.Fatalf("list inactive: %d %s", r.status, r.body)
+	}
+	var listed *ports.UserDto
+	for i := range inactive.Users {
+		if inactive.Users[i].MembershipID == leaver.membershipID {
+			listed = &inactive.Users[i]
+		}
+	}
+	if listed == nil || listed.Handover == nil || listed.Handover.ID != user.Handover.ID || listed.Handover.Status != "running" {
+		t.Fatalf("the inactive list row of the leaver: %+v", listed)
+	}
+	var active ports.ListUsersResponse
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users", owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &active) != nil {
+		t.Fatalf("list active: %d %s", r.status, r.body)
+	}
+	for _, u := range active.Users {
+		if u.Handover != nil {
+			t.Fatalf("an active row carries a handover: %+v", u)
+		}
+	}
 }

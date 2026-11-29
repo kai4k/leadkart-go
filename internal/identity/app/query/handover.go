@@ -71,6 +71,34 @@ func (v HandoverView) Status() string {
 // HandoverReader reads a leaver's latest handover; (nil, nil) when there is none.
 type HandoverReader interface {
 	Latest(ctx context.Context, tenantID tenant.ID, id membership.ID) (*HandoverView, error)
+	// LatestOf is Latest for a page of members in a fixed number of reads: only the members that
+	// have a handover are in the answer.
+	LatestOf(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]*HandoverView, error)
+}
+
+// GetHandoversQuery asks for the latest handover of each of several members (a page of the list).
+type GetHandoversQuery struct {
+	TenantID      tenant.ID
+	MembershipIDs []membership.ID
+}
+
+// GetHandoversHandler answers the latest handovers of a page of members.
+type GetHandoversHandler struct{ reads HandoverReader }
+
+// NewGetHandoversHandler wires the handler.
+func NewGetHandoversHandler(r HandoverReader) GetHandoversHandler {
+	if r == nil {
+		panic("query: NewGetHandoversHandler reader required")
+	}
+	return GetHandoversHandler{reads: r}
+}
+
+// Handle returns the handover of each member that has one, keyed by member. No members, no read.
+func (h GetHandoversHandler) Handle(ctx context.Context, q GetHandoversQuery) (map[membership.ID]*HandoverView, error) {
+	if h.reads == nil || len(q.MembershipIDs) == 0 {
+		return map[membership.ID]*HandoverView{}, nil
+	}
+	return h.reads.LatestOf(ctx, q.TenantID, q.MembershipIDs)
 }
 
 // GetHandoverQuery asks for a member's latest handover.

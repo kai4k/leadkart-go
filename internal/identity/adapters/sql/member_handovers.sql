@@ -19,6 +19,27 @@ WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 ORDER  BY created_at DESC, id DESC
 LIMIT  1;
 
+-- name: ListLatestMemberHandovers :many
+-- The latest handover of each of a page of members, in one read (the member list's "Work waiting" flag):
+-- the (tenant_id, membership_id, created_at DESC, id DESC) index walks each listed member's handovers
+-- newest first and DISTINCT ON keeps the first of each. One row per member that has a handover.
+SELECT DISTINCT ON (membership_id)
+       id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
+       work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
+       requests_cancelled, created_at
+FROM   identity.member_handovers
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  membership_id = ANY(sqlc.arg('membership_ids')::uuid[])
+ORDER  BY membership_id, created_at DESC, id DESC;
+
+-- name: ListMemberHandoverResultsOf :many
+-- The results of several handovers in one read (primary key (handover_id, kind)).
+SELECT handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining, created_at
+FROM   identity.member_handover_results
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  handover_id = ANY(sqlc.arg('handover_ids')::uuid[])
+ORDER  BY handover_id, kind;
+
 -- name: InsertMemberHandoverResult :exec
 -- One row per kind, authored as the handover it answers; a redelivered event hits the primary key
 -- and is dropped, and a result for a handover that does not exist writes nothing.

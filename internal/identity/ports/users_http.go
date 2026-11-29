@@ -188,6 +188,11 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range page.Items {
 			out.Users = append(out.Users, projectUserViewToDto(v))
 		}
+		if err := attachHandovers(r.Context(), a, tenant.ID(tid), out.Users); err != nil {
+			log.ErrorContext(r.Context(), "list users: handovers failed", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
 		// The status chips' counts ride the FIRST page only (no cursor): they are one
 		// grouped read of the tenant's rows, not something to repeat per page.
 		if cursor.ID == "" && cursor.SortValue.IsZero() {

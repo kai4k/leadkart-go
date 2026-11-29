@@ -929,6 +929,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetUserOverrides:          query.NewGetUserOverridesHandler(memberships, roles, persons, now),
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
 				GetHandover:               query.NewGetHandoverHandler(memberHandovers),
+				GetHandovers:              query.NewGetHandoversHandler(memberHandovers),
 				HandoverPreview:           query.NewHandoverPreviewHandler(memberships, roles, permissionRequests, now),
 				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
 				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(tx)),
