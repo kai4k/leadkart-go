@@ -5,8 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 )
@@ -89,11 +94,17 @@ func peekBody(r *http.Request, limit int64) ([]byte, bool) {
 // wide; failing open drops only the pair tier, which the account lockout already
 // undercuts. A new pair at the cap is passed on to the handler, still counted by the
 // per-client ceiling, the /48 block bucket and the account lockout.
-func accountRateLimit(routes AccountRateLimits, client LimiterKeyer, account AccountKeyer, now func() time.Time) Middleware {
+//
+// Failing open is silent by nature (no 429 shows it), so every such request increments
+// the OpenTelemetry counter leadkart.http.account_limit_capped (attributes: the route's
+// method and path) and a WARN names the route at most once a minute
+// ([accountCapWarnEvery]). Neither carries the email or its stand-in.
+func accountRateLimit(routes AccountRateLimits, client LimiterKeyer, account AccountKeyer, log *slog.Logger, meter metric.Meter, now func() time.Time) Middleware {
 	limiters := make(map[string]*KeyedLimiter, len(routes))
 	for route, cfg := range routes {
 		limiters[route] = newKeyedLimiter(cfg, now)
 	}
+	capped := newCapSignal(log, meter, now)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			l, ok := limiters[r.Method+" "+r.URL.Path]
@@ -111,12 +122,40 @@ func accountRateLimit(routes AccountRateLimits, client LimiterKeyer, account Acc
 				next.ServeHTTP(w, r)
 				return
 			}
-			allowed, wait, capped := l.allowAt(LimiterKey(string(c)+" "+a), l.now())
-			if !allowed && !capped {
+			allowed, wait, full := l.allowAt(LimiterKey(string(c)+" "+a), l.now())
+			if full {
+				capped(r)
+			} else if !allowed {
 				writeRateLimited(w, retryAfterSeconds(wait))
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+// accountCapWarnEvery spaces the WARN of a full pair map: one line a minute names the
+// route; the counter carries the volume.
+const accountCapWarnEvery = time.Minute
+
+// newCapSignal returns the counter-and-WARN reporter of a request let through because
+// its pair map is full.
+func newCapSignal(log *slog.Logger, meter metric.Meter, now func() time.Time) func(r *http.Request) {
+	counter, err := meter.Int64Counter("leadkart.http.account_limit_capped",
+		metric.WithDescription("Requests on a per-(client, account) limited route passed on unmetered by that tier because its key map was full (fail open)."))
+	var lastWarn atomic.Int64
+	return func(r *http.Request) {
+		if err == nil {
+			counter.Add(r.Context(), 1, metric.WithAttributes(
+				attribute.String("http.request.method", r.Method),
+				attribute.String("http.route", r.URL.Path),
+			))
+		}
+		t := now().UnixNano()
+		prev := lastWarn.Load()
+		if t-prev >= int64(accountCapWarnEvery) && lastWarn.CompareAndSwap(prev, t) {
+			log.WarnContext(r.Context(), "per-account rate-limit map is full: new (client, account) pairs pass on to the per-client ceiling and the account lockout; a key-flooding attack may be under way",
+				"method", r.Method, "route", r.URL.Path)
+		}
 	}
 }

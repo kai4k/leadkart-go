@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 )
 
@@ -203,7 +205,7 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		mws = append(mws, routeRateLimit(scaledRouteLimits(cfg.RouteRateLimits, IPv6BlockRateMultiplier), ClientBlockKeyer(cfg.TrustedProxies), cfg.limiterClock()))
 	}
 	if len(cfg.AccountRateLimits) > 0 {
-		mws = append(mws, accountRateLimit(cfg.AccountRateLimits, keyer, cfg.AccountKeyer, cfg.limiterClock()))
+		mws = append(mws, accountRateLimit(cfg.AccountRateLimits, keyer, cfg.AccountKeyer, cfg.Logger, otel.Meter("leadkart/httpmw"), cfg.limiterClock()))
 	}
 	// After the rate limiters (a flood of bad queries is still counted), before
 	// anything that reads the query.
