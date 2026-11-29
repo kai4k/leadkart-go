@@ -183,7 +183,7 @@ SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on
        last_reminded_at
 FROM   orders.receivables
 WHERE  tenant_id         = $1
-AND    outstanding_paise > 0
+AND    outstanding_paise >= 1
 AND    (NOT $2::boolean OR customer_lead_id = ANY($3::uuid[]))
 AND    ($4::uuid IS NULL OR customer_lead_id = $4::uuid)
 AND    ($5::date IS NULL OR due_on >= $5::date)

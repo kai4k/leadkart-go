@@ -101,15 +101,27 @@ func (r *ChequeRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *cheque.Che
 	if err := writeAllocationsAndRefresh(ctx, q, c, ids, nil); err != nil {
 		return err
 	}
-	return drainChequeEvents(c)
+	return drainChequeEvents(ctx, tx, c)
 }
 
-// drainChequeEvents takes the domain events the cheque recorded. The cheque events
-// (recorded, deposited, cleared, bounced, notice sent) join the outbox with their integration
-// events and the tasks and notifications subscribers; until then nothing consumes them.
-func drainChequeEvents(c *cheque.Cheque) error {
-	_ = c.PullEvents()
-	return nil
+// drainChequeEvents writes the domain events the cheque recorded to the outbox, in the
+// transaction that persisted it: the five that cross modules (recorded, deposited, cleared,
+// bounced, notice sent) as integration events, the rest suppressed by the mapping. A persisted
+// change with no event is a bug (Tasks and Notifications would never hear of a bounce).
+func drainChequeEvents(ctx context.Context, tx pgx.Tx, c *cheque.Cheque) error {
+	evs := c.PullEvents()
+	if len(evs) == 0 {
+		return nil
+	}
+	tid, err := uuid.Parse(c.TenantID().String())
+	if err != nil {
+		return fmt.Errorf("orders repo: parse tenant id: %w", err)
+	}
+	asAny := make([]any, len(evs))
+	for i, e := range evs {
+		asAny[i] = e
+	}
+	return drainEventsToOutbox(ctx, tx, tid, asAny)
 }
 
 // GetByID returns the cheque with its allocations and returns, or [cheque.ErrNotFound].
@@ -162,7 +174,7 @@ func (r *ChequeRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID t
 	if err := writeAllocationsAndRefresh(ctx, q, c, ids, before); err != nil {
 		return err
 	}
-	return drainChequeEvents(c)
+	return drainChequeEvents(ctx, tx, c)
 }
 
 type chequeIDsOf struct{ id, tenant, lead, by pgtype.UUID }

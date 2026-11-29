@@ -339,7 +339,6 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	type gate struct {
 		indexes    []string
 		generic    []string // the generic plan's indexes, when they differ from the custom plan's
-		orIndex    string   // an equivalent index that may serve the read in place of the single one named
 		restricted bool     // planned with the rep's scope
 		noSort     bool
 	}
@@ -353,11 +352,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"}, restricted: true}},
 		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
-		// the totals are an aggregate over every open receivable, in no order: either partial index
-		// (by issue date for the Home, by due date for the receivables list) holds the same rows
 		"HomeReceivablesTotals": {
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, orIndex: "idx_orders_receivables_tenant_open_due"},
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, orIndex: "idx_orders_receivables_tenant_open_due", restricted: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}},
+			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true},
 		},
 		"HomeOverdueReceivables": {
 			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, noSort: true},
@@ -385,9 +382,6 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 					want = g.generic
 				}
 				for _, index := range want {
-					if g.orIndex != "" && !strings.Contains(got, `"Index Name": "`+index+`"`) && strings.Contains(got, `"Index Name": "`+g.orIndex+`"`) {
-						continue // an equivalent partial index serves an unordered read just as well
-					}
 					require.Contains(t, got, `"Index Name": "`+index+`"`, "%s does not use %s (it uses %v):\n%s", what, index, planIndexes(got), got)
 				}
 				if g.noSort {

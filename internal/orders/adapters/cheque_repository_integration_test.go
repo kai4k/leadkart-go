@@ -98,6 +98,31 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	require.Equal(t, payment.MethodCheque, paid[0].Method())
 	require.Equal(t, id.String(), paid[0].ChequeID())
 
+	// every persisted step wrote its event to the outbox, in the same transaction: recorded, deposited,
+	// bounced, deposited again, cleared (the allocation and re-presentation events are intra-module)
+	evRows, err := pool.Query(t.Context(),
+		`SELECT payload->'metadata'->>'event_type' FROM common.outbox
+		 WHERE convert_from(decode(payload->>'payload', 'base64'), 'UTF8')::json->>'cheque_id' = $1
+		 ORDER BY "offset"`, id.String())
+	require.NoError(t, err)
+	var published []string
+	for evRows.Next() {
+		var topic string
+		require.NoError(t, evRows.Scan(&topic))
+		published = append(published, topic)
+	}
+	require.NoError(t, evRows.Err())
+	require.Equal(t, []string{
+		"orders.cheque_recorded.v1", "orders.cheque_deposited.v1", "orders.cheque_bounced.v1",
+		"orders.cheque_deposited.v1", "orders.cheque_cleared.v1",
+	}, published, "every persisted step wrote its event to the outbox, in order")
+	var s138 bool
+	require.NoError(t, pool.QueryRow(t.Context(),
+		`SELECT (convert_from(decode(payload->>'payload', 'base64'), 'UTF8')::json->>'s138_eligible')::boolean FROM common.outbox
+		 WHERE payload->'metadata'->>'event_type' = 'orders.cheque_bounced.v1'
+		 AND convert_from(decode(payload->>'payload', 'base64'), 'UTF8')::json->>'cheque_id' = $1`, id.String()).Scan(&s138))
+	require.True(t, s138, "the bounce event carries the Section 138 flag")
+
 	otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.String()))
 	_, err = cheques.GetByID(otherCtx, other, id)
 	require.ErrorIs(t, err, cheque.ErrNotFound, "another company cannot read it")

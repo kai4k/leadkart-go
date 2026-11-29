@@ -330,7 +330,7 @@ func (c *Cheque) Bounce(in BounceInput) error {
 		MemoReceivedOn: in.MemoReceivedOn, BankChargePaise: in.BankChargePaise,
 		CustomerChargePaise: in.CustomerChargePaise, RecordedAt: in.Now,
 	})
-	c.recordEvent(BouncedEvent{base: c.stamp(in.On), Reason: in.Reason, S138Eligible: in.Reason.S138Eligible()})
+	c.recordEvent(BouncedEvent{base: c.stamp(in.On), Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(), AmountPaise: c.amountPaise, MemoReceivedOn: in.MemoReceivedOn})
 	return nil
 }
 
@@ -382,7 +382,7 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time) error {
 		return invalid("the notice cannot be served before it was sent")
 	}
 	r.NoticeSentOn, r.NoticeServedOn = &sentOn, servedOn
-	c.recordEvent(NoticeSentEvent{base: c.stamp(sentOn), SentOn: sentOn})
+	c.recordEvent(NoticeSentEvent{base: c.stamp(sentOn), SentOn: sentOn, ServedOn: servedOn})
 	return nil
 }
 

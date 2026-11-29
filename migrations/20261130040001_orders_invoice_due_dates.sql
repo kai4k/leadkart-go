@@ -17,10 +17,12 @@ ALTER TABLE orders.receivables
     ADD COLUMN due_on           date        NOT NULL,
     ADD COLUMN last_reminded_at timestamptz NULL;
 
--- The receivables list and the ageing: what is owed, by due date, for one company.
+-- The receivables list and the ageing: what is owed, by due date, for one company. The predicate is
+-- spelled `>= 1` on purpose: the Home's totals read `> 0` through idx_orders_receivables_tenant_open_issued,
+-- and the planner cannot prove `> 0` implies `>= 1`, so each statement has exactly one index it can use.
 CREATE INDEX idx_orders_receivables_tenant_open_due
     ON orders.receivables (tenant_id, due_on, invoice_id)
-    WHERE outstanding_paise > 0;
+    WHERE outstanding_paise >= 1;
 
 -- One row per extension of a due date; nothing is edited or removed.
 CREATE TABLE orders.invoice_due_date_changes (

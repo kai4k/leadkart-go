@@ -12,7 +12,7 @@ SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on
        last_reminded_at
 FROM   orders.receivables
 WHERE  tenant_id         = sqlc.arg('tenant_id')
-AND    outstanding_paise > 0
+AND    outstanding_paise >= 1
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
 AND    (sqlc.narg('due_from')::date IS NULL OR due_on >= sqlc.narg('due_from')::date)

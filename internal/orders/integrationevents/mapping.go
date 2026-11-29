@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -62,6 +63,38 @@ func FromDomainEvent(d any) (Event, error) {
 	case quotation.CreatedEvent, quotation.RevisedEvent,
 		quotation.ApprovedEvent, quotation.RejectedEvent:
 		return nil, nil //nolint:nilnil // intentional suppression — quotation lifecycle is intra-module
+
+	// ----- Cheque -----------------------------------------------------------
+	// Five cheque events cross modules (Tasks and Notifications react to a bounce and a notice); the
+	// allocation, re-presentation, hand-back and settlement events are intra-module.
+	case cheque.RecordedEvent:
+		return ChequeRecordedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			AmountPaise: e.AmountPaise, PostDated: e.PostDated, RecordedAtUTC: e.OccurredAt().UTC(),
+		}, nil
+	case cheque.DepositedEvent:
+		return ChequeDepositedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, DepositedAtUTC: e.OccurredAt().UTC(),
+		}, nil
+	case cheque.ClearedEvent:
+		return ChequeClearedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			AmountPaise: e.AmountPaise, ClearedAtUTC: e.OccurredAt().UTC(),
+		}, nil
+	case cheque.BouncedEvent:
+		return ChequeBouncedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Reason: string(e.Reason), S138Eligible: e.S138Eligible, AmountPaise: e.AmountPaise,
+			MemoReceivedOn: e.MemoReceivedOn.UTC(), BouncedAtUTC: e.OccurredAt().UTC(),
+		}, nil
+	case cheque.NoticeSentEvent:
+		return ChequeNoticeSentV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			SentOn: e.SentOn.UTC(), ServedOn: e.ServedOn,
+		}, nil
+	case cheque.AllocatedEvent, cheque.RepresentedEvent, cheque.ReturnedToDrawerEvent, cheque.SettledEvent:
+		return nil, nil //nolint:nilnil // intentional suppression — intra-module cheque events
 
 	default:
 		panic(fmt.Sprintf("orders integrationevents: unmapped domain event %T", d))

@@ -11,9 +11,10 @@ type Event interface{ isChequeEvent() }
 
 // base is what every event carries.
 type base struct {
-	ChequeID ID
-	TenantID tenant.ID
-	At       time.Time
+	ChequeID       ID
+	TenantID       tenant.ID
+	CustomerLeadID string
+	At             time.Time
 }
 
 func (base) isChequeEvent() {}
@@ -46,8 +47,10 @@ type ClearedEvent struct {
 // BouncedEvent fires when the bank returns a cheque. S138Eligible starts the legal clock.
 type BouncedEvent struct {
 	base
-	Reason       ReturnReason
-	S138Eligible bool
+	Reason         ReturnReason
+	S138Eligible   bool
+	AmountPaise    int64
+	MemoReceivedOn time.Time
 }
 
 // RepresentedEvent fires when a bounced cheque goes back into hand to be presented again.
@@ -65,7 +68,8 @@ type ReturnedToDrawerEvent struct {
 // NoticeSentEvent fires when the Section 138 demand notice is recorded.
 type NoticeSentEvent struct {
 	base
-	SentOn time.Time
+	SentOn   time.Time
+	ServedOn *time.Time
 }
 
 // SettledEvent fires when the drawer paid after the bounce.
@@ -81,6 +85,22 @@ func (c *Cheque) PullEvents() []Event {
 	return out
 }
 
-func (c *Cheque) stamp(at time.Time) base { return base{ChequeID: c.id, TenantID: c.tenantID, At: at} }
+func (c *Cheque) stamp(at time.Time) base {
+	return base{ChequeID: c.id, TenantID: c.tenantID, CustomerLeadID: c.customerLeadID, At: at}
+}
+
+// Accessors the integration mapping reads (the embedded base is unexported).
+
+// Cheque is the cheque the event is about.
+func (b base) Cheque() ID { return b.ChequeID }
+
+// Tenant is the owning company.
+func (b base) Tenant() tenant.ID { return b.TenantID }
+
+// Customer is the lead the cheque came from.
+func (b base) Customer() string { return b.CustomerLeadID }
+
+// OccurredAt is the day it happened.
+func (b base) OccurredAt() time.Time { return b.At }
 
 func (c *Cheque) recordEvent(e Event) { c.events = append(c.events, e) }
