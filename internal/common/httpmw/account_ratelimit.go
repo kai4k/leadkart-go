@@ -28,8 +28,9 @@ type AccountRateLimits map[string]LimiterConfig
 
 // JSONEmailAccount is the [AccountKeyer] of a route whose JSON body names the account in
 // its "email" field (POST /auth/login, POST /auth/request-password-reset). The key is
-// the hex of the address's [email.Pseudonymizer] stand-in, taken over what was typed
-// whether or not it parses as an address, so the pair limit treats unknown accounts,
+// the hex of [email.Pseudonymizer.OfInput]: the stand-in of the address's canonical form
+// (the one the handler signs in with) when the input parses, otherwise of the trimmed,
+// lowercased input. Spellings of one address are one pair, and the pair limit treats unknown accounts,
 // known accounts and non-addresses alike and its 429 reveals none of them. The body is
 // read through the chain's cap and put back, so the handler reads exactly the bytes the
 // client sent; a body that is not a JSON object with a string "email" (one the handler

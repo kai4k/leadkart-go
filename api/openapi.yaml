@@ -309,9 +309,11 @@ paths:
             passwords always reach the `423` first; colleagues behind the same office or
             carrier address each have their own budget. Over every email, one address may sign
             in 300 times a minute (burst 60), and the API-wide limiter of every operation still
-            applies. The account is a keyed hash of the email as typed, never looked up, so an
-            unknown, known or malformed email is limited alike and a `429` says nothing about
-            whether an account exists. A body that is not a JSON object with a string `email`
+            applies. The account is a keyed hash of the email's canonical form (the one sign-in
+            itself uses: trimmed, display name dropped, lowercased), or of the trimmed, lowercased
+            input when it is not an address, so spellings of one address share one budget. It is
+            never looked up, so an unknown, known or malformed email is limited alike and a
+            `429` says nothing about whether an account exists. A body that is not a JSON object with a string `email`
             counts against the per-address budget only.
           headers:
             Retry-After:
@@ -415,8 +417,11 @@ paths:
         again too soon is refused with `429` and `Retry-After` in whole seconds (5 requests a
         minute per client address and email, so at most 12 s; 20 a minute per address over
         every email, burst 10): that is the resend pause the "check your email" screen counts
-        down. The email is counted as a keyed hash of what was typed, never looked up, so the
-        `429` is the same for a registered, unregistered or malformed email. The `204` stays
+        down. The email is counted as a keyed hash of its canonical form (the one the reset
+        itself uses: trimmed, display name dropped, lowercased), or of the trimmed, lowercased
+        input when it is not an address, so spellings of one address share one budget. It is
+        never looked up, so the `429` is the same for a registered, unregistered or malformed
+        email. The `204` stays
         empty and is never refused by a rule about the address.
       security: []
       requestBody:
