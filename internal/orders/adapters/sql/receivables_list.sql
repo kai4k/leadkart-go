@@ -40,7 +40,7 @@ FOR    UPDATE;
 
 -- name: SetReceivableDueOn :exec
 UPDATE orders.receivables
-SET    due_on = sqlc.arg('due_on'), updated_at = now()
+SET    due_on = sqlc.arg('due_on'), updated_at = now(), alert_tier = NULL, alert_on = NULL
 WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    invoice_id = sqlc.arg('invoice_id');
 
@@ -73,3 +73,29 @@ WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    invoice_id = sqlc.arg('invoice_id')
 ORDER  BY reminded_at DESC, id DESC
 LIMIT  50;
+
+-- name: ListTenantsWithOpenReceivables :many
+-- The one cross-tenant read of the scan job (platform scope): the companies that have something owed.
+SELECT DISTINCT tenant_id
+FROM   orders.receivables
+WHERE  outstanding_paise >= 1;
+
+-- name: ListReceivablesToAlert :many
+-- Open receivables due on or before the bound (due soon, due today, overdue), oldest due date first,
+-- keyset on (due_on, invoice_id) through idx_orders_receivables_tenant_open_due.
+SELECT invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, alert_tier, alert_on
+FROM   orders.receivables
+WHERE  tenant_id         = sqlc.arg('tenant_id')
+AND    outstanding_paise >= 1
+AND    due_on            <= sqlc.arg('due_to')::date
+AND    (NOT sqlc.arg('has_cursor')::boolean
+        OR (due_on, invoice_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid))
+ORDER  BY due_on, invoice_id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: StampReceivableAlert :execrows
+-- Records the tier the scan alerted for and the business day, in the transaction that wrote the event.
+UPDATE orders.receivables
+SET    alert_tier = sqlc.arg('alert_tier'), alert_on = sqlc.arg('alert_on')::date
+WHERE  tenant_id  = sqlc.arg('tenant_id')
+AND    invoice_id = sqlc.arg('invoice_id');

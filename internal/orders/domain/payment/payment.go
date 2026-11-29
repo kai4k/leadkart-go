@@ -56,6 +56,9 @@ const (
 	// KindRefund — refund post-cancellation. AmountPaise is positive; the sign
 	// in the derived paid_amount is applied at query time.
 	KindRefund Kind = "refund"
+	// KindChequeReturn — a cleared cheque that came back late (the bank's return memo after
+	// clearance). Written by the cheque bounce, never recorded by hand; it counts negative, like a refund.
+	KindChequeReturn Kind = "cheque_return"
 )
 
 // String returns the wire form.
@@ -64,11 +67,14 @@ func (k Kind) String() string { return string(k) }
 // IsValid reports whether k is a known catalogue entry.
 func (k Kind) IsValid() bool {
 	switch k {
-	case KindToken, KindFull, KindRefund:
+	case KindToken, KindFull, KindRefund, KindChequeReturn:
 		return true
 	}
 	return false
 }
+
+// IsNegative reports whether the kind takes money out of what an order has received.
+func (k Kind) IsNegative() bool { return k == KindRefund || k == KindChequeReturn }
 
 // Method is the payment instrument used.
 type Method string
@@ -111,6 +117,7 @@ type Payment struct {
 	recordedAt           time.Time
 	recordedByMembership membership.ID
 	chequeID             string
+	chequePresentation   int
 }
 
 // NewInput is the ctor input.
@@ -128,6 +135,9 @@ type NewInput struct {
 	RecordedByMembership membership.ID
 	// ChequeID is the cheque whose clearance wrote this payment ("" for every other receipt).
 	ChequeID string
+	// ChequePresentation is which presentation of that cheque it was (a cheque that bounces and is
+	// re-presented clears more than once); 0 when ChequeID is empty.
+	ChequePresentation int
 }
 
 // New constructs a Payment.
@@ -185,6 +195,7 @@ func New(in NewInput) (*Payment, error) {
 		recordedAt:           in.RecordedAt,
 		recordedByMembership: in.RecordedByMembership,
 		chequeID:             in.ChequeID,
+		chequePresentation:   in.ChequePresentation,
 	}, nil
 }
 
@@ -202,6 +213,7 @@ type Snapshot struct {
 	RecordedAt           time.Time
 	RecordedByMembership membership.ID
 	ChequeID             string
+	ChequePresentation   int
 }
 
 // UnmarshalFromDB rehydrates the aggregate.
@@ -219,11 +231,15 @@ func UnmarshalFromDB(s Snapshot) *Payment {
 		recordedAt:           s.RecordedAt,
 		recordedByMembership: s.RecordedByMembership,
 		chequeID:             s.ChequeID,
+		chequePresentation:   s.ChequePresentation,
 	}
 }
 
 // ChequeID is the cheque whose clearance wrote this payment, or empty.
 func (p *Payment) ChequeID() string { return p.chequeID }
+
+// ChequePresentation is which presentation of the cheque wrote this payment (0 = no cheque).
+func (p *Payment) ChequePresentation() int { return p.chequePresentation }
 
 // ----- Getters --------------------------------------------------------------
 

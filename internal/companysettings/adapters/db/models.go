@@ -652,6 +652,57 @@ type OrdersCreditNote struct {
 	IssuedByMembershipID pgtype.UUID
 }
 
+// Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
+type OrdersCustomerAccount struct {
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	TermsDays             *int32
+	LimitPaise            *int64
+	Hold                  string
+	HoldReason            string
+	Version               int64
+	CreatedByMembershipID pgtype.UUID
+	UpdatedByMembershipID pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type OrdersCustomerAccountHistory struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	Version               int64
+	TermsDays             *int32
+	LimitPaise            *int64
+	Hold                  string
+	HoldReason            string
+	Reason                string
+	CreatedByMembershipID pgtype.UUID
+	ChangedAt             pgtype.Timestamptz
+}
+
+// A bank deposit slip (DS-0001): the in-hand cheques paid into one company bank account on one day.
+type OrdersDepositSlip struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             int64
+	BankAccountID         pgtype.UUID
+	BankLabel             string
+	State                 string
+	DepositOn             pgtype.Date
+	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type OrdersDepositSlipCheque struct {
+	TenantID              pgtype.UUID
+	SlipID                pgtype.UUID
+	ChequeID              pgtype.UUID
+	AmountPaise           int64
+	Draft                 bool
+	CreatedByMembershipID pgtype.UUID
+}
+
 // Gap-free QT-/SO- counters per (tenant, kind). The allocator upserts last_used + 1 inside the document's own transaction; rollback gives the number back (LB-8).
 type OrdersDocumentNumberSequence struct {
 	TenantID pgtype.UUID
@@ -701,28 +752,32 @@ type OrdersInvoiceNumberSequence struct {
 
 // Order aggregate per BRD §6.4 + ADR 0063 fulfillment saga. Strict state machine quotation_approved → … → complete | cancelled. Confirmed items + totals snapshotted at creation.
 type OrdersOrder struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	ApprovedQuotationID   pgtype.UUID
-	CustomerLeadID        pgtype.UUID
-	State                 string
-	ConfirmedItems        []byte
-	SubtotalPaise         int64
-	TaxPaise              int64
-	GrandTotalPaise       int64
-	InvoiceID             pgtype.UUID
-	ConsignmentNoteID     pgtype.UUID
-	ConfirmedAt           pgtype.Timestamptz
-	PackedAt              pgtype.Timestamptz
-	InvoicedAt            pgtype.Timestamptz
-	DispatchedAt          pgtype.Timestamptz
-	DeliveredAt           pgtype.Timestamptz
-	CompletedAt           pgtype.Timestamptz
-	CancelledAt           pgtype.Timestamptz
-	CancellationReason    string
-	CreatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	NumberSeq             int64
+	ID                           pgtype.UUID
+	TenantID                     pgtype.UUID
+	ApprovedQuotationID          pgtype.UUID
+	CustomerLeadID               pgtype.UUID
+	State                        string
+	ConfirmedItems               []byte
+	SubtotalPaise                int64
+	TaxPaise                     int64
+	GrandTotalPaise              int64
+	InvoiceID                    pgtype.UUID
+	ConsignmentNoteID            pgtype.UUID
+	ConfirmedAt                  pgtype.Timestamptz
+	PackedAt                     pgtype.Timestamptz
+	InvoicedAt                   pgtype.Timestamptz
+	DispatchedAt                 pgtype.Timestamptz
+	DeliveredAt                  pgtype.Timestamptz
+	CompletedAt                  pgtype.Timestamptz
+	CancelledAt                  pgtype.Timestamptz
+	CancellationReason           string
+	CreatedAt                    pgtype.Timestamptz
+	CreatedByMembershipID        pgtype.UUID
+	NumberSeq                    int64
+	CreditTermsDays              *int32
+	CreditOverrideByMembershipID pgtype.UUID
+	CreditOverrideReason         *string
+	CreditOverrideAt             pgtype.Timestamptz
 }
 
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
@@ -739,6 +794,7 @@ type OrdersPayment struct {
 	RecordedAt             pgtype.Timestamptz
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
+	ChequePresentation     *int32
 }
 
 type OrdersPaymentReminderLog struct {
@@ -793,6 +849,8 @@ type OrdersReceivable struct {
 	DueOn                 pgtype.Date
 	LastRemindedAt        pgtype.Timestamptz
 	InChequesPaise        int64
+	AlertTier             *string
+	AlertOn               pgtype.Date
 }
 
 // Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.

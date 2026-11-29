@@ -67,6 +67,10 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 	if payment.Kind(cmd.Kind) == payment.KindToken {
 		return RecordPaymentResult{}, ErrTokenPaymentRoute
 	}
+	if payment.Kind(cmd.Kind) == payment.KindChequeReturn {
+		// a cheque_return is written by a cheque's bounce after clearance, never recorded by hand
+		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w: kind %q is written by the cheque bounce", payment.ErrInvalid, cmd.Kind)
+	}
 	if _, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID); err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}

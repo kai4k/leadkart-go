@@ -99,10 +99,11 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	}))
 
 	// Confirm → confirmed + OrderConfirmedV1.
-	confirm := command.NewConfirmOrderHandler(uow, orders, enq, now)
-	require.NoError(t, confirm.Handle(ctx, command.ConfirmOrderCommand{
+	confirm := confirmWithoutCredit(uow, orders, enq)
+	_, err = confirm.Handle(ctx, command.ConfirmOrderCommand{
 		TenantID: tid, OrderID: orderID, ConfirmedByMembership: actor,
-	}))
+	})
+	require.NoError(t, err)
 
 	// Pack → packed + OrderPackedV1.
 	pack := command.NewPackOrderHandler(uow, orders, enq, stockFresh(), now)

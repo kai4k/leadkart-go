@@ -273,6 +273,103 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 	return items, nil
 }
 
+const listReceivablesToAlert = `-- name: ListReceivablesToAlert :many
+SELECT invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, alert_tier, alert_on
+FROM   orders.receivables
+WHERE  tenant_id         = $1
+AND    outstanding_paise >= 1
+AND    due_on            <= $2::date
+AND    (NOT $3::boolean
+        OR (due_on, invoice_id) > ($4::date, $5::uuid))
+ORDER  BY due_on, invoice_id
+LIMIT  $6
+`
+
+type ListReceivablesToAlertParams struct {
+	TenantID    pgtype.UUID
+	DueTo       pgtype.Date
+	HasCursor   bool
+	CursorDueOn pgtype.Date
+	CursorID    pgtype.UUID
+	RowLimit    int32
+}
+
+type ListReceivablesToAlertRow struct {
+	InvoiceID        pgtype.UUID
+	OrderID          pgtype.UUID
+	CustomerLeadID   pgtype.UUID
+	InvoiceNumber    string
+	DueOn            pgtype.Date
+	OutstandingPaise int64
+	AlertTier        *string
+	AlertOn          pgtype.Date
+}
+
+// Open receivables due on or before the bound (due soon, due today, overdue), oldest due date first,
+// keyset on (due_on, invoice_id) through idx_orders_receivables_tenant_open_due.
+func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivablesToAlertParams) ([]ListReceivablesToAlertRow, error) {
+	rows, err := q.db.Query(ctx, listReceivablesToAlert,
+		arg.TenantID,
+		arg.DueTo,
+		arg.HasCursor,
+		arg.CursorDueOn,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceivablesToAlertRow
+	for rows.Next() {
+		var i ListReceivablesToAlertRow
+		if err := rows.Scan(
+			&i.InvoiceID,
+			&i.OrderID,
+			&i.CustomerLeadID,
+			&i.InvoiceNumber,
+			&i.DueOn,
+			&i.OutstandingPaise,
+			&i.AlertTier,
+			&i.AlertOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantsWithOpenReceivables = `-- name: ListTenantsWithOpenReceivables :many
+SELECT DISTINCT tenant_id
+FROM   orders.receivables
+WHERE  outstanding_paise >= 1
+`
+
+// The one cross-tenant read of the scan job (platform scope): the companies that have something owed.
+func (q *Queries) ListTenantsWithOpenReceivables(ctx context.Context) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listTenantsWithOpenReceivables)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var tenant_id pgtype.UUID
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockReceivable = `-- name: LockReceivable :one
 SELECT issued_at, due_on
 FROM   orders.receivables
@@ -301,7 +398,7 @@ func (q *Queries) LockReceivable(ctx context.Context, arg LockReceivableParams) 
 
 const setReceivableDueOn = `-- name: SetReceivableDueOn :exec
 UPDATE orders.receivables
-SET    due_on = $1, updated_at = now()
+SET    due_on = $1, updated_at = now(), alert_tier = NULL, alert_on = NULL
 WHERE  tenant_id  = $2
 AND    invoice_id = $3
 `
@@ -315,6 +412,34 @@ type SetReceivableDueOnParams struct {
 func (q *Queries) SetReceivableDueOn(ctx context.Context, arg SetReceivableDueOnParams) error {
 	_, err := q.db.Exec(ctx, setReceivableDueOn, arg.DueOn, arg.TenantID, arg.InvoiceID)
 	return err
+}
+
+const stampReceivableAlert = `-- name: StampReceivableAlert :execrows
+UPDATE orders.receivables
+SET    alert_tier = $1, alert_on = $2::date
+WHERE  tenant_id  = $3
+AND    invoice_id = $4
+`
+
+type StampReceivableAlertParams struct {
+	AlertTier *string
+	AlertOn   pgtype.Date
+	TenantID  pgtype.UUID
+	InvoiceID pgtype.UUID
+}
+
+// Records the tier the scan alerted for and the business day, in the transaction that wrote the event.
+func (q *Queries) StampReceivableAlert(ctx context.Context, arg StampReceivableAlertParams) (int64, error) {
+	result, err := q.db.Exec(ctx, stampReceivableAlert,
+		arg.AlertTier,
+		arg.AlertOn,
+		arg.TenantID,
+		arg.InvoiceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchReceivableReminded = `-- name: TouchReceivableReminded :execrows

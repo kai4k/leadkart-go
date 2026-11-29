@@ -23,7 +23,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  id = $1;
 
@@ -35,7 +36,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE;
@@ -54,7 +56,11 @@ UPDATE orders.orders SET
     delivered_at        = $9,
     completed_at        = $10,
     cancelled_at        = $11,
-    cancellation_reason = $12
+    cancellation_reason = $12,
+    credit_terms_days   = $13,
+    credit_override_by_membership_id = $14,
+    credit_override_reason = $15,
+    credit_override_at  = $16
 WHERE id = $1;
 
 -- name: ListOrderNumbersByIDs :many
@@ -75,7 +81,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))

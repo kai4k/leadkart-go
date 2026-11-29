@@ -138,7 +138,7 @@ func DefaultRoleCatalog() []RoleSpec {
 
 	// Receivables (backlog): the accounts function moves due dates and reconciles cheques; the
 	// Accounts Executive reconciles but does not move terms. The owner holds both.
-	accountsCredit := []string{p.Orders.Credit.Manage, p.Orders.Cheques.Reconcile}
+	accountsCredit := []string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}
 	accountsReconcile := []string{p.Orders.Cheques.Reconcile}
 
 	// Notifications inbox is self-service: every tenant role can read +

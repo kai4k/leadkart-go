@@ -45,6 +45,8 @@ type Commands struct {
 	ChangeDueDate command.ChangeDueDateHandler
 	// LogReminder records a reminder sent to a customer about an invoice.
 	LogReminder command.LogReminderHandler
+	// SetCustomerAccount changes a customer's credit terms, limit and hold, with a history row.
+	SetCustomerAccount command.SetCustomerAccountHandler
 	// The cheque register (design cheque-deposits-design.md): a cheque is logged, allocated to the
 	// orders it pays, deposited, then cleared (which writes the payments) or bounced.
 	RecordCheque         command.RecordChequeHandler
@@ -74,6 +76,8 @@ type Queries struct {
 	// row with its reminder log.
 	ListReceivables query.ListReceivablesPageHandler
 	GetReceivable   query.GetReceivableHandler
+	// GetCustomerAccount is a customer's credit account with the exposure the gate judges it by.
+	GetCustomerAccount query.GetCustomerAccountHandler
 	// ListCheques is the register by list (to deposit, post-dated, in clearing, bounced, ...);
 	// GetCheque is one cheque with its allocations, returns and derived Section 138 clock.
 	ListCheques query.ListChequesPageHandler

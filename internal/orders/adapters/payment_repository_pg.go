@@ -147,8 +147,14 @@ func insertPaymentParams(p *payment.Payment) (db.InsertPaymentParams, error) {
 		}
 		chequeID = pgconv.PgUUID(cid)
 	}
+	var presentation *int32
+	if n := p.ChequePresentation(); n > 0 {
+		v := int32(n) //nolint:gosec // a presentation count is small
+		presentation = &v
+	}
 	return db.InsertPaymentParams{
 		ChequeID:               chequeID,
+		ChequePresentation:     presentation,
 		ID:                     pgconv.PgUUID(pid),
 		TenantID:               pgconv.PgUUID(tid),
 		OrderID:                pgconv.PgUUID(oid),
@@ -168,8 +174,13 @@ func paymentRowToAggregate(row db.OrdersPayment) (*payment.Payment, error) {
 	if row.ChequeID.Valid {
 		chequeID = pgconv.UUIDFromPg(row.ChequeID).String()
 	}
+	presentation := 0
+	if row.ChequePresentation != nil {
+		presentation = int(*row.ChequePresentation)
+	}
 	return payment.UnmarshalFromDB(payment.Snapshot{
 		ChequeID:             chequeID,
+		ChequePresentation:   presentation,
 		ID:                   payment.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:              order.ID(pgconv.UUIDFromPg(row.OrderID).String()),

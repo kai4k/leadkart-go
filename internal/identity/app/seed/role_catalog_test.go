@@ -137,7 +137,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope),
 		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
 		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead,
-			[]string{p.Orders.Orders.Manage, p.Orders.Credit.Manage, p.Orders.Cheques.Reconcile}),
+			[]string{p.Orders.Orders.Manage, p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}),
 		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead, []string{p.Orders.Cheques.Reconcile}),
 		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
 		role.SystemRoles.Tenant.PurchaseManager: slices.Concat(

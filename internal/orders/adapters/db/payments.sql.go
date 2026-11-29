@@ -13,7 +13,7 @@ import (
 
 const getPaymentByID = `-- name: GetPaymentByID :one
 SELECT id, tenant_id, order_id, kind, method, amount_paise,
-       external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id
+       external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation
 FROM   orders.payments
 WHERE  id = $1
 `
@@ -34,6 +34,7 @@ func (q *Queries) GetPaymentByID(ctx context.Context, id pgtype.UUID) (OrdersPay
 		&i.RecordedAt,
 		&i.RecordedByMembershipID,
 		&i.ChequeID,
+		&i.ChequePresentation,
 	)
 	return i, err
 }
@@ -42,10 +43,10 @@ const insertPayment = `-- name: InsertPayment :exec
 
 INSERT INTO orders.payments (
     id, tenant_id, order_id, kind, method, amount_paise,
-    external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id
+    external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12
+    $7, $8, $9, $10, $11, $12, $13
 )
 `
 
@@ -62,6 +63,7 @@ type InsertPaymentParams struct {
 	RecordedAt             pgtype.Timestamptz
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
+	ChequePresentation     *int32
 }
 
 // Orders module — Payment queries (BRD §6.4). Append-only. Tenant scoping
@@ -80,13 +82,14 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) er
 		arg.RecordedAt,
 		arg.RecordedByMembershipID,
 		arg.ChequeID,
+		arg.ChequePresentation,
 	)
 	return err
 }
 
 const listPaymentsByOrder = `-- name: ListPaymentsByOrder :many
 SELECT id, tenant_id, order_id, kind, method, amount_paise,
-       external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id
+       external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation
 FROM   orders.payments
 WHERE  order_id = $1
 ORDER  BY received_at, id
@@ -114,6 +117,7 @@ func (q *Queries) ListPaymentsByOrder(ctx context.Context, orderID pgtype.UUID) 
 			&i.RecordedAt,
 			&i.RecordedByMembershipID,
 			&i.ChequeID,
+			&i.ChequePresentation,
 		); err != nil {
 			return nil, err
 		}

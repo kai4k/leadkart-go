@@ -89,11 +89,15 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 			if err != nil {
 				return false, fmt.Errorf("allocate number: %w", err)
 			}
-			// The due date is written once, here: the invoice's business date plus the company's
-			// default terms. A later change of terms never rewrites it.
+			// The due date is written once, here: the invoice's business date plus the credit terms the
+			// order was confirmed under (its own, the customer's, or the company default). A later change
+			// of terms never rewrites it.
 			termsDays, offset, err := h.terms.InvoiceTerms(ctx, cmd.TenantID)
 			if err != nil {
 				return false, fmt.Errorf("read invoice terms: %w", err)
+			}
+			if t := o.CreditTermsDays(); t != nil {
+				termsDays = *t
 			}
 			inv, err := invoice.New(invoice.NewInput{
 				TermsDays:            termsDays,

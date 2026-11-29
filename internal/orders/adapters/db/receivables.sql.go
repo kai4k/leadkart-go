@@ -70,7 +70,7 @@ SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.is
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 CROSS  JOIN LATERAL (
-         SELECT COALESCE(SUM(CASE WHEN p.kind = 'refund' THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+         SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
          FROM   orders.payments p
          WHERE  p.tenant_id = i.tenant_id AND p.order_id = i.order_id) pay
 CROSS  JOIN LATERAL (

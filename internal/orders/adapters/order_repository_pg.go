@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -187,19 +189,64 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		return db.UpdateOrderParams{}, fmt.Errorf("orders repo: parse order id: %w", err)
 	}
 	return db.UpdateOrderParams{
-		ID:                 pgconv.PgUUID(oid),
-		State:              o.State().String(),
-		InvoiceID:          pgUUIDFromStringOrNull(o.InvoiceID()),
-		ConsignmentNoteID:  pgUUIDFromStringOrNull(o.ConsignmentNoteID()),
-		ConfirmedAt:        pgconv.PgTimestampPtr(o.ConfirmedAt()),
-		PackedAt:           pgconv.PgTimestampPtr(o.PackedAt()),
-		InvoicedAt:         pgconv.PgTimestampPtr(o.InvoicedAt()),
-		DispatchedAt:       pgconv.PgTimestampPtr(o.DispatchedAt()),
-		DeliveredAt:        pgconv.PgTimestampPtr(o.DeliveredAt()),
-		CompletedAt:        pgconv.PgTimestampPtr(o.CompletedAt()),
-		CancelledAt:        pgconv.PgTimestampPtr(o.CancelledAt()),
-		CancellationReason: o.CancellationReason(),
+		ID:                           pgconv.PgUUID(oid),
+		State:                        o.State().String(),
+		InvoiceID:                    pgUUIDFromStringOrNull(o.InvoiceID()),
+		ConsignmentNoteID:            pgUUIDFromStringOrNull(o.ConsignmentNoteID()),
+		ConfirmedAt:                  pgconv.PgTimestampPtr(o.ConfirmedAt()),
+		PackedAt:                     pgconv.PgTimestampPtr(o.PackedAt()),
+		InvoicedAt:                   pgconv.PgTimestampPtr(o.InvoicedAt()),
+		DispatchedAt:                 pgconv.PgTimestampPtr(o.DispatchedAt()),
+		DeliveredAt:                  pgconv.PgTimestampPtr(o.DeliveredAt()),
+		CompletedAt:                  pgconv.PgTimestampPtr(o.CompletedAt()),
+		CancelledAt:                  pgconv.PgTimestampPtr(o.CancelledAt()),
+		CancellationReason:           o.CancellationReason(),
+		CreditTermsDays:              termsToPg(o.CreditTermsDays()),
+		CreditOverrideByMembershipID: overrideByToPg(o),
+		CreditOverrideReason:         overrideReasonToPg(o),
+		CreditOverrideAt:             pgconv.PgTimestampPtr(overrideAt(o)),
 	}, nil
+}
+
+func termsFromPg(p *int32) *int {
+	if p == nil {
+		return nil
+	}
+	v := int(*p)
+	return &v
+}
+
+func strFromPtr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func termsToPg(p *int) *int32 {
+	if p == nil {
+		return nil
+	}
+	v := int32(*p) //nolint:gosec // 0..365, checked by the aggregate and the column
+	return &v
+}
+
+func overrideAt(o *order.Order) *time.Time {
+	_, _, at := o.CreditOverride()
+	return at
+}
+
+func overrideByToPg(o *order.Order) pgtype.UUID {
+	by, _, _ := o.CreditOverride()
+	return pgUUIDFromStringOrNull(by.String())
+}
+
+func overrideReasonToPg(o *order.Order) *string {
+	_, reason, _ := o.CreditOverride()
+	if reason == "" {
+		return nil
+	}
+	return &reason
 }
 
 func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
@@ -230,6 +277,10 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		NumberSeq:             row.NumberSeq,
+		CreditTermsDays:       termsFromPg(row.CreditTermsDays),
+		CreditOverrideBy:      membership.ID(stringFromPgUUID(row.CreditOverrideByMembershipID)),
+		CreditOverrideReason:  strFromPtr(row.CreditOverrideReason),
+		CreditOverrideAt:      pgconv.TimePtrFromPg(row.CreditOverrideAt),
 	}), nil
 }
 

@@ -4930,6 +4930,69 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/customer-accounts/{leadId}:
+    get:
+      tags: [orders]
+      summary: A customer's credit account
+      description: |
+        The credit terms, limit and hold agreed with one customer lead, and the position the credit gate
+        judges it by: `exposure_paise` (open receivables plus orders confirmed but not yet invoiced),
+        `overdue_paise`, `oldest_due_on` and `state` (`ok`, `over_limit`, `overdue` or `on_hold`, in that
+        rising rank). A null `terms_days` or `limit_paise` means the company default; the `effective_*`
+        fields say what applies (a limit of 0 means no limit). A customer nobody set anything for reads
+        as all defaults at version 0. A lead outside the caller's scope is 404 `customer_account_not_found`
+        (ADR 0075). Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerAccountDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [orders]
+      summary: Set a customer's credit terms, limit and hold
+      description: |
+        Replaces the customer's terms, limit and hold (a null `terms_days` or `limit_paise` restores the
+        company default) and appends a history row with the required `reason`. `expected_version` must be
+        the stored version (409 `version_conflict` otherwise). `hold` is `auto` (the rules apply), `on`
+        (always held) or `off` (never held). Answers 200 with the account as the GET returns it (ADR 0074),
+        or 204 to a caller who may not read it. A lead outside the caller's scope is 404. Gate
+        `orders.credit.manage`.
+      x-required-permissions: [orders.credit.manage]
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetCustomerAccountRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The account after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerAccountDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`: the account changed since it was read", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/cheques:
     get:
       tags: [orders]
@@ -5388,14 +5451,32 @@ paths:
     post:
       tags: [orders]
       summary: Confirm an order (token_paid → confirmed)
+      description: |
+        Runs the credit gate first (only when the company turned `credit.enabled` on), inside the
+        confirm transaction with the customer's credit lock held: the customer's exposure (open
+        receivables plus orders confirmed but not yet invoiced) plus this order against the limit, any
+        receivable past due plus `credit.overdue_grace_days` (when `credit.block_on_overdue`), and a
+        manual hold. Under `credit.enforcement=block` a hold is 409 `credit_hold` with the `reasons`
+        (`over_limit`, `overdue`, `on_hold`), `exposure_paise` and `limit_paise`; under `warn` the confirm
+        goes ahead and the answer carries `credit_warnings`. The body is optional: `credit_override_reason`
+        confirms past a hold and needs `orders.credit.override` (without it the hold stands);
+        `credit_terms_days` asks for credit terms for this order, and longer than the customer's standard
+        needs `orders.credit.manage` (403 `credit_terms_need_manage`). The order stores the terms it was
+        confirmed under (`credit_terms_days`) and the invoice copies them; an override is recorded on the
+        order (`credit_override`).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmOrderRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: The updated order, as `GET /orders/orders/{orderId}` returns it
+          description: The updated order, as `GET /orders/orders/{orderId}` returns it (plus `credit_warnings` when the company warns)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderDto' }
@@ -5405,7 +5486,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid state transition
+          description: Invalid state transition, or `credit_hold` (the body then also carries `reasons`, `exposure_paise` and `limit_paise`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -9432,6 +9513,18 @@ components:
         cancelled_at:        { type: string, format: date-time }
         cancellation_reason: { type: string }
         created_at:          { type: string, format: date-time }
+        credit_terms_days:   { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the order was confirmed under; the invoice copies them. Absent before confirm.' }
+        credit_override:
+          type: object
+          description: 'Set when the order was confirmed past a credit hold.'
+          required: [reason, at]
+          properties:
+            reason: { type: string }
+            at: { type: string, format: date-time }
+        credit_warnings:
+          type: array
+          description: 'On a confirm answer only, when the company warns instead of blocking: why the customer is over its credit rules.'
+          items: { type: string, enum: [over_limit, overdue, on_hold] }
 
     RecordTokenPaymentRequest:
       type: object
@@ -9501,7 +9594,7 @@ components:
       properties:
         id:                 { type: string, format: uuid }
         order_id:           { type: string, format: uuid }
-        kind:               { type: string, enum: [token, full, refund] }
+        kind:               { type: string, enum: [token, full, refund, cheque_return], description: '`cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand.' }
         method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
         amount_paise:       { type: integer, format: int64 }
         external_reference: { type: string }
@@ -9560,6 +9653,41 @@ components:
         items:       { type: array, items: { $ref: '#/components/schemas/ReceivableDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+
+    ConfirmOrderRequest:
+      type: object
+      properties:
+        credit_override_reason: { type: string, minLength: 1, maxLength: 300, description: 'Confirms past a credit hold; needs `orders.credit.override`.' }
+        credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Credit terms for this order; longer than the customer''s standard needs `orders.credit.manage`.' }
+
+    CustomerAccountDto:
+      type: object
+      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version, exposure_paise, overdue_paise, oldest_due_on, state]
+      properties:
+        customer_lead_id: { type: string, format: uuid }
+        customer_name: { type: string }
+        terms_days: { type: integer, nullable: true, minimum: 0, maximum: 365, description: 'The customer''s own terms; null = the company default.' }
+        effective_terms_days: { type: integer }
+        limit_paise: { type: integer, format: int64, nullable: true, minimum: 0, description: 'The customer''s own limit; null = the company default.' }
+        effective_limit_paise: { type: integer, format: int64, description: '0 = no limit.' }
+        hold: { type: string, enum: [auto, on, off] }
+        hold_reason: { type: string }
+        version: { type: integer, format: int64, description: '0 for an account nobody set anything for.' }
+        exposure_paise: { type: integer, format: int64, description: 'Open receivables plus orders confirmed but not yet invoiced.' }
+        overdue_paise: { type: integer, format: int64 }
+        oldest_due_on: { type: string, format: date, nullable: true }
+        state: { type: string, enum: [ok, over_limit, overdue, on_hold] }
+
+    SetCustomerAccountRequest:
+      type: object
+      required: [hold, reason, expected_version]
+      properties:
+        terms_days: { type: integer, nullable: true, minimum: 0, maximum: 365 }
+        limit_paise: { type: integer, format: int64, nullable: true, minimum: 0 }
+        hold: { type: string, enum: [auto, on, off] }
+        hold_reason: { type: string, maxLength: 300 }
+        reason: { type: string, minLength: 1, maxLength: 300 }
+        expected_version: { type: integer, format: int64 }
 
     ChangeDueDateRequest:
       type: object

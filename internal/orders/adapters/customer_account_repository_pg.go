@@ -1,0 +1,213 @@
+// customer_account_repository_pg.go — customer accounts and the credit exposure read
+// (migration 20261130040003). An account is stored only once a person sets something; until then
+// every read answers the all-defaults [customeraccount.NewAccount].
+
+package adapters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
+)
+
+// CustomerAccountRepository is the pgx/sqlc-backed [customeraccount.Repository] and
+// [customeraccount.ExposureReader]. Every method joins the transaction on ctx.
+type CustomerAccountRepository struct {
+	pool *pgxpool.Pool
+	tx   *pg.Transactor
+	q    *db.Queries
+}
+
+// NewCustomerAccountRepository wires the repository.
+func NewCustomerAccountRepository(pool *pgxpool.Pool, tx *pg.Transactor) *CustomerAccountRepository {
+	return &CustomerAccountRepository{pool: pool, tx: tx, q: db.New(pool)}
+}
+
+var (
+	_ customeraccount.Repository     = (*CustomerAccountRepository)(nil)
+	_ customeraccount.ExposureReader = (*CustomerAccountRepository)(nil)
+)
+
+// runInTx joins the transaction on ctx (a second pooled connection taken while the caller holds one
+// deadlocks the pool), else runs fn in a fresh tenant-scoped one (TxScopeTenant semantics).
+func (r *CustomerAccountRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return fn(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+}
+
+func parseAccountKey(tenantID tenant.ID, leadID string) (uuid.UUID, uuid.UUID, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("customer account: parse tenant id: %w", err)
+	}
+	lid, err := uuid.Parse(leadID)
+	if err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("customer account: parse lead id: %w", err)
+	}
+	return tid, lid, nil
+}
+
+// load reads the stored account, [customeraccount.ErrNotFound] when none is stored.
+func (r *CustomerAccountRepository) load(ctx context.Context, q *db.Queries, tenantID tenant.ID, tid, lid uuid.UUID) (*customeraccount.Account, error) {
+	row, err := q.GetCustomerAccount(ctx, db.GetCustomerAccountParams{TenantID: pgconv.PgUUID(tid), CustomerLeadID: pgconv.PgUUID(lid)})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, customeraccount.ErrNotFound
+		}
+		return nil, fmt.Errorf("customer account: get: %w", err)
+	}
+	var limit *int64
+	if row.LimitPaise != nil {
+		v := *row.LimitPaise
+		limit = &v
+	}
+	return customeraccount.UnmarshalFromDB(customeraccount.Snapshot{
+		TenantID: tenantID, LeadID: lid.String(), TermsDays: termsFromPg(row.TermsDays), LimitPaise: limit,
+		Hold: customeraccount.Hold(row.Hold), HoldReason: row.HoldReason, Version: row.Version,
+		UpdatedBy: membership.ID(pgconv.UUIDFromPg(row.UpdatedByMembershipID).String()), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+	}), nil
+}
+
+// loadOrDefault is the stored account, or the all-defaults one when none is stored.
+func (r *CustomerAccountRepository) loadOrDefault(ctx context.Context, q *db.Queries, tenantID tenant.ID, tid, lid uuid.UUID) (*customeraccount.Account, error) {
+	a, err := r.load(ctx, q, tenantID, tid, lid)
+	if errors.Is(err, customeraccount.ErrNotFound) {
+		return customeraccount.NewAccount(tenantID, lid.String())
+	}
+	return a, err
+}
+
+// Get returns the stored account or the all-defaults one.
+func (r *CustomerAccountRepository) Get(ctx context.Context, tenantID tenant.ID, leadID string) (*customeraccount.Account, error) {
+	tid, lid, err := parseAccountKey(tenantID, leadID)
+	if err != nil {
+		return nil, err
+	}
+	var out *customeraccount.Account
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		a, lerr := r.loadOrDefault(ctx, r.q.WithTx(tx), tenantID, tid, lid)
+		out = a
+		return lerr
+	})
+	return out, err
+}
+
+// UpdateByID takes the customer's credit lock, loads the account, runs fn and stores it with its history.
+func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, leadID string, expectedVersion int64, fn func(*customeraccount.Account) (bool, error)) error {
+	tid, lid, err := parseAccountKey(tenantID, leadID)
+	if err != nil {
+		return err
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		if err := lockCustomerCredit(ctx, q, tid, lid); err != nil {
+			return err
+		}
+		a, err := r.loadOrDefault(ctx, q, tenantID, tid, lid)
+		if err != nil {
+			return err
+		}
+		if expectedVersion >= 0 && a.Version() != expectedVersion {
+			return customeraccount.ErrVersionConflict
+		}
+		persist, err := fn(a)
+		if err != nil || !persist {
+			return err
+		}
+		for _, ch := range a.PullChanges() {
+			if err := r.store(ctx, q, tid, lid, ch); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.runInTx(ctx, tenantID, run)
+}
+
+func (r *CustomerAccountRepository) store(ctx context.Context, q *db.Queries, tid, lid uuid.UUID, ch customeraccount.Change) error {
+	by, err := uuid.Parse(ch.By.String())
+	if err != nil {
+		return fmt.Errorf("customer account: parse actor: %w", err)
+	}
+	var terms *int32
+	if ch.TermsDays != nil {
+		v := int32(*ch.TermsDays) //nolint:gosec // 0..365, checked by the aggregate
+		terms = &v
+	}
+	if err := q.UpsertCustomerAccount(ctx, db.UpsertCustomerAccountParams{
+		TenantID: pgconv.PgUUID(tid), CustomerLeadID: pgconv.PgUUID(lid), TermsDays: terms, LimitPaise: ch.LimitPaise,
+		Hold: string(ch.Hold), HoldReason: ch.HoldReason, Version: ch.Version, UpdatedBy: pgconv.PgUUID(by),
+		UpdatedAt: pgconv.PgRequiredTimestamp(ch.At),
+	}); err != nil {
+		return fmt.Errorf("customer account: upsert: %w", err)
+	}
+	if err := q.InsertCustomerAccountHistory(ctx, db.InsertCustomerAccountHistoryParams{
+		ID: pgconv.PgUUID(uuid.New()), TenantID: pgconv.PgUUID(tid), CustomerLeadID: pgconv.PgUUID(lid), Version: ch.Version,
+		TermsDays: terms, LimitPaise: ch.LimitPaise, Hold: string(ch.Hold), HoldReason: ch.HoldReason, Reason: ch.Reason,
+		ChangedBy: pgconv.PgUUID(by), ChangedAt: pgconv.PgRequiredTimestamp(ch.At),
+	}); err != nil {
+		return fmt.Errorf("customer account: history: %w", err)
+	}
+	return nil
+}
+
+func lockCustomerCredit(ctx context.Context, q *db.Queries, tid, lid uuid.UUID) error {
+	if err := q.LockCustomerAccount(ctx, db.LockCustomerAccountParams{TenantID: tid.String(), CustomerLeadID: lid.String()}); err != nil {
+		return fmt.Errorf("customer account: lock: %w", err)
+	}
+	return nil
+}
+
+// LockCredit takes the customer's credit lock for the rest of the transaction on ctx, so a confirm
+// reads the exposure and records its order without another confirm of the same customer slipping in
+// between. It must run inside a unit of work.
+func (r *CustomerAccountRepository) LockCredit(ctx context.Context, tenantID tenant.ID, leadID string) error {
+	tid, lid, err := parseAccountKey(tenantID, leadID)
+	if err != nil {
+		return err
+	}
+	tx, ok := pg.TxFromContext(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	return lockCustomerCredit(ctx, r.q.WithTx(tx), tid, lid)
+}
+
+// Exposure reads what the customer owes or will owe.
+func (r *CustomerAccountRepository) Exposure(ctx context.Context, tenantID tenant.ID, leadID string, overdueBefore time.Time) (customeraccount.Exposure, error) {
+	tid, lid, err := parseAccountKey(tenantID, leadID)
+	if err != nil {
+		return customeraccount.Exposure{}, err
+	}
+	var out customeraccount.Exposure
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).CustomerExposure(ctx, db.CustomerExposureParams{TenantID: pgconv.PgUUID(tid), CustomerLeadID: pgconv.PgUUID(lid), OverdueBefore: pgconv.PgDate(overdueBefore)})
+		if qerr != nil {
+			return fmt.Errorf("customer account: exposure: %w", qerr)
+		}
+		out = customeraccount.Exposure{ReceivablePaise: row.ReceivablePaise, UnbilledPaise: row.UnbilledPaise, OverduePaise: row.OverduePaise}
+		if row.OldestDueOn.Valid {
+			d := pgconv.TimeFromPgDate(row.OldestDueOn)
+			out.OldestDueOn = &d
+		}
+		return nil
+	})
+	return out, err
+}

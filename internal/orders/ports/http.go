@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -58,6 +59,7 @@ import (
 //	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
 //	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
 //	POST invoices/{invoiceId}/reminders      log a reminder (payments.record)
+//	GET/PUT customer-accounts/{leadId}       a customer's credit terms, limit and hold (payments.read / credit.manage)
 //	GET  cheques, cheques/{chequeId}         the cheque register (payments.read)
 //	POST cheques, PUT cheques/{id}/allocations   log a cheque, set what it pays (payments.record)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
@@ -102,6 +104,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
+	// customer accounts: credit terms, limit and hold of one customer; the credit gate reads them at confirm
+	mux.Handle("GET /api/v1/orders/customer-accounts/{leadId}", paymentRead(handleGetCustomerAccount(log, a)))
+	mux.Handle("PUT /api/v1/orders/customer-accounts/{leadId}", creditManage(handleSetCustomerAccount(log, a)))
 
 	// the cheque register: logging is payments.record (a rep logs a cheque in the field), every
 	// step that moves it through the bank is orders.cheques.reconcile (accounts)
@@ -430,13 +435,32 @@ func handleConfirmOrder(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		var req ConfirmOrderRequest
+		if r.ContentLength != 0 && !decode(w, r, &req) {
+			return
+		}
 		if !requireOrderInScope(w, log, r, a, tid, id, "confirm order") {
 			return
 		}
-		err := a.Commands.ConfirmOrder.Handle(r.Context(), command.ConfirmOrderCommand{
+		res, err := a.Commands.ConfirmOrder.Handle(r.Context(), command.ConfirmOrderCommand{
 			TenantID: tid, OrderID: id, ConfirmedByMembership: actor,
+			OverrideReason: strings.TrimSpace(req.CreditOverrideReason), CanOverride: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Override),
+			TermsDays: req.CreditTermsDays, CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})
-		writeOrderResult(w, log, r, a, tid, id, "confirm order", err)
+		httpanswer.Answer(w, r, httpanswer.Mutation[OrderDto]{
+			Log: log, What: "orders: read order after confirm order", Status: http.StatusOK, Err: err,
+			MapErr: func(w http.ResponseWriter, err error) { mapOrderMutation(w, log, r, err, "confirm order") },
+			MayRead: func(ctx context.Context) bool {
+				return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Orders.Read)
+			},
+			Read: func(ctx context.Context) (OrderDto, error) {
+				dto, rerr := readOrderDto(ctx, a, tid, id)
+				dto.CreditWarnings = res.CreditWarnings
+				return dto, rerr
+			},
+			Hidden:    func(err error) bool { return errors.Is(err, query.ErrOrderNotFound) },
+			WriteJSON: httpanswer.WriteJSON,
+		})
 	})
 }
 

@@ -202,7 +202,8 @@ type ordersInvoicesPermissions struct{ Read string }
 
 // ordersCreditPermissions cover a customer's credit terms: Manage = move an invoice's due date
 // and a customer's terms, limit and hold. It is conferred by role, never admin-tier-only.
-type ordersCreditPermissions struct{ Manage string }
+// Override = confirm an order past a credit hold, with a reason.
+type ordersCreditPermissions struct{ Manage, Override string }
 
 // ordersChequesPermissions cover the cheque register: Reconcile = deposit, clear, bounce and
 // settle a cheque. It is separate from payments.record so the person who collected a cheque
@@ -403,7 +404,7 @@ var IdentityPermissions = struct {
 		Invoices: ordersInvoicesPermissions{
 			Read: "orders.invoices.read",
 		},
-		Credit:  ordersCreditPermissions{Manage: "orders.credit.manage"},
+		Credit:  ordersCreditPermissions{Manage: "orders.credit.manage", Override: "orders.credit.override"},
 		Cheques: ordersChequesPermissions{Reconcile: "orders.cheques.reconcile"},
 	},
 
@@ -463,7 +464,7 @@ func allNames() []string {
 		p.Orders.Orders.ReadTeam, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
-		p.Orders.Credit.Manage, p.Orders.Cheques.Reconcile,
+		p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile,
 
 		// Notifications bounded context (BRD §6.9).
 		p.Notifications.Inbox.Read, p.Notifications.Inbox.Manage,

@@ -7,7 +7,11 @@
 // (CI-gated by the route-spec-drift test).
 package ports
 
-import "time"
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+)
 
 // ----- Shared line item -----------------------------------------------------
 
@@ -97,6 +101,35 @@ type OrderDto struct {
 	CancelledAt         *time.Time    `json:"cancelled_at,omitzero"`
 	CancellationReason  string        `json:"cancellation_reason,omitzero"`
 	CreatedAt           time.Time     `json:"created_at"`
+	// CreditTermsDays is the credit terms the order was confirmed under; CreditOverride is set when it
+	// was confirmed past a credit hold; CreditWarnings is on a confirm answer only, when the company
+	// warns instead of blocking.
+	CreditTermsDays *int               `json:"credit_terms_days,omitzero"`
+	CreditOverride  *CreditOverrideDto `json:"credit_override,omitzero"`
+	CreditWarnings  []string           `json:"credit_warnings,omitzero"`
+}
+
+// CreditOverrideDto records a confirm past a credit hold.
+type CreditOverrideDto struct {
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
+}
+
+// ConfirmOrderRequest is the optional body of POST /orders/orders/{id}/confirm.
+type ConfirmOrderRequest struct {
+	// CreditOverrideReason confirms past a credit hold; it needs orders.credit.override.
+	CreditOverrideReason string `json:"credit_override_reason,omitzero"`
+	// CreditTermsDays asks for credit terms for this order; longer than the customer's standard needs
+	// orders.credit.manage.
+	CreditTermsDays *int `json:"credit_terms_days,omitzero"`
+}
+
+// CreditHoldProblem is the 409 credit_hold body: the problem plus why, and the position judged.
+type CreditHoldProblem struct {
+	httpanswer.Problem
+	Reasons       []string `json:"reasons"`
+	ExposurePaise int64    `json:"exposure_paise"`
+	LimitPaise    int64    `json:"limit_paise"`
 }
 
 // ListOrdersResponse is the wire shape returned by GET /orders/orders:

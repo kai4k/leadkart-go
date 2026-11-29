@@ -89,8 +89,8 @@ SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestam
        sum(p.amount_paise)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    p.kind <> 'refund'
-AND    p.received_at >= sqlc.arg('received_from')::timestamptz
+AND    p.kind NOT IN ('refund', 'cheque_return')
+AND    p.received_at >=sqlc.arg('received_from')::timestamptz
 AND    p.received_at <  sqlc.arg('received_to')::timestamptz
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR EXISTS (
            SELECT 1 FROM orders.orders o
@@ -106,7 +106,7 @@ SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
 FROM   orders.payments p
 JOIN   orders.orders   o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    p.kind <> 'refund'
+AND    p.kind NOT IN ('refund', 'cheque_return')
 ORDER  BY p.received_at DESC, p.id DESC
 LIMIT  sqlc.arg('row_limit');
 
@@ -124,7 +124,7 @@ CROSS  JOIN LATERAL (
     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
     WHERE  o.tenant_id = sqlc.arg('tenant_id')
     AND    o.customer_lead_id = l.id
-    AND    p.kind <> 'refund'
+    AND    p.kind NOT IN ('refund', 'cheque_return')
     ORDER  BY p.received_at DESC, p.id DESC
     LIMIT  sqlc.arg('row_limit')
 ) x
