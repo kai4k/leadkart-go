@@ -60,19 +60,27 @@ type ActorDirectory interface {
 	Persons(ctx context.Context, people []person.ID) ([]ActorRef, error)
 }
 
-// AuditOption configures an audit read handler.
-type AuditOption func(*ActorDirectory)
+// AuditOption configures a read handler that names what its rows point at (people, companies).
+type AuditOption func(*auditWiring)
+
+// auditWiring is what the options set; a nil directory leaves the rows carrying ids only.
+type auditWiring struct {
+	actors    ActorDirectory
+	companies CompanyNamer
+}
+
+func wireAudit(opts []AuditOption) auditWiring {
+	var w auditWiring
+	for _, o := range opts {
+		o(&w)
+	}
+	return w
+}
 
 // WithActors makes a handler name the people behind its rows.
-func WithActors(d ActorDirectory) AuditOption { return func(p *ActorDirectory) { *p = d } }
+func WithActors(d ActorDirectory) AuditOption { return func(w *auditWiring) { w.actors = d } }
 
-func auditActors(opts []AuditOption) ActorDirectory {
-	var d ActorDirectory
-	for _, o := range opts {
-		o(&d)
-	}
-	return d
-}
+func auditActors(opts []AuditOption) ActorDirectory { return wireAudit(opts).actors }
 
 // distinctPeople returns each non-nil id once, in first-seen order.
 func distinctPeople(ids iter.Seq[uuid.UUID]) []person.ID {
@@ -291,6 +299,8 @@ type PlatformAccessView struct {
 	DurationMs       int64
 	// OperatorName is the staff member's display name (C4-2); empty when none is on file.
 	OperatorName string
+	// TenantDisplayName is the company's display name (RW3-1); empty when the company is unknown.
+	TenantDisplayName string
 }
 
 // ListPlatformAccessQuery filters the trail; every filter is optional.
@@ -303,8 +313,9 @@ type ListPlatformAccessQuery struct {
 // ListPlatformAccessHandler reads the platform-access trail. The HTTP boundary gates it on
 // platform.audit.view (platform-reserved: a Super Admin holds it).
 type ListPlatformAccessHandler struct {
-	reader audit.Reader
-	actors ActorDirectory // nil: rows carry the person id only
+	reader    audit.Reader
+	actors    ActorDirectory // nil: rows carry the person id only
+	companies CompanyNamer   // nil: rows carry the company id only
 }
 
 // NewListPlatformAccessHandler wires the handler.
@@ -312,7 +323,8 @@ func NewListPlatformAccessHandler(reader audit.Reader, opts ...AuditOption) List
 	if reader == nil {
 		panic("query: NewListPlatformAccessHandler reader required")
 	}
-	return ListPlatformAccessHandler{reader: reader, actors: auditActors(opts)}
+	w := wireAudit(opts)
+	return ListPlatformAccessHandler{reader: reader, actors: w.actors, companies: w.companies}
 }
 
 // Handle returns one page of platform-access rows.
@@ -349,7 +361,26 @@ func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAcc
 	if err := h.nameOperators(ctx, page.Items); err != nil {
 		return pagination.Page[PlatformAccessView]{}, fmt.Errorf("list_platform_access: %w", err)
 	}
+	if err := h.nameCompanies(ctx, page.Items); err != nil {
+		return pagination.Page[PlatformAccessView]{}, fmt.Errorf("list_platform_access: %w", err)
+	}
 	return page, nil
+}
+
+// nameCompanies fills the company name of each row with one lookup for the page (RW3-1).
+func (h ListPlatformAccessHandler) nameCompanies(ctx context.Context, items []PlatformAccessView) error {
+	ids := make([]tenant.ID, 0, len(items))
+	for _, v := range items {
+		ids = append(ids, tenant.ID(v.TenantID))
+	}
+	named, err := companiesByID(ctx, h.companies, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].TenantDisplayName = named[tenant.ID(items[i].TenantID)].DisplayName
+	}
+	return nil
 }
 
 // nameOperators fills the staff name of each row with one lookup for the page.

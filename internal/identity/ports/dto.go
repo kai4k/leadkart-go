@@ -185,7 +185,9 @@ type PlatformAccessDto struct {
 	// this platform trail names staff: a company feed shows that support acted, never who.
 	OperatorName string `json:"operator_name,omitzero"`
 	TenantID     string `json:"tenant_id"`
-	Method       string `json:"method"`
+	// TenantDisplayName names the company beside tenant_id (RW3-1); omitted when it is unknown.
+	TenantDisplayName string `json:"tenant_display_name,omitzero"`
+	Method            string `json:"method"`
 	// Route is the matched pattern, e.g. "GET /api/v1/users/{userId}", never the raw path.
 	Route      string            `json:"route"`
 	PathIDs    map[string]string `json:"path_ids,omitzero"`
@@ -328,6 +330,10 @@ type UserDto struct {
 	LeftAt        time.Time `json:"left_at,omitzero"`
 	ReportsTo     string    `json:"reports_to,omitzero"`
 	RoleIDs       []string  `json:"role_ids"`
+	// TenantDisplayName and TenantSlug name the company beside tenant_id; present on
+	// GET /platform/persons/{id}/memberships only (RW3-1), omitted when the company is unknown.
+	TenantDisplayName string `json:"tenant_display_name,omitzero"`
+	TenantSlug        string `json:"tenant_slug,omitzero"`
 	// PermissionOverrides is present on the single-user read GET /users/{id} only,
 	// and only for a caller who may change them; absent for everyone else.
 	PermissionOverrides *UserPermissionOverridesDto `json:"permission_overrides,omitzero"`

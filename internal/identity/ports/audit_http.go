@@ -227,7 +227,7 @@ func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler 
 		out := ListPlatformAccessResponse{Entries: make([]PlatformAccessDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for _, v := range page.Items {
 			out.Entries = append(out.Entries, PlatformAccessDto{
-				ID: v.ID, Kind: strings.TrimPrefix(v.Action, "platform.scope."), OperatorPersonID: v.OperatorPersonID, OperatorName: v.OperatorName, TenantID: v.TenantID,
+				ID: v.ID, Kind: strings.TrimPrefix(v.Action, "platform.scope."), OperatorPersonID: v.OperatorPersonID, OperatorName: v.OperatorName, TenantID: v.TenantID, TenantDisplayName: v.TenantDisplayName,
 				Method: v.Method, Route: v.Route, PathIDs: v.PathIDs, Status: v.Status, Reason: v.Reason,
 				OccurredAt: v.OccurredAt, DurationMs: v.DurationMs,
 			})

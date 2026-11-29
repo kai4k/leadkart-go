@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PersonView is the wire-shape of a [person.Person] for Platform read endpoints.
@@ -116,17 +117,18 @@ type ListPersonMembershipsQuery struct {
 type ListPersonMembershipsHandler struct {
 	memberships membership.Repository
 	persons     person.Repository
+	companies   CompanyNamer // nil: rows carry the company id only
 }
 
-// NewListPersonMembershipsHandler wires the handler.
-func NewListPersonMembershipsHandler(m membership.Repository, p person.Repository) ListPersonMembershipsHandler {
+// NewListPersonMembershipsHandler wires the handler. [WithCompanies] makes each row name its company.
+func NewListPersonMembershipsHandler(m membership.Repository, p person.Repository, opts ...AuditOption) ListPersonMembershipsHandler {
 	if m == nil {
 		panic("query: NewListPersonMembershipsHandler memberships repository required")
 	}
 	if p == nil {
 		panic("query: NewListPersonMembershipsHandler persons repository required")
 	}
-	return ListPersonMembershipsHandler{memberships: m, persons: p}
+	return ListPersonMembershipsHandler{memberships: m, persons: p, companies: wireAudit(opts).companies}
 }
 
 // Handle returns a UserView slice for every Membership the Person holds.
@@ -147,9 +149,20 @@ func (h ListPersonMembershipsHandler) Handle(ctx context.Context, q ListPersonMe
 	if err != nil {
 		return nil, fmt.Errorf("list_person_memberships: list: %w", err)
 	}
+	ids := make([]tenant.ID, 0, len(mems))
+	for _, m := range mems {
+		ids = append(ids, m.TenantID())
+	}
+	named, err := companiesByID(ctx, h.companies, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list_person_memberships: %w", err)
+	}
 	out := make([]UserView, 0, len(mems))
 	for _, m := range mems {
-		out = append(out, composeUserView(m, p))
+		v := composeUserView(m, p)
+		c := named[m.TenantID()]
+		v.TenantDisplayName, v.TenantSlug = c.DisplayName, c.Slug
+		out = append(out, v)
 	}
 	return out, nil
 }

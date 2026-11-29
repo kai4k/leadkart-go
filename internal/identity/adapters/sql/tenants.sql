@@ -37,6 +37,14 @@ SELECT id, slug, legal_name, display_name, status,
 FROM   identity.tenants
 WHERE  id = $1;
 
+-- name: ListTenantNamesByIDs :many
+-- RW3-1: names the companies a page of platform rows points at, one read for the page: a
+-- primary-key probe per id. identity.tenants has no row-level security (it is the directory
+-- itself), so the ids asked ARE the predicate; nothing but slug and display name is selected.
+SELECT id, slug, display_name
+FROM   identity.tenants
+WHERE  id = ANY(sqlc.arg('tenant_ids')::uuid[]);
+
 -- name: GetTenantByIDForUpdate :one
 -- UpdateByID's load: locks the row until the transaction ends, so two section edits of one company
 -- serialise and the version check of the second sees the first's commit (C5-1).
