@@ -34,6 +34,7 @@ const (
 	errCodeChequeLeadNotInScope = "lead_not_found"
 	errCodeChargeNeedsOrder     = "bounce_charge_needs_order"
 	errCodeClearedLineFixed     = "cheque_allocation_fixed"
+	errCodeChequeUseRegister    = "cheque_payment_use_register"
 )
 
 func parseChequeID(w http.ResponseWriter, r *http.Request) (cheque.ID, bool) {

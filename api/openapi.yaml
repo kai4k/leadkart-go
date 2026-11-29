@@ -9891,7 +9891,7 @@ components:
       type: object
       required: [method, amount_paise]
       properties:
-        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
+        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: '`cheque` is 422 `cheque_payment_use_register`: log the cheque with `POST /orders/cheques` (allocated to this order, it pays the token when it clears).' }
         amount_paise:       { type: integer, format: int64, minimum: 1 }
         external_reference: { type: string }
         notes:              { type: string }
@@ -9923,7 +9923,7 @@ components:
       required: [kind, method, amount_paise]
       properties:
         kind:               { type: string, enum: [token, full, refund] }
-        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
+        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: '`cheque` is refused for a receipt (422 `cheque_payment_use_register`): a cheque is logged with `POST /orders/cheques` and becomes a payment when it clears. A refund paid out by cheque is accepted.' }
         amount_paise:       { type: integer, format: int64, minimum: 1 }
         external_reference: { type: string }
         notes:              { type: string }

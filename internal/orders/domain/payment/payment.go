@@ -35,6 +35,11 @@ const (
 // ErrInvalid is the sentinel for ctor invariant violations.
 var ErrInvalid = errors.New("payment: invalid")
 
+// ErrChequeUseRegister is returned for a receipt by cheque that no cheque's clearance wrote: a cheque is
+// logged in the cheque register and becomes a payment only when it clears (uncleared money is never
+// counted as received). A refund paid out by cheque is still recorded here. Map to HTTP 422.
+var ErrChequeUseRegister = errors.New("payment: a cheque is logged in the cheque register and becomes a payment when it clears")
+
 // ID is a UUIDv7.
 type ID string
 
@@ -170,6 +175,9 @@ func New(in NewInput) (*Payment, error) {
 	}
 	if !in.Method.IsValid() {
 		return nil, fmt.Errorf("%w: method %q not in catalogue", ErrInvalid, in.Method)
+	}
+	if in.Method == MethodCheque && in.ChequeID == "" && !in.Kind.IsNegative() {
+		return nil, ErrChequeUseRegister
 	}
 	if in.AmountPaise <= 0 {
 		return nil, fmt.Errorf("%w: amount_paise must be positive (got %d)", ErrInvalid, in.AmountPaise)

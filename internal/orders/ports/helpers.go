@@ -294,6 +294,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		var pe *parcel.Error
 		errors.As(err, &pe)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, pe.Code, pe.Detail)
+	case errors.Is(err, payment.ErrChequeUseRegister):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeChequeUseRegister, "log the cheque with POST /orders/cheques: it becomes a payment when it clears")
 	case errors.Is(err, order.ErrInvalid), errors.Is(err, payment.ErrInvalid):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 	default:

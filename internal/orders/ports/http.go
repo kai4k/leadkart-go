@@ -664,6 +664,8 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrTokenPaymentRoute):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeTokenRoute,
 				"a token payment must be recorded with POST /orders/{orderId}/token-payment, which also advances the order")
+		case errors.Is(err, payment.ErrChequeUseRegister):
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeChequeUseRegister, "log the cheque with POST /orders/cheques: it becomes a payment when it clears")
 		case errors.Is(err, payment.ErrInvalid):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 		default:
