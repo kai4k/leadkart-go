@@ -1,0 +1,375 @@
+// cheque_repository_pg.go — the cheque register (migration 20261130040002). A cheque row, its
+// allocations and its returns are one aggregate, written together. Every write also refreshes the
+// receivables of the orders the cheque is allocated to (in_cheques_paise), in the same
+// transaction and under the same order locks the invoice, payment and credit-note writers take:
+// the orders are locked in id order, so two cheques over the same orders queue instead of
+// deadlocking (receivables_pg.go).
+
+package adapters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+)
+
+// ChequeRepository is the pgx/sqlc-backed [cheque.Repository] and [query.ChequeReader].
+// Tenant-scoped twice (TxScopeTenant semantics): statements filter tenant_id and the transaction
+// binds the tenant GUC so RLS holds.
+type ChequeRepository struct {
+	pool *pgxpool.Pool
+	tx   *pg.Transactor
+	q    *db.Queries
+}
+
+// NewChequeRepository wires the repository.
+func NewChequeRepository(pool *pgxpool.Pool, tx *pg.Transactor) *ChequeRepository {
+	return &ChequeRepository{pool: pool, tx: tx, q: db.New(pool)}
+}
+
+var (
+	_ cheque.Repository  = (*ChequeRepository)(nil)
+	_ query.ChequeReader = (*ChequeRepository)(nil)
+)
+
+// runTx joins the transaction on ctx (a second pooled connection taken while the caller holds
+// one deadlocks the pool), else runs fn in a fresh tenant-scoped one.
+func (r *ChequeRepository) runTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return fn(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+}
+
+func dateOut(p pgtype.Date) *time.Time {
+	if !p.Valid {
+		return nil
+	}
+	t := p.Time.UTC()
+	return &t
+}
+
+// Add inserts the cheque with its allocations.
+func (r *ChequeRepository) Add(ctx context.Context, c *cheque.Cheque) error {
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return r.addOnTx(ctx, tx, c)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, c.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+		return r.addOnTx(ctx, tx, c)
+	})
+}
+
+func (r *ChequeRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *cheque.Cheque) error {
+	q := r.q.WithTx(tx)
+	ids, err := chequeIDs(c)
+	if err != nil {
+		return err
+	}
+	if err := lockOrders(ctx, q, ids.tenant, allocationOrders(c, nil)); err != nil {
+		return err
+	}
+	if err := q.InsertCheque(ctx, db.InsertChequeParams{
+		ID: ids.id, TenantID: ids.tenant, CustomerLeadID: ids.lead, ChequeNumber: c.Number(), DraweeBank: c.DraweeBank(),
+		DraweeKey: c.DraweeKey(), DraweeIfsc: c.DraweeIFSC(), DraweeMicr: c.DraweeMICR(), DrawerName: c.DrawerName(),
+		AmountPaise: c.AmountPaise(), ChequeDate: pgconv.PgDate(c.ChequeDate()), ReceivedOn: pgconv.PgDate(c.ReceivedOn()),
+		State: string(c.State()), Presentations: int32(c.Presentations()), //nolint:gosec // a handful at most
+		Notes: c.Notes(), RecordedBy: ids.by, RecordedAt: pgconv.PgRequiredTimestamp(c.RecordedAt()),
+	}); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_cheques_active_number" {
+			return cheque.ErrDuplicate
+		}
+		return fmt.Errorf("orders repo: insert cheque: %w", err)
+	}
+	if err := writeAllocationsAndRefresh(ctx, q, c, ids, nil); err != nil {
+		return err
+	}
+	return drainChequeEvents(c)
+}
+
+// drainChequeEvents takes the domain events the cheque recorded. The cheque events
+// (recorded, deposited, cleared, bounced, notice sent) join the outbox with their integration
+// events and the tasks and notifications subscribers; until then nothing consumes them.
+func drainChequeEvents(c *cheque.Cheque) error {
+	_ = c.PullEvents()
+	return nil
+}
+
+// GetByID returns the cheque with its allocations and returns, or [cheque.ErrNotFound].
+func (r *ChequeRepository) GetByID(ctx context.Context, tenantID tenant.ID, id cheque.ID) (*cheque.Cheque, error) {
+	var out *cheque.Cheque
+	err := r.runTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		c, err := r.load(ctx, r.q.WithTx(tx), tenantID, id, false)
+		out = c
+		return err
+	})
+	return out, err
+}
+
+// UpdateByID loads the cheque FOR UPDATE, runs fn and persists on (true, nil).
+func (r *ChequeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id cheque.ID, fn func(*cheque.Cheque) (bool, error)) error {
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return r.updateOnTx(ctx, tx, tenantID, id, fn)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		return r.updateOnTx(ctx, tx, tenantID, id, fn)
+	})
+}
+
+func (r *ChequeRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, id cheque.ID, fn func(*cheque.Cheque) (bool, error)) error {
+	q := r.q.WithTx(tx)
+	c, err := r.load(ctx, q, tenantID, id, true)
+	if err != nil {
+		return err
+	}
+	before := allocationOrders(c, nil)
+	persist, err := fn(c)
+	if err != nil || !persist {
+		return err
+	}
+	ids, err := chequeIDs(c)
+	if err != nil {
+		return err
+	}
+	if err := lockOrders(ctx, q, ids.tenant, allocationOrders(c, before)); err != nil {
+		return err
+	}
+	if err := q.UpdateChequeState(ctx, db.UpdateChequeStateParams{
+		State: string(c.State()), Presentations: int32(c.Presentations()), //nolint:gosec // a handful at most
+		DepositedOn: datePtr(c.DepositedOn()), ClearedOn: datePtr(c.ClearedOn()), BouncedOn: datePtr(c.BouncedOn()),
+		ReturnedOn: datePtr(c.ReturnedOn()), ReturnedReason: c.ReturnedReason(),
+		TenantID: ids.tenant, ID: ids.id,
+	}); err != nil {
+		return fmt.Errorf("orders repo: update cheque: %w", err)
+	}
+	if err := writeAllocationsAndRefresh(ctx, q, c, ids, before); err != nil {
+		return err
+	}
+	return drainChequeEvents(c)
+}
+
+type chequeIDsOf struct{ id, tenant, lead, by pgtype.UUID }
+
+func chequeIDs(c *cheque.Cheque) (chequeIDsOf, error) {
+	var out chequeIDsOf
+	for _, p := range []struct {
+		dst  *pgtype.UUID
+		what string
+		val  string
+	}{{&out.id, "cheque id", c.ID().String()}, {&out.tenant, "tenant id", c.TenantID().String()},
+		{&out.lead, "customer lead id", c.CustomerLeadID()}, {&out.by, "membership id", string(c.CreatedBy())}} {
+		id, err := uuid.Parse(p.val)
+		if err != nil {
+			return out, fmt.Errorf("orders repo: parse %s: %w", p.what, err)
+		}
+		*p.dst = pgconv.PgUUID(id)
+	}
+	return out, nil
+}
+
+// allocationOrders is the sorted, distinct set of orders of the cheque's allocations plus extra.
+func allocationOrders(c *cheque.Cheque, extra []string) []string {
+	set := slices.Clone(extra)
+	for _, a := range c.Allocations() {
+		set = append(set, a.OrderID)
+	}
+	slices.Sort(set)
+	return slices.Compact(set)
+}
+
+// lockOrders takes the projection lock of each order, in id order.
+func lockOrders(ctx context.Context, q *db.Queries, tid pgtype.UUID, orders []string) error {
+	for _, o := range orders {
+		oid, err := uuid.Parse(o)
+		if err != nil {
+			return fmt.Errorf("orders repo: parse allocation order id %q: %w", o, err)
+		}
+		if err := lockOrderForReceivable(ctx, q, tid, pgconv.PgUUID(oid)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeAllocationsAndRefresh rewrites the cheque's allocations and returns, then refreshes the
+// receivable of every order the cheque paid before or pays now (the caller holds their locks).
+func writeAllocationsAndRefresh(ctx context.Context, q *db.Queries, c *cheque.Cheque, ids chequeIDsOf, before []string) error {
+	if err := q.DeleteChequeAllocations(ctx, db.DeleteChequeAllocationsParams{TenantID: ids.tenant, ChequeID: ids.id}); err != nil {
+		return fmt.Errorf("orders repo: clear cheque allocations: %w", err)
+	}
+	for _, a := range c.Allocations() {
+		oid, err := uuid.Parse(a.OrderID)
+		if err != nil {
+			return fmt.Errorf("orders repo: parse allocation order id: %w", err)
+		}
+		if err := q.InsertChequeAllocation(ctx, db.InsertChequeAllocationParams{
+			TenantID: ids.tenant, ChequeID: ids.id, OrderID: pgconv.PgUUID(oid), AmountPaise: a.AmountPaise, CreatedBy: ids.by,
+		}); err != nil {
+			return fmt.Errorf("orders repo: insert cheque allocation: %w", err)
+		}
+	}
+	for _, rt := range c.Returns() {
+		if err := q.UpsertChequeReturn(ctx, db.UpsertChequeReturnParams{
+			ID: pgconv.PgUUID(uuid.New()), TenantID: ids.tenant, ChequeID: ids.id, Presentation: int32(rt.Presentation), //nolint:gosec // a handful at most
+			Reason: string(rt.Reason), S138Eligible: rt.S138Eligible, MemoReceivedOn: pgconv.PgDate(rt.MemoReceivedOn),
+			BankChargePaise: rt.BankChargePaise, CustomerChargePaise: rt.CustomerChargePaise, RecordedBy: ids.by,
+			RecordedAt: pgconv.PgRequiredTimestamp(rt.RecordedAt), NoticeSentOn: datePtr(rt.NoticeSentOn),
+			NoticeServedOn: datePtr(rt.NoticeServedOn), SettledOn: datePtr(rt.SettledOn), ComplaintFiledOn: datePtr(rt.ComplaintFiledOn),
+		}); err != nil {
+			return fmt.Errorf("orders repo: upsert cheque return: %w", err)
+		}
+	}
+	for _, o := range allocationOrders(c, before) {
+		oid, err := uuid.Parse(o)
+		if err != nil {
+			return fmt.Errorf("orders repo: parse allocation order id %q: %w", o, err)
+		}
+		if err := refreshReceivable(ctx, q, ids.tenant, pgconv.PgUUID(oid)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// load reads one cheque with its children; forUpdate takes the row lock first.
+func (r *ChequeRepository) load(ctx context.Context, q *db.Queries, tenantID tenant.ID, id cheque.ID, forUpdate bool) (*cheque.Cheque, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: parse tenant id: %w", err)
+	}
+	cid, err := uuid.Parse(id.String())
+	if err != nil {
+		return nil, cheque.ErrNotFound // a malformed id names nothing
+	}
+	var row db.OrdersCheque
+	if forUpdate {
+		row, err = q.GetChequeForUpdate(ctx, db.GetChequeForUpdateParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(cid)})
+	} else {
+		row, err = q.GetCheque(ctx, db.GetChequeParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(cid)})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, cheque.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: get cheque: %w", err)
+	}
+	got, err := r.hydrate(ctx, q, pgconv.PgUUID(tid), []db.OrdersCheque{row})
+	if err != nil {
+		return nil, err
+	}
+	return got[0], nil
+}
+
+// hydrate turns rows into aggregates with two reads for the whole batch (never one per row).
+func (r *ChequeRepository) hydrate(ctx context.Context, q *db.Queries, tid pgtype.UUID, rows []db.OrdersCheque) ([]*cheque.Cheque, error) {
+	idList := make([]pgtype.UUID, len(rows))
+	for i, row := range rows {
+		idList[i] = row.ID
+	}
+	allocs, err := q.ListChequeAllocations(ctx, db.ListChequeAllocationsParams{TenantID: tid, ChequeIds: idList})
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: list cheque allocations: %w", err)
+	}
+	rets, err := q.ListChequeReturns(ctx, db.ListChequeReturnsParams{TenantID: tid, ChequeIds: idList})
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: list cheque returns: %w", err)
+	}
+	byAlloc := map[string][]cheque.Allocation{}
+	for _, a := range allocs {
+		k := pgconv.UUIDFromPg(a.ChequeID).String()
+		byAlloc[k] = append(byAlloc[k], cheque.Allocation{OrderID: pgconv.UUIDFromPg(a.OrderID).String(), AmountPaise: a.AmountPaise})
+	}
+	byRet := map[string][]cheque.Return{}
+	for _, x := range rets {
+		k := pgconv.UUIDFromPg(x.ChequeID).String()
+		byRet[k] = append(byRet[k], cheque.Return{
+			Presentation: int(x.Presentation), Reason: cheque.ReturnReason(x.Reason), S138Eligible: x.S138Eligible,
+			MemoReceivedOn: pgconv.TimeFromPgDate(x.MemoReceivedOn), BankChargePaise: x.BankChargePaise,
+			CustomerChargePaise: x.CustomerChargePaise, NoticeSentOn: dateOut(x.NoticeSentOn), NoticeServedOn: dateOut(x.NoticeServedOn),
+			SettledOn: dateOut(x.SettledOn), ComplaintFiledOn: dateOut(x.ComplaintFiledOn), RecordedAt: pgconv.TimeFromPg(x.RecordedAt),
+		})
+	}
+	out := make([]*cheque.Cheque, 0, len(rows))
+	for _, row := range rows {
+		k := pgconv.UUIDFromPg(row.ID).String()
+		out = append(out, cheque.UnmarshalFromDB(cheque.Snapshot{
+			ID: cheque.ID(k), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+			CustomerLeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), Number: row.ChequeNumber, DraweeBank: row.DraweeBank,
+			DraweeIFSC: row.DraweeIfsc, DraweeMICR: row.DraweeMicr, DrawerName: row.DrawerName, AmountPaise: row.AmountPaise,
+			ChequeDate: pgconv.TimeFromPgDate(row.ChequeDate), ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn),
+			State: cheque.State(row.State), Presentations: int(row.Presentations), DepositedOn: dateOut(row.DepositedOn),
+			ClearedOn: dateOut(row.ClearedOn), BouncedOn: dateOut(row.BouncedOn), ReturnedOn: dateOut(row.ReturnedOn),
+			ReturnedReason: row.ReturnedReason, Notes: row.Notes, Allocations: byAlloc[k], Returns: byRet[k],
+			CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), RecordedAt: pgconv.TimeFromPg(row.RecordedAt),
+		}))
+	}
+	return out, nil
+}
+
+// ListCheques satisfies [query.ChequeReader]: keyset on (cheque_date, id), oldest date first.
+func (r *ChequeRepository) ListCheques(ctx context.Context, tenantID tenant.ID, f query.ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	lead := pgtype.UUID{}
+	if f.CustomerLeadID != "" {
+		if lead, err = parseUUID("customer lead id", f.CustomerLeadID); err != nil {
+			return nil, err
+		}
+	}
+	leadIDs, err := listLeadIDs(f.LeadIDs)
+	if err != nil {
+		return nil, err
+	}
+	params := db.ListChequesPageParams{
+		TenantID: tid, State: f.State, CustomerLeadID: lead, DueBy: datePtr(f.DueBy), DatedAfter: datePtr(f.DatedAfter), RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs,
+		//nolint:gosec // limit is a clamped page size + 1 (at most 201)
+		RowLimit: int32(limit),
+	}
+	if cursor.ID != "" {
+		params.HasCursor = true
+		params.CursorDate = pgconv.PgDate(cursor.SortValue)
+		if params.CursorID, err = parseUUID("cursor id", cursor.ID); err != nil {
+			return nil, err
+		}
+	} else {
+		params.CursorDate = pgconv.PgDate(time.Unix(0, 0))
+		params.CursorID = pgconv.PgUUID(uuid.Nil)
+	}
+	var out []*cheque.Cheque
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		rows, qerr := q.ListChequesPage(ctx, params)
+		if qerr != nil {
+			return fmt.Errorf("orders repo: list cheques: %w", qerr)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		typed := make([]db.OrdersCheque, len(rows))
+		for i, row := range rows {
+			typed[i] = db.OrdersCheque(row)
+		}
+		out, qerr = r.hydrate(ctx, q, tid, typed)
+		return qerr
+	})
+	return out, err
+}

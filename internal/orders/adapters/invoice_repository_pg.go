@@ -165,6 +165,8 @@ func insertInvoiceParams(inv *invoice.Invoice) (db.InsertInvoiceParams, error) {
 		GrandTotalPaise:      inv.GrandTotalPaise(),
 		IssuedAt:             pgconv.PgRequiredTimestamp(inv.IssuedAt()),
 		IssuedByMembershipID: pgconv.PgUUID(issuedBy),
+		TermsDays:            int32(inv.TermsDays()), //nolint:gosec // 0..365, validated by the aggregate
+		DueOn:                pgconv.PgDate(inv.DueOn()),
 	}, nil
 }
 
@@ -193,5 +195,7 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 		GrandTotalPaise:      row.GrandTotalPaise,
 		IssuedAt:             pgconv.TimeFromPg(row.IssuedAt),
 		IssuedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.IssuedByMembershipID).String()),
+		TermsDays:            int(row.TermsDays),
+		DueOn:                pgconv.TimeFromPgDate(row.DueOn),
 	}), nil
 }

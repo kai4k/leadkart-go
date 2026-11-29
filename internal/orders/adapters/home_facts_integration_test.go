@@ -233,17 +233,17 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		        WHEN g % 100 < 98 THEN 'invoiced' ELSE 'dispatched' END AS state) st
 		 CROSS JOIN LATERAL (SELECT st.state, CASE st.state WHEN 'quotation_approved' THEN 1 WHEN 'token_paid' THEN 2 WHEN 'confirmed' THEN 3
 		        WHEN 'packed' THEN 4 WHEN 'invoiced' THEN 5 WHEN 'dispatched' THEN 6 WHEN 'complete' THEN 8 ELSE 0 END AS rank) s`,
-		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id)
-		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid
+		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on)
+		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid, 30, o.invoiced_at::date + 30
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state IN ('complete', 'invoiced', 'dispatched')`,
 		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
 		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
-		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id)
+		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
 		 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, i.grand_total_paise,
-		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid
+		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid, i.due_on
 		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		 LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
 		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
@@ -339,6 +339,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	type gate struct {
 		indexes    []string
 		generic    []string // the generic plan's indexes, when they differ from the custom plan's
+		orIndex    string   // an equivalent index that may serve the read in place of the single one named
 		restricted bool     // planned with the rep's scope
 		noSort     bool
 	}
@@ -352,7 +353,12 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"}, restricted: true}},
 		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
-		"HomeReceivablesTotals":     {{indexes: []string{"idx_orders_receivables_tenant_open_issued"}}, {indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true}},
+		// the totals are an aggregate over every open receivable, in no order: either partial index
+		// (by issue date for the Home, by due date for the receivables list) holds the same rows
+		"HomeReceivablesTotals": {
+			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, orIndex: "idx_orders_receivables_tenant_open_due"},
+			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, orIndex: "idx_orders_receivables_tenant_open_due", restricted: true},
+		},
 		"HomeOverdueReceivables": {
 			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, noSort: true},
 			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true, noSort: true},
@@ -379,6 +385,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 					want = g.generic
 				}
 				for _, index := range want {
+					if g.orIndex != "" && !strings.Contains(got, `"Index Name": "`+index+`"`) && strings.Contains(got, `"Index Name": "`+g.orIndex+`"`) {
+						continue // an equivalent partial index serves an unordered read just as well
+					}
 					require.Contains(t, got, `"Index Name": "`+index+`"`, "%s does not use %s (it uses %v):\n%s", what, index, planIndexes(got), got)
 				}
 				if g.noSort {

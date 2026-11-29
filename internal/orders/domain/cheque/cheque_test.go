@@ -1,0 +1,252 @@
+package cheque_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+)
+
+func day(s string) time.Time {
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func input() cheque.NewInput {
+	return cheque.NewInput{
+		ID: "c1", TenantID: "t1", CustomerLeadID: "l1", Number: "004521", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
+		AmountPaise: 100000, ChequeDate: day("2026-12-10"), ReceivedOn: day("2026-12-01"), CreatedBy: "m1", Now: day("2026-12-01"),
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustNew(t *testing.T, mod func(*cheque.NewInput)) *cheque.Cheque {
+	t.Helper()
+	in := input()
+	if mod != nil {
+		mod(&in)
+	}
+	c, err := cheque.New(in)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c
+}
+
+func TestNew(t *testing.T) {
+	t.Parallel()
+	bad := map[string]func(*cheque.NewInput){
+		"five digit number":   func(in *cheque.NewInput) { in.Number = "45210" },
+		"letters in number":   func(in *cheque.NewInput) { in.Number = "00452A" },
+		"no bank":             func(in *cheque.NewInput) { in.DraweeBank = "  " },
+		"bad IFSC":            func(in *cheque.NewInput) { in.DraweeIFSC = "HDFC123" },
+		"bad MICR":            func(in *cheque.NewInput) { in.DraweeMICR = "12345" },
+		"zero amount":         func(in *cheque.NewInput) { in.AmountPaise = 0 },
+		"no drawer":           func(in *cheque.NewInput) { in.DrawerName = "" },
+		"allocations too big": func(in *cheque.NewInput) { in.Allocations = []cheque.Allocation{{OrderID: "o1", AmountPaise: 100001}} },
+		"order twice": func(in *cheque.NewInput) {
+			in.Allocations = []cheque.Allocation{{OrderID: "o1", AmountPaise: 1}, {OrderID: "o1", AmountPaise: 1}}
+		},
+	}
+	for name, mod := range bad {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := input()
+			mod(&in)
+			if _, err := cheque.New(in); !errors.Is(err, cheque.ErrInvalid) && !errors.Is(err, cheque.ErrAllocationExceeds) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	t.Run("received after it went stale", func(t *testing.T) {
+		t.Parallel()
+		in := input()
+		in.ReceivedOn = day("2027-03-11")
+		if _, err := cheque.New(in); !errors.Is(err, cheque.ErrStale) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a post-dated cheque with part allocated", func(t *testing.T) {
+		t.Parallel()
+		c := mustNew(t, func(in *cheque.NewInput) { in.Allocations = []cheque.Allocation{{OrderID: "o1", AmountPaise: 40000}} })
+		if !c.IsPostDated() || c.State() != cheque.StateInHand || c.UnallocatedPaise() != 60000 {
+			t.Fatalf("post-dated=%v state=%s unallocated=%d", c.IsPostDated(), c.State(), c.UnallocatedPaise())
+		}
+	})
+}
+
+func TestDeposit_DateRules(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		today string
+		want  error
+	}{
+		"before its date":        {"2026-12-09", cheque.ErrNotDue},
+		"on its date":            {"2026-12-10", nil},
+		"the last valid day":     {"2027-03-10", nil},
+		"the day after it stale": {"2027-03-11", cheque.ErrStale},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := mustNew(t, nil).Deposit(day(tc.today))
+			if !errors.Is(err, tc.want) && (err != nil || tc.want != nil) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLifecycle(t *testing.T) {
+	t.Parallel()
+	c := mustNew(t, nil)
+	if err := c.Clear(day("2026-12-11")); !errors.Is(err, cheque.ErrInvalidTransition) {
+		t.Fatalf("clear of an in-hand cheque: %v", err)
+	}
+	if err := c.Deposit(day("2026-12-10")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Deposit(day("2026-12-10")); !errors.Is(err, cheque.ErrInvalidTransition) {
+		t.Fatalf("second deposit: %v", err)
+	}
+	if err := c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: "mystery", MemoReceivedOn: day("2026-12-12")}); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("unknown reason: %v", err)
+	}
+	if err := c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonInsufficientFunds, MemoReceivedOn: day("2026-12-12"), BankChargePaise: 500}); err != nil {
+		t.Fatal(err)
+	}
+	r := c.Returns()
+	if len(r) != 1 || !r[0].S138Eligible || r[0].Presentation != 1 {
+		t.Fatalf("returns = %+v", r)
+	}
+	if err := c.Allocate(nil); err != nil {
+		t.Fatalf("a bounced cheque's allocations stay editable: %v", err)
+	}
+	if err := c.Represent(day("2026-12-20")); err != nil {
+		t.Fatal(err)
+	}
+	if c.State() != cheque.StateInHand || c.Presentations() != 2 {
+		t.Fatalf("state=%s presentations=%d", c.State(), c.Presentations())
+	}
+	if err := c.Deposit(day("2026-12-21")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Clear(day("2026-12-20")); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("cleared before deposited: %v", err)
+	}
+	if err := c.Clear(day("2026-12-22")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Allocate([]cheque.Allocation{{OrderID: "o1", AmountPaise: 1}}); !errors.Is(err, cheque.ErrInvalidTransition) {
+		t.Fatalf("allocations after clearance: %v", err)
+	}
+}
+
+func TestRepresent_StaleAndReturnToDrawer(t *testing.T) {
+	t.Parallel()
+	c := mustNew(t, nil)
+	must(t, c.Deposit(day("2026-12-10")))
+	must(t, c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")}))
+	if c.Returns()[0].S138Eligible {
+		t.Fatal("a technical return is not s.138 eligible")
+	}
+	if err := c.Represent(day("2027-03-11")); !errors.Is(err, cheque.ErrStale) {
+		t.Fatalf("stale re-present: %v", err)
+	}
+
+	d := mustNew(t, nil)
+	if err := d.ReturnToDrawer(day("2026-12-02"), " "); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("reason required: %v", err)
+	}
+	if err := d.ReturnToDrawer(day("2026-12-02"), "customer paid by UPI"); err != nil || d.State() != cheque.StateReturned {
+		t.Fatalf("state=%s err=%v", d.State(), err)
+	}
+}
+
+func TestNoticeAndSettle(t *testing.T) {
+	t.Parallel()
+	c := mustNew(t, nil)
+	must(t, c.Deposit(day("2026-12-10")))
+	if err := c.SendNotice(day("2026-12-15"), nil); !errors.Is(err, cheque.ErrInvalidTransition) {
+		t.Fatalf("notice for a deposited cheque: %v", err)
+	}
+	must(t, c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonPaymentStopped, MemoReceivedOn: day("2026-12-12")}))
+	served := day("2026-12-16")
+	if err := c.SendNotice(day("2026-12-18"), &served); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("served before sent: %v", err)
+	}
+	if err := c.SendNotice(day("2026-12-15"), &served); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Settle(day("2026-12-20")); err != nil || c.Returns()[0].SettledOn == nil {
+		t.Fatalf("settle: %v", err)
+	}
+	tech := mustNew(t, nil)
+	must(t, tech.Deposit(day("2026-12-10")))
+	must(t, tech.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")}))
+	if err := tech.SendNotice(day("2026-12-15"), nil); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("notice for a technical return: %v", err)
+	}
+}
+
+func TestClockOf(t *testing.T) {
+	t.Parallel()
+	memo := day("2026-12-12")
+	ret := cheque.Return{S138Eligible: true, MemoReceivedOn: memo}
+	served := day("2027-01-05")
+	sent := day("2027-01-03")
+	filed := day("2027-02-01")
+	settled := day("2027-01-10")
+
+	cases := map[string]struct {
+		mod   func(*cheque.Return)
+		today string
+		stage cheque.Stage
+		due   string // the running deadline, "" when none
+	}{
+		"notice pending, 30 days from the memo":   {func(*cheque.Return) {}, "2026-12-20", cheque.StageNoticePending, "2027-01-11"},
+		"the last day to send the notice":         {func(*cheque.Return) {}, "2027-01-11", cheque.StageNoticePending, "2027-01-11"},
+		"notice window missed":                    {func(*cheque.Return) {}, "2027-01-12", cheque.StageLapsed, "2027-01-11"},
+		"notice sent, service date unknown":       {func(r *cheque.Return) { r.NoticeSentOn = &sent }, "2027-01-04", cheque.StageAwaitingService, ""},
+		"served: 15 days to pay":                  {func(r *cheque.Return) { r.NoticeSentOn, r.NoticeServedOn = &sent, &served }, "2027-01-10", cheque.StagePaymentWindow, "2027-01-20"},
+		"the last day to pay":                     {func(r *cheque.Return) { r.NoticeSentOn, r.NoticeServedOn = &sent, &served }, "2027-01-20", cheque.StagePaymentWindow, "2027-01-20"},
+		"unpaid: one month to file the complaint": {func(r *cheque.Return) { r.NoticeSentOn, r.NoticeServedOn = &sent, &served }, "2027-01-21", cheque.StageComplaintWindow, "2027-02-20"},
+		"complaint window missed":                 {func(r *cheque.Return) { r.NoticeSentOn, r.NoticeServedOn = &sent, &served }, "2027-02-21", cheque.StageLapsed, ""},
+		"settled stops the clock":                 {func(r *cheque.Return) { r.NoticeSentOn, r.NoticeServedOn, r.SettledOn = &sent, &served, &settled }, "2027-01-21", cheque.StageSettled, ""},
+		"complaint filed":                         {func(r *cheque.Return) { r.NoticeSentOn, r.NoticeServedOn, r.ComplaintFiledOn = &sent, &served, &filed }, "2027-02-02", cheque.StageComplaintFiled, ""},
+		"technical return has no clock":           {func(r *cheque.Return) { r.S138Eligible = false }, "2026-12-20", cheque.StageNotEligible, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := ret
+			tc.mod(&r)
+			got := cheque.ClockOf(r, day(tc.today))
+			if got.Stage != tc.stage {
+				t.Fatalf("stage = %s, want %s", got.Stage, tc.stage)
+			}
+			if tc.due == "" {
+				if got.NextDeadline != nil && got.Stage != cheque.StageLapsed {
+					t.Fatalf("deadline = %v, want none", got.NextDeadline)
+				}
+				return
+			}
+			if got.NextDeadline == nil || got.NextDeadline.Format(time.DateOnly) != tc.due {
+				t.Fatalf("deadline = %v, want %s", got.NextDeadline, tc.due)
+			}
+		})
+	}
+	left, ok := cheque.ClockOf(ret, day("2027-01-09")).DaysLeft(day("2027-01-09"))
+	if !ok || left != 2 {
+		t.Fatalf("days left = %d, %v", left, ok)
+	}
+}

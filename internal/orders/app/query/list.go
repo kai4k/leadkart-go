@@ -103,6 +103,12 @@ type ListOrdersPageQuery struct {
 	Scope leadscope.Scope
 }
 
+// WithClock replaces the wall clock the receivables handlers read "today" from (tests only).
+// arch-test:exported-for-wiring
+func WithClock(now func() time.Time) Option {
+	return func(s *settings) { s.now = now }
+}
+
 // WithListMeasure wires the scoped-list measurement (ADR 0076 F3): two histograms on meter and a
 // Debug line on log. Either may be nil; the default records nothing.
 func WithListMeasure(meter metric.Meter, log *slog.Logger) Option {

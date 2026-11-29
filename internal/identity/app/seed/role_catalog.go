@@ -136,6 +136,11 @@ func DefaultRoleCatalog() []RoleSpec {
 		p.Orders.Payments.Read, p.Orders.Payments.Record, p.Orders.Invoices.Read,
 	}
 
+	// Receivables (backlog): the accounts function moves due dates and reconciles cheques; the
+	// Accounts Executive reconciles but does not move terms. The owner holds both.
+	accountsCredit := []string{p.Orders.Credit.Manage, p.Orders.Cheques.Reconcile}
+	accountsReconcile := []string{p.Orders.Cheques.Reconcile}
+
 	// Notifications inbox is self-service: every tenant role can read +
 	// manage its OWN notifications (recipient scoping is enforced in the
 	// query, not by role). Folded into every spec below via the post-loop.
@@ -157,7 +162,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:            role.SystemRoles.Tenant.CompanyOwner,
 			IsSystemDefault: true,
 			HierarchyLevel:  role.HierarchyLevelOwner,
-			Permissions:     slices.Concat([]string{p.Meta.TenantAdmin}, tasksTeam, dispatchOps, ordersFull),
+			Permissions:     slices.Concat([]string{p.Meta.TenantAdmin}, tasksTeam, dispatchOps, ordersFull, accountsCredit),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.Administrator,
@@ -183,7 +188,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, accountsCredit),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseManager,
@@ -233,7 +238,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.AccountsExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, accountsRead),
+			Permissions:    slices.Concat(tasksMember, accountsRead, accountsReconcile),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.DispatchExecutive,

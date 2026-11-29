@@ -584,6 +584,59 @@ type NotificationsNotification struct {
 	DismissedAt           pgtype.Timestamptz
 }
 
+// The cheque register: an instrument with a life (in_hand, deposited, cleared, bounced, returned) before it is money. A payment row is written at clearance, one per allocation.
+type OrdersCheque struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	ChequeNumber          string
+	DraweeBank            string
+	DraweeKey             string
+	DraweeIfsc            string
+	DraweeMicr            string
+	DrawerName            string
+	AmountPaise           int64
+	ChequeDate            pgtype.Date
+	ReceivedOn            pgtype.Date
+	State                 string
+	Presentations         int32
+	DepositedOn           pgtype.Date
+	ClearedOn             pgtype.Date
+	BouncedOn             pgtype.Date
+	ReturnedOn            pgtype.Date
+	ReturnedReason        string
+	Notes                 string
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type OrdersChequeAllocation struct {
+	TenantID              pgtype.UUID
+	ChequeID              pgtype.UUID
+	OrderID               pgtype.UUID
+	AmountPaise           int64
+	CreatedByMembershipID pgtype.UUID
+}
+
+type OrdersChequeReturn struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	ChequeID              pgtype.UUID
+	Presentation          int32
+	Reason                string
+	S138Eligible          bool
+	MemoReceivedOn        pgtype.Date
+	BankChargePaise       int64
+	CustomerChargePaise   int64
+	NoticeSentOn          pgtype.Date
+	NoticeServedOn        pgtype.Date
+	SettledOn             pgtype.Date
+	ComplaintFiledOn      pgtype.Date
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+}
+
 // CreditNote aggregate per BRD §A-014. Append-only; credit_note (post-delivery) stacks, cancellation_note (pre-delivery) at most one per invoice.
 type OrdersCreditNote struct {
 	ID                   pgtype.UUID
@@ -622,6 +675,20 @@ type OrdersInvoice struct {
 	GrandTotalPaise      int64
 	IssuedAt             pgtype.Timestamptz
 	IssuedByMembershipID pgtype.UUID
+	TermsDays            int32
+	// The printed due date: invoice business date plus terms_days, written at issue and never changed. An extension lives in invoice_due_date_changes and receivables.due_on.
+	DueOn pgtype.Date
+}
+
+type OrdersInvoiceDueDateChange struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	InvoiceID             pgtype.UUID
+	FromDueOn             pgtype.Date
+	ToDueOn               pgtype.Date
+	Reason                string
+	CreatedByMembershipID pgtype.UUID
+	ChangedAt             pgtype.Timestamptz
 }
 
 // Gapless invoice-number counters per (tenant, financial_year, kind) per ADR 0063 §3. Allocator increments last_used inside the order UoW tx; rollback rolls back the increment.
@@ -671,6 +738,17 @@ type OrdersPayment struct {
 	ReceivedAt             pgtype.Timestamptz
 	RecordedAt             pgtype.Timestamptz
 	RecordedByMembershipID pgtype.UUID
+	ChequeID               pgtype.UUID
+}
+
+type OrdersPaymentReminderLog struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	InvoiceID             pgtype.UUID
+	Channel               string
+	Note                  string
+	CreatedByMembershipID pgtype.UUID
+	RemindedAt            pgtype.Timestamptz
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -712,6 +790,9 @@ type OrdersReceivable struct {
 	OutstandingPaise      int64
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	DueOn                 pgtype.Date
+	LastRemindedAt        pgtype.Timestamptz
+	InChequesPaise        int64
 }
 
 // Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.

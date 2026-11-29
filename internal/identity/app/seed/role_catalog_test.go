@@ -133,11 +133,12 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
 			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope),
-		role.SystemRoles.Tenant.OfficeExecutive:   tasksMember,
-		role.SystemRoles.Tenant.SalesManager:      slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope),
-		role.SystemRoles.Tenant.SalesExecutive:    slices.Concat(tasksMember, ordersExec, crmExec),
-		role.SystemRoles.Tenant.AccountsManager:   slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}),
-		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead),
+		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
+		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope),
+		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
+		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead,
+			[]string{p.Orders.Orders.Manage, p.Orders.Credit.Manage, p.Orders.Cheques.Reconcile}),
+		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead, []string{p.Orders.Cheques.Reconcile}),
 		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
 		role.SystemRoles.Tenant.PurchaseManager: slices.Concat(
 			[]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Read, p.Inventory.Stock.Manage},

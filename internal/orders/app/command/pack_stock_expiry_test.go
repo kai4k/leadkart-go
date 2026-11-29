@@ -26,6 +26,16 @@ func (g *fakeStockGuard) HoldsExpiredStock(context.Context, tenant.ID, order.ID)
 	return g.expired, g.err
 }
 
+// fakeTerms is the company's credit terms and business-day offset, fixed.
+type fakeTerms struct{ days, offset int }
+
+func (f fakeTerms) InvoiceTerms(context.Context, tenant.ID) (int, int, error) {
+	return f.days, f.offset, nil
+}
+
+// terms30 is the default company: 30 days, a UTC business day.
+func terms30() fakeTerms { return fakeTerms{days: 30} }
+
 // stockFresh is the guard that finds nothing expired, for tests that are not about expiry.
 func stockFresh() *fakeStockGuard { return &fakeStockGuard{} }
 

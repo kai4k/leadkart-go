@@ -110,6 +110,7 @@ type Payment struct {
 	receivedAt           time.Time
 	recordedAt           time.Time
 	recordedByMembership membership.ID
+	chequeID             string
 }
 
 // NewInput is the ctor input.
@@ -125,6 +126,8 @@ type NewInput struct {
 	ReceivedAt           time.Time
 	RecordedAt           time.Time
 	RecordedByMembership membership.ID
+	// ChequeID is the cheque whose clearance wrote this payment ("" for every other receipt).
+	ChequeID string
 }
 
 // New constructs a Payment.
@@ -181,6 +184,7 @@ func New(in NewInput) (*Payment, error) {
 		receivedAt:           in.ReceivedAt,
 		recordedAt:           in.RecordedAt,
 		recordedByMembership: in.RecordedByMembership,
+		chequeID:             in.ChequeID,
 	}, nil
 }
 
@@ -197,6 +201,7 @@ type Snapshot struct {
 	ReceivedAt           time.Time
 	RecordedAt           time.Time
 	RecordedByMembership membership.ID
+	ChequeID             string
 }
 
 // UnmarshalFromDB rehydrates the aggregate.
@@ -213,8 +218,12 @@ func UnmarshalFromDB(s Snapshot) *Payment {
 		receivedAt:           s.ReceivedAt,
 		recordedAt:           s.RecordedAt,
 		recordedByMembership: s.RecordedByMembership,
+		chequeID:             s.ChequeID,
 	}
 }
+
+// ChequeID is the cheque whose clearance wrote this payment, or empty.
+func (p *Payment) ChequeID() string { return p.chequeID }
 
 // ----- Getters --------------------------------------------------------------
 

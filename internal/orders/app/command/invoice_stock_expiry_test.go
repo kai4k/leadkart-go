@@ -24,7 +24,7 @@ func TestInvoiceOrder_RefusesAnOrderHoldingExpiredStockHoweverLateItIsAsked(t *t
 	}))
 	invoices := invoicetest.NewFakeRepository()
 	guard := &fakeStockGuard{expired: true} // the printed month ended after the pack
-	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), guard, now, invID)
+	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), guard, terms30(), now, invID)
 
 	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor})
 
@@ -45,7 +45,7 @@ func TestInvoiceOrder_FailsWhenTheStockGuardCannotAnswer(t *testing.T) {
 		TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor,
 	}))
 	boom := errors.New("inventory down")
-	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), &fakeStockGuard{err: boom}, now, invID)
+	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), &fakeStockGuard{err: boom}, terms30(), now, invID)
 
 	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor})
 

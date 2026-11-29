@@ -61,10 +61,12 @@ func (q *Queries) OrderOfInvoice(ctx context.Context, arg OrderOfInvoiceParams) 
 const refreshReceivable = `-- name: RefreshReceivable :exec
 INSERT INTO orders.receivables (
     tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
-    billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id
+    billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id,
+    due_on, in_cheques_paise
 )
 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at,
-       i.grand_total_paise, pay.net, cn.total, i.grand_total_paise - pay.net - cn.total, now(), i.issued_by_membership_id
+       i.grand_total_paise, pay.net, cn.total, i.grand_total_paise - pay.net - cn.total, now(), i.issued_by_membership_id,
+       i.due_on, chq.total
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 CROSS  JOIN LATERAL (
@@ -75,9 +77,17 @@ CROSS  JOIN LATERAL (
          SELECT COALESCE(SUM(c.amount_paise), 0)::bigint AS total
          FROM   orders.credit_notes c
          WHERE  c.tenant_id = i.tenant_id AND c.invoice_id = i.id) cn
+CROSS  JOIN LATERAL (
+         -- money promised by cheques still in hand or at the bank; not subtracted from what is owed
+         SELECT COALESCE(SUM(a.amount_paise), 0)::bigint AS total
+         FROM   orders.cheque_allocations a
+         JOIN   orders.cheques k ON k.tenant_id = a.tenant_id AND k.id = a.cheque_id
+         WHERE  a.tenant_id = i.tenant_id AND a.order_id = i.order_id
+         AND    k.state IN ('in_hand', 'deposited')) chq
 WHERE  i.tenant_id = $1
 AND    i.order_id  = $2
 ON CONFLICT (tenant_id, invoice_id) DO UPDATE SET
+    in_cheques_paise  = EXCLUDED.in_cheques_paise,
     received_paise    = EXCLUDED.received_paise,
     credited_paise    = EXCLUDED.credited_paise,
     outstanding_paise = EXCLUDED.outstanding_paise,

@@ -1,0 +1,86 @@
+package cheque
+
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// Event is the sealed marker every cheque domain event satisfies.
+type Event interface{ isChequeEvent() }
+
+// base is what every event carries.
+type base struct {
+	ChequeID ID
+	TenantID tenant.ID
+	At       time.Time
+}
+
+func (base) isChequeEvent() {}
+
+// RecordedEvent fires when a cheque is logged.
+type RecordedEvent struct {
+	base
+	AmountPaise int64
+	PostDated   bool
+}
+
+// AllocatedEvent fires when the orders a cheque pays change.
+type AllocatedEvent struct {
+	base
+	Allocations []Allocation
+}
+
+// DepositedEvent fires when a cheque is put to the bank (also on a re-presentation).
+type DepositedEvent struct {
+	base
+	Presentation int
+}
+
+// ClearedEvent fires when a deposited cheque becomes money.
+type ClearedEvent struct {
+	base
+	AmountPaise int64
+}
+
+// BouncedEvent fires when the bank returns a cheque. S138Eligible starts the legal clock.
+type BouncedEvent struct {
+	base
+	Reason       ReturnReason
+	S138Eligible bool
+}
+
+// RepresentedEvent fires when a bounced cheque goes back into hand to be presented again.
+type RepresentedEvent struct {
+	base
+	Presentation int
+}
+
+// ReturnedToDrawerEvent fires when an in-hand cheque is handed back.
+type ReturnedToDrawerEvent struct {
+	base
+	Reason string
+}
+
+// NoticeSentEvent fires when the Section 138 demand notice is recorded.
+type NoticeSentEvent struct {
+	base
+	SentOn time.Time
+}
+
+// SettledEvent fires when the drawer paid after the bounce.
+type SettledEvent struct {
+	base
+	SettledOn time.Time
+}
+
+// PullEvents drains and returns the recorded domain events.
+func (c *Cheque) PullEvents() []Event {
+	out := c.events
+	c.events = nil
+	return out
+}
+
+func (c *Cheque) stamp(at time.Time) base { return base{ChequeID: c.id, TenantID: c.tenantID, At: at} }
+
+func (c *Cheque) recordEvent(e Event) { c.events = append(c.events, e) }

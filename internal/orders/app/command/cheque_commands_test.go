@@ -1,0 +1,132 @@
+package command_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque/chequetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+)
+
+type chequeRig struct {
+	tid      tenant.ID
+	actor    membership.ID
+	lead     string
+	orderID  order.ID
+	orders   *ordertest.FakeRepository
+	cheques  *chequetest.FakeRepository
+	payments *paymenttest.FakeRepository
+	today    time.Time
+	record   command.RecordChequeHandler
+	deposit  command.DepositChequeHandler
+	clear    command.ClearChequeHandler
+	bounce   command.BounceChequeHandler
+}
+
+func newChequeRig(t *testing.T) *chequeRig {
+	t.Helper()
+	r := &chequeRig{
+		tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()), lead: uuid.NewString(),
+		orders: ordertest.NewFakeRepository(), cheques: chequetest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
+		today: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+	}
+	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: r.tid,
+		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(r.lead),
+		ConfirmedItems:        []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100}},
+		CreatedByMembershipID: r.actor, Now: now()})
+	require.NoError(t, err)
+	require.NoError(t, r.orders.Add(t.Context(), o))
+	r.orderID = o.ID()
+	clock := func() time.Time { return r.today.Add(6 * time.Hour) }
+	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
+	r.record = command.NewRecordChequeHandler(r.cheques, r.orders, terms30(), clock, newID)
+	r.deposit = command.NewDepositChequeHandler(r.cheques, terms30(), clock)
+	r.clear = command.NewClearChequeHandler(fakeUoW{}, r.cheques, r.payments, terms30(), clock, func() payment.ID { return payment.ID(uuid.NewString()) })
+	r.bounce = command.NewBounceChequeHandler(r.cheques, terms30(), clock)
+	return r
+}
+
+func (r *chequeRig) newCmd(number string, alloc ...command.AllocationInput) command.RecordChequeCommand {
+	return command.RecordChequeCommand{
+		TenantID: r.tid, CustomerLeadID: r.lead, Number: number, DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
+		AmountPaise: 100000, ChequeDate: r.today, Allocations: alloc, By: r.actor,
+	}
+}
+
+func TestCheque_ClearanceWritesThePaymentsAndNothingBefore(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004521", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 60000}))
+	require.NoError(t, err)
+
+	// recorded and deposited: still no money
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	got, err := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.NoError(t, err)
+	require.Empty(t, got, "a cheque in the bank is not yet received money")
+
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+	got, err = r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.EqualValues(t, 60000, got[0].AmountPaise())
+	require.Equal(t, payment.MethodCheque, got[0].Method())
+	require.Equal(t, id.String(), got[0].ChequeID())
+
+	c, err := r.cheques.GetByID(t.Context(), r.tid, id)
+	require.NoError(t, err)
+	require.Equal(t, cheque.StateCleared, c.State())
+	require.ErrorIs(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}), cheque.ErrInvalidTransition, "clearing twice writes nothing more")
+	got, _ = r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.Len(t, got, 1)
+}
+
+func TestCheque_BounceWritesNoPayment(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004522", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 100000}))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds}))
+	got, _ := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.Empty(t, got)
+	c, _ := r.cheques.GetByID(t.Context(), r.tid, id)
+	require.Equal(t, cheque.StateBounced, c.State())
+	require.Equal(t, r.today, c.Returns()[0].MemoReceivedOn, "the memo date defaults to the business date")
+}
+
+func TestCheque_RecordRules(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	_, err := r.record.Handle(t.Context(), r.newCmd("004530"))
+	require.NoError(t, err)
+	_, err = r.record.Handle(t.Context(), r.newCmd("004530"))
+	require.ErrorIs(t, err, cheque.ErrDuplicate)
+
+	_, err = r.record.Handle(t.Context(), r.newCmd("004531", command.AllocationInput{OrderID: uuid.NewString(), AmountPaise: 1}))
+	require.ErrorIs(t, err, command.ErrAllocationOrder, "an order that does not exist")
+
+	other := r.newCmd("004532", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 1})
+	other.CustomerLeadID = uuid.NewString()
+	_, err = r.record.Handle(t.Context(), other)
+	require.ErrorIs(t, err, command.ErrAllocationOrder, "another customer's order")
+
+	post := r.newCmd("004533")
+	post.ChequeDate = r.today.AddDate(0, 0, 30)
+	id, err := r.record.Handle(t.Context(), post)
+	require.NoError(t, err)
+	require.ErrorIs(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}), cheque.ErrNotDue)
+	c, _ := r.cheques.GetByID(t.Context(), r.tid, id)
+	require.Equal(t, cheque.StateInHand, c.State(), "a refused deposit changes nothing")
+}

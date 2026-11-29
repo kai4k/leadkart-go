@@ -102,6 +102,7 @@ var registry = []Setting{
 	{Key: "credit.default_terms_days", Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.DefaultTermsDays }},
 	{Key: "credit.block_on_overdue", Kind: KindBool, ptr: func(p *Policy) any { return &p.Credit.BlockOnOverdue }},
 	{Key: "credit.overdue_grace_days", Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.OverdueGraceDays }},
+	{Key: "credit.due_soon_days", Kind: KindInt, Min: 0, Max: 30, ptr: func(p *Policy) any { return &p.Credit.DueSoonDays }},
 
 	{Key: "drug_schedule.mode", TaxManage: true, Kind: KindEnum, Options: []string{DrugScheduleOff, DrugScheduleOptional, DrugScheduleRequired}, ptr: func(p *Policy) any { return &p.DrugSchedule.Mode }},
 }

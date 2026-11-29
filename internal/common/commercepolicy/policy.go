@@ -115,6 +115,8 @@ type Credit struct {
 	DefaultTermsDays  int    `json:"default_terms_days"`
 	BlockOnOverdue    bool   `json:"block_on_overdue"`
 	OverdueGraceDays  int    `json:"overdue_grace_days"`
+	// DueSoonDays is how many days before its due date an invoice reads "due soon" (0 turns it off).
+	DueSoonDays int `json:"due_soon_days"`
 }
 
 // DrugSchedule is whether the product form records a drug schedule (Mode) and
@@ -214,7 +216,7 @@ func Default() Policy {
 		},
 		Credit: Credit{
 			Enabled: false, Enforcement: CreditBlock, DefaultLimitPaise: 0,
-			DefaultTermsDays: 30, BlockOnOverdue: true, OverdueGraceDays: 0,
+			DefaultTermsDays: 30, BlockOnOverdue: true, OverdueGraceDays: 0, DueSoonDays: 3,
 		},
 		DrugSchedule: DrugSchedule{Mode: DrugScheduleOptional, Classes: defaultData().scheduleClasses()},
 	}

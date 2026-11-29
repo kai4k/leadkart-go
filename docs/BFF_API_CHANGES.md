@@ -549,6 +549,36 @@ Two platform reads named a company by id only, so the web read the whole company
 | `GET /platform/persons/{personId}/memberships` | Each membership (`UserDto`) has `tenant_display_name` and `tenant_slug` beside `tenant_id`. Both are omitted when the company is not found (never for a real membership). On every other route returning a `UserDto` they stay absent. | `200` (unchanged) | Read the company name off the row (the "Open company" entry posts `tenant_slug`); drop the whole-directory read. |
 | `GET /platform/audit/access` | Each entry (`PlatformAccessDto`) has `tenant_display_name` beside `tenant_id`; omitted when the company is unknown. The `tenant` filter is unchanged. | `200` (unchanged) | Read the name off the row; the company filter picks a company through `GET /platform/tenants?q=`. |
 
+## 5d. Receivables: invoice due dates and the cheque register (branch `feat/receivables`; designs `invoice-due-dates-design.md` and `cheque-deposits-design.md`)
+
+One Payments app on the web reads all of this. The Home bucket change, the customer account and credit gate, the scan job with its alerts, the bank accounts and the deposit slips are NOT in this branch (see "Not built yet" at the end).
+
+**Invoice due dates.** An invoice carries `terms_days` and `due_on`, written once at issue from the company's `credit.default_terms_days` on the business date (`expiry.business_day_utc_offset_minutes`); a later change of terms never rewrites an old invoice. The receivable keeps the CURRENT due date. New policy row `credit.due_soon_days` (0..30, default 3; `credit` block of `CompanySettingsDto` gains it).
+
+| Route | Gate | Answers | Notes |
+|---|---|---|---|
+| `GET /orders/receivables?status=&bucket=&customer_lead_id=&customer=&cursor=&page_size=` | `orders.payments.read`, orders lead scope | `200 {items, has_more, next_cursor}` | Open receivables, keyset `(due_on, invoice_id)`. `status` not_due, due_soon, due_today, overdue (`400 invalid_status_filter`); `bucket` not_due, 1-30, 31-60, 61-90, 90+ (days PAST due; `400 invalid_bucket_filter`). Each row: `due_on`, `status` (derived on the business date; only `overdue` is red), `days_past_due`, `bucket`, billed / received / credited / outstanding, `in_cheques_paise`, `last_reminded_at`, customer name and phone. |
+| `GET /orders/receivables/{invoiceId}` | `orders.payments.read` | `200` the row plus `reminders[]`; `404 receivable_not_found` outside the scope | The detail pane. |
+| `POST /orders/invoices/{invoiceId}/due-date-changes` `{due_on, reason}` | `orders.credit.manage` (new) | `200` the receivable (ADR 0074), `204` when the caller may not read it | `reason` required (`422 receivable_invalid`), `due_on` not before the invoice date and different from the current one; `400 invalid_due_on` for a bad date. Writes an append-only history row. The printed `due_on` on the invoice never changes. (The design named it `/due-date`; the route gate wants plural nouns.) |
+| `POST /orders/invoices/{invoiceId}/reminders` `{channel, note?}` | `orders.payments.record` | `201 {id}` | channel whatsapp, call, email, visit, other. Stamps `last_reminded_at`. |
+
+**The cheque register.** A cheque is an instrument with a life before it is money: `in_hand`, `deposited`, `cleared` or `bounced`, or `returned` to the drawer; `bounced` goes back to `in_hand` when re-presented. Payments are written only at clearance (one `full` / `cheque` row per allocation, `cheque_id` on the row), so "received" stays money that is real. The receivable's `in_cheques_paise` is what in-hand and deposited cheques promise; it is NOT subtracted from `outstanding_paise`.
+
+| Route | Gate | Answers | Notes |
+|---|---|---|---|
+| `GET /orders/cheques?view=&customer_lead_id=&customer=&cursor=` | `orders.payments.read`, orders lead scope | `200` page of `ChequeDto` | `view`: `to_deposit` (in hand, date arrived), `post_dated`, `in_clearing` (deposited), `bounced`, `cleared`, `returned` (`400 invalid_cheque_view`). Oldest cheque date first. |
+| `GET /orders/cheques/{chequeId}` | `orders.payments.read` | `200` with `allocations[]`, `returns[]` and the derived `legal` block; `404 cheque_not_found` | `legal.stage` not_eligible, notice_pending, awaiting_service, payment_window, complaint_window, complaint_filed, settled, lapsed. Notice due = memo + 30 days; payment due = served + 15; complaint window the day after to one month after. `days_left` is for the running deadline; red only at 5 or less. |
+| `POST /orders/cheques` | `orders.payments.record` | `201` the cheque | `409 cheque_duplicate`; `422 allocation_exceeds_amount`, `allocation_order_invalid` (not this customer's order), `validation_failed`. Dates `YYYY-MM-DD`; `received_on` defaults to the business date. |
+| `PUT /orders/cheques/{chequeId}/allocations` | `orders.payments.record` | `200` | Until clearance. |
+| `POST /orders/cheques/{chequeId}/deposits` `{on?}` | `orders.cheques.reconcile` (new) | `200` | `422 cheque_not_due` before its date, `422 cheque_stale` after three months; `409 invalid_cheque_transition`. |
+| `POST .../clearances` `{on?}` | reconcile | `200` | Writes the payments in the same transaction. |
+| `POST .../bounces` `{on?, reason, memo_received_on?, bank_charge_paise, customer_charge_paise}` | reconcile | `200` | reason insufficient_funds, exceeds_arrangement, payment_stopped, account_closed, signature_mismatch, technical (technical is not s.138 eligible). |
+| `POST .../representations`, `.../returns {reason}`, `.../notices {sent_on?, served_on?}`, `.../settlements {on?}` | reconcile | `200` | Verbs from the design are plural nouns here. |
+
+New permissions: `orders.credit.manage` (Owner, Accounts Manager) and `orders.cheques.reconcile` (Owner, Accounts Manager, Accounts Executive); both conferred by role, neither admin-tier-only. Role seeds are in `internal/identity/app/seed/role_catalog.go`.
+
+**Not built yet** (the design says so, the web must not wait for it): customer accounts and the credit gate at confirm; the River scan job and the due-soon / overdue notifications; deposit slips and bank accounts; the Home bucket rename (`payments_age` ids stay the issue-age buckets) and the `cheques` widget and `cheques_to_deposit` / `cheque_notices_due` kinds; the cheque tasks and notification subscribers (the cheque aggregate records its events, nothing publishes them yet); token allocations and a bounce after clearance; the bounce-charge and dispatch-gate policy rows.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

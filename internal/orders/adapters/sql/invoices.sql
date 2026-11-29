@@ -6,19 +6,19 @@ INSERT INTO orders.invoices (
     id, tenant_id, order_id,
     number_kind, number_financial_year, number_seq, number_display,
     line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
-    issued_at, issued_by_membership_id
+    issued_at, issued_by_membership_id, terms_days, due_on
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
-    $13, $14
+    $13, $14, $15, $16
 );
 
 -- name: GetInvoiceByID :one
 SELECT id, tenant_id, order_id,
        number_kind, number_financial_year, number_seq, number_display,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
-       issued_at, issued_by_membership_id
+       issued_at, issued_by_membership_id, terms_days, due_on
 FROM   orders.invoices
 WHERE  id = $1;
 
@@ -26,6 +26,6 @@ WHERE  id = $1;
 SELECT id, tenant_id, order_id,
        number_kind, number_financial_year, number_seq, number_display,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
-       issued_at, issued_by_membership_id
+       issued_at, issued_by_membership_id, terms_days, due_on
 FROM   orders.invoices
 WHERE  order_id = $1;

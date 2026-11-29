@@ -41,6 +41,21 @@ type Commands struct {
 	CancelOrder        command.CancelOrderHandler
 	RecordPayment      command.RecordPaymentHandler
 	MintCreditNote     command.MintCreditNoteHandler
+	// ChangeDueDate moves an invoice's current due date, with a reason and a history row.
+	ChangeDueDate command.ChangeDueDateHandler
+	// LogReminder records a reminder sent to a customer about an invoice.
+	LogReminder command.LogReminderHandler
+	// The cheque register (design cheque-deposits-design.md): a cheque is logged, allocated to the
+	// orders it pays, deposited, then cleared (which writes the payments) or bounced.
+	RecordCheque         command.RecordChequeHandler
+	SetChequeAllocations command.SetChequeAllocationsHandler
+	DepositCheque        command.DepositChequeHandler
+	ClearCheque          command.ClearChequeHandler
+	BounceCheque         command.BounceChequeHandler
+	RepresentCheque      command.RepresentChequeHandler
+	ReturnCheque         command.ReturnChequeHandler
+	ChequeNotice         command.ChequeNoticeHandler
+	SettleCheque         command.SettleChequeHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -55,4 +70,12 @@ type Queries struct {
 	ListCreditNotesByOrder query.ListCreditNotesByOrderHandler
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	GetPolicy query.GetPolicyHandler
+	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's
+	// row with its reminder log.
+	ListReceivables query.ListReceivablesPageHandler
+	GetReceivable   query.GetReceivableHandler
+	// ListCheques is the register by list (to deposit, post-dated, in clearing, bounced, ...);
+	// GetCheque is one cheque with its allocations, returns and derived Section 138 clock.
+	ListCheques query.ListChequesPageHandler
+	GetCheque   query.GetChequeHandler
 }

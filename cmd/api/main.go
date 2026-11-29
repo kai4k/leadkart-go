@@ -132,6 +132,7 @@ import (
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -1307,6 +1308,11 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	newInvoiceID := func() invoice.ID { return invoice.ID(ids.NewV7().String()) }
 	newCreditNoteID := func() creditnote.ID { return creditnote.ID(ids.NewV7().String()) }
 	newPaymentID := func() payment.ID { return payment.ID(ids.NewV7().String()) }
+	newRowID := func() string { return ids.NewV7().String() }
+	receivables := ordersadapters.NewReceivableStore(pool, tx)
+	cheques := ordersadapters.NewChequeRepository(pool, tx)
+	newChequeID := func() cheque.ID { return cheque.ID(ids.NewV7().String()) }
+	policyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
@@ -1323,13 +1329,25 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, enqueuer, now),
 			PackOrder:          orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
-			InvoiceOrder:       orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, stockGuard, now, newInvoiceID),
+			InvoiceOrder:       orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, stockGuard, ordersadapters.NewPolicyReplicaRepository(pool, tx), now, newInvoiceID),
 			AttachConsignment:  orderscommand.NewAttachConsignmentHandler(orders),
 			MarkOrderDelivered: orderscommand.NewMarkOrderDeliveredHandler(orders, now),
 			CompleteOrder:      orderscommand.NewCompleteOrderHandler(orders, now),
 			CancelOrder:        orderscommand.NewCancelOrderHandler(orders, now),
 			RecordPayment:      orderscommand.NewRecordPaymentHandler(orders, payments, now, newPaymentID),
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
+			ChangeDueDate:      orderscommand.NewChangeDueDateHandler(tx, receivables, policyReplica, now, newRowID),
+			LogReminder:        orderscommand.NewLogReminderHandler(tx, receivables, now, newRowID),
+
+			RecordCheque:         orderscommand.NewRecordChequeHandler(cheques, orders, policyReplica, now, newChequeID),
+			SetChequeAllocations: orderscommand.NewSetChequeAllocationsHandler(cheques, orders),
+			DepositCheque:        orderscommand.NewDepositChequeHandler(cheques, policyReplica, now),
+			ClearCheque:          orderscommand.NewClearChequeHandler(tx, cheques, payments, policyReplica, now, newPaymentID),
+			BounceCheque:         orderscommand.NewBounceChequeHandler(cheques, policyReplica, now),
+			RepresentCheque:      orderscommand.NewRepresentChequeHandler(cheques, policyReplica, now),
+			ReturnCheque:         orderscommand.NewReturnChequeHandler(cheques, policyReplica, now),
+			ChequeNotice:         orderscommand.NewChequeNoticeHandler(cheques, policyReplica, now),
+			SettleCheque:         orderscommand.NewSettleChequeHandler(cheques, policyReplica, now),
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
@@ -1340,6 +1358,10 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
 			ListCreditNotesByOrder: ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
 			GetPolicy:              ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			ListReceivables:        ordersquery.NewListReceivablesPageHandler(receivables, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetReceivable:          ordersquery.NewGetReceivableHandler(receivables, leadAssignments, customers, businessDay),
+			ListCheques:            ordersquery.NewListChequesPageHandler(cheques, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetCheque:              ordersquery.NewGetChequeHandler(cheques, leadAssignments, customers, businessDay),
 		},
 	}
 }

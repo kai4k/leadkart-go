@@ -51,6 +51,8 @@ func sampleNewInput(t *testing.T) invoice.NewInput {
 		GrandTotalPaise:      728000,
 		IssuedAt:             fixedNow(),
 		IssuedByMembershipID: membership.ID(ids.NewV7().String()),
+		TermsDays:            30,
+		DueOn:                time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -95,6 +97,9 @@ func TestInvoice_New_RejectsInvalid(t *testing.T) {
 		}},
 		{"zero issued at", func(in *invoice.NewInput) { in.IssuedAt = time.Time{} }},
 		{"zero issuer", func(in *invoice.NewInput) { in.IssuedByMembershipID = "" }},
+		{"negative terms", func(in *invoice.NewInput) { in.TermsDays = -1 }},
+		{"terms over a year", func(in *invoice.NewInput) { in.TermsDays = 366 }},
+		{"no due date", func(in *invoice.NewInput) { in.DueOn = time.Time{} }},
 		{"tax line bad hsn", func(in *invoice.NewInput) {
 			in.TaxLines = []invoice.TaxLine{{HSNCode: "", GSTRateBps: 1200, TaxableValuePaise: 1, TaxAmountPaise: 1}}
 		}},
@@ -126,8 +131,13 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 		GrandTotalPaise:      original.GrandTotalPaise(),
 		IssuedAt:             original.IssuedAt(),
 		IssuedByMembershipID: original.IssuedByMembershipID(),
+		TermsDays:            original.TermsDays(),
+		DueOn:                original.DueOn(),
 	}
 	hydrated := invoice.UnmarshalFromDB(snap)
+	if hydrated.TermsDays() != 30 || !hydrated.DueOn().Equal(original.DueOn()) {
+		t.Errorf("terms / due date lost on the roundtrip: %d %v", hydrated.TermsDays(), hydrated.DueOn())
+	}
 	if hydrated.Number().String() != original.Number().String() {
 		t.Errorf("number mismatch after roundtrip")
 	}

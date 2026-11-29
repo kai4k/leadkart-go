@@ -1,0 +1,96 @@
+-- Orders module — the cheque register (migration 20261130040002). A cheque is a record with a
+-- life: in_hand, deposited, then cleared or bounced (or returned to the drawer). Its
+-- allocations name the orders it pays; clearance writes the payment rows (payments.sql).
+
+-- name: InsertCheque :exec
+INSERT INTO orders.cheques (
+    id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+    drawer_name, amount_paise, cheque_date, received_on, state, presentations, notes,
+    created_by_membership_id, recorded_at, updated_at
+) VALUES (
+    sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('customer_lead_id'), sqlc.arg('cheque_number'),
+    sqlc.arg('drawee_bank'), sqlc.arg('drawee_key'), sqlc.arg('drawee_ifsc'), sqlc.arg('drawee_micr'),
+    sqlc.arg('drawer_name'), sqlc.arg('amount_paise'), sqlc.arg('cheque_date'), sqlc.arg('received_on'),
+    sqlc.arg('state'), sqlc.arg('presentations'), sqlc.arg('notes'),
+    sqlc.arg('recorded_by'), sqlc.arg('recorded_at'), sqlc.arg('recorded_at')
+);
+
+-- name: GetChequeForUpdate :one
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+FOR    UPDATE;
+
+-- name: GetCheque :one
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: UpdateChequeState :exec
+UPDATE orders.cheques
+SET    state = sqlc.arg('state'), presentations = sqlc.arg('presentations'),
+       deposited_on = sqlc.narg('deposited_on'), cleared_on = sqlc.narg('cleared_on'),
+       bounced_on = sqlc.narg('bounced_on'), returned_on = sqlc.narg('returned_on'),
+       returned_reason = sqlc.arg('returned_reason'), updated_at = now()
+WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ListChequesPage :many
+-- Oldest cheque date first, keyset (cheque_date, id). due_by keeps cheques dated on or before it
+-- (the "to deposit" read); the lead scope is bound as a uuid array.
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state')::text)
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('due_by')::date IS NULL OR cheque_date <= sqlc.narg('due_by')::date)
+AND    (sqlc.narg('dated_after')::date IS NULL OR cheque_date > sqlc.narg('dated_after')::date)
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (NOT sqlc.arg('has_cursor')::boolean
+        OR (cheque_date, id) > (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid))
+ORDER  BY cheque_date, id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: DeleteChequeAllocations :exec
+DELETE FROM orders.cheque_allocations
+WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = sqlc.arg('cheque_id');
+
+-- name: InsertChequeAllocation :exec
+INSERT INTO orders.cheque_allocations (tenant_id, cheque_id, order_id, amount_paise, created_by_membership_id)
+VALUES (sqlc.arg('tenant_id'), sqlc.arg('cheque_id'), sqlc.arg('order_id'), sqlc.arg('amount_paise'), sqlc.arg('created_by'));
+
+-- name: ListChequeAllocations :many
+SELECT cheque_id, order_id, amount_paise
+FROM   orders.cheque_allocations
+WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = ANY(sqlc.arg('cheque_ids')::uuid[])
+ORDER  BY cheque_id, order_id;
+
+-- name: UpsertChequeReturn :exec
+-- One row per bounce; the notice, settlement and complaint dates are rewritten as they happen.
+INSERT INTO orders.cheque_returns (
+    id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on,
+    bank_charge_paise, customer_charge_paise, created_by_membership_id, recorded_at
+) VALUES (
+    sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('cheque_id'), sqlc.arg('presentation'),
+    sqlc.arg('reason'), sqlc.arg('s138_eligible'), sqlc.arg('memo_received_on'),
+    sqlc.arg('bank_charge_paise'), sqlc.arg('customer_charge_paise'),
+    sqlc.arg('recorded_by'), sqlc.arg('recorded_at')
+)
+ON CONFLICT (tenant_id, cheque_id, presentation) DO UPDATE SET
+    notice_sent_on     = sqlc.narg('notice_sent_on'),
+    notice_served_on   = sqlc.narg('notice_served_on'),
+    settled_on         = sqlc.narg('settled_on'),
+    complaint_filed_on = sqlc.narg('complaint_filed_on');
+
+-- name: ListChequeReturns :many
+SELECT id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on, bank_charge_paise,
+       customer_charge_paise, notice_sent_on, notice_served_on, settled_on, complaint_filed_on,
+       created_by_membership_id, recorded_at
+FROM orders.cheque_returns
+WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = ANY(sqlc.arg('cheque_ids')::uuid[])
+ORDER  BY cheque_id, presentation;

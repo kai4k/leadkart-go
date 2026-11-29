@@ -54,6 +54,14 @@ import (
 //	GET  orders/{orderId}/payments           list payments (orders.read)
 //	POST orders/{orderId}/payments           record payment (payments.record)
 //	POST orders/{orderId}/credit-notes       operator credit note / return (orders.manage)
+//	GET  receivables                         what customers owe (payments.read)
+//	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
+//	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
+//	POST invoices/{invoiceId}/reminders      log a reminder (payments.record)
+//	GET  cheques, cheques/{chequeId}         the cheque register (payments.read)
+//	POST cheques, PUT cheques/{id}/allocations   log a cheque, set what it pays (payments.record)
+//	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
+//	                                         move a cheque through the bank (cheques.reconcile)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -86,6 +94,29 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments", paymentRecord(handleRecordPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/credit-notes", orderManage(handleMintCreditNote(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
+
+	// receivables (invoice due dates): what customers owe, a due-date extension, the reminder log
+	creditManage := authn.RequirePermission(verifier, stampValidator, p.Credit.Manage)
+	paymentRead := authn.RequirePermission(verifier, stampValidator, p.Payments.Read)
+	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
+	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
+	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
+	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
+
+	// the cheque register: logging is payments.record (a rep logs a cheque in the field), every
+	// step that moves it through the bank is orders.cheques.reconcile (accounts)
+	reconcile := authn.RequirePermission(verifier, stampValidator, p.Cheques.Reconcile)
+	mux.Handle("GET /api/v1/orders/cheques", paymentRead(handleListCheques(log, a)))
+	mux.Handle("GET /api/v1/orders/cheques/{chequeId}", paymentRead(handleGetCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques", paymentRecord(handleRecordCheque(log, a)))
+	mux.Handle("PUT /api/v1/orders/cheques/{chequeId}/allocations", paymentRecord(handleSetChequeAllocations(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/deposits", reconcile(handleDepositCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/clearances", reconcile(handleClearCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/bounces", reconcile(handleBounceCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/representations", reconcile(handleRepresentCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/returns", reconcile(handleReturnCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/notices", reconcile(handleChequeNotice(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlements", reconcile(handleSettleCheque(log, a)))
 }
 
 // handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the

@@ -41,6 +41,7 @@ func NewPolicyReplicaRepository(pool *pgxpool.Pool, tx *pg.Transactor) *PolicyRe
 var (
 	_ command.PolicyReplicaStore = (*PolicyReplicaRepository)(nil)
 	_ query.PolicyReader         = (*PolicyReplicaRepository)(nil)
+	_ command.InvoiceTermsReader = (*PolicyReplicaRepository)(nil)
 )
 
 // runInTx joins the surrounding UoW tx when ctx carries one (a second pooled
@@ -97,6 +98,16 @@ func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenan
 		return commercepolicy.Versioned{}, fmt.Errorf("orders policy replica: read: %w", err)
 	}
 	return out, nil
+}
+
+// InvoiceTerms satisfies [command.InvoiceTermsReader]: the company's default credit terms and the
+// UTC offset of its business day, read through the transaction on ctx.
+func (r *PolicyReplicaRepository) InvoiceTerms(ctx context.Context, tenantID tenant.ID) (termsDays, offsetMinutes int, err error) {
+	v, err := r.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return 0, 0, err
+	}
+	return v.Policy.Credit.DefaultTermsDays, v.Policy.Expiry.BusinessDayUTCOffsetMinutes, nil
 }
 
 // loadPolicyReplica reads one row, mapping a missing one to

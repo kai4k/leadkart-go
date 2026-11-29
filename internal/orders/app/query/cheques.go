@@ -1,0 +1,240 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+)
+
+// ChequeView is a cheque as the register shows it: the stored facts, with what depends on today
+// derived on the company's business date.
+type ChequeView struct {
+	Cheque *cheque.Cheque
+	// CustomerName is the lead's contact name, filled by the handler.
+	CustomerName string
+	// PostDated is chequeDate > received day. DaysToDate is days from today to the cheque date
+	// (negative once the date has passed); DaysToStale is days to the last presentable day.
+	PostDated   bool
+	StaleOn     time.Time
+	DaysToDate  int
+	DaysToStale int
+	// Legal is the Section 138 clock of the latest return, nil when the cheque never bounced.
+	Legal *cheque.Clock
+	// LegalDaysLeft is the days to Legal's running deadline (negative once past); 0 when none runs.
+	LegalDaysLeft int
+}
+
+// ChequeView names for the register's lists (the web's section nav).
+const (
+	ChequeViewToDeposit  = "to_deposit"  // in hand, its date has arrived
+	ChequeViewPostDated  = "post_dated"  // in hand, its date is ahead
+	ChequeViewInClearing = "in_clearing" // deposited
+	ChequeViewBounced    = "bounced"
+	ChequeViewCleared    = "cleared"
+	ChequeViewReturned   = "returned" // handed back to the drawer
+)
+
+// IsValidChequeView reports whether v names a list.
+func IsValidChequeView(v string) bool {
+	switch v {
+	case ChequeViewToDeposit, ChequeViewPostDated, ChequeViewInClearing, ChequeViewBounced, ChequeViewCleared, ChequeViewReturned:
+		return true
+	}
+	return false
+}
+
+// ChequeFilter narrows the register. Every field is off at its zero value.
+type ChequeFilter struct {
+	State          string
+	CustomerLeadID string
+	// DueBy keeps cheques dated on or before it; DatedAfter keeps cheques dated after it.
+	DueBy, DatedAfter *time.Time
+	// RestrictToLeads limits the list to the customers in LeadIDs (possibly none).
+	RestrictToLeads bool
+	LeadIDs         []string
+}
+
+// ChequeReader is the read side of the register, declared with its consumer.
+type ChequeReader interface {
+	// ListCheques returns cheques by (cheque_date, id) after cursor, at most limit.
+	ListCheques(ctx context.Context, tenantID tenant.ID, filter ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error)
+}
+
+func viewOfCheque(c *cheque.Cheque, today time.Time) ChequeView {
+	const day = 24 * time.Hour
+	v := ChequeView{
+		Cheque: c, PostDated: c.IsPostDated(), StaleOn: c.StaleOn(),
+		DaysToDate: int(c.ChequeDate().Sub(today) / day), DaysToStale: int(c.StaleOn().Sub(today) / day),
+	}
+	if rets := c.Returns(); len(rets) > 0 {
+		clock := cheque.ClockOf(rets[len(rets)-1], today)
+		v.Legal = &clock
+		v.LegalDaysLeft, _ = clock.DaysLeft(today)
+	}
+	return v
+}
+
+// ListChequesPageQuery is the cursor-paginated register.
+type ListChequesPageQuery struct {
+	TenantID       tenant.ID
+	Cursor         pagination.Cursor
+	PageSize       int
+	View           string // one of the ChequeView* names, "" = every cheque
+	CustomerLeadID string
+	Customer       string // starts-with on the customer's contact name
+	Scope          leadscope.Scope
+}
+
+// ListChequesPageHandler returns a keyset page of cheques, oldest cheque date first.
+type ListChequesPageHandler struct {
+	rows      ChequeReader
+	leads     leadscope.LeadSource
+	measure   scopedListLog
+	customers customerNames
+	policy    PolicyReader
+	now       func() time.Time
+}
+
+// NewListChequesPageHandler wires the handler (WithPolicy required: the business date).
+func NewListChequesPageHandler(rows ChequeReader, leads leadscope.LeadSource, opts ...Option) ListChequesPageHandler {
+	if rows == nil || leads == nil {
+		panic("query: NewListChequesPageHandler reader and leads required")
+	}
+	st := newSettings(opts)
+	if st.policy == nil {
+		panic("query: NewListChequesPageHandler needs WithPolicy")
+	}
+	return ListChequesPageHandler{rows: rows, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
+}
+
+// viewFilter maps a list name to its state and date range on the business day today.
+func viewFilter(view string, today time.Time) (state string, dueBy, datedAfter *time.Time) {
+	switch view {
+	case ChequeViewToDeposit:
+		return string(cheque.StateInHand), &today, nil
+	case ChequeViewPostDated:
+		return string(cheque.StateInHand), nil, &today
+	case ChequeViewInClearing:
+		return string(cheque.StateDeposited), nil, nil
+	case ChequeViewBounced:
+		return string(cheque.StateBounced), nil, nil
+	case ChequeViewCleared:
+		return string(cheque.StateCleared), nil, nil
+	case ChequeViewReturned:
+		return string(cheque.StateReturned), nil, nil
+	}
+	return "", nil, nil
+}
+
+// Handle reads one page (one row more than the page holds, for HasMore).
+func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQuery) (pagination.Page[ChequeView], error) {
+	if q.TenantID.IsZero() {
+		return pagination.Page[ChequeView]{}, errors.New("orders list_cheques: tenant id required")
+	}
+	today, _, err := businessToday(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
+		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
+	}
+	started := h.measure.start()
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads)
+	if err != nil {
+		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
+	}
+	if restricted && len(leadIDs) == 0 {
+		h.measure.record(ctx, "cheques", q.TenantID, q.Scope, restricted, 0, started)
+		return pagination.Page[ChequeView]{Items: []ChequeView{}}, nil
+	}
+	state, dueBy, datedAfter := viewFilter(q.View, today)
+	size := pagination.ClampPageSize(q.PageSize)
+	rows, err := h.rows.ListCheques(ctx, q.TenantID, ChequeFilter{
+		State: state, CustomerLeadID: q.CustomerLeadID, DueBy: dueBy, DatedAfter: datedAfter, RestrictToLeads: restricted, LeadIDs: leadIDs,
+	}, q.Cursor, size+1)
+	if err != nil {
+		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
+	}
+	h.measure.record(ctx, "cheques", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	views := make([]ChequeView, len(rows))
+	for i, c := range rows {
+		views[i] = viewOfCheque(c, today)
+	}
+	if err := fillChequeCustomers(ctx, h.customers, q.TenantID, views); err != nil {
+		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
+	}
+	page := pagination.BuildPage(views, size, func(v ChequeView) pagination.Cursor {
+		return pagination.Cursor{SortValue: v.Cheque.ChequeDate(), ID: v.Cheque.ID().String()}
+	})
+	if page.Items == nil {
+		page.Items = []ChequeView{}
+	}
+	return page, nil
+}
+
+func fillChequeCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ChequeView) error {
+	return fill(ctx, c, tid, rows,
+		func(v *ChequeView) string { return v.Cheque.CustomerLeadID() },
+		func(v *ChequeView, k leadcontact.Contact) { v.CustomerName = k.Name })
+}
+
+// GetChequeQuery selects one cheque under the caller's lead scope.
+type GetChequeQuery struct {
+	TenantID tenant.ID
+	ChequeID cheque.ID
+	Scope    leadscope.Scope
+}
+
+// GetChequeHandler reads one cheque.
+type GetChequeHandler struct {
+	cheques   cheque.Repository
+	leads     leadscope.LeadSource
+	customers customerNames
+	policy    PolicyReader
+	now       func() time.Time
+}
+
+// NewGetChequeHandler wires the handler (WithPolicy required).
+func NewGetChequeHandler(cheques cheque.Repository, leads leadscope.LeadSource, opts ...Option) GetChequeHandler {
+	if cheques == nil || leads == nil {
+		panic("query: NewGetChequeHandler repository and leads required")
+	}
+	st := newSettings(opts)
+	if st.policy == nil {
+		panic("query: NewGetChequeHandler needs WithPolicy")
+	}
+	return GetChequeHandler{cheques: cheques, leads: leads, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
+}
+
+// Handle returns the cheque, or [cheque.ErrNotFound] when it is unknown or its customer is
+// outside the caller's lead scope (the same answer, ADR 0075).
+func (h GetChequeHandler) Handle(ctx context.Context, q GetChequeQuery) (ChequeView, error) {
+	if q.TenantID.IsZero() || q.ChequeID.IsZero() {
+		return ChequeView{}, errors.New("orders get_cheque: tenant and cheque id required")
+	}
+	c, err := h.cheques.GetByID(ctx, q.TenantID, q.ChequeID)
+	if err != nil {
+		return ChequeView{}, err
+	}
+	visible, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), c.CustomerLeadID())
+	if err != nil {
+		return ChequeView{}, fmt.Errorf("orders get_cheque: scope: %w", err)
+	}
+	if !visible {
+		return ChequeView{}, cheque.ErrNotFound
+	}
+	today, _, err := businessToday(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
+		return ChequeView{}, fmt.Errorf("orders get_cheque: %w", err)
+	}
+	one := []ChequeView{viewOfCheque(c, today)}
+	if err := fillChequeCustomers(ctx, h.customers, q.TenantID, one); err != nil {
+		return ChequeView{}, fmt.Errorf("orders get_cheque: %w", err)
+	}
+	return one[0], nil
+}

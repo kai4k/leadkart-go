@@ -115,12 +115,17 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.Equal(t, customerLead, packed.CustomerLeadID)
 
 	// Invoice → invoiced + gapless number.
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, stockFresh(), now, invID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, stockFresh(), terms30(), now, invID)
 	invRes, err := invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
 		TenantID: tid, OrderID: orderID, IssuedByMembership: actor,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "INV/2026-27/00001", invRes.NumberDisplay)
+	// The due date is the business date plus the 30-day terms, written once on the invoice.
+	issued, err := invoices.GetByID(ctx, tid, invRes.InvoiceID)
+	require.NoError(t, err)
+	require.Equal(t, 30, issued.TermsDays())
+	require.Equal(t, now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 30), issued.DueOn())
 
 	// Consignment note created (saga) → linked, the order still invoiced.
 	attach := command.NewAttachConsignmentHandler(orders)
@@ -207,6 +212,7 @@ func TestCompensateOrderCancellation(t *testing.T) {
 	num, err := alloc.Allocate(ctx, tid, "2026-27", "invoice")
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
+		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: invID(), TenantID: tid, OrderID: orderID, Number: num,
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1200,

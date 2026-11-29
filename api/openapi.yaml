@@ -4800,6 +4800,495 @@ paths:
         '403': { description: "`tenant_scope_not_supported` only: the Home is the caller's own company's; an operator's `X-Tenant-Id` scope is refused. Never for missing permissions.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/receivables:
+    get:
+      tags: [orders]
+      summary: What customers owe, oldest due date first (cursor-paginated)
+      description: |
+        Open receivables (outstanding above zero), one row per invoice, with the due date and the
+        due status derived on the company's business date (`expiry.business_day_utc_offset_minutes`):
+        `not_due`, `due_soon` (within `credit.due_soon_days`), `due_today`, `overdue`. Only `overdue`
+        is red. `bucket` is the ageing bucket in days PAST due: `not_due`, `1-30`, `31-60`, `61-90`,
+        `90+`. Ordered by `(due_on, invoice_id)`; keyset. Follows the caller's orders lead scope
+        (ADR 0075); the `customer_lead_id` filter cannot reach past it. Filters (all optional):
+        `status` (400 `invalid_status_filter`), `bucket` (400 `invalid_bucket_filter`),
+        `customer_lead_id` (400 `invalid_customer_lead_id`), `customer` (starts-with, same rules as the
+        order list). Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: status, in: query, required: false, schema: { type: string, enum: [not_due, due_soon, due_today, overdue] } }
+        - { name: bucket, in: query, required: false, schema: { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+] } }
+        - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Receivables page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListReceivablesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receivables/{invoiceId}:
+    get:
+      tags: [orders]
+      summary: One invoice's receivable with its reminder log
+      description: |
+        The receivable of one invoice, paid or open, with its reminder log (newest first). An invoice
+        outside the caller's lead scope, or that does not exist, is 404 `receivable_not_found`.
+        Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { $ref: '#/components/parameters/InvoiceId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receivable and its reminders
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceivableDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/invoices/{invoiceId}/due-date-changes:
+    post:
+      tags: [orders]
+      summary: Move an invoice's due date
+      description: |
+        Extends (or shortens) the CURRENT due date of the invoice's receivable. The due date printed on
+        the invoice never changes; this writes an append-only history row (from, to, reason, who, when).
+        `reason` is required (at most 500 characters), `due_on` may not be before the invoice's date and
+        must differ from the current one (422 `receivable_invalid`). Answers 200 with the receivable row
+        as `GET /orders/receivables/{invoiceId}` returns it (ADR 0074), or 204 to a caller who may not
+        read it. An invoice outside the caller's scope is 404 `receivable_not_found`. Gate
+        `orders.credit.manage`.
+      x-required-permissions: [orders.credit.manage]
+      parameters:
+        - { $ref: '#/components/parameters/InvoiceId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeDueDateRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receivable with its new due date
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceivableDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/invoices/{invoiceId}/reminders:
+    post:
+      tags: [orders]
+      summary: Log a reminder sent to the customer about an invoice
+      description: |
+        Appends a reminder-log row (`channel` whatsapp, call, email, visit or other; an optional `note`
+        of at most 500 characters) and stamps the receivable's `last_reminded_at`. Answers 201 with the
+        new row's id. An invoice outside the caller's scope is 404 `receivable_not_found`. Gate
+        `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/InvoiceId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LogReminderRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Reminder logged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedIdResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques:
+    get:
+      tags: [orders]
+      summary: The cheque register (cursor-paginated, oldest cheque date first)
+      description: |
+        A cheque is an instrument with a life before it is money: `in_hand`, `deposited`, then `cleared`
+        or `bounced` (or `returned` to the drawer). The payment rows are written only when it clears.
+        `view` picks a list on the company's business date: `to_deposit` (in hand, its date has
+        arrived), `post_dated` (in hand, its date is ahead), `in_clearing` (deposited), `bounced`,
+        `cleared`, `returned`; anything else is 400 `invalid_cheque_view`. Follows the caller's orders
+        lead scope (ADR 0075). Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: view, in: query, required: false, schema: { type: string, enum: [to_deposit, post_dated, in_clearing, bounced, cleared, returned] } }
+        - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Cheques page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListChequesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [orders]
+      summary: Log a cheque
+      description: |
+        Logs a cheque the day it arrives (a rep may log one in the field; accounts deposit and clear it).
+        Number is 6 digits; `cheque_date` may be after `received_on` (a post-dated cheque). Allocations
+        name the customer's orders it pays; their sum may not exceed the amount. Answers 201 with the
+        cheque. 409 `cheque_duplicate` (the same number on the same bank is already in play), 422
+        `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`, `validation_failed`.
+        Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordChequeRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The cheque (or `{id}` to a caller who may not read it)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}:
+    get:
+      tags: [orders]
+      summary: One cheque with its allocations, returns and Section 138 clock
+      description: |
+        The `legal` block is derived on every read from the facts of the latest return (memo date, notice
+        dates, settlement): notice due memo + 30 days; payment due service + 15 days; complaint window
+        the day after that to one month after. A cheque outside the caller's lead scope, or that does not
+        exist, is 404 `cheque_not_found`. Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/allocations:
+    put:
+      tags: [orders]
+      summary: Replace the orders a cheque pays
+      description: |
+        Allowed until the cheque is cleared. The sum may not exceed the amount; the rest is unallocated.
+        Answers 200 with the cheque (ADR 0074). Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetChequeAllocationsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/deposits:
+    post:
+      tags: [orders]
+      summary: Deposit an in-hand cheque
+      description: |
+        `in_hand` to `deposited`. `on` defaults to the business date. 422 `cheque_not_due` before the
+        cheque's date; 422 `cheque_stale` more than three months after it (RBI); 409
+        `invalid_cheque_transition` from any other state. Answers 200 with the cheque. Gate
+        `orders.cheques.reconcile` (so the person who collected a cheque does not also clear it).
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChequeDayRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/clearances:
+    post:
+      tags: [orders]
+      summary: Clear a deposited cheque
+      description: |
+        `deposited` to `cleared`, and in the SAME transaction one payment row per allocation (kind `full`,
+        method `cheque`, with `cheque_id`), so the receivables fall only now. `on` defaults to the business
+        date. 409 `invalid_cheque_transition` from any other state. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChequeDayRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/bounces:
+    post:
+      tags: [orders]
+      summary: Record the bank's return of a deposited cheque
+      description: |
+        `deposited` to `bounced`. Stores facts only: the closed `reason` (technical returns are not
+        Section 138 eligible), the memo date (defaults to `on`), and the bank and customer charges. The
+        legal clock is derived from them. No payment is written. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BounceChequeRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/representations:
+    post:
+      tags: [orders]
+      summary: Take a bounced cheque back into hand to present it again
+      description: |
+        `bounced` to `in_hand`, presentations plus one. 422 `cheque_stale` after the three months.
+        Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChequeDayRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/returns:
+    post:
+      tags: [orders]
+      summary: Hand an in-hand cheque back to the drawer
+      description: |
+        `in_hand` to `returned`, with a reason (at most 300 characters). The (bank, number) is free
+        again. Nothing is deleted. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReturnChequeRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/notices:
+    post:
+      tags: [orders]
+      summary: Record the Section 138 demand notice of a bounced cheque
+      description: |
+        Stores the day the notice was sent (defaults to the business date) and, when known, the day it was
+        served (the drawer's 15 days run from service). Only a Section 138 eligible return takes a notice
+        (422 otherwise). Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChequeNoticeRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/settlements:
+    post:
+      tags: [orders]
+      summary: Record that the drawer paid after the bounce
+      description: |
+        Stops the Section 138 clock of the latest return (`legal.stage` becomes `settled`). `on` defaults
+        to the business date. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChequeDayRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders:
     get:
       tags: [orders]
@@ -6027,6 +6516,16 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    InvoiceId:
+      name: invoiceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ChequeId:
+      name: chequeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
   responses:
     MutationCommittedNoBody:
       description: >-
@@ -6052,6 +6551,11 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     Unprocessable:
       description: Validation failure (RFC 9457 with field-level errors map)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: Conflict with the current state of the resource (see the `error` code)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -6372,7 +6876,7 @@ components:
             completion_rule: { type: string, enum: [full_payment, on_delivery] }
         credit:
           type: object
-          required: [enabled, enforcement, default_limit_paise, default_terms_days, block_on_overdue, overdue_grace_days]
+          required: [enabled, enforcement, default_limit_paise, default_terms_days, block_on_overdue, overdue_grace_days, due_soon_days]
           properties:
             enabled: { type: boolean }
             enforcement: { type: string, enum: [warn, block] }
@@ -6380,6 +6884,7 @@ components:
             default_terms_days: { type: integer, minimum: 0, maximum: 365 }
             block_on_overdue: { type: boolean }
             overdue_grace_days: { type: integer, minimum: 0, maximum: 365 }
+            due_soon_days: { type: integer, minimum: 0, maximum: 30, description: 'Days before its due date an invoice reads "due soon" (0 turns it off).' }
         drug_schedule:
           type: object
           required: [mode, classes]
@@ -9005,6 +9510,199 @@ components:
       required: [payments]
       properties:
         payments: { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
+
+    ReceivableDto:
+      type: object
+      required: [invoice_id, order_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, outstanding_paise, in_cheques_paise, last_reminded_at]
+      properties:
+        invoice_id:          { type: string, format: uuid }
+        order_id:            { type: string, format: uuid }
+        customer_lead_id:    { type: string, format: uuid }
+        customer_name:       { type: string }
+        customer_phone_e164: { type: string }
+        invoice_number:      { type: string }
+        issued_at:           { type: string, format: date-time }
+        due_on:              { type: string, format: date, description: 'The current due date (an extension moves it; the date printed on the invoice does not change).' }
+        status:              { type: string, enum: [paid, not_due, due_soon, due_today, overdue], description: 'Derived on the business date. Only `overdue` is red.' }
+        days_past_due:       { type: integer, minimum: 0 }
+        bucket:              { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Ageing, days past due.' }
+        billed_paise:        { type: integer, format: int64 }
+        received_paise:      { type: integer, format: int64 }
+        credited_paise:      { type: integer, format: int64 }
+        outstanding_paise:   { type: integer, format: int64 }
+        in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
+        last_reminded_at:    { type: [string, 'null'], format: date-time }
+
+    PaymentReminderDto:
+      type: object
+      required: [id, channel, note, reminded_by, reminded_at]
+      properties:
+        id:          { type: string, format: uuid }
+        channel:     { type: string, enum: [whatsapp, call, email, visit, other] }
+        note:        { type: string }
+        reminded_by: { type: string, format: uuid, description: The membership that logged it. }
+        reminded_at: { type: string, format: date-time }
+
+    ReceivableDetailDto:
+      allOf:
+        - $ref: '#/components/schemas/ReceivableDto'
+        - type: object
+          required: [reminders]
+          properties:
+            reminders: { type: array, items: { $ref: '#/components/schemas/PaymentReminderDto' } }
+
+    ListReceivablesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ReceivableDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    ChangeDueDateRequest:
+      type: object
+      required: [due_on, reason]
+      properties:
+        due_on: { type: string, format: date }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    LogReminderRequest:
+      type: object
+      required: [channel]
+      properties:
+        channel: { type: string, enum: [whatsapp, call, email, visit, other] }
+        note:    { type: string, maxLength: 500 }
+
+    CreatedIdResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    ChequeAllocationDto:
+      type: object
+      required: [order_id, amount_paise]
+      properties:
+        order_id:     { type: string, format: uuid }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+
+    ChequeReturnDto:
+      type: object
+      required: [presentation, reason, s138_eligible, memo_received_on, bank_charge_paise, customer_charge_paise, notice_sent_on, notice_served_on, settled_on, complaint_filed_on]
+      properties:
+        presentation:          { type: integer, minimum: 1 }
+        reason:                { type: string, enum: [insufficient_funds, exceeds_arrangement, payment_stopped, account_closed, signature_mismatch, technical] }
+        s138_eligible:         { type: boolean }
+        memo_received_on:      { type: string, format: date }
+        bank_charge_paise:     { type: integer, format: int64 }
+        customer_charge_paise: { type: integer, format: int64 }
+        notice_sent_on:        { type: [string, 'null'], format: date }
+        notice_served_on:      { type: [string, 'null'], format: date }
+        settled_on:            { type: [string, 'null'], format: date }
+        complaint_filed_on:    { type: [string, 'null'], format: date }
+
+    ChequeLegalDto:
+      type: object
+      required: [stage, notice_due_by, payment_due_by, complaint_from, complaint_by, next_deadline, next_deadline_of, days_left]
+      properties:
+        stage:            { type: string, enum: [not_eligible, notice_pending, awaiting_service, payment_window, complaint_window, complaint_filed, settled, lapsed] }
+        notice_due_by:    { type: [string, 'null'], format: date, description: 'Memo date + 30 days.' }
+        payment_due_by:   { type: [string, 'null'], format: date, description: 'Service of the notice + 15 days.' }
+        complaint_from:   { type: [string, 'null'], format: date, description: 'The day after payment_due_by.' }
+        complaint_by:     { type: [string, 'null'], format: date, description: 'One month after payment_due_by.' }
+        next_deadline:    { type: [string, 'null'], format: date, description: 'The deadline now running; null once the clock has stopped.' }
+        next_deadline_of: { type: string, enum: ['', notice, payment, complaint] }
+        days_left:        { type: [integer, 'null'], description: 'Days to next_deadline; negative once past. Show red only when this is 5 or less.' }
+
+    ChequeDto:
+      type: object
+      required: [id, customer_lead_id, customer_name, number, drawee_bank, drawee_ifsc, drawee_micr, drawer_name, amount_paise, cheque_date, received_on, state, presentations, post_dated, stale_on, days_to_date, days_to_stale, deposited_on, cleared_on, bounced_on, returned_on, returned_reason, notes, unallocated_paise, allocations, returns, legal]
+      properties:
+        id:                { type: string, format: uuid }
+        customer_lead_id:  { type: string, format: uuid }
+        customer_name:     { type: string }
+        number:            { type: string, pattern: '^[0-9]{6}$' }
+        drawee_bank:       { type: string }
+        drawee_ifsc:       { type: string }
+        drawee_micr:       { type: string }
+        drawer_name:       { type: string }
+        amount_paise:      { type: integer, format: int64 }
+        cheque_date:       { type: string, format: date }
+        received_on:       { type: string, format: date }
+        state:             { type: string, enum: [in_hand, deposited, cleared, bounced, returned] }
+        presentations:     { type: integer, minimum: 1 }
+        post_dated:        { type: boolean }
+        stale_on:          { type: string, format: date, description: 'The last day it can be presented: three months after the cheque date.' }
+        days_to_date:      { type: integer, description: 'Days from the business date to the cheque date; negative once the date has passed.' }
+        days_to_stale:     { type: integer }
+        deposited_on:      { type: [string, 'null'], format: date }
+        cleared_on:        { type: [string, 'null'], format: date }
+        bounced_on:        { type: [string, 'null'], format: date }
+        returned_on:       { type: [string, 'null'], format: date }
+        returned_reason:   { type: string }
+        notes:             { type: string }
+        unallocated_paise: { type: integer, format: int64 }
+        allocations:       { type: array, items: { $ref: '#/components/schemas/ChequeAllocationDto' } }
+        returns:           { type: array, items: { $ref: '#/components/schemas/ChequeReturnDto' } }
+        legal:             { oneOf: [{ $ref: '#/components/schemas/ChequeLegalDto' }, { type: 'null' }], description: 'The Section 138 clock of the latest bounce; null when the cheque never bounced.' }
+
+    ListChequesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ChequeDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    RecordChequeRequest:
+      type: object
+      required: [customer_lead_id, number, drawee_bank, drawer_name, amount_paise, cheque_date]
+      properties:
+        customer_lead_id: { type: string, format: uuid }
+        number:           { type: string, pattern: '^[0-9]{6}$' }
+        drawee_bank:      { type: string, maxLength: 100 }
+        drawee_ifsc:      { type: string, pattern: '^([A-Z]{4}0[A-Z0-9]{6})?$' }
+        drawee_micr:      { type: string, pattern: '^([0-9]{9})?$' }
+        drawer_name:      { type: string, maxLength: 150 }
+        amount_paise:     { type: integer, format: int64, minimum: 1 }
+        cheque_date:      { type: string, format: date }
+        received_on:      { type: string, format: date, description: 'Defaults to the business date.' }
+        notes:            { type: string, maxLength: 500 }
+        allocations:      { type: array, items: { $ref: '#/components/schemas/ChequeAllocationDto' } }
+
+    SetChequeAllocationsRequest:
+      type: object
+      required: [allocations]
+      properties:
+        allocations: { type: array, items: { $ref: '#/components/schemas/ChequeAllocationDto' } }
+
+    ChequeDayRequest:
+      type: object
+      properties:
+        on: { type: string, format: date, description: 'The day it happened; defaults to the business date.' }
+
+    BounceChequeRequest:
+      type: object
+      required: [reason]
+      properties:
+        on:                    { type: string, format: date }
+        reason:                { type: string, enum: [insufficient_funds, exceeds_arrangement, payment_stopped, account_closed, signature_mismatch, technical] }
+        memo_received_on:      { type: string, format: date, description: 'Defaults to `on`.' }
+        bank_charge_paise:     { type: integer, format: int64, minimum: 0 }
+        customer_charge_paise: { type: integer, format: int64, minimum: 0 }
+
+    ReturnChequeRequest:
+      type: object
+      required: [reason]
+      properties:
+        on:     { type: string, format: date }
+        reason: { type: string, minLength: 1, maxLength: 300 }
+
+    ChequeNoticeRequest:
+      type: object
+      properties:
+        sent_on:   { type: string, format: date, description: 'Defaults to the business date.' }
+        served_on: { type: string, format: date }
 
     CreditNoteDto:
       type: object

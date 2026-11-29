@@ -186,6 +186,185 @@ type InvoiceDto struct {
 	IssuedAt        time.Time     `json:"issued_at"`
 }
 
+// ReceivableDto is one invoice's receivable: what is billed, received, credited and still owed,
+// with its due date and the due status derived on the company's business date. Only status
+// `overdue` is red.
+type ReceivableDto struct {
+	InvoiceID         string     `json:"invoice_id"`
+	OrderID           string     `json:"order_id"`
+	CustomerLeadID    string     `json:"customer_lead_id"`
+	CustomerName      string     `json:"customer_name"`
+	CustomerPhoneE164 string     `json:"customer_phone_e164"`
+	InvoiceNumber     string     `json:"invoice_number"`
+	IssuedAt          time.Time  `json:"issued_at"`
+	DueOn             string     `json:"due_on"`
+	Status            string     `json:"status"`
+	DaysPastDue       int        `json:"days_past_due"`
+	Bucket            string     `json:"bucket"`
+	BilledPaise       int64      `json:"billed_paise"`
+	ReceivedPaise     int64      `json:"received_paise"`
+	CreditedPaise     int64      `json:"credited_paise"`
+	OutstandingPaise  int64      `json:"outstanding_paise"`
+	InChequesPaise    int64      `json:"in_cheques_paise"`
+	LastRemindedAt    *time.Time `json:"last_reminded_at"`
+}
+
+// PaymentReminderDto is one entry of an invoice's reminder log.
+type PaymentReminderDto struct {
+	ID         string    `json:"id"`
+	Channel    string    `json:"channel"`
+	Note       string    `json:"note"`
+	RemindedBy string    `json:"reminded_by"`
+	RemindedAt time.Time `json:"reminded_at"`
+}
+
+// ReceivableDetailDto is a receivable with its reminder log, newest first.
+type ReceivableDetailDto struct {
+	ReceivableDto
+	Reminders []PaymentReminderDto `json:"reminders"`
+}
+
+// ListReceivablesResponse is a keyset page of open receivables, oldest due date first.
+type ListReceivablesResponse struct {
+	Items      []ReceivableDto `json:"items"`
+	HasMore    bool            `json:"has_more"`
+	NextCursor string          `json:"next_cursor"`
+}
+
+// ChangeDueDateRequest is the body of POST /orders/invoices/{invoiceId}/due-date.
+type ChangeDueDateRequest struct {
+	DueOn  string `json:"due_on"`
+	Reason string `json:"reason"`
+}
+
+// LogReminderRequest is the body of POST /orders/invoices/{invoiceId}/reminders.
+type LogReminderRequest struct {
+	Channel string `json:"channel"`
+	Note    string `json:"note"`
+}
+
+// CreatedIDResponse is the answer of a create whose resource has no GET of its own.
+type CreatedIDResponse struct {
+	ID string `json:"id"`
+}
+
+// ChequeAllocationDto is the part of a cheque that pays one order.
+type ChequeAllocationDto struct {
+	OrderID     string `json:"order_id"`
+	AmountPaise int64  `json:"amount_paise"`
+}
+
+// ChequeReturnDto is one bounce of a cheque: facts only (the legal clock is `legal` on the cheque).
+type ChequeReturnDto struct {
+	Presentation        int     `json:"presentation"`
+	Reason              string  `json:"reason"`
+	S138Eligible        bool    `json:"s138_eligible"`
+	MemoReceivedOn      string  `json:"memo_received_on"`
+	BankChargePaise     int64   `json:"bank_charge_paise"`
+	CustomerChargePaise int64   `json:"customer_charge_paise"`
+	NoticeSentOn        *string `json:"notice_sent_on"`
+	NoticeServedOn      *string `json:"notice_served_on"`
+	SettledOn           *string `json:"settled_on"`
+	ComplaintFiledOn    *string `json:"complaint_filed_on"`
+}
+
+// ChequeLegalDto is the Section 138 NI Act clock of the latest bounce, derived on read.
+type ChequeLegalDto struct {
+	Stage          string  `json:"stage"`
+	NoticeDueBy    *string `json:"notice_due_by"`
+	PaymentDueBy   *string `json:"payment_due_by"`
+	ComplaintFrom  *string `json:"complaint_from"`
+	ComplaintBy    *string `json:"complaint_by"`
+	NextDeadline   *string `json:"next_deadline"`
+	NextDeadlineOf string  `json:"next_deadline_of"`
+	DaysLeft       *int    `json:"days_left"`
+}
+
+// ChequeDto is one cheque of the register.
+type ChequeDto struct {
+	ID               string                `json:"id"`
+	CustomerLeadID   string                `json:"customer_lead_id"`
+	CustomerName     string                `json:"customer_name"`
+	Number           string                `json:"number"`
+	DraweeBank       string                `json:"drawee_bank"`
+	DraweeIFSC       string                `json:"drawee_ifsc"`
+	DraweeMICR       string                `json:"drawee_micr"`
+	DrawerName       string                `json:"drawer_name"`
+	AmountPaise      int64                 `json:"amount_paise"`
+	ChequeDate       string                `json:"cheque_date"`
+	ReceivedOn       string                `json:"received_on"`
+	State            string                `json:"state"`
+	Presentations    int                   `json:"presentations"`
+	PostDated        bool                  `json:"post_dated"`
+	StaleOn          string                `json:"stale_on"`
+	DaysToDate       int                   `json:"days_to_date"`
+	DaysToStale      int                   `json:"days_to_stale"`
+	DepositedOn      *string               `json:"deposited_on"`
+	ClearedOn        *string               `json:"cleared_on"`
+	BouncedOn        *string               `json:"bounced_on"`
+	ReturnedOn       *string               `json:"returned_on"`
+	ReturnedReason   string                `json:"returned_reason"`
+	Notes            string                `json:"notes"`
+	UnallocatedPaise int64                 `json:"unallocated_paise"`
+	Allocations      []ChequeAllocationDto `json:"allocations"`
+	Returns          []ChequeReturnDto     `json:"returns"`
+	Legal            *ChequeLegalDto       `json:"legal"`
+}
+
+// ListChequesResponse is a keyset page of cheques, oldest cheque date first.
+type ListChequesResponse struct {
+	Items      []ChequeDto `json:"items"`
+	HasMore    bool        `json:"has_more"`
+	NextCursor string      `json:"next_cursor"`
+}
+
+// RecordChequeRequest is the body of POST /orders/cheques. Dates are YYYY-MM-DD.
+type RecordChequeRequest struct {
+	CustomerLeadID string                `json:"customer_lead_id"`
+	Number         string                `json:"number"`
+	DraweeBank     string                `json:"drawee_bank"`
+	DraweeIFSC     string                `json:"drawee_ifsc"`
+	DraweeMICR     string                `json:"drawee_micr"`
+	DrawerName     string                `json:"drawer_name"`
+	AmountPaise    int64                 `json:"amount_paise"`
+	ChequeDate     string                `json:"cheque_date"`
+	ReceivedOn     string                `json:"received_on"`
+	Notes          string                `json:"notes"`
+	Allocations    []ChequeAllocationDto `json:"allocations"`
+}
+
+// SetChequeAllocationsRequest replaces the orders a cheque pays.
+type SetChequeAllocationsRequest struct {
+	Allocations []ChequeAllocationDto `json:"allocations"`
+}
+
+// ChequeDayRequest is the body of the steps that happen on a day (deposit, clear, re-present,
+// settle); `on` defaults to the company's business date.
+type ChequeDayRequest struct {
+	On string `json:"on"`
+}
+
+// BounceChequeRequest is the bank's return memo.
+type BounceChequeRequest struct {
+	On                  string `json:"on"`
+	Reason              string `json:"reason"`
+	MemoReceivedOn      string `json:"memo_received_on"`
+	BankChargePaise     int64  `json:"bank_charge_paise"`
+	CustomerChargePaise int64  `json:"customer_charge_paise"`
+}
+
+// ReturnChequeRequest hands a cheque back to its drawer.
+type ReturnChequeRequest struct {
+	On     string `json:"on"`
+	Reason string `json:"reason"`
+}
+
+// ChequeNoticeRequest records the Section 138 demand notice.
+type ChequeNoticeRequest struct {
+	SentOn   string `json:"sent_on"`
+	ServedOn string `json:"served_on"`
+}
+
 // CreditNoteDto is one credit note of an order (LB-9).
 type CreditNoteDto struct {
 	ID            string    `json:"id"`

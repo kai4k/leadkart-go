@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -37,6 +38,7 @@ type InvoiceOrderHandler struct {
 	invoices     invoice.Repository
 	allocator    invoicenumber.Allocator
 	stock        StockExpiryChecker
+	terms        InvoiceTermsReader
 	now          func() time.Time
 	newInvoiceID func() invoice.ID
 }
@@ -47,15 +49,18 @@ type InvoiceOrderHandler struct {
 // consignment saga's ensure-invoiced all pass through this handler).
 func NewInvoiceOrderHandler(
 	uow pg.UnitOfWork, orders order.Repository, invoices invoice.Repository,
-	allocator invoicenumber.Allocator, stock StockExpiryChecker, now func() time.Time, newInvoiceID func() invoice.ID,
+	allocator invoicenumber.Allocator, stock StockExpiryChecker, terms InvoiceTermsReader, now func() time.Time, newInvoiceID func() invoice.ID,
 ) InvoiceOrderHandler {
 	if stock == nil {
 		panic("command: NewInvoiceOrderHandler stock guard required")
 	}
+	if terms == nil {
+		panic("command: NewInvoiceOrderHandler invoice terms required")
+	}
 	if now == nil {
 		now = time.Now
 	}
-	return InvoiceOrderHandler{uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: stock, now: now, newInvoiceID: newInvoiceID}
+	return InvoiceOrderHandler{uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: stock, terms: terms, now: now, newInvoiceID: newInvoiceID}
 }
 
 // Handle mints the invoice + attaches it, atomically.
@@ -84,7 +89,15 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 			if err != nil {
 				return false, fmt.Errorf("allocate number: %w", err)
 			}
+			// The due date is written once, here: the invoice's business date plus the company's
+			// default terms. A later change of terms never rewrites it.
+			termsDays, offset, err := h.terms.InvoiceTerms(ctx, cmd.TenantID)
+			if err != nil {
+				return false, fmt.Errorf("read invoice terms: %w", err)
+			}
 			inv, err := invoice.New(invoice.NewInput{
+				TermsDays:            termsDays,
+				DueOn:                expiry.BusinessDay(now, offset).AddDate(0, 0, termsDays),
 				ID:                   h.newInvoiceID(),
 				TenantID:             cmd.TenantID,
 				OrderID:              o.ID(),
