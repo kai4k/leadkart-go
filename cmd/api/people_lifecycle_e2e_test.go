@@ -4,10 +4,11 @@
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 
-// ADR 0076 section 2.5 end to end: a leaver is deactivated at once and nothing is rewritten
-// (L1, L2); the reports of an inactive manager stay decidable by the nearest active manager
-// above them (W10, ADR 0069 D8 as amended), including in the real approver-queue SQL; and one
-// call moves the leaver's reports (L8).
+// ADR 0076 section 2.5 as amended by ADR 0077 end to end: a leaver is deactivated at once, never
+// blocked (L1), their pending requests are cancelled and their reports move per the plan (a
+// report that cannot move stays); the reports of an inactive manager stay decidable by the
+// nearest active manager above them (W10, ADR 0069 D8 as amended), including in the real
+// approver-queue SQL; and one call still moves what a hand-over left (L8).
 
 package main
 
@@ -59,15 +60,32 @@ func TestE2E_LeaverLifecycle_DeactivateNeverBlocksAndOneCallMovesTheReports(t *t
 		return u.ReportsTo
 	}
 
-	// L1, L2: the leaver holds a lead and has reports; deactivation is never blocked and rewrites nothing
+	// L1 and ADR 0077: the leaver holds a lead, has reports and has raised a request; deactivation
+	// is never blocked and cancels the request. The plan names a receiver for the reports who is
+	// no more senior than they are, so each report is skipped and stays under the inactive leaver
+	// (the state a failed hand-over leaves). The lead stays with the leaver until the worker moves it.
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, leaver.membershipID)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
-		t.Fatalf("deactivate a manager who holds leads and reports: %d %s, want 200 (never blocked)", r.status, r.body)
+	leaverTok := f.loginToken(t, leaver.email, leaver.password)
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests", leaverTok,
+		ports.CreatePermissionRequestRequest{Permission: p.Crm.Leads.ReadAll, DurationDays: 7, Reason: elevationReason}); r.status != http.StatusCreated {
+		t.Fatalf("the leaver raises a request: %d %s", r.status, r.body)
+	}
+	peer := f.createMember(t, owner, "peer")
+	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken,
+		ports.DeactivateUserRequest{
+			Reason:   "left the company",
+			Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},
+		})
+	var gone ports.UserDto
+	if dec.status != http.StatusOK || json.Unmarshal(dec.body, &gone) != nil || gone.Handover == nil {
+		t.Fatalf("deactivate a manager who holds leads and reports: %d %s, want 200 (never blocked) with the hand-over", dec.status, dec.body)
+	}
+	if h := gone.Handover; h.RequestsCancelled != 1 || h.Reports.Moved != 0 || h.Reports.Skipped != 2 {
+		t.Errorf("hand-over %+v, want the leaver's request cancelled and both reports skipped", h)
 	}
 	for _, e := range []createdMember{exec1, exec2} {
 		if got := reportsTo(e.membershipID); got != leaver.membershipID {
-			t.Errorf("after the deactivation %s reports to %q, want %s (nothing is rewritten)", e.membershipID, got, leaver.membershipID)
+			t.Errorf("after the deactivation %s reports to %q, want %s (a skipped report stays)", e.membershipID, got, leaver.membershipID)
 		}
 	}
 	if got := reportsTo(leaver.membershipID); got != mgr.membershipID {
@@ -137,5 +155,26 @@ func TestE2E_LeaverLifecycle_DeactivateNeverBlocksAndOneCallMovesTheReports(t *t
 	}
 	if r := post(owner.AccessToken, "00000000-0000-7000-8000-00000000dead", ports.TransferReportsRequest{Reason: "x"}); r.status != http.StatusNotFound {
 		t.Errorf("an unknown member: %d %s, want 404", r.status, r.body)
+	}
+
+	// the default plan: a leaver with no plan in the call has the reports moved under the team lead
+	// in the deactivation itself, and the answer says so
+	leaver2 := f.createMember(t, owner, "leaver2")
+	f.assignRole(t, owner.AccessToken, leaver2.membershipID, roleID(role.SystemRoles.Tenant.TeamLead))
+	exec3 := f.createMember(t, owner, "exec3")
+	f.assignRole(t, owner.AccessToken, exec3.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
+	link(leaver2.membershipID, mgr.membershipID)
+	link(exec3.membershipID, leaver2.membershipID)
+	dec2 := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver2.membershipID+"/deactivate", owner.AccessToken,
+		ports.DeactivateUserRequest{Reason: "left the company"})
+	var gone2 ports.UserDto
+	if dec2.status != http.StatusOK || json.Unmarshal(dec2.body, &gone2) != nil || gone2.Handover == nil {
+		t.Fatalf("deactivate with no plan: %d %s, want 200 with the hand-over", dec2.status, dec2.body)
+	}
+	if h := gone2.Handover.Reports; h.Moved != 1 || h.Skipped != 0 || h.To != mgr.membershipID {
+		t.Errorf("reports %+v, want the one report moved to the team lead %s", h, mgr.membershipID)
+	}
+	if got := reportsTo(exec3.membershipID); got != mgr.membershipID {
+		t.Errorf("after a default deactivation %s reports to %q, want the team lead %s", exec3.membershipID, got, mgr.membershipID)
 	}
 }
