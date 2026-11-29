@@ -87,6 +87,21 @@ type CommonOutbox struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// The company's bank accounts a deposit slip is paid into; deactivated, never deleted.
+type CompanysettingsBankAccount struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Name                  string
+	Bank                  string
+	Branch                string
+	Ifsc                  string
+	AccountNumber         string
+	Active                bool
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 // One versioned commerce policy per tenant (ADR 0070). No row = defaults at version 0. Tenant-scoped, FORCE RLS.
 type CompanysettingsCommercePolicy struct {
 	TenantID              pgtype.UUID

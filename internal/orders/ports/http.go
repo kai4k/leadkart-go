@@ -122,6 +122,15 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/returns", reconcile(handleReturnCheque(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/notices", reconcile(handleChequeNotice(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlements", reconcile(handleSettleCheque(log, a)))
+
+	// deposit slips: accounts' own documents (they list cheques of every customer), so every route is
+	// orders.cheques.reconcile and none is narrowed by a lead scope
+	mux.Handle("GET /api/v1/orders/deposit-slips", reconcile(handleListDepositSlips(log, a)))
+	mux.Handle("POST /api/v1/orders/deposit-slips", reconcile(handleCreateDepositSlip(log, a)))
+	mux.Handle("GET /api/v1/orders/deposit-slips/{slipId}", reconcile(handleGetDepositSlip(log, a)))
+	mux.Handle("PUT /api/v1/orders/deposit-slips/{slipId}/cheques", reconcile(handleSetDepositSlipCheques(log, a)))
+	mux.Handle("POST /api/v1/orders/deposit-slips/{slipId}/deposits", reconcile(handleDepositSlip(log, a)))
+	mux.Handle("POST /api/v1/orders/deposit-slips/{slipId}/clearances", reconcile(handleClearDepositSlip(log, a)))
 }
 
 // handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the

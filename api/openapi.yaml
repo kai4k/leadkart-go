@@ -4930,6 +4930,183 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/deposit-slips:
+    get:
+      tags: [orders]
+      summary: List deposit slips
+      description: |
+        Bank deposit slips, newest first, with their cheque count and total (keyset). Slips are accounts'
+        own documents (they list cheques of every customer), so every slip route is gated by
+        `orders.cheques.reconcile` and none is narrowed by a lead scope.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: A page of slips
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListDepositSlipsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [orders]
+      summary: Make a deposit slip
+      description: |
+        A draft slip for one company bank account (the account must be active: 422 `bank_account_not_found`
+        / `bank_account_inactive`) with the in-hand cheques to deposit (409 `cheque_not_in_hand` for any
+        other state, 409 `cheque_on_open_slip` for a cheque already on another draft). The number is gapless
+        (`DS-0001`) and commits with the slip; the bank account's label is kept as it was. Answers 201 with
+        the slip (ADR 0074). Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDepositSlipRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The slip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepositSlipDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`cheque_not_in_hand` or `cheque_on_open_slip`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/deposit-slips/{slipId}:
+    get:
+      tags: [orders]
+      summary: One deposit slip with its cheques
+      description: The slip and the cheques a printed slip lists (number, bank, drawer, date, state, amount). Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/DepositSlipId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The slip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepositSlipDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/deposit-slips/{slipId}/cheques:
+    put:
+      tags: [orders]
+      summary: Replace the cheques on a draft slip
+      description: |
+        Replaces the cheques of a DRAFT slip (409 `deposit_slip_not_draft` once deposited); the same rules
+        as making a slip apply to each cheque. Answers 200 with the slip. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/DepositSlipId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetDepositSlipChequesRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The slip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepositSlipDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`deposit_slip_not_draft`, `cheque_not_in_hand` or `cheque_on_open_slip`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/deposit-slips/{slipId}/deposits:
+    post:
+      tags: [orders]
+      summary: Put a draft slip to the bank
+      description: |
+        Deposits the slip and EVERY cheque on it on `deposit_on` (the business date by default), in one
+        transaction: a cheque whose date has not arrived (422 `cheque_not_due`) or that went stale (422
+        `cheque_stale`) refuses the whole slip and nothing changes. A slip with no cheques is 422. Answers
+        200 with the slip. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/DepositSlipId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepositSlipDayRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The slip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepositSlipDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`deposit_slip_not_draft` or `invalid_cheque_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/deposit-slips/{slipId}/clearances:
+    post:
+      tags: [orders]
+      summary: Clear a deposited slip but the named cheques
+      description: |
+        Clears every still-deposited cheque on the slip on `cleared_on` EXCEPT `except_cheque_ids` (which
+        must be on the slip: 422 `except_cheque_not_on_slip`), writing each cheque's payments, in one
+        transaction. A cheque that is no longer deposited (bounced or cleared by hand) is skipped. Answers
+        200 with the slip. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/DepositSlipId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepositSlipDayRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The slip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepositSlipDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/customer-accounts/{leadId}:
     get:
       tags: [orders]
@@ -6262,6 +6439,135 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /api/v1/company/bank-accounts:
+    get:
+      tags: [company]
+      summary: List the company's bank accounts
+      description: |
+        The accounts a deposit slip is paid into, active first. Requires `company_settings.read` OR
+        `orders.cheques.reconcile` (accounts builds the slips). The full account number is write-only: a
+        person reads the last four digits (`account_number_masked`).
+      x-required-permissions: [company_settings.read, orders.cheques.reconcile]
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The accounts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListBankAccountsResponse' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+    post:
+      tags: [company]
+      summary: Add a company bank account
+      description: |
+        Requires `company_settings.manage`. `ifsc` is 4 letters, a 0, then 6 letters or digits; the account
+        number is 6 to 20 digits. Answers 201 with the account when the caller may read it, else `{id}`
+        (ADR 0074).
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BankAccountRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankAccountDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/company/bank-accounts/{accountId}:
+    put:
+      tags: [company]
+      summary: Change a company bank account
+      description: |
+        Replaces the account's name, bank, branch, IFSC and account number. Requires
+        `company_settings.manage`. Answers 200 with the account, or 204 to a caller who may not read it.
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/BankAccountId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BankAccountRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankAccountDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/company/bank-accounts/{accountId}/deactivations:
+    post:
+      tags: [company]
+      summary: Deactivate a company bank account
+      description: |
+        An account is never deleted: a deactivated one takes no new deposit slip, and the slips already
+        paid into it keep their label. Requires `company_settings.manage`. Answers 200 with the account.
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/BankAccountId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankAccountDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/company/bank-accounts/{accountId}/activations:
+    post:
+      tags: [company]
+      summary: Reactivate a company bank account
+      description: Requires `company_settings.manage`. Answers 200 with the account.
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/BankAccountId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankAccountDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/company/drug-schedule-classes:
     get:
       tags: [company]
@@ -6610,6 +6916,16 @@ components:
       schema: { type: string, format: uuid }
     ChequeId:
       name: chequeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    BankAccountId:
+      name: accountId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DepositSlipId:
+      name: slipId
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -9714,6 +10030,93 @@ components:
       required: [id]
       properties:
         id: { type: string, format: uuid }
+
+    DepositSlipChequeDto:
+      type: object
+      required: [cheque_id, number, drawee_bank, drawer_name, cheque_date, state, amount_paise]
+      properties:
+        cheque_id: { type: string, format: uuid }
+        number: { type: string }
+        drawee_bank: { type: string }
+        drawer_name: { type: string }
+        cheque_date: { type: string, format: date }
+        state: { type: string, enum: [in_hand, deposited, cleared, bounced, returned] }
+        amount_paise: { type: integer, format: int64 }
+
+    DepositSlipDto:
+      type: object
+      required: [id, number_display, bank_account_id, bank_label, state, deposit_on, cheque_count, total_paise, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        number_display: { type: string, description: 'DS-0001, gapless per company.' }
+        bank_account_id: { type: string, format: uuid }
+        bank_label: { type: string, description: 'The account label as it was when the slip was made.' }
+        state: { type: string, enum: [draft, deposited] }
+        deposit_on: { type: string, format: date, nullable: true }
+        cheque_count: { type: integer }
+        total_paise: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        cheques: { type: array, description: 'On the detail only.', items: { $ref: '#/components/schemas/DepositSlipChequeDto' } }
+
+    ListDepositSlipsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DepositSlipDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+
+    CreateDepositSlipRequest:
+      type: object
+      required: [bank_account_id, cheque_ids]
+      properties:
+        bank_account_id: { type: string, format: uuid }
+        cheque_ids: { type: array, items: { type: string, format: uuid } }
+
+    SetDepositSlipChequesRequest:
+      type: object
+      required: [cheque_ids]
+      properties:
+        cheque_ids: { type: array, items: { type: string, format: uuid } }
+
+    DepositSlipDayRequest:
+      type: object
+      properties:
+        deposit_on: { type: string, format: date, description: 'For a deposit; defaults to the business date.' }
+        cleared_on: { type: string, format: date, description: 'For a clearance; defaults to the business date.' }
+        except_cheque_ids: { type: array, items: { type: string, format: uuid }, description: 'For a clearance: cheques on the slip to leave deposited.' }
+
+    BankAccountDto:
+      type: object
+      required: [id, name, bank, branch, ifsc, account_number_masked, active, label, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: 'What the company calls the account ("HDFC current").' }
+        bank: { type: string }
+        branch: { type: string }
+        ifsc: { type: string, pattern: '^[A-Z]{4}0[A-Z0-9]{6}$' }
+        account_number_masked: { type: string, description: 'The last four digits; the full number is write-only.' }
+        active: { type: boolean }
+        label: { type: string, description: 'What a deposit slip prints for the account.' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ListBankAccountsResponse:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/BankAccountDto' } }
+
+    BankAccountRequest:
+      type: object
+      required: [name, bank, ifsc, account_number]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        bank: { type: string, minLength: 1, maxLength: 100 }
+        branch: { type: string, maxLength: 100 }
+        ifsc: { type: string, pattern: '^[A-Za-z]{4}0[A-Za-z0-9]{6}$' }
+        account_number: { type: string, pattern: '^[0-9]{6,20}$' }
 
     ChequeAllocationDto:
       type: object

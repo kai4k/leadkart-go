@@ -1,0 +1,267 @@
+// deposit_slip_repository_pg.go — deposit slips (migration 20261130040004). A slip row and its cheque
+// lines are one aggregate, written together; a cheque is on at most one OPEN slip (a partial unique
+// index), so a second draft naming it fails with [depositslip.ErrChequeOnOpenSlip].
+
+package adapters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+)
+
+// DepositSlipRepository is the pgx/sqlc-backed [depositslip.Repository] and [query.DepositSlipReader].
+// Tenant-scoped (TxScopeTenant semantics): statements filter tenant_id and the transaction binds the
+// tenant GUC so RLS holds.
+type DepositSlipRepository struct {
+	pool *pgxpool.Pool
+	tx   *pg.Transactor
+	q    *db.Queries
+}
+
+// NewDepositSlipRepository wires the repository.
+func NewDepositSlipRepository(pool *pgxpool.Pool, tx *pg.Transactor) *DepositSlipRepository {
+	return &DepositSlipRepository{pool: pool, tx: tx, q: db.New(pool)}
+}
+
+var (
+	_ depositslip.Repository  = (*DepositSlipRepository)(nil)
+	_ query.DepositSlipReader = (*DepositSlipRepository)(nil)
+)
+
+// runInTx joins the transaction on ctx, else runs fn in a fresh tenant-scoped one.
+func (r *DepositSlipRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return fn(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+}
+
+func (r *DepositSlipRepository) loadLines(ctx context.Context, q *db.Queries, tid, sid uuid.UUID) ([]depositslip.Line, error) {
+	rows, err := q.ListDepositSlipCheques(ctx, db.ListDepositSlipChequesParams{TenantID: pgconv.PgUUID(tid), SlipID: pgconv.PgUUID(sid)})
+	if err != nil {
+		return nil, fmt.Errorf("deposit slip repo: lines: %w", err)
+	}
+	out := make([]depositslip.Line, len(rows))
+	for i, row := range rows {
+		out[i] = depositslip.Line{ChequeID: pgconv.UUIDFromPg(row.ChequeID).String(), AmountPaise: row.AmountPaise}
+	}
+	return out, nil
+}
+
+func rowToSlip(row db.OrdersDepositSlip, lines []depositslip.Line) *depositslip.Slip {
+	return depositslip.UnmarshalFromDB(depositslip.Snapshot{
+		ID: depositslip.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		NumberSeq: row.NumberSeq, BankAccountID: pgconv.UUIDFromPg(row.BankAccountID).String(), BankLabel: row.BankLabel,
+		State: depositslip.State(row.State), DepositOn: dateOut(row.DepositOn), Lines: lines,
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+	})
+}
+
+func (r *DepositSlipRepository) writeLines(ctx context.Context, q *db.Queries, s *depositslip.Slip, tid, sid uuid.UUID, by uuid.UUID) error {
+	if err := q.DeleteDepositSlipCheques(ctx, db.DeleteDepositSlipChequesParams{TenantID: pgconv.PgUUID(tid), SlipID: pgconv.PgUUID(sid)}); err != nil {
+		return fmt.Errorf("deposit slip repo: clear lines: %w", err)
+	}
+	draft := s.State() == depositslip.StateDraft
+	for _, l := range s.Lines() {
+		cid, err := uuid.Parse(l.ChequeID)
+		if err != nil {
+			return fmt.Errorf("deposit slip repo: parse cheque id: %w", err)
+		}
+		if err := q.InsertDepositSlipCheque(ctx, db.InsertDepositSlipChequeParams{
+			TenantID: pgconv.PgUUID(tid), SlipID: pgconv.PgUUID(sid), ChequeID: pgconv.PgUUID(cid), AmountPaise: l.AmountPaise,
+			Draft: draft, CreatedBy: pgconv.PgUUID(by),
+		}); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_deposit_slip_cheques_open" {
+				return depositslip.ErrChequeOnOpenSlip
+			}
+			return fmt.Errorf("deposit slip repo: add line: %w", err)
+		}
+	}
+	return nil
+}
+
+// Add stores a new slip with its cheques.
+func (r *DepositSlipRepository) Add(ctx context.Context, s *depositslip.Slip) error {
+	tid, err := uuid.Parse(s.TenantID().String())
+	if err != nil {
+		return fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
+	}
+	sid, err := uuid.Parse(s.ID().String())
+	if err != nil {
+		return fmt.Errorf("deposit slip repo: parse id: %w", err)
+	}
+	bank, err := uuid.Parse(s.BankAccountID())
+	if err != nil {
+		return fmt.Errorf("deposit slip repo: parse bank account id: %w", err)
+	}
+	by, err := uuid.Parse(s.CreatedBy().String())
+	if err != nil {
+		return fmt.Errorf("deposit slip repo: parse creator: %w", err)
+	}
+	return r.runInTx(ctx, s.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		if err := q.InsertDepositSlip(ctx, db.InsertDepositSlipParams{
+			ID: pgconv.PgUUID(sid), TenantID: pgconv.PgUUID(tid), NumberSeq: s.NumberSeq(), BankAccountID: pgconv.PgUUID(bank),
+			BankLabel: s.BankLabel(), State: string(s.State()), CreatedBy: pgconv.PgUUID(by),
+			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()),
+		}); err != nil {
+			return fmt.Errorf("deposit slip repo: insert: %w", err)
+		}
+		return r.writeLines(ctx, q, s, tid, sid, by)
+	})
+}
+
+// GetByID returns the slip with its cheques, or [depositslip.ErrNotFound].
+func (r *DepositSlipRepository) GetByID(ctx context.Context, tenantID tenant.ID, id depositslip.ID) (*depositslip.Slip, error) {
+	tid, sid, err := parseSlipKey(tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	var out *depositslip.Slip
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		row, gerr := q.GetDepositSlip(ctx, db.GetDepositSlipParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(sid)})
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return depositslip.ErrNotFound
+		}
+		if gerr != nil {
+			return fmt.Errorf("deposit slip repo: get: %w", gerr)
+		}
+		lines, lerr := r.loadLines(ctx, q, tid, sid)
+		if lerr != nil {
+			return lerr
+		}
+		out = rowToSlip(db.OrdersDepositSlip(row), lines)
+		return nil
+	})
+	return out, err
+}
+
+func slipDate(s *depositslip.Slip) pgtype.Date {
+	if s.DepositOn() == nil {
+		return pgtype.Date{}
+	}
+	return pgconv.PgDate(*s.DepositOn())
+}
+
+func parseSlipKey(tenantID tenant.ID, id depositslip.ID) (uuid.UUID, uuid.UUID, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
+	}
+	sid, err := uuid.Parse(id.String())
+	if err != nil {
+		return uuid.Nil, uuid.Nil, fmt.Errorf("deposit slip repo: parse id: %w", err)
+	}
+	return tid, sid, nil
+}
+
+// UpdateByID runs fn against a row-locked slip and stores it with its cheques.
+func (r *DepositSlipRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id depositslip.ID, fn func(*depositslip.Slip) (bool, error)) error {
+	tid, sid, err := parseSlipKey(tenantID, id)
+	if err != nil {
+		return err
+	}
+	return r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		row, gerr := q.GetDepositSlipForUpdate(ctx, db.GetDepositSlipForUpdateParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(sid)})
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return depositslip.ErrNotFound
+		}
+		if gerr != nil {
+			return fmt.Errorf("deposit slip repo: lock: %w", gerr)
+		}
+		lines, lerr := r.loadLines(ctx, q, tid, sid)
+		if lerr != nil {
+			return lerr
+		}
+		s := rowToSlip(db.OrdersDepositSlip(row), lines)
+		persist, ferr := fn(s)
+		if ferr != nil || !persist {
+			return ferr
+		}
+		by := pgconv.UUIDFromPg(row.CreatedByMembershipID)
+		if err := q.UpdateDepositSlip(ctx, db.UpdateDepositSlipParams{
+			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(sid), State: string(s.State()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()),
+			DepositOn: slipDate(s),
+		}); err != nil {
+			return fmt.Errorf("deposit slip repo: update: %w", err)
+		}
+		return r.writeLines(ctx, q, s, tid, sid, by)
+	})
+}
+
+// ListPage returns slips newest first after the cursor, each with its cheque count and total.
+func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
+	}
+	params := db.ListDepositSlipsPageParams{TenantID: pgconv.PgUUID(tid), RowLimit: int32(limit)} //nolint:gosec // a page size
+	if cursor.ID != "" {
+		cid, perr := uuid.Parse(cursor.ID)
+		if perr != nil {
+			return nil, fmt.Errorf("deposit slip repo: parse cursor id: %w", perr)
+		}
+		params.HasCursor, params.CursorCreatedAt, params.CursorID = true, pgconv.PgRequiredTimestamp(cursor.SortValue), pgconv.PgUUID(cid)
+	}
+	var out []query.DepositSlipView
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListDepositSlipsPage(ctx, params)
+		if qerr != nil {
+			return fmt.Errorf("deposit slip repo: list: %w", qerr)
+		}
+		for _, row := range rows {
+			out = append(out, query.DepositSlipView{
+				ID: pgconv.UUIDFromPg(row.ID).String(), NumberDisplay: documentnumber.Format(documentnumber.KindDepositSlip, row.NumberSeq),
+				BankAccountID: pgconv.UUIDFromPg(row.BankAccountID).String(), BankLabel: row.BankLabel, State: row.State,
+				DepositOn: dateOut(row.DepositOn), ChequeCount: int(row.ChequeCount), TotalPaise: row.TotalPaise,
+				CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+			})
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Cheques returns the cheques of one slip with what a printed slip shows of each.
+func (r *DepositSlipRepository) Cheques(ctx context.Context, tenantID tenant.ID, slipID depositslip.ID) ([]query.DepositSlipChequeView, error) {
+	tid, sid, err := parseSlipKey(tenantID, slipID)
+	if err != nil {
+		return nil, err
+	}
+	var out []query.DepositSlipChequeView
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListDepositSlipCheques(ctx, db.ListDepositSlipChequesParams{TenantID: pgconv.PgUUID(tid), SlipID: pgconv.PgUUID(sid)})
+		if qerr != nil {
+			return fmt.Errorf("deposit slip repo: cheques: %w", qerr)
+		}
+		for _, row := range rows {
+			out = append(out, query.DepositSlipChequeView{
+				ChequeID: pgconv.UUIDFromPg(row.ChequeID).String(), Number: row.ChequeNumber, DraweeBank: row.DraweeBank, DrawerName: row.DrawerName,
+				ChequeDate: pgconv.TimeFromPgDate(row.ChequeDate), State: row.State, AmountPaise: row.AmountPaise,
+			})
+		}
+		return nil
+	})
+	return out, err
+}

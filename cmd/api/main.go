@@ -119,6 +119,7 @@ import (
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	companysettingscommand "github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
+	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
@@ -134,6 +135,7 @@ import (
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -1172,6 +1174,7 @@ func buildCompanySettingsApp(pool *pgxpool.Pool, now func() time.Time) companyse
 	repo := companysettingsadapters.NewSettingsRepository(pool, tx)
 	history := companysettingsadapters.NewSettingsHistoryReader(pool, tx)
 	newRateID := func() string { return ids.NewV7().String() }
+	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
 	// Inventory knows which drug schedule classes products carry; this module cannot read
 	// its schema, so the composition root binds the port to an Inventory query.
 	usage := scheduleUsageBridge{usage: inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx))}
@@ -1189,6 +1192,10 @@ func buildCompanySettingsApp(pool *pgxpool.Pool, now func() time.Time) companyse
 
 			SeedSettings: companysettingscommand.NewSeedSettingsHandler(repo, now),
 			Republish:    companysettingscommand.NewRepublishHandler(repo, now),
+
+			CreateBankAccount:    companysettingscommand.NewCreateBankAccountHandler(bankAccounts, now, func() bankaccount.ID { return bankaccount.ID(ids.NewV7().String()) }),
+			UpdateBankAccount:    companysettingscommand.NewUpdateBankAccountHandler(bankAccounts, now),
+			SetBankAccountActive: companysettingscommand.NewSetBankAccountActiveHandler(bankAccounts, now),
 		},
 		Queries: companysettingsapp.Queries{
 			GetSettings:  companysettingsquery.NewGetSettingsHandler(repo),
@@ -1196,6 +1203,9 @@ func buildCompanySettingsApp(pool *pgxpool.Pool, now func() time.Time) companyse
 			ListGSTRates: companysettingsquery.NewListGSTRatesHandler(repo),
 
 			ListScheduleClasses: companysettingsquery.NewListScheduleClassesHandler(repo),
+
+			ListBankAccounts: companysettingsquery.NewListBankAccountsHandler(bankAccounts),
+			GetBankAccount:   companysettingsquery.NewGetBankAccountHandler(bankAccounts),
 		},
 	}
 }
@@ -1314,6 +1324,11 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	newChequeID := func() cheque.ID { return cheque.ID(ids.NewV7().String()) }
 	policyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	customerAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
+	depositSlips := ordersadapters.NewDepositSlipRepository(pool, tx)
+	// Company settings own the bank accounts a slip is paid into; Orders cannot read that schema, so the
+	// composition root binds the port to the company settings query.
+	bankAccountQuery := companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))
+	clearCheque := orderscommand.NewClearChequeHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID)
 
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
@@ -1344,12 +1359,17 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			RecordCheque:         orderscommand.NewRecordChequeHandler(cheques, orders, policyReplica, now, newChequeID),
 			SetChequeAllocations: orderscommand.NewSetChequeAllocationsHandler(cheques, orders),
 			DepositCheque:        orderscommand.NewDepositChequeHandler(cheques, policyReplica, now),
-			ClearCheque:          orderscommand.NewClearChequeHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID),
+			ClearCheque:          clearCheque,
 			BounceCheque:         orderscommand.NewBounceChequeHandler(tx, cheques, payments, policyReplica, now, newPaymentID),
 			RepresentCheque:      orderscommand.NewRepresentChequeHandler(cheques, policyReplica, now),
 			ReturnCheque:         orderscommand.NewReturnChequeHandler(cheques, policyReplica, now),
 			ChequeNotice:         orderscommand.NewChequeNoticeHandler(cheques, policyReplica, now),
 			SettleCheque:         orderscommand.NewSettleChequeHandler(cheques, policyReplica, now),
+
+			CreateDepositSlip:     orderscommand.NewCreateDepositSlipHandler(tx, depositSlips, cheques, bankAccountBridge{get: bankAccountQuery}, documentNumbers, now, func() depositslip.ID { return depositslip.ID(ids.NewV7().String()) }),
+			SetDepositSlipCheques: orderscommand.NewSetDepositSlipChequesHandler(tx, depositSlips, cheques, now),
+			DepositSlip:           orderscommand.NewDepositSlipHandler(tx, depositSlips, cheques, policyReplica, now),
+			ClearDepositSlip:      orderscommand.NewClearDepositSlipHandler(tx, depositSlips, clearCheque),
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
@@ -1364,6 +1384,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			GetReceivable:          ordersquery.NewGetReceivableHandler(receivables, leadAssignments, customers, businessDay),
 			ListCheques:            ordersquery.NewListChequesPageHandler(cheques, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetCheque:              ordersquery.NewGetChequeHandler(cheques, leadAssignments, customers, businessDay),
+			ListDepositSlips:       ordersquery.NewListDepositSlipsPageHandler(depositSlips),
+			GetDepositSlip:         ordersquery.NewGetDepositSlipHandler(depositSlips, depositSlips),
 			GetCustomerAccount:     ordersquery.NewGetCustomerAccountHandler(customerAccounts, customerAccounts, leadAssignments, customers, businessDay),
 		},
 	}

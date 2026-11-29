@@ -1,0 +1,291 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+)
+
+// ErrBankAccountNotFound is returned when a slip names a bank account the company does not have. Map to 422.
+var ErrBankAccountNotFound = errors.New("orders deposit slip: bank account not found")
+
+// ErrBankAccountInactive is returned when a slip names a deactivated bank account. Map to 422.
+var ErrBankAccountInactive = errors.New("orders deposit slip: bank account is inactive")
+
+// ErrChequeNotInHand is returned when a cheque put on a slip is not in hand (already deposited, cleared,
+// bounced or handed back). Map to 409.
+var ErrChequeNotInHand = errors.New("orders deposit slip: a cheque on the slip is not in hand")
+
+// BankAccountInfo is what a slip needs of a company bank account.
+type BankAccountInfo struct {
+	// Label is what the slip prints for the account.
+	Label  string
+	Active bool
+}
+
+// BankAccountReader answers the company's bank accounts. Orders cannot read the company settings schema,
+// so the composition root binds it to the company settings query.
+type BankAccountReader interface {
+	// BankAccount returns the account or [ErrBankAccountNotFound].
+	BankAccount(ctx context.Context, tenantID tenant.ID, id string) (BankAccountInfo, error)
+}
+
+// slipLines reads the cheques a slip names, in id order (every writer locks cheques in id order, so two
+// slips over the same cheques queue instead of deadlocking), and refuses one that is not in hand.
+func slipLines(ctx context.Context, cheques cheque.Repository, tid tenant.ID, chequeIDs []string) ([]depositslip.Line, error) {
+	ids := slices.Clone(chequeIDs)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	lines := make([]depositslip.Line, 0, len(ids))
+	for _, id := range ids {
+		err := cheques.UpdateByID(ctx, tid, cheque.ID(id), func(c *cheque.Cheque) (bool, error) {
+			if c.State() != cheque.StateInHand {
+				return false, ErrChequeNotInHand
+			}
+			lines = append(lines, depositslip.Line{ChequeID: id, AmountPaise: c.AmountPaise()})
+			return false, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return lines, nil
+}
+
+// CreateDepositSlipCommand makes a draft slip for a bank account with the in-hand cheques to deposit
+// (orders.cheques.reconcile).
+type CreateDepositSlipCommand struct {
+	TenantID      tenant.ID
+	BankAccountID string
+	ChequeIDs     []string
+	By            membership.ID
+}
+
+// CreateDepositSlipHandler makes a slip; the number is gapless (DS-0001) and commits with the slip.
+type CreateDepositSlipHandler struct {
+	uow     pg.UnitOfWork
+	slips   depositslip.Repository
+	cheques cheque.Repository
+	banks   BankAccountReader
+	numbers documentnumber.Allocator
+	now     func() time.Time
+	newID   func() depositslip.ID
+}
+
+// NewCreateDepositSlipHandler wires the handler.
+func NewCreateDepositSlipHandler(uow pg.UnitOfWork, slips depositslip.Repository, cheques cheque.Repository, banks BankAccountReader, numbers documentnumber.Allocator, now func() time.Time, newID func() depositslip.ID) CreateDepositSlipHandler {
+	if banks == nil || numbers == nil || newID == nil {
+		panic("command: NewCreateDepositSlipHandler banks, numbers and newID required")
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return CreateDepositSlipHandler{uow: uow, slips: slips, cheques: cheques, banks: banks, numbers: numbers, now: now, newID: newID}
+}
+
+// Handle returns the new slip's id. [ErrBankAccountNotFound], [ErrBankAccountInactive], [ErrChequeNotInHand],
+// [depositslip.ErrChequeOnOpenSlip] and [depositslip.ErrInvalid] are the caller's answers.
+func (h CreateDepositSlipHandler) Handle(ctx context.Context, cmd CreateDepositSlipCommand) (depositslip.ID, error) {
+	if cmd.TenantID == "" {
+		return "", errors.New("orders create_deposit_slip: tenant id required")
+	}
+	var id depositslip.ID
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		bank, err := h.banks.BankAccount(ctx, cmd.TenantID, cmd.BankAccountID)
+		if err != nil {
+			return err
+		}
+		if !bank.Active {
+			return ErrBankAccountInactive
+		}
+		lines, err := slipLines(ctx, h.cheques, cmd.TenantID, cmd.ChequeIDs)
+		if err != nil {
+			return err
+		}
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindDepositSlip)
+		if err != nil {
+			return fmt.Errorf("allocate the slip number: %w", err)
+		}
+		now := h.now().UTC()
+		s, err := depositslip.NewSlip(depositslip.NewInput{
+			ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, BankAccountID: cmd.BankAccountID, BankLabel: bank.Label, CreatedBy: cmd.By, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		if err := s.SetCheques(lines, now); err != nil {
+			return err
+		}
+		id = s.ID()
+		return h.slips.Add(ctx, s)
+	})
+	if err != nil {
+		return "", fmt.Errorf("orders create_deposit_slip: %w", err)
+	}
+	return id, nil
+}
+
+// SetDepositSlipChequesCommand replaces the cheques on a draft slip (orders.cheques.reconcile).
+type SetDepositSlipChequesCommand struct {
+	TenantID  tenant.ID
+	SlipID    depositslip.ID
+	ChequeIDs []string
+}
+
+// SetDepositSlipChequesHandler changes the cheques of a draft slip.
+type SetDepositSlipChequesHandler struct {
+	uow     pg.UnitOfWork
+	slips   depositslip.Repository
+	cheques cheque.Repository
+	now     func() time.Time
+}
+
+// NewSetDepositSlipChequesHandler wires the handler.
+func NewSetDepositSlipChequesHandler(uow pg.UnitOfWork, slips depositslip.Repository, cheques cheque.Repository, now func() time.Time) SetDepositSlipChequesHandler {
+	if now == nil {
+		now = time.Now
+	}
+	return SetDepositSlipChequesHandler{uow: uow, slips: slips, cheques: cheques, now: now}
+}
+
+// Handle replaces the cheques. A cheque already on this slip may stay (it is in hand until the slip is deposited).
+func (h SetDepositSlipChequesHandler) Handle(ctx context.Context, cmd SetDepositSlipChequesCommand) error {
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return h.slips.UpdateByID(ctx, cmd.TenantID, cmd.SlipID, func(s *depositslip.Slip) (bool, error) {
+			lines, err := slipLines(ctx, h.cheques, cmd.TenantID, cmd.ChequeIDs)
+			if err != nil {
+				return false, err
+			}
+			if err := s.SetCheques(lines, h.now().UTC()); err != nil {
+				return false, err
+			}
+			return true, nil
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("orders set_deposit_slip_cheques: %w", err)
+	}
+	return nil
+}
+
+// DepositSlipCommand puts a draft slip to the bank (orders.cheques.reconcile): every cheque on it is deposited.
+type DepositSlipCommand struct {
+	TenantID tenant.ID
+	SlipID   depositslip.ID
+	On       time.Time // zero = the business date
+}
+
+// DepositSlipHandler deposits a slip and every cheque on it in one transaction. A cheque that cannot be
+// deposited (its date has not arrived, or it is stale) refuses the whole slip: nothing changes.
+type DepositSlipHandler struct {
+	uow     pg.UnitOfWork
+	slips   depositslip.Repository
+	cheques cheque.Repository
+	clock   chequeClock
+}
+
+// NewDepositSlipHandler wires the handler.
+func NewDepositSlipHandler(uow pg.UnitOfWork, slips depositslip.Repository, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) DepositSlipHandler {
+	return DepositSlipHandler{uow: uow, slips: slips, cheques: cheques, clock: newChequeClock(terms, now)}
+}
+
+// Handle deposits the slip. [depositslip.ErrNotDraft], [cheque.ErrNotDue] and [cheque.ErrStale] are the caller's answers.
+func (h DepositSlipHandler) Handle(ctx context.Context, cmd DepositSlipCommand) error {
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
+		if err != nil {
+			return err
+		}
+		return h.slips.UpdateByID(ctx, cmd.TenantID, cmd.SlipID, func(s *depositslip.Slip) (bool, error) {
+			if err := s.Deposit(on, h.clock.now().UTC()); err != nil {
+				return false, err
+			}
+			for _, l := range s.Lines() { // id order: slipLines stored them sorted
+				if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cheque.ID(l.ChequeID), func(c *cheque.Cheque) (bool, error) {
+					return true, c.Deposit(on)
+				}); err != nil {
+					return false, err
+				}
+			}
+			return true, nil
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("orders deposit_slip: %w", err)
+	}
+	return nil
+}
+
+// ClearDepositSlipCommand clears the whole slip but the named cheques (orders.cheques.reconcile).
+type ClearDepositSlipCommand struct {
+	TenantID tenant.ID
+	SlipID   depositslip.ID
+	On       time.Time // zero = the business date
+	// ExceptChequeIDs stay deposited (the accountant bounces or clears them one by one).
+	ExceptChequeIDs []string
+	By              membership.ID
+}
+
+// ClearDepositSlipHandler clears every deposited cheque of a slip but the excepted ones, writing the
+// payments of each, in one transaction. A cheque that is no longer deposited is skipped.
+type ClearDepositSlipHandler struct {
+	uow   pg.UnitOfWork
+	slips depositslip.Repository
+	clear ClearChequeHandler
+}
+
+// NewClearDepositSlipHandler wires the handler around the cheque clearing it shares.
+func NewClearDepositSlipHandler(uow pg.UnitOfWork, slips depositslip.Repository, clear ClearChequeHandler) ClearDepositSlipHandler {
+	return ClearDepositSlipHandler{uow: uow, slips: slips, clear: clear}
+}
+
+// ErrExceptNotOnSlip is returned when an excepted cheque is not on the slip. Map to 422.
+var ErrExceptNotOnSlip = errors.New("orders deposit slip: an excepted cheque is not on the slip")
+
+// Handle clears the slip's cheques. [depositslip.ErrNotFound] and [ErrExceptNotOnSlip] are the caller's answers.
+func (h ClearDepositSlipHandler) Handle(ctx context.Context, cmd ClearDepositSlipCommand) error {
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		on, err := h.clear.clock.dayOr(ctx, cmd.TenantID, cmd.On)
+		if err != nil {
+			return err
+		}
+		s, err := h.slips.GetByID(ctx, cmd.TenantID, cmd.SlipID)
+		if err != nil {
+			return err
+		}
+		if s.State() != depositslip.StateDeposited {
+			return fmt.Errorf("%w: the slip has not been deposited", depositslip.ErrInvalid)
+		}
+		onSlip := make(map[string]bool, len(s.Lines()))
+		for _, l := range s.Lines() {
+			onSlip[l.ChequeID] = true
+		}
+		for _, id := range cmd.ExceptChequeIDs {
+			if !onSlip[id] {
+				return ErrExceptNotOnSlip
+			}
+		}
+		for _, l := range s.Lines() {
+			if slices.Contains(cmd.ExceptChequeIDs, l.ChequeID) {
+				continue
+			}
+			if err := h.clear.clearOne(ctx, cmd.TenantID, cheque.ID(l.ChequeID), on, cmd.By, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("orders clear_deposit_slip: %w", err)
+	}
+	return nil
+}

@@ -34,13 +34,18 @@ AND    id        = sqlc.arg('id');
 
 -- name: ListDepositSlipsPage :many
 -- Newest first, keyset on (created_at, id) through idx_orders_deposit_slips_list.
-SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on,
-       created_by_membership_id, created_at, updated_at
-FROM   orders.deposit_slips
-WHERE  tenant_id = sqlc.arg('tenant_id')
+-- Each row carries its cheque count and total: one primary-key-prefix probe per row of the page.
+SELECT s.id, s.number_seq, s.bank_account_id, s.bank_label, s.state, s.deposit_on, s.created_at, s.updated_at,
+       agg.cheque_count, agg.total_paise
+FROM   orders.deposit_slips s
+CROSS  JOIN LATERAL (
+         SELECT count(*)::int AS cheque_count, COALESCE(sum(c.amount_paise), 0)::bigint AS total_paise
+         FROM   orders.deposit_slip_cheques c
+         WHERE  c.tenant_id = s.tenant_id AND c.slip_id = s.id) agg
+WHERE  s.tenant_id = sqlc.arg('tenant_id')
 AND    (NOT sqlc.arg('has_cursor')::boolean
-        OR (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid))
-ORDER  BY created_at DESC, id DESC
+        OR (s.created_at, s.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid))
+ORDER  BY s.created_at DESC, s.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: InsertDepositSlipCheque :exec

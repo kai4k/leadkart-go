@@ -231,13 +231,17 @@ func (q *Queries) ListDepositSlipCheques(ctx context.Context, arg ListDepositSli
 }
 
 const listDepositSlipsPage = `-- name: ListDepositSlipsPage :many
-SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on,
-       created_by_membership_id, created_at, updated_at
-FROM   orders.deposit_slips
-WHERE  tenant_id = $1
+SELECT s.id, s.number_seq, s.bank_account_id, s.bank_label, s.state, s.deposit_on, s.created_at, s.updated_at,
+       agg.cheque_count, agg.total_paise
+FROM   orders.deposit_slips s
+CROSS  JOIN LATERAL (
+         SELECT count(*)::int AS cheque_count, COALESCE(sum(c.amount_paise), 0)::bigint AS total_paise
+         FROM   orders.deposit_slip_cheques c
+         WHERE  c.tenant_id = s.tenant_id AND c.slip_id = s.id) agg
+WHERE  s.tenant_id = $1
 AND    (NOT $2::boolean
-        OR (created_at, id) < ($3::timestamptz, $4::uuid))
-ORDER  BY created_at DESC, id DESC
+        OR (s.created_at, s.id) < ($3::timestamptz, $4::uuid))
+ORDER  BY s.created_at DESC, s.id DESC
 LIMIT  $5
 `
 
@@ -249,8 +253,22 @@ type ListDepositSlipsPageParams struct {
 	RowLimit        int32
 }
 
+type ListDepositSlipsPageRow struct {
+	ID            pgtype.UUID
+	NumberSeq     int64
+	BankAccountID pgtype.UUID
+	BankLabel     string
+	State         string
+	DepositOn     pgtype.Date
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	ChequeCount   int32
+	TotalPaise    int64
+}
+
 // Newest first, keyset on (created_at, id) through idx_orders_deposit_slips_list.
-func (q *Queries) ListDepositSlipsPage(ctx context.Context, arg ListDepositSlipsPageParams) ([]OrdersDepositSlip, error) {
+// Each row carries its cheque count and total: one primary-key-prefix probe per row of the page.
+func (q *Queries) ListDepositSlipsPage(ctx context.Context, arg ListDepositSlipsPageParams) ([]ListDepositSlipsPageRow, error) {
 	rows, err := q.db.Query(ctx, listDepositSlipsPage,
 		arg.TenantID,
 		arg.HasCursor,
@@ -262,20 +280,20 @@ func (q *Queries) ListDepositSlipsPage(ctx context.Context, arg ListDepositSlips
 		return nil, err
 	}
 	defer rows.Close()
-	var items []OrdersDepositSlip
+	var items []ListDepositSlipsPageRow
 	for rows.Next() {
-		var i OrdersDepositSlip
+		var i ListDepositSlipsPageRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
 			&i.NumberSeq,
 			&i.BankAccountID,
 			&i.BankLabel,
 			&i.State,
 			&i.DepositOn,
-			&i.CreatedByMembershipID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ChequeCount,
+			&i.TotalPaise,
 		); err != nil {
 			return nil, err
 		}

@@ -342,6 +342,9 @@ func run(ctx context.Context, stdout *os.File) error {
 	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
+	// A Section 138 bounce asks the member who recorded it for the demand notice; a served notice
+	// opens the payment window (orders.cheque_bounced.v1, orders.cheque_notice_sent.v1).
+	tasksChequeSub := taskssubscribers.NewChequeSubscriber(taskscommand.NewAutoCreateChequeFollowUpHandler(tasksRepo, time.Now, newWorkItemID), tasksAutoComplete, logger)
 
 	// Dispatch module (ADR 0063 — BRD §6.6). Consumes the Orders
 	// `orders.order_packed.v1` event → mint a pending ConsignmentNote slot;
@@ -474,6 +477,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub)...)
+	cqrsHandlers = append(cqrsHandlers, taskssubscribers.ChequeHandlers(tasksChequeSub)...)
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)

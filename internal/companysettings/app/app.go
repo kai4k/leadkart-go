@@ -29,6 +29,11 @@ type Commands struct {
 
 	SeedSettings command.SeedSettingsHandler
 	Republish    command.RepublishHandler
+
+	// The company's bank accounts a deposit slip is paid into.
+	CreateBankAccount    command.CreateBankAccountHandler
+	UpdateBankAccount    command.UpdateBankAccountHandler
+	SetBankAccountActive command.SetBankAccountActiveHandler
 }
 
 // Queries aggregates all companysettings query handlers.
@@ -38,4 +43,7 @@ type Queries struct {
 	ListGSTRates query.ListGSTRatesHandler
 
 	ListScheduleClasses query.ListScheduleClassesHandler
+
+	ListBankAccounts query.ListBankAccountsHandler
+	GetBankAccount   query.GetBankAccountHandler
 }

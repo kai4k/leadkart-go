@@ -58,6 +58,12 @@ type Commands struct {
 	ReturnCheque         command.ReturnChequeHandler
 	ChequeNotice         command.ChequeNoticeHandler
 	SettleCheque         command.SettleChequeHandler
+	// Deposit slips batch in-hand cheques for one company bank account: made, changed while draft,
+	// deposited (every cheque on it goes to the bank) and cleared (every cheque but the excepted).
+	CreateDepositSlip     command.CreateDepositSlipHandler
+	SetDepositSlipCheques command.SetDepositSlipChequesHandler
+	DepositSlip           command.DepositSlipHandler
+	ClearDepositSlip      command.ClearDepositSlipHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -82,4 +88,8 @@ type Queries struct {
 	// GetCheque is one cheque with its allocations, returns and derived Section 138 clock.
 	ListCheques query.ListChequesPageHandler
 	GetCheque   query.GetChequeHandler
+	// ListDepositSlips is the slips newest first with their cheque count and total; GetDepositSlip is
+	// one slip with the cheques a printed slip lists.
+	ListDepositSlips query.ListDepositSlipsPageHandler
+	GetDepositSlip   query.GetDepositSlipHandler
 }

@@ -235,18 +235,16 @@ func writeClearance(ctx context.Context, h ClearChequeHandler, tid tenant.ID, c 
 	allocs := c.Allocations()
 	slices.SortFunc(allocs, func(a, b cheque.Allocation) int { return strings.Compare(a.OrderID, b.OrderID) })
 	for _, a := range allocs {
+		// the order row is locked first (every payment writer takes it): a token allocation advances it
 		kind := payment.KindFull
-		o, err := h.orders.GetByID(ctx, tid, order.ID(a.OrderID))
-		if err != nil {
-			return fmt.Errorf("read the order a cheque pays: %w", err)
-		}
-		if o.State() == order.StateQuotationApproved {
-			kind = payment.KindToken
-			if err := h.orders.UpdateByID(ctx, tid, o.ID(), func(o *order.Order) (bool, error) {
-				return true, o.RecordTokenPayment(by, now)
-			}); err != nil {
-				return fmt.Errorf("advance the order a token cheque pays: %w", err)
+		if err := h.orders.UpdateByID(ctx, tid, order.ID(a.OrderID), func(o *order.Order) (bool, error) {
+			if o.State() != order.StateQuotationApproved {
+				return false, nil
 			}
+			kind = payment.KindToken
+			return true, o.RecordTokenPayment(by, now)
+		}); err != nil {
+			return fmt.Errorf("read or advance the order a cheque pays: %w", err)
 		}
 		p, err := payment.New(payment.NewInput{
 			ID: h.newPayID(), TenantID: tid, OrderID: order.ID(a.OrderID), Kind: kind,
@@ -278,25 +276,35 @@ func (h ClearChequeHandler) Handle(ctx context.Context, cmd ClearChequeCommand) 
 		return fmt.Errorf("orders clear_cheque: %w", err)
 	}
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-			if err := c.Clear(on); err != nil {
-				return false, err
-			}
-			now := h.clock.now().UTC()
-			received := on
-			if received.After(now) {
-				received = now
-			}
-			if err := writeClearance(ctx, h, cmd.TenantID, c, cmd.By, received, now); err != nil {
-				return false, err
-			}
-			return true, nil
-		})
+		return h.clearOne(ctx, cmd.TenantID, cmd.ChequeID, on, cmd.By, false)
 	})
 	if err != nil {
 		return fmt.Errorf("orders clear_cheque: %w", err)
 	}
 	return nil
+}
+
+// clearOne clears one cheque and writes its payments inside the transaction on ctx; a deposit slip's
+// clearance runs it for every cheque on the slip in ONE transaction. onlyDeposited skips (writes
+// nothing for) a cheque that is no longer deposited, such as one the accountant already bounced.
+func (h ClearChequeHandler) clearOne(ctx context.Context, tid tenant.ID, id cheque.ID, on time.Time, by membership.ID, onlyDeposited bool) error {
+	return h.cheques.UpdateByID(ctx, tid, id, func(c *cheque.Cheque) (bool, error) {
+		if onlyDeposited && c.State() != cheque.StateDeposited {
+			return false, nil
+		}
+		if err := c.Clear(on); err != nil {
+			return false, err
+		}
+		now := h.clock.now().UTC()
+		received := on
+		if received.After(now) {
+			received = now
+		}
+		if err := writeClearance(ctx, h, tid, c, by, received, now); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
 }
 
 // BounceChequeCommand records the bank's return memo (orders.cheques.reconcile).

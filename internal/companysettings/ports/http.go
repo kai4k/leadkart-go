@@ -54,6 +54,15 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/company/drug-schedule-classes", classesRead(handleListScheduleClasses(log, a)))
 	mux.Handle("POST /api/v1/company/drug-schedule-classes", taxManage(handleCreateScheduleClass(log, a)))
 	mux.Handle("PATCH /api/v1/company/drug-schedule-classes/{classId}", taxManage(handlePatchScheduleClass(log, a)))
+	// the company's bank accounts: read by company settings and by accounts (who build deposit slips),
+	// changed under company_settings.manage
+	manage := authn.RequirePermission(verifier, stampValidator, p.CompanySettings.Manage)
+	accountsRead := authn.RequireAnyPermission(verifier, stampValidator, p.CompanySettings.Read, p.Orders.Cheques.Reconcile)
+	mux.Handle("GET /api/v1/company/bank-accounts", accountsRead(handleListBankAccounts(log, a)))
+	mux.Handle("POST /api/v1/company/bank-accounts", manage(handleCreateBankAccount(log, a)))
+	mux.Handle("PUT /api/v1/company/bank-accounts/{accountId}", manage(handleUpdateBankAccount(log, a)))
+	mux.Handle("POST /api/v1/company/bank-accounts/{accountId}/deactivations", manage(handleSetBankAccountActive(log, a, false)))
+	mux.Handle("POST /api/v1/company/bank-accounts/{accountId}/activations", manage(handleSetBankAccountActive(log, a, true)))
 	mux.Handle("POST /api/v1/company/drug-schedule-classes/{classId}/deactivate", taxManage(handleChangeScheduleClassStatus(log, a, false)))
 	mux.Handle("POST /api/v1/company/drug-schedule-classes/{classId}/reactivate", taxManage(handleChangeScheduleClassStatus(log, a, true)))
 }
