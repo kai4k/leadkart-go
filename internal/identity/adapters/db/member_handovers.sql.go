@@ -324,3 +324,17 @@ func (q *Queries) ListMemberHandoverResultsOf(ctx context.Context, arg ListMembe
 	}
 	return items, nil
 }
+
+const lockMemberHandover = `-- name: LockMemberHandover :exec
+SELECT pg_advisory_xact_lock(hashtextextended('identity.member_handover:' || $1::uuid::text, 0))
+`
+
+// LVR-I3: the results of one handover are stored one at a time. The CRM and Tasks results arrive on two
+// topics and are handled concurrently; each transaction stores its row and then reads whether every kind
+// has reported. Under READ COMMITTED each would see only its own uncommitted row, so neither would emit
+// the completion. This transaction-scoped advisory lock (the handover row is insert-only: no UPDATE
+// policy to take a row lock with) makes the second wait for the first to commit; its read then sees both.
+func (q *Queries) LockMemberHandover(ctx context.Context, handoverID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockMemberHandover, handoverID)
+	return err
+}

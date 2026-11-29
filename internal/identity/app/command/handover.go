@@ -94,7 +94,8 @@ type HandoverResult struct {
 type HandoverStore interface {
 	Insert(ctx context.Context, h HandoverRecord) error
 	// InsertResult stores one kind's result once: stored is false when the result was already there
-	// (a redelivered event) or the handover is unknown.
+	// (a redelivered event) or the handover is unknown. In a unit of work, the results of one handover
+	// are stored one at a time until it ends (LVR-I3): a read after it sees every result stored before.
 	InsertResult(ctx context.Context, r HandoverResult) (stored bool, err error)
 }
 

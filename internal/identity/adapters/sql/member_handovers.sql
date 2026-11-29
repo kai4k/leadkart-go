@@ -40,6 +40,14 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  handover_id = ANY(sqlc.arg('handover_ids')::uuid[])
 ORDER  BY handover_id, kind;
 
+-- name: LockMemberHandover :exec
+-- LVR-I3: the results of one handover are stored one at a time. The CRM and Tasks results arrive on two
+-- topics and are handled concurrently; each transaction stores its row and then reads whether every kind
+-- has reported. Under READ COMMITTED each would see only its own uncommitted row, so neither would emit
+-- the completion. This transaction-scoped advisory lock (the handover row is insert-only: no UPDATE
+-- policy to take a row lock with) makes the second wait for the first to commit; its read then sees both.
+SELECT pg_advisory_xact_lock(hashtextextended('identity.member_handover:' || sqlc.arg('handover_id')::uuid::text, 0));
+
 -- name: InsertMemberHandoverResult :execrows
 -- One row per kind, authored as the handover it answers; a redelivered event hits the primary key
 -- and is dropped, and a result for a handover that does not exist writes nothing. The rows written

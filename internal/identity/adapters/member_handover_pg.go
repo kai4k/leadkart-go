@@ -131,6 +131,11 @@ func (s *MemberHandoverPG) InsertResult(ctx context.Context, r command.HandoverR
 	}
 	var rows int64
 	if err := s.run(ctx, r.TenantID, func(q *db.Queries) (qerr error) {
+		// one result of a handover at a time, until the caller's transaction ends (LVR-I3): the caller
+		// that stores the last kind reads every kind stored before it
+		if qerr = q.LockMemberHandover(ctx, p.HandoverID); qerr != nil {
+			return qerr
+		}
 		rows, qerr = q.InsertMemberHandoverResult(ctx, p)
 		return qerr
 	}); err != nil {
