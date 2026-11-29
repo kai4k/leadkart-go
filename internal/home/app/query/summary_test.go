@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ type fakeOrders struct {
 	mu          sync.Mutex // the handler reads the widgets concurrently
 	offset      int
 	terms       int
+	basis       string
 	counts      []homefacts.StateCount
 	queues      map[string]homefacts.WaitingOrders
 	recent      []homefacts.OrderRow
@@ -37,6 +39,8 @@ type fakeOrders struct {
 	memberSales map[string]int64
 	byDay       []homefacts.DayIndexAmount
 	gotMembers  []homefacts.MemberRestriction
+	gotSales    []homefacts.MemberRestriction
+	gotBases    []string
 	err         error
 	gotR        []homefacts.LeadRestriction
 	gotFrom     time.Time
@@ -56,7 +60,7 @@ func (f *fakeOrders) touch(r homefacts.LeadRestriction) func() {
 }
 
 func (f *fakeOrders) Policy(context.Context, tenancy.ID) (homefacts.BusinessPolicy, error) {
-	return homefacts.BusinessPolicy{OffsetMinutes: f.offset, CreditTermsDays: f.terms}, nil
+	return homefacts.BusinessPolicy{OffsetMinutes: f.offset, CreditTermsDays: f.terms, Basis: cmp.Or(f.basis, "billed")}, nil
 }
 func (f *fakeOrders) StateCounts(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, from, to time.Time) ([]homefacts.StateCount, error) {
 	defer f.touch(r)()
@@ -86,7 +90,7 @@ func (f *fakeOrders) RecentPayments(_ context.Context, _ tenancy.ID, r homefacts
 	defer f.touch(r)()
 	return f.payments, f.err
 }
-func (f *fakeOrders) TopProducts(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.ProductSale, error) {
+func (f *fakeOrders) TopProducts(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ string, _, _ time.Time, _ int) ([]homefacts.ProductSale, error) {
 	defer f.touch(r)()
 	return f.topProducts, f.err
 }
@@ -94,7 +98,7 @@ func (f *fakeOrders) Customers(_ context.Context, _ tenancy.ID, r homefacts.Lead
 	defer f.touch(r)()
 	return f.customers, f.err
 }
-func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.SellerSale, error) {
+func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ string, _, _ time.Time, _ int) ([]homefacts.SellerSale, error) {
 	defer f.touch(r)()
 	return f.sellers, f.err
 }
@@ -106,13 +110,36 @@ func (f *fakeOrders) Goals(_ context.Context, _ tenancy.ID, _ string, m homefact
 	f.gotMembers = append(f.gotMembers, m)
 	return f.goals, f.err
 }
-func (f *fakeOrders) MemberSales(context.Context, tenancy.ID, homefacts.MemberRestriction, time.Time, time.Time) (map[string]int64, error) {
+func (f *fakeOrders) MemberSales(_ context.Context, _ tenancy.ID, m homefacts.MemberRestriction, basis string, _, _ time.Time) (map[string]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls.Add(1)
+	f.gotSales = append(f.gotSales, m)
+	f.gotBases = append(f.gotBases, basis)
 	return f.memberSales, f.err
 }
-func (f *fakeOrders) SalesByDay(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time) ([]homefacts.DayIndexAmount, error) {
+func (f *fakeOrders) SalesByDay(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, basis string, _, _ time.Time) ([]homefacts.DayIndexAmount, error) {
 	defer f.touch(r)()
+	f.gotBases = append(f.gotBases, basis)
 	return f.byDay, f.err
+}
+
+// fakeTargets counts the members still to set: toSet for any reach that covers someone.
+type fakeTargets struct {
+	toSet  int64
+	asked  []string
+	reach  []leadscope.Reach
+	called atomic.Int32
+}
+
+func (f *fakeTargets) ToSet(_ context.Context, _ tenancy.ID, reach leadscope.Reach, period string) (int64, error) {
+	f.called.Add(1)
+	f.asked = append(f.asked, period)
+	f.reach = append(f.reach, reach)
+	if !reach.Any() {
+		return 0, nil
+	}
+	return f.toSet, nil
 }
 
 // leadNames is the contact a test Home names its rows with.
@@ -168,7 +195,7 @@ func handler(o *fakeOrders, l *fakeLeads, a *fakeAssigned) query.SummaryHandler 
 func handlerWith(o *fakeOrders, l *fakeLeads, a *fakeAssigned, d *fakeDispatch, i *fakeInventory) query.SummaryHandler {
 	return query.NewSummaryHandler(query.Deps{
 		Orders: o, Leads: l, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: i,
-		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
+		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, Now: func() time.Time { return now },
 	})
 }
 

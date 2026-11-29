@@ -2,8 +2,8 @@
 --
 -- seller_membership_id on an order is the member who gets the credit for it: the customer
 -- lead's assignee when the order is created, never recomputed (the office often keys a rep's
--- order, so created_by is the wrong person). Orders that already exist are credited to their
--- creator, and the ledger starts empty (no backfill of past invoices).
+-- order, so created_by is the wrong person). The ledger starts empty (no backfill of past
+-- invoices).
 --
 -- orders.sales_ledger is a projection, like orders.receivables: one row per invoice line and
 -- one per credit note (negative, the pre-tax share of the credit), written in the transaction
@@ -13,9 +13,11 @@
 -- +goose Up
 -- +goose StatementBegin
 
--- Safe on a database that already holds orders: the column is added empty, filled for every
--- existing order from its creator (created_by_membership_id, the nearest thing an existing row
--- has to a seller: the lead's assignee at that time was never stored), then made NOT NULL.
+-- Dev databases only; nothing is live (pre-launch: no backfills). The UPDATE exists so a
+-- developer's database that already holds orders keeps migrating: those rows get their creator,
+-- which is NOT the seller the design means (the office often keys a rep's order); no real
+-- order is credited this way. Then the column is NOT NULL, and every new order stores the
+-- customer lead's assignee.
 ALTER TABLE orders.orders ADD COLUMN seller_membership_id uuid;
 UPDATE orders.orders SET seller_membership_id = created_by_membership_id WHERE seller_membership_id IS NULL;
 ALTER TABLE orders.orders ALTER COLUMN seller_membership_id SET NOT NULL;
@@ -46,9 +48,11 @@ CREATE TABLE orders.sales_ledger (
 CREATE INDEX idx_orders_sales_ledger_tenant_seller_occurred
     ON orders.sales_ledger (tenant_id, seller_membership_id, occurred_at)
     INCLUDE (paise, quantity, product_id);
+-- the whole company's and a lead scope's month reads: what was billed, by whom, of which product,
+-- for which customer, all from the index (no heap fetch)
 CREATE INDEX idx_orders_sales_ledger_tenant_occurred
     ON orders.sales_ledger (tenant_id, occurred_at)
-    INCLUDE (paise, customer_lead_id, product_id);
+    INCLUDE (paise, customer_lead_id, product_id, seller_membership_id);
 
 ALTER TABLE orders.sales_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders.sales_ledger FORCE  ROW LEVEL SECURITY;

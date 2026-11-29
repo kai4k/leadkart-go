@@ -84,6 +84,7 @@ type needs struct {
 	sellerRows       int
 	members          bool
 	goals            bool // the targets set inside the caller's scope (the goal, the team meters)
+	teamSales        bool // what each member in scope sold (the team card against the targets)
 	salesByDay       bool // the month and the one before, day by day (the owner's pace)
 	ownTarget        bool // the caller's own target and sales
 	nextTargets      bool // the members still without next month's target ("today": targets to set)
@@ -102,6 +103,7 @@ func (n needs) leadScoped() bool {
 // day by day, and the caller's own target and sales.
 func (n *needs) targetNeeds(w wanted) {
 	n.goals = w.teamPerf || w.salesTarget
+	n.teamSales = w.teamPerf
 	n.salesByDay = w.salesTarget
 	n.ownTarget = w.target
 	n.nextTargets = slices.Contains(w.today, todayTargetsToSet)

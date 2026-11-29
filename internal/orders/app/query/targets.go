@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -50,6 +51,9 @@ type TargetNodeView struct {
 	// Version is the plan's version when the range is one month; 0 otherwise or when no plan.
 	Version  int
 	Products []TargetProductView
+	// CanSet reports whether the caller may set this member's target (their reach covers the
+	// member, who sells or already has a plan); never the caller's own node.
+	CanSet bool
 }
 
 // TargetsView is the targets board of a range.
@@ -58,14 +62,20 @@ type TargetsView struct {
 	From  string
 	To    string
 	AsOf  time.Time
-	Nodes []TargetNodeView
+	// CurrentPeriod and CurrentDay are the company's business month and day of month at AsOf
+	// (its business-day offset): what "this month", the quarter and the days left run on.
+	CurrentPeriod string
+	CurrentDay    int
+	Nodes         []TargetNodeView
 }
 
-// GetTargetsQuery asks the board for a range of months, inside the caller's scope.
+// GetTargetsQuery asks the board for a range of months, inside the caller's scope. An empty
+// From and To is the company's current business month.
 type GetTargetsQuery struct {
 	TenantID   tenant.ID
 	CallerID   string
 	Scope      leadscope.Scope
+	Reach      leadscope.Reach
 	From, To   string
 	OnlyCaller bool
 }
@@ -102,8 +112,11 @@ func monthsBetween(from, to targetplan.Period) int {
 	return (t.Year()-f.Year())*12 + int(t.Month()) - int(f.Month()) + 1
 }
 
-// parsePeriodRange validates a from..to month range.
-func parsePeriodRange(from, to string) (targetplan.Period, targetplan.Period, error) {
+// parsePeriodRange validates a from..to month range; both empty is the current month.
+func parsePeriodRange(from, to string, current targetplan.Period) (targetplan.Period, targetplan.Period, error) {
+	if from == "" && to == "" {
+		return current, current, nil
+	}
 	f, err := targetplan.ParsePeriod(from)
 	if err != nil {
 		return "", "", ErrInvalidPeriod
@@ -120,16 +133,21 @@ func parsePeriodRange(from, to string) (targetplan.Period, targetplan.Period, er
 
 // Handle reads the board.
 func (h GetTargetsHandler) Handle(ctx context.Context, q GetTargetsQuery) (TargetsView, error) {
-	from, to, err := parsePeriodRange(q.From, q.To)
-	if err != nil {
-		return TargetsView{}, err
-	}
 	pol, err := h.policy.ReadPolicy(ctx, q.TenantID)
 	if err != nil {
 		return TargetsView{}, fmt.Errorf("orders targets: policy: %w", err)
 	}
 	offset := pol.Policy.Expiry.BusinessDayUTCOffsetMinutes
-	basis := pol.Policy.Targets.Basis
+	asOf := h.now().UTC()
+	today := expiry.BusinessDay(asOf, offset)
+	from, to, err := parsePeriodRange(q.From, q.To, targetplan.PeriodOf(today))
+	if err != nil {
+		return TargetsView{}, err
+	}
+	view := TargetsView{
+		Basis: pol.Policy.Targets.Basis, From: from.String(), To: to.String(), AsOf: asOf,
+		CurrentPeriod: targetplan.PeriodOf(today).String(), CurrentDay: today.Day(), Nodes: []TargetNodeView{},
+	}
 	start, end := monthBounds(from, to, offset)
 	tid := tenancy.ID(q.TenantID.String())
 
@@ -139,14 +157,18 @@ func (h GetTargetsHandler) Handle(ctx context.Context, q GetTargetsQuery) (Targe
 		members = []string{q.CallerID}
 	}
 	if !all && len(members) == 0 {
-		return TargetsView{Basis: basis, From: q.From, To: q.To, AsOf: h.now().UTC(), Nodes: []TargetNodeView{}}, nil
+		return view, nil
 	}
 	people, err := h.people.Members(ctx, q.TenantID, members, all)
 	if err != nil {
 		return TargetsView{}, fmt.Errorf("orders targets: members: %w", err)
 	}
+	sellers, err := h.people.Sellers(ctx, q.TenantID, activeIDs(people))
+	if err != nil {
+		return TargetsView{}, fmt.Errorf("orders targets: sellers: %w", err)
+	}
 	data, err := h.reader.Board(ctx, tid, BoardRequest{
-		Basis: basis, PeriodFrom: from.String(), PeriodTo: to.String(), From: start, To: end, Members: members, All: all,
+		Basis: view.Basis, PeriodFrom: from.String(), PeriodTo: to.String(), From: start, To: end, Members: members, All: all,
 	})
 	if err != nil {
 		return TargetsView{}, err
@@ -155,58 +177,97 @@ func (h GetTargetsHandler) Handle(ctx context.Context, q GetTargetsQuery) (Targe
 	if err != nil {
 		return TargetsView{}, err
 	}
-	nodes := buildTargetTree(people, data, names, q.CallerID, from == to)
-	return TargetsView{Basis: basis, From: q.From, To: q.To, AsOf: h.now().UTC(), Nodes: nodes}, nil
+	view.Nodes = buildTargetTree(targetTree{
+		people: people, sellers: sellers, data: data, names: names, caller: q.CallerID, reach: q.Reach, singleMonth: from == to,
+	})
+	return view, nil
+}
+
+func activeIDs(people []targetplan.Member) []string {
+	out := make([]string, 0, len(people))
+	for _, p := range people {
+		if p.Active {
+			out = append(out, p.MembershipID)
+		}
+	}
+	return out
 }
 
 func (h GetTargetsHandler) productNames(ctx context.Context, tenantID tenant.ID, lines []PlanLineRow) (map[string]string, error) {
-	var ids []string
-	for _, l := range lines {
-		if !slices.Contains(ids, l.ProductID) {
-			ids = append(ids, l.ProductID)
+	pids := ids.Distinct(func(yield func(string) bool) {
+		for _, l := range lines {
+			if !yield(l.ProductID) {
+				return
+			}
 		}
-	}
-	if len(ids) == 0 {
+	})
+	if len(pids) == 0 {
 		return map[string]string{}, nil
 	}
-	names, err := h.products.ProductNames(ctx, tenantID, ids)
+	names, err := h.products.ProductNames(ctx, tenantID, pids)
 	if err != nil {
 		return nil, fmt.Errorf("orders targets: product names: %w", err)
 	}
 	return names, nil
 }
 
+// targetTree is what one board's tree is built from.
+type targetTree struct {
+	people      []targetplan.Member
+	sellers     map[string]bool
+	data        BoardData
+	names       map[string]string
+	caller      string
+	reach       leadscope.Reach
+	singleMonth bool
+}
+
 // buildTargetTree lays the members out as a forest in preorder (the caller's own tree first,
-// then by name) and rolls each subtree up. A leaver with no target and nothing achieved is left
-// out; one with either stays, so a manager's roll-up still adds up.
-func buildTargetTree(people []targetplan.Member, data BoardData, names map[string]string, caller string, singleMonth bool) []TargetNodeView {
-	byID := make(map[string]*TargetNodeView, len(people))
-	order := make([]string, 0, len(people))
-	for _, p := range people {
+// then by name) and rolls each subtree up. The tree holds the people a target is for: the
+// active members who sell ([targetplan.MemberLister.Sellers]), anyone with a target or sales in
+// the range (a leaver's numbers stay in their manager's roll-up), the caller, and the managers
+// above them; a dispatch packer or an accountant with none of those is left out.
+func buildTargetTree(t targetTree) []TargetNodeView {
+	byID := make(map[string]*TargetNodeView, len(t.people))
+	ranks := make(map[string]int, len(t.people))
+	order := make([]string, 0, len(t.people))
+	for _, p := range t.people {
 		byID[p.MembershipID] = &TargetNodeView{
 			MembershipID: p.MembershipID, PersonID: p.PersonID, Name: p.Name, Active: p.Active, ReportsTo: p.ReportsTo,
-			AchievedPaise: data.Achieved[p.MembershipID],
+			AchievedPaise: t.data.Achieved[p.MembershipID],
 		}
+		ranks[p.MembershipID] = p.Rank
 		order = append(order, p.MembershipID)
 	}
-	for _, pl := range data.Plans {
+	for _, pl := range t.data.Plans {
 		n := byID[pl.MembershipID]
 		if n == nil {
 			continue
 		}
 		if pl.ValuePaise != nil {
-			sum := *pl.ValuePaise
-			if n.TargetPaise != nil {
-				sum += *n.TargetPaise
-			}
-			n.TargetPaise = &sum
+			n.TargetPaise = addPaise(n.TargetPaise, *pl.ValuePaise)
 		}
-		if singleMonth {
+		if t.singleMonth {
 			n.Version = pl.Version
 		}
 	}
-	attachTargetProducts(byID, data, names)
-	return layoutTargetTree(byID, order, caller)
+	attachTargetProducts(byID, t.data, t.names)
+	inPopulation := func(n *TargetNodeView) bool {
+		return (n.Active && t.sellers[n.MembershipID]) || n.TargetPaise != nil || n.AchievedPaise != 0 || len(n.Products) > 0 || n.Version > 0
+	}
+	for id, n := range byID {
+		n.CanSet = inPopulation(n) && t.reach.Covers(id, ranks[id])
+	}
+	return layoutTargetTree(byID, order, t.caller, func(n *TargetNodeView) bool {
+		return inPopulation(n) || n.MembershipID == t.caller
+	})
+}
+
+func addPaise(sum *int64, v int64) *int64 {
+	if sum != nil {
+		v += *sum
+	}
+	return &v
 }
 
 // attachTargetProducts puts each member's product lines (summed over the months) on their node,
@@ -241,8 +302,8 @@ func attachTargetProducts(byID map[string]*TargetNodeView, data BoardData, names
 }
 
 // layoutTargetTree orders the nodes as a forest in preorder, the caller's own tree first, and
-// rolls each subtree up.
-func layoutTargetTree(byID map[string]*TargetNodeView, order []string, caller string) []TargetNodeView {
+// rolls each subtree up. A node is kept when keep says so or a node under it is kept.
+func layoutTargetTree(byID map[string]*TargetNodeView, order []string, caller string, keepNode func(*TargetNodeView) bool) []TargetNodeView {
 	children := map[string][]string{}
 	var roots []string
 	for _, id := range order {
@@ -276,17 +337,13 @@ func layoutTargetTree(byID map[string]*TargetNodeView, order []string, caller st
 		out = append(out, TargetNodeView{}) // placeholder: the node's roll-up is known after its children
 		team := n.TargetPaise
 		teamAchieved := n.AchievedPaise
-		keep := n.Active || n.TargetPaise != nil || n.AchievedPaise != 0 || len(n.Products) > 0
+		keep := keepNode(n)
 		kids := slices.Clone(children[id])
 		byName(kids)
 		for _, c := range kids {
 			ct, ca, ck := walk(c, depth+1)
 			if ct != nil {
-				v := *ct
-				if team != nil {
-					v += *team
-				}
-				team = &v
+				team = addPaise(team, *ct)
 			}
 			teamAchieved += ca
 			keep = keep || ck
@@ -304,11 +361,83 @@ func layoutTargetTree(byID map[string]*TargetNodeView, order []string, caller st
 	}
 	kept := make([]TargetNodeView, 0, len(out))
 	for _, n := range out {
-		if n.Depth >= 0 { // the idle leavers are marked -1
+		if n.Depth >= 0 { // the nodes left out are marked -1
 			kept = append(kept, n)
 		}
 	}
 	return kept
+}
+
+// CountTargetsToSetQuery asks how many members still need a target for a month from the caller.
+type CountTargetsToSetQuery struct {
+	TenantID tenant.ID
+	Reach    leadscope.Reach
+	Period   string
+}
+
+// CountTargetsToSetHandler counts the members a caller may set a target for who sell, are
+// active and have no target for the month (a plan with a value or product lines): the Home's
+// "targets to set" row. Exact over the same people the board shows, in a fixed number of reads
+// (the members, the sellers among them, the targets set), whatever the company's size.
+type CountTargetsToSetHandler struct {
+	reader TargetReader
+	people targetplan.MemberLister
+}
+
+// NewCountTargetsToSetHandler wires the handler.
+func NewCountTargetsToSetHandler(reader TargetReader, people targetplan.MemberLister) CountTargetsToSetHandler {
+	if reader == nil || people == nil {
+		panic("query: NewCountTargetsToSetHandler reader and people required")
+	}
+	return CountTargetsToSetHandler{reader: reader, people: people}
+}
+
+// Handle counts. A reach that covers nobody reads nothing.
+func (h CountTargetsToSetHandler) Handle(ctx context.Context, q CountTargetsToSetQuery) (int64, error) {
+	period, err := targetplan.ParsePeriod(q.Period)
+	if err != nil {
+		return 0, ErrInvalidPeriod
+	}
+	if !q.Reach.Any() {
+		return 0, nil
+	}
+	people, err := h.people.Members(ctx, q.TenantID, q.Reach.Team(), q.Reach.Company())
+	if err != nil {
+		return 0, fmt.Errorf("orders targets to set: members: %w", err)
+	}
+	reached := make([]string, 0, len(people))
+	for _, p := range people {
+		if p.Active && q.Reach.Covers(p.MembershipID, p.Rank) {
+			reached = append(reached, p.MembershipID)
+		}
+	}
+	if len(reached) == 0 {
+		return 0, nil
+	}
+	sellers, err := h.people.Sellers(ctx, q.TenantID, reached)
+	if err != nil {
+		return 0, fmt.Errorf("orders targets to set: sellers: %w", err)
+	}
+	var selling []string
+	for _, id := range reached {
+		if sellers[id] {
+			selling = append(selling, id)
+		}
+	}
+	if len(selling) == 0 {
+		return 0, nil
+	}
+	set, err := h.reader.SetMembers(ctx, tenancy.ID(q.TenantID.String()), period.String(), selling)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, id := range selling {
+		if !set[id] {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // TargetHistoryView is one member-month's trail.
@@ -333,7 +462,6 @@ type TargetHistoryRowView struct {
 // GetTargetHistoryQuery asks the trail of one member-month.
 type GetTargetHistoryQuery struct {
 	TenantID tenant.ID
-	CallerID string
 	Scope    leadscope.Scope
 	Member   string
 	Period   string
@@ -371,15 +499,23 @@ func (h GetTargetHistoryHandler) Handle(ctx context.Context, q GetTargetHistoryQ
 	if len(rows) == 0 {
 		return TargetHistoryView{}, ErrTargetHistoryNotFound
 	}
-	var pids, who []string
-	for _, r := range rows {
-		for _, l := range r.Lines {
-			pids = append(pids, l.ProductID)
+	// every product and changer once, however many versions name them
+	pids := ids.Distinct(func(yield func(string) bool) {
+		for _, r := range rows {
+			for _, l := range r.Lines {
+				if !yield(l.ProductID) {
+					return
+				}
+			}
 		}
-		if r.ChangedBy != "" {
-			who = append(who, r.ChangedBy)
+	})
+	who := ids.Distinct(func(yield func(string) bool) {
+		for _, r := range rows {
+			if r.ChangedBy != "" && !yield(r.ChangedBy) {
+				return
+			}
 		}
-	}
+	})
 	names := map[string]string{}
 	if len(pids) > 0 {
 		if names, err = h.products.ProductNames(ctx, q.TenantID, pids); err != nil {

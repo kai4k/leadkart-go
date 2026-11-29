@@ -147,7 +147,10 @@ func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) 
 
 	// Nothing is billed yet (the default basis counts invoices), and the orders placed are the
 	// "booked" measure: the company chooses which one its Home counts.
-	billed, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	pol, err := facts.Policy(t.Context(), tenancy.ID(tid))
+	require.NoError(t, err)
+	require.Equal(t, commercepolicy.TargetsBilled, pol.Basis, "the default basis, read with the policy")
+	billed, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, pol.Basis, from, to, 10)
 	require.NoError(t, err)
 	require.Empty(t, billed, "billed basis: no invoice, no sale")
 	booked := commercepolicy.Initial()
@@ -155,10 +158,13 @@ func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) 
 	booked.Policy.Targets.Basis = commercepolicy.TargetsBooked
 	_, err = adapters.NewPolicyReplicaRepository(pool, tx).StoreIfNewer(t.Context(), tid, booked)
 	require.NoError(t, err)
-
-	top, err := facts.TopProducts(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	pol, err = facts.Policy(t.Context(), tenancy.ID(tid))
 	require.NoError(t, err)
-	sellers, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	require.Equal(t, commercepolicy.TargetsBooked, pol.Basis)
+
+	top, err := facts.TopProducts(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, pol.Basis, from, to, 10)
+	require.NoError(t, err)
+	sellers, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, pol.Basis, from, to, 10)
 	require.NoError(t, err)
 	var byProduct, bySeller int64
 	for _, p := range top {
@@ -206,7 +212,8 @@ func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {
 	facts := adapters.NewHomeFacts(pool, pg.NewTransactor(pool))
 	got, err := facts.Policy(t.Context(), tenancy.ID(uuid.NewString()))
 	require.NoError(t, err)
-	require.Equal(t, homefacts.BusinessPolicy{OffsetMinutes: 330, CreditTermsDays: 30}, got, "no stored policy: the defaults (India offset, 30-day terms)")
+	require.Equal(t, homefacts.BusinessPolicy{OffsetMinutes: 330, CreditTermsDays: 30, Basis: commercepolicy.TargetsBilled}, got,
+		"no stored policy: the defaults (India offset, 30-day terms, billed)")
 }
 
 // realisticOrders is the size of the company the plan gate reads: 10,000 orders over nine months, 40
@@ -338,7 +345,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": monthFrom,
 			// the sales targets' statements: the same month, a rep's own members, the plans of a few months
 			"from_at": monthFrom, "to_at": monthFrom.AddDate(0, 1, 0), "restrict_members": restricted, "member_ids": repLeads,
-			"product_ids": repLeads, "period_from": "2026-07", "period_to": "2026-09",
+			"product_ids": repLeads, "period_from": "2026-07", "period_to": "2026-09", "period": "2026-09",
 		}
 	}
 	// Each statement must be served by its own index, exactly, for the whole company AND for a rep's
@@ -385,6 +392,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		{"sql/home_facts.sql", "HomeSalesBySellerBilled"}, {"sql/home_facts.sql", "HomeTopProductsBilled"},
 		{"sql/home_facts.sql", "HomeSalesByDayBilled"}, {"sql/home_facts.sql", "HomeSalesByDayBooked"},
 		{"sql/targets.sql", "BilledByMember"}, {"sql/targets.sql", "BookedByMember"}, {"sql/targets.sql", "ListTargetPlans"},
+		{"sql/targets.sql", "ListMembersWithTargetSet"},
 	} {
 		st := pgtest.ShippedStatement(t, file.path, file.name)
 		for _, restricted := range []bool{false, true} {

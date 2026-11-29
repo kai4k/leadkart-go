@@ -96,7 +96,7 @@ func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.
 	ordersports.AddRoutes(mux, log, ordersapp.Application{}, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
-	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, verifier, validator)
+	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
 	return httpmw.Recover(log)(mux)
 }
 

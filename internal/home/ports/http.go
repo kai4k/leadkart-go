@@ -9,6 +9,7 @@
 package ports
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -31,10 +32,14 @@ const (
 // composition root over Identity's queue, review RG1-I2); nil for a request it cannot bind.
 type ApprovalsFor func(r *http.Request) homefacts.ApprovalQueue
 
+// TargetReachFor resolves whom the caller sets sales targets for (Orders' own rule, bound by
+// the composition root so the Home counts exactly the members the targets grid offers).
+type TargetReachFor func(ctx context.Context, team leadscope.TeamReader) (leadscope.Reach, error)
+
 // AddRoutes registers the Home summary. team reads the reporting tree for the team
-// scope; approvals binds the caller to their approver queue; the handler is built by the
-// composition root.
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, team leadscope.TeamReader, approvals ApprovalsFor, verifier authn.Verifier, stampValidator authn.StampValidator) {
+// scope; approvals binds the caller to their approver queue; targetReach is the sales-target
+// reach (nil reaches nobody); the handler is built by the composition root.
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, team leadscope.TeamReader, approvals ApprovalsFor, targetReach TargetReachFor, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
@@ -45,10 +50,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, tea
 	// X-Tenant-Id scope is refused (403 tenant_scope_not_supported), as on the other
 	// routes whose authority is decided inline.
 	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
-	mux.Handle("GET /api/v1/home/summary", authn.RejectTenantScope(signedIn(handleSummary(log, h, team, approvals))))
+	mux.Handle("GET /api/v1/home/summary", authn.RejectTenantScope(signedIn(handleSummary(log, h, team, approvals, targetReach))))
 }
 
-func handleSummary(log *slog.Logger, h query.SummaryHandler, team leadscope.TeamReader, approvals ApprovalsFor) http.Handler {
+func handleSummary(log *slog.Logger, h query.SummaryHandler, team leadscope.TeamReader, approvals ApprovalsFor, targetReach TargetReachFor) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenantID, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
@@ -73,6 +78,9 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team leadscope.Team
 		}
 		if approvals != nil {
 			q.Approvals = approvals(r)
+		}
+		if targetReach != nil {
+			q.TargetReach = func(ctx context.Context) (leadscope.Reach, error) { return targetReach(ctx, team) }
 		}
 		s, err := h.Handle(r.Context(), q)
 		if err != nil {

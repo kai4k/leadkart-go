@@ -7,12 +7,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-// The basis of "achieved" (the company setting targets.basis).
-const (
-	BasisBilled = "billed"
-	BasisBooked = "booked"
-)
-
 // PlanRow is one stored plan.
 type PlanRow struct {
 	MembershipID string
@@ -41,6 +35,7 @@ type MemberProductQty struct {
 // BoardRequest is one read of the targets board: the plans of the months, what the members
 // achieved in the window, and the boxes of the products the plans name.
 type BoardRequest struct {
+	// Basis is the company's targets.basis (commercepolicy.TargetsBilled or TargetsBooked).
 	Basis string
 	// PeriodFrom and PeriodTo are the months (YYYY-MM, inclusive) whose plans are read.
 	PeriodFrom, PeriodTo string
@@ -60,7 +55,8 @@ type BoardData struct {
 	Products []MemberProductQty
 }
 
-// HistoryLine is a product line in a history row.
+// HistoryLine is a product line in a history row: the shape the history's lines are stored in
+// (the adapter writes and reads exactly this).
 type HistoryLine struct {
 	ProductID string `json:"product_id"`
 	Quantity  int64  `json:"quantity"`
@@ -81,7 +77,7 @@ type HistoryRow struct {
 type TargetReader interface {
 	Board(ctx context.Context, tenantID tenancy.ID, req BoardRequest) (BoardData, error)
 	History(ctx context.Context, tenantID tenancy.ID, member, period string) ([]HistoryRow, error)
-	// Goals is the stored money value of each member in scope for one month (members with
-	// none are absent), for the Home.
-	Goals(ctx context.Context, tenantID tenancy.ID, period string, members []string, all bool) (map[string]int64, error)
+	// SetMembers answers which of the members have a target for one month: a plan with a value
+	// or with product lines (a cleared plan is none).
+	SetMembers(ctx context.Context, tenantID tenancy.ID, period string, members []string) (map[string]bool, error)
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -187,8 +188,14 @@ func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 			_, err := orders.CollectedByDay(t.Context(), tid, all, now.AddDate(0, 0, -7), now, 330)
 			return err
 		},
-		"orders.TopProducts(month)":   func() error { _, err := orders.TopProducts(t.Context(), tid, all, month, nextMonth, 5); return err },
-		"orders.SalesBySeller(month)": func() error { _, err := orders.SalesBySeller(t.Context(), tid, all, month, nextMonth, 5); return err },
+		"orders.TopProducts(month)": func() error {
+			_, err := orders.TopProducts(t.Context(), tid, all, commercepolicy.TargetsBilled, month, nextMonth, 5)
+			return err
+		},
+		"orders.SalesBySeller(month)": func() error {
+			_, err := orders.SalesBySeller(t.Context(), tid, all, commercepolicy.TargetsBilled, month, nextMonth, 5)
+			return err
+		},
 		"orders.RecentPayments":       func() error { _, err := orders.RecentPayments(t.Context(), tid, all, 6); return err },
 		"dispatch.State": func() error {
 			_, err := dispatch.State(t.Context(), tid, all, now, now.AddDate(0, 0, -1), 8, 3)

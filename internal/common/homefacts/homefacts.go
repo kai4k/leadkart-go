@@ -15,6 +15,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
@@ -56,11 +57,14 @@ type WaitingOrders struct {
 }
 
 // BusinessPolicy is the part of the company's commerce policy the Home reads: the
-// business-day offset from UTC (the clock "today" and "this month" run on) and the
-// default credit terms (the only due date Go knows: per-customer terms do not exist).
+// business-day offset from UTC (the clock "today" and "this month" run on), the
+// default credit terms (the only due date Go knows: per-customer terms do not exist),
+// and the sales basis (targets.basis: "billed" or "booked"), read once per Home and
+// handed to every sales fact so one answer reads one basis.
 type BusinessPolicy struct {
 	OffsetMinutes   int
 	CreditTermsDays int
+	Basis           string
 }
 
 // ReceivableBuckets is how many paise are owed, by the age of the invoice in whole days
@@ -137,11 +141,12 @@ type OrdersFacts interface {
 	CollectedByDay(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, offsetMinutes int) ([]DayAmount, error)
 	// RecentPayments returns the newest payments received, at most limit.
 	RecentPayments(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]PaymentRow, error)
-	// TopProducts is the best-selling products of the orders placed in [from, to).
-	TopProducts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]ProductSale, error)
-	// SalesBySeller is what each team member sold in [from, to) (on the company's target
-	// basis: billed, or orders placed), credited to the order's seller.
-	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
+	// TopProducts is the best-selling products of [from, to) on the sales basis
+	// ([BusinessPolicy.Basis]: billed, or orders placed).
+	TopProducts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, basis string, from, to time.Time, limit int) ([]ProductSale, error)
+	// SalesBySeller is what each team member sold in [from, to) on the sales basis,
+	// credited to the order's seller.
+	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, basis string, from, to time.Time, limit int) ([]SellerSale, error)
 	// Customers answers, for each order id, the order's customer lead and size (the
 	// company's own orders, for the Dispatch rows): a primary-key lookup per id, one call.
 	// An order outside the lead restriction is left out (defence in depth: the Dispatch
@@ -151,12 +156,19 @@ type OrdersFacts interface {
 	// with none is absent. With nothing set the map is empty.
 	Goals(ctx context.Context, tenantID tenancy.ID, period string, m MemberRestriction) (map[string]int64, error)
 	// MemberSales is what each member in scope sold in [from, to), credited to the order's
-	// seller, on the company's target basis; a member with no sale is absent.
-	MemberSales(ctx context.Context, tenantID tenancy.ID, m MemberRestriction, from, to time.Time) (map[string]int64, error)
+	// seller, on the sales basis; a member with no sale is absent.
+	MemberSales(ctx context.Context, tenantID tenancy.ID, m MemberRestriction, basis string, from, to time.Time) (map[string]int64, error)
 	// SalesByDay is what was sold per business day in [from, to) inside the lead restriction,
-	// on the company's target basis; Day counts whole days since from. Days with nothing are
-	// left out.
-	SalesByDay(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time) ([]DayIndexAmount, error)
+	// on the sales basis; Day counts whole days since from. Days with nothing are left out.
+	SalesByDay(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, basis string, from, to time.Time) ([]DayIndexAmount, error)
+}
+
+// TargetCounter is what Orders states about the sales targets a caller sets, for the Home. It
+// is bound at the composition root (the people are Identity's and CRM's data).
+type TargetCounter interface {
+	// ToSet counts the members reach covers who sell, are active and have no target for the
+	// month (YYYY-MM): exact, in a fixed number of reads. A reach that covers nobody is 0.
+	ToSet(ctx context.Context, tenantID tenancy.ID, reach leadscope.Reach, period string) (int64, error)
 }
 
 // MemberRestriction limits a read to a set of members (the caller's scope). All is the whole

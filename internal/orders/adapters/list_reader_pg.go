@@ -43,21 +43,6 @@ func listLead(lead string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(id), nil
 }
 
-// listLeadIDs maps the scope's lead ids to the uuid array of the list statements. Never
-// nil: a nil array binds as NULL and `= ANY(NULL)` would match nothing by accident
-// rather than by rule.
-func listLeadIDs(ids []string) ([]pgtype.UUID, error) {
-	out := make([]pgtype.UUID, 0, len(ids))
-	for _, s := range ids {
-		id, err := uuid.Parse(s)
-		if err != nil {
-			return nil, fmt.Errorf("orders list: parse scoped lead id %q: %w", s, err)
-		}
-		out = append(out, pgconv.PgUUID(id))
-	}
-	return out, nil
-}
-
 // OrderReader is the pgx/sqlc-backed [query.OrderReader]. Tenant-scoped twice:
 // the statement filters tenant_id and the tx binds the tenant GUC so RLS holds.
 type OrderReader struct {
@@ -86,7 +71,8 @@ func (r *OrderReader) ListOrders(ctx context.Context, tenantID tenant.ID, f quer
 	if err != nil {
 		return nil, err
 	}
-	leadIDs, err := listLeadIDs(f.LeadIDs)
+	// never nil: a nil array binds as NULL and `= ANY(NULL)` would match nothing by accident
+	leadIDs, err := pgconv.ParseUUIDs("orders list: scoped lead id", f.LeadIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +136,7 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 	if err != nil {
 		return nil, err
 	}
-	leadIDs, err := listLeadIDs(f.LeadIDs)
+	leadIDs, err := pgconv.ParseUUIDs("orders list: scoped lead id", f.LeadIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -88,6 +88,10 @@ type Query struct {
 	// The approvals widget and the permission-requests row of "today" follow it exactly
 	// (review RG1-I2), never a permission alone.
 	Approvals homefacts.ApprovalQueue
+	// TargetReach resolves whom the caller sets sales targets for (authn.ResolveReach over
+	// orders.targets.manage), bound by the port and read only when the "targets to set" row is
+	// asked (from day 25); nil reaches nobody.
+	TargetReach func(ctx context.Context) (leadscope.Reach, error)
 }
 
 // decides reports whether the caller may decide any permission request.
@@ -114,11 +118,14 @@ type Deps struct {
 	Inventory homefacts.InventoryFacts
 	Reminders homefacts.ReminderReader
 	Identity  homefacts.IdentityReader
-	Now       func() time.Time
+	// Targets counts the members still without next month's target (the "targets to set" row).
+	Targets homefacts.TargetCounter
+	Now     func() time.Time
 }
 
 // SummaryHandler composes the Home.
 type SummaryHandler struct {
+	targets   homefacts.TargetCounter
 	orders    homefacts.OrdersFacts
 	leads     leadcontact.ContactReader
 	companies homefacts.CompanyNamer
@@ -132,14 +139,14 @@ type SummaryHandler struct {
 
 // NewSummaryHandler wires the handler.
 func NewSummaryHandler(d Deps) SummaryHandler {
-	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil {
+	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil || d.Targets == nil {
 		panic("query: NewSummaryHandler needs its facts and the lead source")
 	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
 	return SummaryHandler{
-		orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
+		targets: d.Targets, orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
 		dispatch: d.Dispatch, inventory: d.Inventory, reminders: d.Reminders, identity: d.Identity, now: d.Now,
 	}
 }
@@ -250,12 +257,16 @@ type gathered struct {
 type targetFacts struct {
 	// goals are the targets of the members in scope for this month (a member with none is absent).
 	goals map[string]int64
+	// teamSales is what each member in scope sold this month (the team card measured against
+	// the targets); a member with no sale is absent.
+	teamSales map[string]int64
 	// byDay is what was sold per business day from the start of last month to now.
 	byDay []homefacts.DayIndexAmount
 	// ownGoal and ownSold are the caller's own target and sales this month.
 	ownGoal *int64
 	ownSold int64
-	// toSet is how many members in scope have no target for next month (asked from day 25).
+	// toSet is how many members the caller sets targets for still have none for next month
+	// (asked from day 25).
 	toSet int64
 }
 
@@ -266,15 +277,18 @@ func (q Query) memberScope() homefacts.MemberRestriction {
 }
 
 // gatherTargets starts the target facts the wanted widgets need, each goroutine writing its own
-// variable; the returned function composes them and is called after the group has waited.
+// variable; the returned function composes them and is called after the group has waited. The
+// caller's own target and sales come out of the scope's reads when those run (every scope holds
+// the caller), so the Home reads each fact once.
 func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group, q Query, r homefacts.LeadRestriction, clk clock, n needs) func() targetFacts {
 	var (
-		goals   map[string]int64
-		byDay   []homefacts.DayIndexAmount
-		ownGoal *int64
-		ownSold int64
+		goals, teamSales   map[string]int64
+		ownGoals, ownSales map[string]int64
+		byDay              []homefacts.DayIndexAmount
+		toSet              int64
 	)
 	period := clk.monthStart.Format(periodLayout)
+	basis := clk.policy.Basis
 	if n.goals {
 		group.Go(func() error {
 			v, err := h.orders.Goals(ctx, q.TenantID, period, q.memberScope())
@@ -282,67 +296,60 @@ func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group
 			return wrap("targets", err)
 		})
 	}
+	if n.teamSales {
+		group.Go(func() error {
+			v, err := h.orders.MemberSales(ctx, q.TenantID, q.memberScope(), basis, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			teamSales = v
+			return wrap("team sales", err)
+		})
+	}
 	if n.salesByDay {
 		group.Go(func() error {
-			v, err := h.orders.SalesByDay(ctx, q.TenantID, r, clk.prevMonthStart.UTC(), clk.monthEnd.UTC())
+			v, err := h.orders.SalesByDay(ctx, q.TenantID, r, basis, clk.prevMonthStart.UTC(), clk.monthEnd.UTC())
 			byDay = v
 			return wrap("sales by day", err)
 		})
 	}
-	if n.ownTarget {
-		own := homefacts.MemberRestriction{Members: []string{q.MembershipID}}
+	own := homefacts.MemberRestriction{Members: []string{q.MembershipID}}
+	if n.ownTarget && !n.goals {
 		group.Go(func() error {
 			v, err := h.orders.Goals(ctx, q.TenantID, period, own)
-			if g, ok := v[q.MembershipID]; ok {
-				ownGoal = &g
-			}
+			ownGoals = v
 			return wrap("own target", err)
 		})
+	}
+	if n.ownTarget && !n.teamSales {
 		group.Go(func() error {
-			v, err := h.orders.MemberSales(ctx, q.TenantID, own, clk.monthStart.UTC(), clk.monthEnd.UTC())
-			ownSold = v[q.MembershipID]
+			v, err := h.orders.MemberSales(ctx, q.TenantID, own, basis, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			ownSales = v
 			return wrap("own sales", err)
 		})
 	}
-	var toSet int64
-	if n.nextTargets && clk.today.Day() >= targetsToSetFromDay {
+	if n.nextTargets && clk.today.Day() >= targetsToSetFromDay && q.TargetReach != nil {
 		group.Go(func() error {
-			v, err := h.membersWithoutNextTarget(ctx, q, clk)
+			reach, err := q.TargetReach(ctx)
+			if err != nil {
+				return wrap("targets reach", err)
+			}
+			v, err := h.targets.ToSet(ctx, q.TenantID, reach, clk.monthEnd.Format(periodLayout))
 			toSet = v
 			return wrap("targets to set", err)
 		})
 	}
 	return func() targetFacts {
-		return targetFacts{goals: goals, byDay: byDay, ownGoal: ownGoal, ownSold: ownSold, toSet: toSet}
-	}
-}
-
-// membersWithoutNextTarget counts the members in the caller's scope that have no target for next
-// month, the caller excluded (nobody sets their own). A restricted scope names its members, so the
-// count is exact over those still active; the whole company is counted from its active members.
-func (h SummaryHandler) membersWithoutNextTarget(ctx context.Context, q Query, clk clock) (int64, error) {
-	next := clk.monthEnd.Format(periodLayout)
-	m := q.memberScope()
-	planned, err := h.orders.Goals(ctx, q.TenantID, next, m)
-	if err != nil {
-		return 0, err
-	}
-	if m.All {
-		active, err := h.identity.ActiveMembers(ctx, q.TenantID)
-		if err != nil {
-			return 0, err
+		f := targetFacts{goals: goals, teamSales: teamSales, byDay: byDay, toSet: toSet}
+		if n.goals {
+			ownGoals = goals
 		}
-		return max(0, active-1-int64(len(planned))), nil
-	}
-	var n int64
-	for _, id := range m.Members {
-		if id != q.MembershipID && q.Scope.MayAssignTo(id) {
-			if _, has := planned[id]; !has {
-				n++
-			}
+		if n.teamSales {
+			ownSales = teamSales
 		}
+		if g, ok := ownGoals[q.MembershipID]; ok && n.ownTarget {
+			f.ownGoal = &g
+		}
+		f.ownSold = ownSales[q.MembershipID]
+		return f
 	}
-	return n, nil
 }
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
@@ -416,7 +423,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.topProducts > 0 {
 		group.Go(func() error {
-			v, err := h.orders.TopProducts(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.topProducts)
+			v, err := h.orders.TopProducts(gctx, q.TenantID, r, clk.policy.Basis, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.topProducts)
 			topSales = v
 			return wrap("top products", err)
 		})
@@ -465,7 +472,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.sellerRows > 0 {
 		group.Go(func() error {
-			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.sellerRows)
+			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.policy.Basis, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.sellerRows)
 			sellers = v
 			return wrap("sales by seller", err)
 		})
@@ -474,10 +481,11 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	if err := group.Wait(); err != nil {
 		return gathered{}, "", err
 	}
+	t := targets()
 	return gathered{
-		targetFacts: targets(),
+		targetFacts: t,
 		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
-		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: sellers,
+		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: teamRowsOf(sellers, t),
 		todayCounts: todayCounts, members: members,
 	}, name, nil
 }

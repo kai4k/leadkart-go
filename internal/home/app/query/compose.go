@@ -2,6 +2,7 @@ package query
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"time"
 
@@ -208,6 +209,31 @@ func composeTargets(w *Widgets, want wanted, clk clock, g gathered, nm resolved)
 	if want.target {
 		w.Target = ownTarget(clk, g)
 	}
+}
+
+// teamRowsOf is who the team card shows. Once targets are set in the scope, it is the members
+// who have one, the furthest behind first (the smallest share of their target sold; the card's
+// purpose is "who needs a push"), each measured against their own target, so one card never
+// mixes two scales; a member with a target and no sale is the first shown, not left out. With
+// no target set it is the best sellers of the month (each measured against the best).
+func teamRowsOf(sellers []homefacts.SellerSale, t targetFacts) []homefacts.SellerSale {
+	if len(t.goals) == 0 || t.teamSales == nil {
+		return sellers
+	}
+	rows := make([]homefacts.SellerSale, 0, len(t.goals))
+	for m := range t.goals {
+		rows = append(rows, homefacts.SellerSale{MembershipID: m, SoldPaise: t.teamSales[m]})
+	}
+	share := func(s homefacts.SellerSale) float64 {
+		if goal := t.goals[s.MembershipID]; goal > 0 {
+			return float64(s.SoldPaise) / float64(goal)
+		}
+		return math.Inf(1) // a zero target is met: never "behind"
+	}
+	slices.SortFunc(rows, func(a, b homefacts.SellerSale) int {
+		return cmp.Or(cmp.Compare(share(a), share(b)), cmp.Compare(a.MembershipID, b.MembershipID))
+	})
+	return rows[:min(len(rows), teamRows)]
 }
 
 // teamPerformance is what each member sold this month, with the member's target when one is

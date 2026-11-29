@@ -828,7 +828,6 @@ AND    occurred_at >= $2::timestamptz
 AND    occurred_at <  $3::timestamptz
 AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
 GROUP  BY seller_membership_id
-HAVING sum(paise) > 0
 ORDER  BY sold_paise DESC, seller_membership_id
 LIMIT  $6
 `
@@ -848,7 +847,9 @@ type HomeSalesBySellerBilledRow struct {
 }
 
 // The "billed" twin of HomeSalesBySeller: what each member billed in the window (invoice lines
-// less credit notes, pre-tax) from the sales ledger, inside the lead restriction.
+// less credit notes, pre-tax) from the sales ledger, inside the lead restriction. Like the booked
+// twin, every member with a row is listed, a member whose credit notes outweigh their invoices
+// (net negative) included: the two bases show the same people.
 func (q *Queries) HomeSalesBySellerBilled(ctx context.Context, arg HomeSalesBySellerBilledParams) ([]HomeSalesBySellerBilledRow, error) {
 	rows, err := q.db.Query(ctx, homeSalesBySellerBilled,
 		arg.TenantID,
