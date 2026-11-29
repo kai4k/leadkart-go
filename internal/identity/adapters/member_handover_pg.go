@@ -79,7 +79,7 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 		plan = []byte("{}")
 	}
 	p := db.InsertMemberHandoverParams{
-		Plan: plan,
+		Plan:   plan,
 		Reason: h.Reason, WorkTo: string(h.WorkTo),
 		ReportsMoved: int32(h.ReportsMoved), ReportsSkipped: int32(h.ReportsSkipped), //nolint:gosec // bounded by a company's size
 		RequestsCancelled: int32(h.RequestsCancelled), //nolint:gosec // bounded by a member's open requests
@@ -155,12 +155,12 @@ func (s *MemberHandoverPG) InsertResult(ctx context.Context, r command.HandoverR
 
 // handoverRow is the columns both latest-handover reads answer (sqlc gives each its own row type).
 type handoverRow struct {
-	id, createdBy, lead, target, reportsTo                 pgtype.UUID
-	workTo                                                 string
-	reportsMoved, reportsSkipped, cancelled, waiting       int32
-	movedReports                                           []pgtype.UUID
-	createdAt, lastRetryAt                                 pgtype.Timestamptz
-	plan                                                   []byte
+	id, createdBy, lead, target, reportsTo           pgtype.UUID
+	workTo                                           string
+	reportsMoved, reportsSkipped, cancelled, waiting int32
+	movedReports                                     []pgtype.UUID
+	createdAt, lastRetryAt                           pgtype.Timestamptz
+	plan                                             []byte
 }
 
 func handoverViewOf(row handoverRow) *query.HandoverView {

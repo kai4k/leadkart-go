@@ -740,6 +740,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
 		Team:     newProductionHierarchyReader(tx),
 	})
+	retryHandover := command.NewRetryHandoverHandler(tx, authorityLock, memberships, roles, persons, memberHandovers, memberHandovers,
+		adapters.NewOutboxEnqueuer(), now, func() string { return ids.NewV7().String() })
 
 	// Read-side adapters per ADR 00xx boundary discipline (app/query/
 	// depends on the interface; concrete sqlc-aware impl lives in
@@ -883,8 +885,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 
 				UpdateUserProfile:              command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
 				DeactivateUser:                 deactivateUser,
-				RetryHandover: command.NewRetryHandoverHandler(tx, authorityLock, memberships, roles, persons, memberHandovers, memberHandovers,
-					adapters.NewOutboxEnqueuer(), now, func() string { return ids.NewV7().String() }),
+				RetryHandover:                  retryHandover,
 				ReactivateUser:                 command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, now),
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
