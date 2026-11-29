@@ -53,8 +53,10 @@ type SkippedReport struct {
 // TransferReportsResult lists who moved and who did not. A skipped report is not an error:
 // the others still moved.
 type TransferReportsResult struct {
-	Moved   []membership.ID
-	Skipped []SkippedReport
+	// NewManager is who the reports moved under (the default resolved when the caller named none).
+	NewManager membership.ID
+	Moved      []membership.ID
+	Skipped    []SkippedReport
 }
 
 // TransferReportsHandler runs the bulk manager change.
@@ -100,36 +102,46 @@ func (h TransferReportsHandler) Handle(ctx context.Context, cmd TransferReportsC
 	now := h.w.now()
 	var out TransferReportsResult
 	err := h.w.locked(ctx, cmd.TenantID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor) error {
-		plan, err := h.plan(ctx, cmd, actor, now)
-		if err != nil {
-			return err
-		}
-		// Every decision is made before the first write: nothing a write does can change what a
-		// later report's decision read, and a refusal leaves the call untouched.
-		out = plan.result
-		batch := h.newBatchID()
-		rows := make([]membership.ReportingChange, 0, len(plan.movers))
-		for _, id := range plan.movers {
-			if err := h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, id, func(m *membership.Membership) (bool, error) {
-				prev := m.ReportsTo()
-				if err := m.AssignManager(plan.newManager, now); err != nil {
-					return false, err
-				}
-				if prev != plan.newManager {
-					rows = append(rows, reportingChange(actor, cmd.TenantID, id, prev, plan.newManager, cmd.Reason, batch, now))
-				}
-				return true, nil
-			}); err != nil {
-				return err
-			}
-			out.Moved = append(out.Moved, id)
-		}
-		return h.log.record(ctx, rows...)
+		var err error
+		out, err = h.transferWithin(ctx, cmd, actor, now)
+		return err
 	})
 	if err != nil {
 		return TransferReportsResult{}, translateAuthorityWrite("transfer_reports", err)
 	}
 	return out, nil
+}
+
+// transferWithin is the body of [TransferReportsHandler.Handle] for a caller that already holds
+// the tenant authority lock and its transaction (the deactivation that moves a leaver's reports,
+// ADR 0077); actor is the fresh actor of that lock.
+func (h TransferReportsHandler) transferWithin(ctx context.Context, cmd TransferReportsCommand, actor authority.Actor, now time.Time) (TransferReportsResult, error) {
+	plan, err := h.plan(ctx, cmd, actor, now)
+	if err != nil {
+		return TransferReportsResult{}, err
+	}
+	// Every decision is made before the first write: nothing a write does can change what a
+	// later report's decision read, and a refusal leaves the call untouched.
+	out := plan.result
+	out.NewManager = plan.newManager
+	batch := h.newBatchID()
+	rows := make([]membership.ReportingChange, 0, len(plan.movers))
+	for _, id := range plan.movers {
+		if err := h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, id, func(m *membership.Membership) (bool, error) {
+			prev := m.ReportsTo()
+			if err := m.AssignManager(plan.newManager, now); err != nil {
+				return false, err
+			}
+			if prev != plan.newManager {
+				rows = append(rows, reportingChange(actor, cmd.TenantID, id, prev, plan.newManager, cmd.Reason, batch, now))
+			}
+			return true, nil
+		}); err != nil {
+			return TransferReportsResult{}, err
+		}
+		out.Moved = append(out.Moved, id)
+	}
+	return out, h.log.record(ctx, rows...)
 }
 
 // transferPlan is every decision of one call, made before anything is written.

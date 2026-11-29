@@ -1,0 +1,148 @@
+package command_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest/permissionrequesttest"
+)
+
+type recordingHandoverStore struct{ rows []command.HandoverRecord }
+
+func (s *recordingHandoverStore) Insert(_ context.Context, h command.HandoverRecord) error {
+	s.rows = append(s.rows, h)
+	return nil
+}
+
+func (s *recordingHandoverStore) InsertResult(context.Context, command.HandoverResult) error {
+	return nil
+}
+
+type handoverWorld struct {
+	*transferWorld
+	requests *permissionrequesttest.FakeRepository
+	store    *recordingHandoverStore
+	h        command.DeactivateUserHandler
+}
+
+func newHandoverWorld(t *testing.T) *handoverWorld {
+	t.Helper()
+	w := &handoverWorld{transferWorld: newTransferWorld(t, true), requests: permissionrequesttest.NewFakeRepository(), store: &recordingHandoverStore{}}
+	w.h = command.NewDeactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, awClock).WithHandover(command.HandoverDeps{
+		Requests: w.requests, Store: w.store, Transfer: w.transferWorld.h,
+		NewID: func() string { return "0190a000-0000-7000-8000-0000000000d1" },
+	})
+	return w
+}
+
+func (w *handoverWorld) raise(t *testing.T, requester membership.ID) *permissionrequest.Request {
+	t.Helper()
+	r, err := permissionrequest.New("0190a000-0000-7000-8000-0000000000c1", awTenant, requester,
+		permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), 7, "needed for the quarterly close", awClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.requests.Add(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (w *handoverWorld) deactivate(t *testing.T, ho *command.HandoverRequest) error {
+	t.Helper()
+	return w.h.Handle(t.Context(), command.DeactivateUserCommand{
+		TenantID: awTenant, MembershipID: w.leaver.ID(), Reason: "resigned", Actor: w.adminActor(t), Handover: ho,
+	})
+}
+
+// ADR 0077: one deactivation settles, in its own transaction, what identity owns: the leaver's
+// pending requests end Cancelled with their cause, their reports move under the team lead, and
+// the plan is stored (the event carries it to CRM and Tasks).
+func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	req := w.raise(t, w.leaver.ID())
+
+	if err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToManager}); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	if w.leaver.Status() != membership.StatusInactive {
+		t.Fatal("not deactivated")
+	}
+	got, _ := w.requests.GetByID(t.Context(), awTenant, req.ID())
+	if got.State() != permissionrequest.StateCancelled || got.DecisionReason() != permissionrequest.CancelCauseRequesterLeft {
+		t.Fatalf("request: %s / %q", got.State(), got.DecisionReason())
+	}
+	for _, r := range []*membership.Membership{w.exec1, w.exec2} {
+		if m := w.managerOf(t, r); m != w.mgrM.ID() {
+			t.Errorf("report %s is under %s, want the team lead %s", r.ID(), m, w.mgrM.ID())
+		}
+	}
+	if len(w.store.rows) != 1 {
+		t.Fatalf("handover rows: %d", len(w.store.rows))
+	}
+	row := w.store.rows[0]
+	if row.WorkTo != membership.HandoverToManager || row.WorkTarget != w.mgrM.ID() || row.ReportsMoved != 2 || row.RequestsCancelled != 1 || row.ReportsTo != w.mgrM.ID() {
+		t.Fatalf("row: %+v", row)
+	}
+	evs := w.leaver.PullEvents()
+	var plan membership.HandoverPlan
+	for _, e := range evs {
+		if d, ok := e.(membership.DeactivatedEvent); ok {
+			plan = d.Handover
+		}
+	}
+	if plan.ID == "" || plan.To != membership.HandoverToManager || plan.Target != w.mgrM.ID() {
+		t.Fatalf("the event carries no plan: %+v", plan)
+	}
+}
+
+// A named receiver who is not an active member is refused before anything is written.
+func TestDeactivateUser_HandoverRefusesAnIneligibleReceiver(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	req := w.raise(t, w.leaver.ID())
+	for name, to := range map[string]membership.ID{"the leaver": w.leaver.ID(), "nobody": "0190a000-0000-7000-8000-0000000000ff"} {
+		err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: to})
+		if !errors.Is(err, command.ErrHandoverAssigneeNotEligible) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	got, _ := w.requests.GetByID(t.Context(), awTenant, req.ID())
+	if w.leaver.Status() != membership.StatusActive || got.State() != permissionrequest.StatePending || len(w.store.rows) != 0 {
+		t.Fatal("a refused plan wrote something")
+	}
+}
+
+// A named member gets the work; reports go to the manager the admin names.
+func TestDeactivateUser_HandoverToANamedMember(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	if err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: w.tl2.ID(), ReportsToID: w.tl2.ID()}); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	row := w.store.rows[0]
+	if row.WorkTarget != w.tl2.ID() || row.ReportsTo != w.tl2.ID() {
+		t.Fatalf("row: %+v", row)
+	}
+	if m := w.managerOf(t, w.exec1); m != w.tl2.ID() {
+		t.Errorf("report under %s, want %s", m, w.tl2.ID())
+	}
+}
+
+// Without a plan the deactivation is exactly what it was: nothing else is written.
+func TestDeactivateUser_WithoutAPlanWritesNoHandover(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	if err := w.deactivate(t, nil); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	if len(w.store.rows) != 0 || w.managerOf(t, w.exec1) != w.leaver.ID() {
+		t.Fatal("a deactivation without a plan moved something")
+	}
+}

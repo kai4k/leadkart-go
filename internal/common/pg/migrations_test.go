@@ -134,11 +134,13 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		// common.outbox relay (migration 20260604000002).
 		"processed_messages",                                           // 20260507000001
 		"roles", "role_assignments", "membership_permission_overrides", // 20260507000002
-		"permission_requests",    // 20260523000003 (Wave 9.1e / ADR 0055)
-		"role_hierarchy_edges",   // 20260523000007 (Wave 9.4 / ADR 0058)
-		"login_phantom_failures", // 20261120000004 (failed-login counter of unusable addresses / ADR 0068 D12)
-		"person_preferences",     // 20261126000002 (the look a person keeps across devices)
-		"reporting_line_history", // 20261126100001 (every manager change of a member / ADR 0076 L12)
+		"permission_requests",     // 20260523000003 (Wave 9.1e / ADR 0055)
+		"role_hierarchy_edges",    // 20260523000007 (Wave 9.4 / ADR 0058)
+		"login_phantom_failures",  // 20261120000004 (failed-login counter of unusable addresses / ADR 0068 D12)
+		"person_preferences",      // 20261126000002 (the look a person keeps across devices)
+		"reporting_line_history",  // 20261126100001 (every manager change of a member / ADR 0076 L12)
+		"member_handovers",        // 20261130010001 (the plan a deactivation carried for the leaver's work / ADR 0077)
+		"member_handover_results", // 20261130010001 (what each module did with it / ADR 0077)
 	}
 	var count int
 	if err := db.QueryRow(`

@@ -279,6 +279,10 @@ const (
 	// close a reporting cycle (ADR 0069 H4). 422 surface.
 	ErrCodeManagerNotEligible = "manager_not_eligible"
 
+	// ErrCodeAssigneeNotEligible — the member named to receive a leaver's work is not an active
+	// member of the company other than the leaver (ADR 0077). 422 surface; nothing was written.
+	ErrCodeAssigneeNotEligible = "assignee_not_eligible"
+
 	// ErrCodeRoleLevelBreaksReporting — re-levelling a role would leave one of
 	// its active holders not strictly junior to their manager, or a direct
 	// report of a holder not strictly junior to the holder (ADR 0069 H3).

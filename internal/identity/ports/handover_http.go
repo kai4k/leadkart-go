@@ -1,0 +1,97 @@
+package ports
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/app"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+)
+
+// parseHandoverRequest turns the dialog's choice into the command's; an absent body means the team
+// lead (ADR 0077). A malformed id or an unknown target is a 400 with nothing written.
+func parseHandoverRequest(w http.ResponseWriter, in *HandoverRequestDto) (*command.HandoverRequest, bool) {
+	out := &command.HandoverRequest{WorkTo: membership.HandoverToManager}
+	if in == nil {
+		return out, true
+	}
+	if in.Work.To != "" {
+		to := membership.HandoverTo(in.Work.To)
+		if !to.Valid() {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "handover.work.to must be manager, member or auto")
+			return nil, false
+		}
+		out.WorkTo = to
+	}
+	for _, f := range []struct {
+		raw string
+		dst *membership.ID
+		key string
+	}{
+		{in.Work.MembershipID, &out.WorkMemberID, "handover.work.membership_id"},
+		{in.ReportsToMembershipID, &out.ReportsToID, "handover.reports_to_membership_id"},
+	} {
+		if f.raw == "" {
+			continue
+		}
+		id, ok := authn.CanonicalID(f.raw)
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, f.key+" must be a UUID")
+			return nil, false
+		}
+		*f.dst = membership.ID(id)
+	}
+	if out.WorkTo == membership.HandoverToMember && out.WorkMemberID.IsZero() {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "handover.work.membership_id is required when handover.work.to is member")
+		return nil, false
+	}
+	return out, true
+}
+
+// projectHandoverToDto is the wire form of a leaver's handover; nil for none.
+func projectHandoverToDto(v *query.HandoverView) *UserHandoverDto {
+	if v == nil {
+		return nil
+	}
+	out := &UserHandoverDto{
+		ID: v.ID, Status: v.Status(), RequestsCancelled: v.RequestsCancelled,
+		Reports: HandoverReportsDto{To: v.ReportsTo.String(), Moved: v.ReportsMoved, Skipped: v.ReportsSkipped},
+		Work:    make([]HandoverWorkResultDto, 0, len(v.Results)),
+	}
+	for _, r := range v.Results {
+		out.Work = append(out.Work, HandoverWorkResultDto{Kind: r.Kind, To: r.Target.String(), Chosen: r.Chosen, Assigned: r.Assigned, Left: r.Remaining})
+	}
+	return out
+}
+
+// handleGetHandoverPreview serves GET /users/{userId}/handover-preview: what deactivating the
+// member would do. It is gated like the deactivation itself.
+func handleGetHandoverPreview(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		id, ok := parseUserIDPath(w, r)
+		if !ok {
+			return
+		}
+		v, err := a.Queries.HandoverPreview.Handle(r.Context(), query.HandoverPreviewQuery{TenantID: tenant.ID(tid), MembershipID: id})
+		if err != nil {
+			writeUserReadError(w, log, r, err)
+			return
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, HandoverPreviewDto{
+			EffectiveManager: v.EffectiveManager.String(), DirectReports: v.DirectReports,
+			PendingRequestsRaised: v.PendingRequestsRaised, RequestsWaitingOnThem: v.RequestsWaitingOnThem,
+			AutoCandidates: v.AutoCandidates,
+		})
+	})
+}

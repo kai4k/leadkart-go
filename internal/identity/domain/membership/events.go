@@ -39,6 +39,8 @@ type DeactivatedEvent struct {
 	TenantID     tenant.ID
 	Reason       string
 	At           time.Time
+	// Handover is the plan for the leaver's work (ADR 0077); the zero value means none.
+	Handover HandoverPlan
 }
 
 func (DeactivatedEvent) isMembershipEvent() {}

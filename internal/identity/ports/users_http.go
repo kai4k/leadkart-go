@@ -58,6 +58,13 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 		return UserDto{}, err
 	}
 	dto := projectUserViewToDto(view)
+	if dto.Status == membership.StatusInactive.String() {
+		hv, herr := a.Queries.GetHandover.Handle(ctx, query.GetHandoverQuery{TenantID: tid, MembershipID: id})
+		if herr != nil {
+			return UserDto{}, herr
+		}
+		dto.Handover = projectHandoverToDto(hv)
+	}
 	// The overrides ride the single read for a caller who holds the permission
 	// that changes them AND may act on this member (rank, not self). Anyone else
 	// gets the user without the field: no error, nothing to learn from.
@@ -292,11 +299,16 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
+		ho, ok := parseHandoverRequest(w, req.Handover)
+		if !ok {
+			return
+		}
 		err := a.Commands.DeactivateUser.Handle(r.Context(), command.DeactivateUserCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
 			Actor:        authn.AuthorityFrom(r.Context()),
+			Handover:     ho,
 		})
 		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
 	})

@@ -414,6 +414,20 @@ func (r *Request) Cancel(now time.Time) error {
 	return nil
 }
 
+// CancelCauseRequesterLeft is the decision reason a request carries when it was cancelled
+// because its requester left the company (ADR 0077), not withdrawn by them.
+const CancelCauseRequesterLeft = "requester_left"
+
+// CancelRequesterLeft is [Request.Cancel] for a requester who was deactivated: the request ends
+// Cancelled with [CancelCauseRequesterLeft] as its cause.
+func (r *Request) CancelRequesterLeft(now time.Time) error {
+	if err := r.Cancel(now); err != nil {
+		return err
+	}
+	r.decisionReason = CancelCauseRequesterLeft
+	return nil
+}
+
 // ----- Persistence DTO -----------------------------------------------------
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB]. Mirror

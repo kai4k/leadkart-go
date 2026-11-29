@@ -64,7 +64,8 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0073 | Inactive, never deleted: products, roles and drug schedule classes are deactivated and reactivated, never deleted (extends 0071) | Accepted |
 | 0074 | A successful write answers the resource exactly as the GET answers this caller (204 without the read gate or after a failed read), never an error after the commit | Accepted |
 | 0075 | Which lead-linked records a caller sees: own, team or all, decided by permissions (orders, quotations; CRM through the same rule) | Accepted (amended by 0076) |
-| 0076 | Organisation hierarchy, record visibility and the people lifecycle: the reporting tree decides team scope, a write follows the read, a leaver rewrites nothing, platform access is logged with a reason (amends 0069 D3 and D8, 0075) | Accepted |
+| 0076 | Organisation hierarchy, record visibility and the people lifecycle: the reporting tree decides team scope, a write follows the read, a leaver rewrites nothing, platform access is logged with a reason (amends 0069 D3 and D8, 0075) | Accepted (amended by 0077) |
+| 0077 | A deactivation hands the leaver's work on: the plan rides the deactivation, requests are cancelled, reports re-parented, leads and tasks move from the outbox to the team lead, a named member or the lightest-loaded teammate (amends 0076 L2, L8) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

@@ -15,11 +15,13 @@ package command
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -101,15 +103,40 @@ type DeactivateUserCommand struct {
 	Reason       string
 	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
+	// Handover is what the admin chose for the leaver's work and reports (ADR 0077). Nil, or a
+	// handler built without [HandoverDeps], deactivates and moves nothing.
+	Handover *HandoverRequest
 }
 
 // DeactivateUserHandler runs the deactivate flow.
-type DeactivateUserHandler struct{ w authorityWriter }
+type DeactivateUserHandler struct {
+	w        authorityWriter
+	handover *HandoverDeps
+}
 
 // NewDeactivateUserHandler wires the handler. `now` is the explicit
 // time source per the clock-injection refactor. Nil → time.Now.
 func NewDeactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) DeactivateUserHandler {
 	return DeactivateUserHandler{w: newAuthorityWriter("NewDeactivateUserHandler", uow, lock, m, r, p, now)}
+}
+
+// decide is the policy and the state change of one deactivation, shared by the plain path and the
+// handover path (which carries plan on the event it records).
+func (h DeactivateUserHandler) decide(ctx context.Context, cmd DeactivateUserCommand, actor authority.Actor, m *membership.Membership, target authority.Member, plan membership.HandoverPlan, now time.Time) error {
+	var owners []authority.Member
+	if target.IsOwner() {
+		var err error
+		if owners, err = h.w.facts.owners(ctx, cmd.TenantID, now); err != nil {
+			return err
+		}
+	}
+	if err := actor.MayDeactivate(target, owners); err != nil {
+		return err
+	}
+	if err := m.DeactivateWithHandover(cmd.Reason, plan, now); err != nil {
+		return err
+	}
+	return h.w.rotateStampIfChanged(ctx, m, "deactivated", now)
 }
 
 // Handle decides [authority.Actor.MayDeactivate] under the tenant lock (the
@@ -126,23 +153,59 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 		return authority.ErrNoAuthority
 	}
 	now := h.w.now()
-	err := h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
-		var owners []authority.Member
-		if target.IsOwner() {
-			var err error
-			if owners, err = h.w.facts.owners(ctx, cmd.TenantID, now); err != nil {
+	if cmd.Handover == nil || h.handover == nil {
+		err := h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
+			return h.decide(ctx, cmd, actor, m, target, membership.HandoverPlan{}, now)
+		})
+		return translateAuthorityWrite("deactivate_user", err)
+	}
+	// The whole deactivation under the authority lock, in one transaction (ADR 0077): the plan is
+	// resolved and validated first (a refusal writes nothing), then the status changes with the
+	// plan on its event, the leaver's pending permission requests are cancelled, their reports
+	// move, and the handover row is written. The leads and tasks move later, from the outbox. A
+	// member already inactive deactivates as the no-op it always was and carries no handover.
+	return translateAuthorityWrite("deactivate_user", h.w.locked(ctx, cmd.TenantID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor) error {
+		leaverM, leaver, err := h.w.facts.memberByID(ctx, cmd.TenantID, cmd.MembershipID, now)
+		if err != nil {
+			return err
+		}
+		var plan membership.HandoverPlan
+		if leaver.IsActive() {
+			if plan, err = h.resolveHandover(ctx, cmd, actor, leaverM, now); err != nil {
 				return err
 			}
 		}
-		if err := actor.MayDeactivate(target, owners); err != nil {
+		if err := h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, cmd.MembershipID, func(m *membership.Membership) (bool, error) {
+			target, err := h.w.facts.member(ctx, cmd.TenantID, m, now)
+			if err != nil {
+				return false, err
+			}
+			return true, h.decide(ctx, cmd, actor, m, target, plan, now)
+		}); err != nil || plan.IsZero() {
 			return err
 		}
-		if err := m.Deactivate(cmd.Reason, now); err != nil {
+		reason := handoverReason(cmd.Reason)
+		pending, err := h.handover.Requests.GetPendingForMembership(ctx, cmd.TenantID, cmd.MembershipID)
+		if err != nil {
+			return fmt.Errorf("list pending requests: %w", err)
+		}
+		for _, r := range pending {
+			if err := h.w.decideRequest(ctx, h.handover.Requests, cmd.TenantID, r.ID(), func(loaded *permissionrequest.Request) (bool, error) {
+				return true, loaded.CancelRequesterLeft(now)
+			}); err != nil {
+				return fmt.Errorf("cancel request %s: %w", r.ID(), err)
+			}
+		}
+		moved, reportsTo, err := h.moveReports(ctx, cmd, actor, reason, now)
+		if err != nil {
 			return err
 		}
-		return h.w.rotateStampIfChanged(ctx, m, "deactivated", now)
-	})
-	return translateAuthorityWrite("deactivate_user", err)
+		return h.handover.Store.Insert(ctx, HandoverRecord{
+			ID: plan.ID, TenantID: cmd.TenantID, MembershipID: cmd.MembershipID, RequestedBy: plan.RequestedBy,
+			Reason: reason, WorkTo: plan.To, WorkTarget: plan.Target, ReportsTo: reportsTo,
+			ReportsMoved: len(moved.Moved), ReportsSkipped: len(moved.Skipped), RequestsCancelled: len(pending), At: now,
+		})
+	}))
 }
 
 // ----- ReactivateUser ------------------------------------------------------

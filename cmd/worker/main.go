@@ -62,6 +62,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	companysettingscommand "github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	companysettingsjobs "github.com/leadkart/leadkart-go/internal/companysettings/app/jobs"
@@ -69,6 +70,7 @@ import (
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
@@ -309,6 +311,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	reminderTree := hierarchypg.New(tx, logger, otel.Meter(hierarchypg.MeterName))
 	reminderCustody := crmadapters.NewReminderCustodyPG(pool, tx)
 	crmMembershipCustody := crmsubscribers.NewMembershipCustodySubscriber(crmjobs.NewCustodyRefresher(reminderCustody, reminderTree), logger)
+	// ADR 0077: a deactivation's handover plan moves the leaver's leads, then reports the result.
+	crmAssign := crmcommand.NewAssignLeadHandler(crmLeads, crmadapters.NewAssignmentHistoryRepository(pool, tx), crmReminders, tx, reminderTree, time.Now,
+		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
+	crmMemberHandover := crmsubscribers.NewMemberHandoverSubscriber(crmcommand.NewMemberHandoverHandler(
+		crmcommand.NewBulkAssignLeadsHandler(crmAssign, crmLeads, tx, func() string { return ids.NewV7().String() }),
+		crmadapters.NewHoldingsReader(pool, tx), tx, crmadapters.NewOutboxEnqueuer()), logger)
 
 	// Platform subscriber: identity.tenant_registered.v1 → init a zero-balance
 	// LeadCredit row for the new tenant (BRD §6.2). Cross-module consumer of
@@ -339,6 +347,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	tasksMarkOverdue := taskscommand.NewMarkOverdueHandler(tasksRepo, time.Now)
 	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete, logger)
 	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
+	// ADR 0077: a deactivation's handover plan moves the leaver's open tasks, then reports the result.
+	tasksMemberHandover := taskssubscribers.NewMemberHandoverSubscriber(taskscommand.NewMemberHandoverHandler(
+		taskscommand.NewBulkReassignWorkItemsHandler(
+			taskscommand.NewReassignWorkItemHandler(tasksRepo, activeTaskMembers{reminderTree}, time.Now),
+			tasksRepo, func() string { return ids.NewV7().String() }),
+		tasksRepo, tx, tasksadapters.NewOutboxEnqueuer()), logger)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
 
@@ -465,10 +479,11 @@ func run(ctx context.Context, stdout *os.File) error {
 	// call-logged event (callback reminders); Platform consumes the
 	// Identity tenant-registered event.
 	cqrsHandlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, buildEmailSender(logger), logger, time.Now)
-	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody)...)
+	cqrsHandlers = append(cqrsHandlers, subscribers.HandoverResultHandlers(subscribers.NewHandoverResults(adapters.NewMemberHandoverPG(pool, tx), logger))...)
+	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, crmMemberHandover)...)
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
-	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub)...)
+	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub, tasksMemberHandover)...)
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
@@ -737,4 +752,12 @@ func (e *riverRescanEnqueuer) EnqueueExpiryRescan(ctx context.Context, tenantID 
 		return fmt.Errorf("insert expiry rescan job: %w", err)
 	}
 	return nil
+}
+
+// activeTaskMembers answers Tasks' "is this an active member of the company" from the hierarchy
+// reader, the same directory the CRM side asks.
+type activeTaskMembers struct{ r *hierarchypg.Reader }
+
+func (m activeTaskMembers) ExistsActiveInTenant(ctx context.Context, tenantID tenant.ID, membershipID string) (bool, error) {
+	return m.r.IsActiveMember(ctx, tenancy.ID(tenantID.String()), membershipID)
 }

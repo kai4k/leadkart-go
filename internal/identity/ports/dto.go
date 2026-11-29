@@ -341,6 +341,8 @@ type UserDto struct {
 	// token for the live overrides returned beside it. PATCH .../permission-overrides
 	// must send it back and is applied only while the live overrides still have it.
 	OverridesVersion string `json:"overrides_version,omitzero"`
+	// Handover is present on the single-user read of a member who was deactivated with a handover plan.
+	Handover *UserHandoverDto `json:"handover,omitzero"`
 }
 
 // ListUsersResponse — GET /api/v1/users. Keyset-paginated per ADR 0038.
@@ -366,6 +368,57 @@ type UpdateUserProfileRequest struct {
 // Reason MUST be non-empty per data-retention.md audit canon.
 type DeactivateUserRequest struct {
 	Reason string `json:"reason"`
+	// Handover says where the leaver's work and reports go (ADR 0077). Absent means the team lead.
+	Handover *HandoverRequestDto `json:"handover,omitzero"`
+}
+
+// HandoverRequestDto is the plan the admin chose in the deactivate dialog.
+type HandoverRequestDto struct {
+	Work HandoverWorkDto `json:"work"`
+	// ReportsToMembershipID is the new manager of the leaver's direct reports; absent means the team lead.
+	ReportsToMembershipID string `json:"reports_to_membership_id,omitzero"`
+}
+
+// HandoverWorkDto names who the leaver's work goes to: To is manager (default), member or auto;
+// MembershipID is required for member.
+type HandoverWorkDto struct {
+	To           string `json:"to,omitzero"`
+	MembershipID string `json:"membership_id,omitzero"`
+}
+
+// UserHandoverDto is what became of a deactivated member's work, on GET /users/{id} (ADR 0077).
+// Status is running until every kind reported, then done, or needs_owner when records stayed behind.
+type UserHandoverDto struct {
+	ID                string                  `json:"id"`
+	Status            string                  `json:"status"`
+	RequestsCancelled int                     `json:"requests_cancelled"`
+	Reports           HandoverReportsDto      `json:"reports"`
+	Work              []HandoverWorkResultDto `json:"work"`
+}
+
+// HandoverReportsDto is where the leaver's direct reports went.
+type HandoverReportsDto struct {
+	To      string `json:"to,omitzero"`
+	Moved   int    `json:"moved"`
+	Skipped int    `json:"skipped"`
+}
+
+// HandoverWorkResultDto is one kind of work (leads, tasks) once its module reported; absent while running.
+type HandoverWorkResultDto struct {
+	Kind     string `json:"kind"`
+	To       string `json:"to,omitzero"`
+	Chosen   string `json:"chosen"`
+	Assigned int    `json:"assigned"`
+	Left     int    `json:"left"`
+}
+
+// HandoverPreviewDto — GET /api/v1/users/{userId}/handover-preview: what deactivating the member would do.
+type HandoverPreviewDto struct {
+	EffectiveManager      string `json:"effective_manager,omitzero"`
+	DirectReports         int    `json:"direct_reports"`
+	PendingRequestsRaised int    `json:"pending_requests_raised"`
+	RequestsWaitingOnThem int    `json:"requests_waiting_on_them"`
+	AutoCandidates        int    `json:"auto_candidates"`
 }
 
 // AssignUserRoleRequest — POST /api/v1/users/{userId}/roles.

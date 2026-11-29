@@ -549,6 +549,17 @@ Two platform reads named a company by id only, so the web read the whole company
 | `GET /platform/persons/{personId}/memberships` | Each membership (`UserDto`) has `tenant_display_name` and `tenant_slug` beside `tenant_id`. Both are omitted when the company is not found (never for a real membership). On every other route returning a `UserDto` they stay absent. | `200` (unchanged) | Read the company name off the row (the "Open company" entry posts `tenant_slug`); drop the whole-directory read. |
 | `GET /platform/audit/access` | Each entry (`PlatformAccessDto`) has `tenant_display_name` beside `tenant_id`; omitted when the company is unknown. The `tenant` filter is unchanged. | `200` (unchanged) | Read the name off the row; the company filter picks a company through `GET /platform/tenants?q=`. |
 
+## 5a. Leavers: a deactivation hands the work on ([ADR 0077](adr/0077-leavers-hand-their-work-on.md), branch `feat/leavers`)
+
+One act by the admin leaves nothing orphaned. Additive; no new permission (the gate stays `identity.users.deactivate`).
+
+- `POST /users/{id}/deactivate` body `{ reason, handover?: { work: { to: manager|member|auto, membership_id? }, reports_to_membership_id? } }`. Absent means `manager` (the team lead). ADR 0074: 200 the `UserDto`, else 204. In the same transaction: pending permission requests the leaver raised end Cancelled with `decision_reason = "requester_left"` (the wire shows state `cancelled`; the web words it "Cancelled, requester left"), their direct reports move under `reports_to_membership_id` (default the team lead, by the TransferReports rules; a report that cannot move by rank is skipped), the plan is stored. Leads and open tasks then move from the outbox within seconds. 422 `assignee_not_eligible` (the named member is not an active member other than the leaver) and 422 `manager_not_eligible` refuse the plan before anything is written.
+- `GET /users/{id}/handover-preview` (same gate): `{ effective_manager?, direct_reports, pending_requests_raised, requests_waiting_on_them, auto_candidates }`. Lead and task counts stay on the two `handover-summary` reads.
+- `UserDto.handover` (single-user read of an inactive member that was deactivated with a plan): `{ id, status: running|done|needs_owner, requests_cancelled, reports: { to?, moved, skipped }, work: [{ kind: leads|tasks, to?, chosen: manager|member|auto|fallback, assigned, left }] }`. `work` has an entry per kind once its module reported; `status` is `running` until both have, then `needs_owner` when anything stayed behind (the records sit in today's queue under the team lead's custody), else `done`. Refetch while `running`.
+- Events: `identity.membership_deactivated.v1` gains an optional `handover` plan (`handover_id`, `to`, `target_membership_id`, per-kind candidate lists); new `crm.leads_handed_over.v1` and `tasks.work_items_handed_over.v1` carry each module's result back. Tables `identity.member_handovers` and `identity.member_handover_results`.
+- Auto: per kind, the lightest-loaded active teammate (the team lead's other direct reports who hold `crm.leads.manage` / `tasks.work_items.manage`); load is open leads (non-terminal stage) or open tasks; ties go to the lowest id. No candidate: the team lead.
+- Not built here: notification digests, the lead filter by handover id (a `batch_id` on `crm.lead_assigned.v1`), the Tasks exclusion of lead-linked tasks (they are moved with the rest and may be moved again by the lead's own event).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
@@ -593,6 +604,7 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `GET /api/v1/users/{userId}` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/{userId}/reporting-history` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `PATCH /api/v1/users/{userId}/profile` | `identity.users.update`, or the member's own record (`{userId}`) | honoured; writes allowed |
+| `GET /api/v1/users/{userId}/handover-preview` | `identity.users.deactivate` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `POST /api/v1/users/{userId}/deactivate` | `identity.users.deactivate` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/reactivate` | `identity.users.reactivate` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/roles` | `identity.roles.assign` | honoured; writes allowed |

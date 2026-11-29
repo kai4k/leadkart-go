@@ -604,7 +604,10 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"crm.call_logs":               "append-only call audit (carries logged_by_membership_id) per ADR 0060",
 		"crm.assignment_history":      "append-only assignment audit (carries assigned_by_membership_id) per ADR 0060",
 		// ADR 0076 L12: the people-side twin of crm.assignment_history; the row IS the audit of who changed the link.
-		"identity.reporting_line_history": "append-only reporting-line audit (carries changed_by_membership_id, or act_operator_id for platform staff) per ADR 0076 L12",
+		// ADR 0077: the handover is the admin's act and carries requested_by_membership_id (NULL for platform staff); its results are written by the modules' events.
+		"identity.member_handovers":        "write-once handover plan (carries requested_by_membership_id) per ADR 0077",
+		"identity.member_handover_results": "write-once result a module reported for a handover (no human author; the handover names the admin) per ADR 0077",
+		"identity.reporting_line_history":  "append-only reporting-line audit (carries changed_by_membership_id, or act_operator_id for platform staff) per ADR 0076 L12",
 		// G4 fix wave (I-3, I-7): the twins of crm.assignment_history for tasks and reminders, and the Tasks-side lead watermark.
 		"tasks.work_item_assignment_history": "append-only reassignment audit (carries assigned_by_membership_id) per ADR 0076 A1",
 		"crm.reminder_assignment_history":    "append-only reminder-move audit (carries assigned_by_membership_id) per ADR 0076 W7",

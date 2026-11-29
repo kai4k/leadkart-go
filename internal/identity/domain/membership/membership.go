@@ -311,6 +311,12 @@ func (m *Membership) ReportsTo() ID { return m.reportsTo }
 //
 // Idempotent — second Deactivate on already-inactive Membership is no-op.
 func (m *Membership) Deactivate(reason string, now time.Time) error {
+	return m.DeactivateWithHandover(reason, HandoverPlan{}, now)
+}
+
+// DeactivateWithHandover is [Membership.Deactivate] that also carries the plan for the leaver's
+// work on the event it records (ADR 0077). An already-inactive member records nothing, plan or not.
+func (m *Membership) DeactivateWithHandover(reason string, plan HandoverPlan, now time.Time) error {
 	reason = strings.TrimSpace(reason) // stored and emitted trimmed
 	if reason == "" {
 		return fmt.Errorf("%w: deactivation reason required for audit", ErrInvalid)
@@ -330,6 +336,7 @@ func (m *Membership) Deactivate(reason string, now time.Time) error {
 		TenantID:     m.tenantID,
 		Reason:       reason,
 		At:           now,
+		Handover:     plan,
 	})
 	return nil
 }

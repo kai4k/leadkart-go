@@ -36,6 +36,23 @@ type MembershipDeactivatedV1 struct {
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	Reason        string    `json:"reason"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+
+	// Handover is the plan for the leaver's work (ADR 0077); nil when the deactivation carried none.
+	Handover *MemberHandoverPlan `json:"handover,omitzero"`
+}
+
+// MemberHandoverPlan is the plan a deactivation carries for the leaver's work (a field of
+// [MembershipDeactivatedV1], not an event). To is manager | member | auto; TargetMembershipID is
+// the receiver for manager and member and the fallback for auto; the candidate lists are the
+// teammates auto picks the lightest-loaded from, per kind of work (those who hold the permission
+// to work it).
+type MemberHandoverPlan struct {
+	HandoverID         uuid.UUID   `json:"handover_id"`
+	RequestedBy        uuid.UUID   `json:"requested_by,omitzero"`
+	To                 string      `json:"to"`
+	TargetMembershipID uuid.UUID   `json:"target_membership_id"`
+	LeadCandidates     []uuid.UUID `json:"lead_candidates,omitzero"`
+	TaskCandidates     []uuid.UUID `json:"task_candidates,omitzero"`
 }
 
 // Topic returns the canonical wire alias.

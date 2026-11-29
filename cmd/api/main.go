@@ -729,6 +729,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	roles := adapters.NewRoleRepository(pool, tx)
 	roleHierarchyEdges := adapters.NewRoleHierarchyEdgeRepository(pool, tx)
 	permissionRequests := adapters.NewPermissionRequestRepository(pool, tx)
+	memberHandovers := adapters.NewMemberHandoverPG(pool, tx)
 	authRouter := adapters.NewAuthRouterPG(pool, tx)
 	authorityLock := adapters.NewAuthorityLockPG()                                                         // ADR 0069: per-tenant lock for every authority-changing command
 	personChangeGuard := command.NewPersonChangeGuard(tx, authorityLock, memberships, roles, persons, now) // last-owner guard for person-level changes
@@ -874,8 +875,11 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				SuspendTenant:                  command.NewSuspendTenantHandler(tenants, memberships, now),
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
-				UpdateUserProfile:              command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
-				DeactivateUser:                 command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, now),
+				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
+				DeactivateUser: command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, now).WithHandover(command.HandoverDeps{
+					Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
+					Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
+				}),
 				ReactivateUser:                 command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, now),
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -924,6 +928,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetUser:                   query.NewGetUserHandler(memberships, persons),
 				GetUserOverrides:          query.NewGetUserOverridesHandler(memberships, roles, persons, now),
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
+				GetHandover:               query.NewGetHandoverHandler(memberHandovers),
+				HandoverPreview:           query.NewHandoverPreviewHandler(memberships, roles, permissionRequests, now),
 				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
 				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(tx)),
 				ListUsers:                 query.NewListUsersHandler(memberships, persons),

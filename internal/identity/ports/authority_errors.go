@@ -42,6 +42,8 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging, "the person's memberships changed while the change was checked; retry")
 	case errors.Is(err, command.ErrMemberRolesInconsistent):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeMemberRolesInconsistent, "the member's assigned roles cannot be loaded consistently")
+	case errors.Is(err, command.ErrHandoverAssigneeNotEligible):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeAssigneeNotEligible, "the member to hand the work to must be an active member of this company other than the leaver")
 	case errors.Is(err, authority.ErrManagerNotEligible):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeManagerNotEligible, "the manager must be an active member of this tenant, more senior than the member, and the reporting line must not form a cycle")
 	case errors.Is(err, authority.ErrRoleLevelBreaksReporting):

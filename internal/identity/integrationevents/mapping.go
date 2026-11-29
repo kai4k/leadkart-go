@@ -275,6 +275,7 @@ func FromDomainEvent(d any) (Event, error) {
 			TenantIDClaim: mustParseUUID(e.TenantID.String()),
 			Reason:        e.Reason,
 			OccurredAtUTC: e.At.UTC(),
+			Handover:      handoverPlanV1(e.Handover),
 		}, nil
 
 	case membership.ReactivatedEvent:
@@ -515,6 +516,31 @@ func (u unknownErr) Error() string { return string(u) }
 // mustParseUUID panics on a malformed UUID. Domain IDs are minted via
 // ids.NewV7 (RFC 9562); a parse failure means the aggregate used a
 // non-canonical ID path — fail-fast per coding-standards.md.
+// handoverPlanV1 is the wire form of a deactivation's handover plan; nil when there is none.
+func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
+	if p.IsZero() {
+		return nil
+	}
+	ids := func(in []membership.ID) []uuid.UUID {
+		var out []uuid.UUID
+		for _, id := range in {
+			out = append(out, mustParseUUID(id.String()))
+		}
+		return out
+	}
+	out := &MemberHandoverPlan{
+		HandoverID:         mustParseUUID(p.ID),
+		To:                 string(p.To),
+		TargetMembershipID: mustParseUUID(p.Target.String()),
+		LeadCandidates:     ids(p.LeadCands),
+		TaskCandidates:     ids(p.TaskCands),
+	}
+	if !p.RequestedBy.IsZero() {
+		out.RequestedBy = mustParseUUID(p.RequestedBy.String())
+	}
+	return out
+}
+
 func mustParseUUID(s string) uuid.UUID {
 	u, err := uuid.Parse(s)
 	if err != nil {

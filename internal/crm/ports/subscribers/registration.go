@@ -13,8 +13,13 @@ import (
 // topic from the event alias (platform.lead_purchased.v1 → platform.events;
 // crm.call_logged.v1 → crm.events), so this no longer takes topic strings. The
 // composition root registers each handler via messaging.Router.AddCqrsHandler.
-func Handlers(ingest *PurchasedLeadIngestor, callback *CallbackReminderCreator, custody *MembershipCustodySubscriber) []cqrs.EventHandler {
+func Handlers(ingest *PurchasedLeadIngestor, callback *CallbackReminderCreator, custody *MembershipCustodySubscriber, handover ...*MemberHandoverSubscriber) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
+	for _, h := range handover {
+		if h != nil {
+			handlers = append(handlers, cqrs.NewEventHandler(HandlerMemberHandover, h.Handle))
+		}
+	}
 	if ingest != nil {
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerIngestLeadPurchased, ingest.Handle))
 	}

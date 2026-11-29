@@ -1411,12 +1411,43 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "Conflict with the current state of the resource (see the `error` code)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/users/{userId}/handover-preview:
+    get:
+      tags: [users]
+      summary: What deactivating a member would do (the deactivate dialog's counts)
+      description: |
+        ADR 0077. Requires `identity.users.deactivate`, the gate of the deactivation itself. Counts what the
+        deactivation settles or hands on: the member's direct reports, the Pending permission requests they raised
+        (cancelled by the deactivation), the Pending requests waiting on them to decide (already with the next
+        manager up), and how many teammates auto-assign would choose from (the team lead's other active direct
+        reports who hold `crm.leads.manage` or `tasks.work_items.manage`). `effective_manager` is the team lead, the
+        nearest active manager above the member, absent when nobody active is above. Lead and task counts stay on
+        the two `handover-summary` reads. An unknown member (or one of another company) is 404 `user_not_found`.
+      x-required-permissions: [identity.users.deactivate]
+      parameters:
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The preview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HandoverPreviewDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/v1/users/{userId}/deactivate:
     post:
       tags: [users]
-      summary: Deactivate a user (reason required)
+      summary: Deactivate a user (reason required), handing their work on
       description: |
         Requires `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). Self-target forbidden (`self_modification_forbidden`). The caller must strictly outrank the target member (`insufficient_rank`; owners may act on owners; super users and exempt platform operators are exempt), decided inside the transaction that holds the tenant's authority lock (ADR 0069).
+
+        **Handover (ADR 0077).** The body may carry `handover`: where the leaver's work and reports go. Absent means the team lead (the nearest active manager above them, else an active Company Owner). The deactivation is never blocked by the plan's outcome. In the same transaction the member's Pending permission requests are cancelled (cause `requester_left`), their direct reports move to `reports_to_membership_id` (default the team lead; a report that cannot move by the rank rules is skipped and stays), and the plan is stored. Their leads and open tasks then move from the outbox within seconds, to `work.to` = `manager` (the team lead), `member` (`work.membership_id`) or `auto` (the lightest-loaded of the leaver's teammates who hold the permission to work that kind; none qualifying means the team lead); every record carries the reason "Left the company: ..." and the admin as the assigner. If the receiver cannot take the work when the job runs, it falls back to the team lead, then stays in today's queue under the team lead's custody and the handover reads `needs_owner`. Only the plan's own input is refused, before anything is written: 422 `assignee_not_eligible` (the named member is not an active member other than the leaver), 422 `manager_not_eligible` (the reports' new manager, or nobody active above the leaver and no active owner). The answer's `handover` shows the progress (`running` until leads and tasks have both reported).
+
+        Text a person types that other people read is refused when it holds control characters (including CR, LF and TAB), Unicode direction overrides, or invisible or line-breaking characters (zero-width space, soft hyphen, word joiner and invisible operators, Hangul fillers, line and paragraph separators, annotation, object-replacement and tag characters, BOM; a zero-width joiner or non-joiner is accepted only INSIDE a word, between two letters or marks): 422 `user_invalid` with `errors{<field>: ["invalid_characters"]}` for `reason`, and nothing is written.
 
         Text a person types that other people read is refused when it holds control characters (including CR, LF and TAB), Unicode direction overrides, or invisible or line-breaking characters (zero-width space, soft hyphen, word joiner and invisible operators, Hangul fillers, line and paragraph separators, annotation, object-replacement and tag characters, BOM; a zero-width joiner or non-joiner is accepted only INSIDE a word, between two letters or marks): 422 `user_invalid` with `errors{<field>: ["invalid_characters"]}` for `reason`, and nothing is written.
       x-required-permissions: [identity.users.deactivate]
@@ -6948,6 +6979,7 @@ components:
         overrides_version:
           type: string
           description: Opaque token for the live overrides in `permission_overrides`; present exactly when that field is. Send it back as `overrides_version` in `PATCH .../permission-overrides`. Do not parse or build it.
+        handover: { $ref: '#/components/schemas/UserHandoverDto' }
 
     UserPermissionOverridesDto:
       type: object
@@ -7050,6 +7082,60 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 1 }
+        handover: { $ref: '#/components/schemas/HandoverRequestDto' }
+
+    HandoverRequestDto:
+      type: object
+      description: Where a leaver's work and reports go (ADR 0077). Absent on the deactivation means the team lead.
+      required: [work]
+      properties:
+        work:
+          type: object
+          properties:
+            to:            { type: string, enum: [manager, member, auto], description: "Default manager (the team lead)" }
+            membership_id: { type: string, format: uuid, description: "Required when `to` is member" }
+        reports_to_membership_id: { type: string, format: uuid, description: "The new manager of the leaver's direct reports; default the team lead" }
+
+    UserHandoverDto:
+      type: object
+      description: |
+        What became of a deactivated member's work (ADR 0077). `status` is running until the leads and the tasks
+        have both reported, then done, or needs_owner when records stayed behind (the receiver could not take
+        them): they sit in today's queue under the team lead's custody. `work` has one entry per kind once its
+        module reported.
+      required: [id, status, requests_cancelled, reports, work]
+      properties:
+        id:                 { type: string, format: uuid }
+        status:             { type: string, enum: [running, done, needs_owner] }
+        requests_cancelled: { type: integer, description: "Pending permission requests the deactivation cancelled (cause requester_left)" }
+        reports:
+          type: object
+          required: [moved, skipped]
+          properties:
+            to:      { type: string, format: uuid, description: "The manager the reports moved under; absent when there were none" }
+            moved:   { type: integer }
+            skipped: { type: integer, description: "Reports that could not move by the rank rules and stay flagged" }
+        work:
+          type: array
+          items:
+            type: object
+            required: [kind, chosen, assigned, left]
+            properties:
+              kind:     { type: string, enum: [leads, tasks] }
+              to:       { type: string, format: uuid, description: "Who received it; absent when it stayed" }
+              chosen:   { type: string, enum: [manager, member, auto, fallback] }
+              assigned: { type: integer }
+              left:     { type: integer, description: "Records the member still holds" }
+
+    HandoverPreviewDto:
+      type: object
+      required: [direct_reports, pending_requests_raised, requests_waiting_on_them, auto_candidates]
+      properties:
+        effective_manager:        { type: string, format: uuid, description: "The team lead; absent when nobody active is above the member" }
+        direct_reports:           { type: integer }
+        pending_requests_raised:  { type: integer }
+        requests_waiting_on_them: { type: integer }
+        auto_candidates:          { type: integer }
 
     AssignUserRoleRequest:
       type: object
