@@ -316,6 +316,70 @@ func handleRecordCheque(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+// handleRecordChequeSeries is POST /orders/cheque-series: several PDCs of one drawer in one transaction
+// (any refused cheque refuses the series). It answers 201 {ids}: the route's own envelope for a create of
+// many (ADR 0074); the web reads them through the lists it refreshes.
+func handleRecordChequeSeries(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		var req RecordChequeSeriesRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		leadID, ok := authn.CanonicalID(req.CustomerLeadID)
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
+			return
+		}
+		receivedOn, ok := parseDate(w, "received_on", req.ReceivedOn)
+		if !ok {
+			return
+		}
+		items := make([]command.SeriesCheque, 0, len(req.Cheques))
+		for _, c := range req.Cheques {
+			date, ok := parseDate(w, "cheques[].cheque_date", c.ChequeDate)
+			if !ok {
+				return
+			}
+			if date.IsZero() {
+				httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, "every cheque needs a cheque_date")
+				return
+			}
+			items = append(items, command.SeriesCheque{Number: c.Number, ChequeDate: date, AmountPaise: c.AmountPaise, Allocations: allocationInputs(c.Allocations)})
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "record cheque series: scope", err)
+			return
+		}
+		visible, err := scope.CanSeeLead(r.Context(), a.Leads, tenancy.ID(tid), leadID)
+		if err != nil {
+			internal(w, log, r, "record cheque series: lead scope", err)
+			return
+		}
+		if !visible {
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeChequeLeadNotInScope, "")
+			return
+		}
+		res, err := a.Commands.RecordChequeSeries.Handle(r.Context(), command.RecordChequeSeriesCommand{
+			TenantID: tid, CustomerLeadID: leadID, DraweeBank: req.DraweeBank, DraweeIFSC: req.DraweeIFSC, DraweeMICR: req.DraweeMICR,
+			DrawerName: req.DrawerName, ReceivedOn: receivedOn, Notes: req.Notes, Cheques: items, By: actor,
+		})
+		if err != nil {
+			mapChequeError(w, log, r, "record cheque series", err)
+			return
+		}
+		out := RecordChequeSeriesResponse{IDs: make([]string, len(res.ChequeIDs))}
+		for i, id := range res.ChequeIDs {
+			out.IDs[i] = id.String()
+		}
+		httpanswer.WriteJSON(w, http.StatusCreated, out)
+	})
+}
+
 func allocationInputs(in []ChequeAllocationDto) []command.AllocationInput {
 	out := make([]command.AllocationInput, len(in))
 	for i, x := range in {

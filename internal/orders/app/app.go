@@ -49,7 +49,9 @@ type Commands struct {
 	SetCustomerAccount command.SetCustomerAccountHandler
 	// The cheque register (design cheque-deposits-design.md): a cheque is logged, allocated to the
 	// orders it pays, deposited, then cleared (which writes the payments) or bounced.
-	RecordCheque         command.RecordChequeHandler
+	RecordCheque command.RecordChequeHandler
+	// RecordChequeSeries logs several PDCs of one drawer in one transaction.
+	RecordChequeSeries   command.RecordChequeSeriesHandler
 	SetChequeAllocations command.SetChequeAllocationsHandler
 	DepositCheque        command.DepositChequeHandler
 	ClearCheque          command.ClearChequeHandler

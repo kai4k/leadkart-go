@@ -1358,6 +1358,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			SetCustomerAccount: orderscommand.NewSetCustomerAccountHandler(tx, customerAccounts, now),
 
 			RecordCheque:         orderscommand.NewRecordChequeHandler(cheques, orders, policyReplica, now, newChequeID),
+			RecordChequeSeries:   orderscommand.NewRecordChequeSeriesHandler(tx, cheques, orders, policyReplica, now, newChequeID),
 			SetChequeAllocations: orderscommand.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID),
 			DepositCheque:        orderscommand.NewDepositChequeHandler(tx, cheques, depositSlips, policyReplica, now),
 			ClearCheque:          clearCheque,

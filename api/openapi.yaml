@@ -5235,6 +5235,44 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/cheque-series:
+    post:
+      tags: [orders]
+      summary: Log several post-dated cheques of one drawer at once
+      description: |
+        A distributor hands over a series of PDCs (one a month, say): one entry logs them all, in ONE
+        transaction. The customer, drawee bank (IFSC, MICR), drawer name, `received_on` and notes are
+        shared; each cheque has its own `number`, `cheque_date`, `amount_paise` and `allocations` (the
+        web previews the numbers and monthly dates and sends each). 1 to 24 cheques. Any refused cheque
+        refuses the whole series: 409 `cheque_duplicate` (a number already in play on that bank, or
+        repeated in the series), 422 `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`,
+        `invalid_date`, `validation_failed` (the detail names the cheque: "cheque 3 of the series").
+        A customer outside the caller's lead scope is 404 `lead_not_found`. Answers 201 `{ids}`, in the
+        order given (the route's own envelope for a create of many, ADR 0074). Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordChequeSeriesRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The ids of the cheques logged, in the order given
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordChequeSeriesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/cheques/{chequeId}:
     get:
       tags: [orders]
@@ -10247,9 +10285,37 @@ components:
         drawer_name:      { type: string, maxLength: 150 }
         amount_paise:     { type: integer, format: int64, minimum: 1 }
         cheque_date:      { type: string, format: date }
-        received_on:      { type: string, format: date, description: 'Defaults to the business date.' }
+        received_on:      { type: string, format: date, description: 'Defaults to the business date; not after it (422 `invalid_date`).' }
         notes:            { type: string, maxLength: 500 }
         allocations:      { type: array, items: { $ref: '#/components/schemas/ChequeAllocationDto' } }
+
+    ChequeSeriesItem:
+      type: object
+      required: [number, cheque_date, amount_paise]
+      properties:
+        number:       { type: string, pattern: '^[0-9]{6}$' }
+        cheque_date:  { type: string, format: date }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        allocations:  { type: array, items: { $ref: '#/components/schemas/ChequeAllocationDto' } }
+
+    RecordChequeSeriesRequest:
+      type: object
+      required: [customer_lead_id, drawee_bank, drawer_name, cheques]
+      properties:
+        customer_lead_id: { type: string, format: uuid }
+        drawee_bank:      { type: string, maxLength: 100 }
+        drawee_ifsc:      { type: string, pattern: '^([A-Z]{4}0[A-Z0-9]{6})?$' }
+        drawee_micr:      { type: string, pattern: '^([0-9]{9})?$' }
+        drawer_name:      { type: string, maxLength: 150 }
+        received_on:      { type: string, format: date, description: 'Shared by the series; defaults to the business date, not after it.' }
+        notes:            { type: string, maxLength: 500 }
+        cheques:          { type: array, minItems: 1, maxItems: 24, items: { $ref: '#/components/schemas/ChequeSeriesItem' } }
+
+    RecordChequeSeriesResponse:
+      type: object
+      required: [ids]
+      properties:
+        ids: { type: array, items: { type: string, format: uuid } }
 
     SetChequeAllocationsRequest:
       type: object

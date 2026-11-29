@@ -178,6 +178,98 @@ func (h RecordChequeHandler) Handle(ctx context.Context, cmd RecordChequeCommand
 	return c.ID(), nil
 }
 
+// MaxSeriesCheques is how many post-dated cheques one series entry may log (two years of monthly PDCs).
+const MaxSeriesCheques = 24
+
+// SeriesCheque is one cheque of a series: its own number, date, amount and allocations.
+type SeriesCheque struct {
+	Number      string
+	ChequeDate  time.Time
+	AmountPaise int64
+	Allocations []AllocationInput
+}
+
+// RecordChequeSeriesCommand logs several cheques of ONE drawer at once (a distributor's monthly PDCs,
+// RCV-I14): the drawer, bank and received day are shared; each cheque has its own number, date, amount
+// and allocations.
+type RecordChequeSeriesCommand struct {
+	TenantID       tenant.ID
+	CustomerLeadID string
+	DraweeBank     string
+	DraweeIFSC     string
+	DraweeMICR     string
+	DrawerName     string
+	ReceivedOn     time.Time // zero = the business date
+	Notes          string
+	Cheques        []SeriesCheque
+	By             membership.ID
+}
+
+// RecordChequeSeriesHandler records a series in ONE transaction: a duplicate number, a bad allocation
+// or any refused cheque refuses the whole series.
+type RecordChequeSeriesHandler struct {
+	uow     pg.UnitOfWork
+	cheques cheque.Repository
+	orders  order.Repository
+	clock   chequeClock
+	newID   func() cheque.ID
+}
+
+// NewRecordChequeSeriesHandler wires the handler.
+func NewRecordChequeSeriesHandler(uow pg.UnitOfWork, cheques cheque.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newID func() cheque.ID) RecordChequeSeriesHandler {
+	return RecordChequeSeriesHandler{uow: uow, cheques: cheques, orders: orders, clock: newChequeClock(terms, now), newID: newID}
+}
+
+// RecordChequeSeriesResult names the cheques a series logged, in the order given.
+type RecordChequeSeriesResult struct {
+	ChequeIDs []cheque.ID
+}
+
+// Handle logs the series. [cheque.ErrDuplicate] (one of the numbers is in play, or the series repeats
+// one), [cheque.ErrInvalid] and [ErrAllocationOrder] refuse the whole series.
+func (h RecordChequeSeriesHandler) Handle(ctx context.Context, cmd RecordChequeSeriesCommand) (RecordChequeSeriesResult, error) {
+	if cmd.TenantID == "" {
+		return RecordChequeSeriesResult{}, errors.New("orders record_cheque_series: tenant id required")
+	}
+	if n := len(cmd.Cheques); n == 0 || n > MaxSeriesCheques {
+		return RecordChequeSeriesResult{}, fmt.Errorf("orders record_cheque_series: %w: a series holds 1 to %d cheques", cheque.ErrInvalid, MaxSeriesCheques)
+	}
+	received, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.ReceivedOn)
+	if err != nil {
+		return RecordChequeSeriesResult{}, fmt.Errorf("orders record_cheque_series: %w", err)
+	}
+	var all []AllocationInput
+	for _, s := range cmd.Cheques {
+		all = append(all, s.Allocations...)
+	}
+	ids := make([]cheque.ID, 0, len(cmd.Cheques))
+	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, all); err != nil {
+			return err
+		}
+		for i, s := range cmd.Cheques {
+			c, err := cheque.New(cheque.NewInput{
+				ID: h.newID(), TenantID: cmd.TenantID, CustomerLeadID: cmd.CustomerLeadID, Number: s.Number, DraweeBank: cmd.DraweeBank,
+				DraweeIFSC: cmd.DraweeIFSC, DraweeMICR: cmd.DraweeMICR, DrawerName: cmd.DrawerName, AmountPaise: s.AmountPaise,
+				ChequeDate: s.ChequeDate, ReceivedOn: received, Notes: cmd.Notes, Allocations: toAllocations(s.Allocations),
+				CreatedBy: cmd.By, Now: h.clock.now().UTC(),
+			})
+			if err != nil {
+				return fmt.Errorf("cheque %d of the series: %w", i+1, err)
+			}
+			if err := h.cheques.Add(ctx, c); err != nil {
+				return fmt.Errorf("cheque %d of the series: %w", i+1, err)
+			}
+			ids = append(ids, c.ID())
+		}
+		return nil
+	})
+	if err != nil {
+		return RecordChequeSeriesResult{}, fmt.Errorf("orders record_cheque_series: %w", err)
+	}
+	return RecordChequeSeriesResult{ChequeIDs: ids}, nil
+}
+
 // SetChequeAllocationsCommand replaces the orders a cheque pays (orders.payments.record). By is the
 // member making the change (stamped on the lines it adds or changes).
 type SetChequeAllocationsCommand struct {

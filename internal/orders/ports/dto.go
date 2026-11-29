@@ -381,6 +381,32 @@ type RecordChequeRequest struct {
 	Allocations    []ChequeAllocationDto `json:"allocations"`
 }
 
+// ChequeSeriesItem is one cheque of a series: its own number, date, amount and allocations.
+type ChequeSeriesItem struct {
+	Number      string                `json:"number"`
+	ChequeDate  string                `json:"cheque_date"`
+	AmountPaise int64                 `json:"amount_paise"`
+	Allocations []ChequeAllocationDto `json:"allocations"`
+}
+
+// RecordChequeSeriesRequest is the body of POST /orders/cheque-series: several cheques of one drawer
+// (monthly PDCs), logged in one transaction. The drawer, bank and received day are shared.
+type RecordChequeSeriesRequest struct {
+	CustomerLeadID string             `json:"customer_lead_id"`
+	DraweeBank     string             `json:"drawee_bank"`
+	DraweeIFSC     string             `json:"drawee_ifsc"`
+	DraweeMICR     string             `json:"drawee_micr"`
+	DrawerName     string             `json:"drawer_name"`
+	ReceivedOn     string             `json:"received_on"`
+	Notes          string             `json:"notes"`
+	Cheques        []ChequeSeriesItem `json:"cheques"`
+}
+
+// RecordChequeSeriesResponse names the cheques a series logged, in the order given.
+type RecordChequeSeriesResponse struct {
+	IDs []string `json:"ids"`
+}
+
 // SetChequeAllocationsRequest replaces the orders a cheque pays.
 type SetChequeAllocationsRequest struct {
 	Allocations []ChequeAllocationDto `json:"allocations"`

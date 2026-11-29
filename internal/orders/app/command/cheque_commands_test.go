@@ -273,6 +273,34 @@ func TestCheque_ClearedRestIsAllocatedAndPaidAtOnce(t *testing.T) {
 	require.Zero(t, c.UnallocatedPaise())
 }
 
+// Several PDCs of one drawer are logged in one entry; a duplicate number refuses the whole series (RCV-I14).
+func TestCheque_SeriesIsOneTransaction(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	series := command.NewRecordChequeSeriesHandler(fakeUoW{}, r.cheques, r.orders, terms30(), r.clock(), func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	cmd := func(numbers ...string) command.RecordChequeSeriesCommand {
+		c := command.RecordChequeSeriesCommand{TenantID: r.tid, CustomerLeadID: r.lead, DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", By: r.actor}
+		for i, n := range numbers {
+			c.Cheques = append(c.Cheques, command.SeriesCheque{Number: n, ChequeDate: r.today.AddDate(0, i, 0), AmountPaise: 50000})
+		}
+		return c
+	}
+	res, err := series.Handle(t.Context(), cmd("200001", "200002", "200003"))
+	require.NoError(t, err)
+	ids := res.ChequeIDs
+	require.Len(t, ids, 3)
+	third, _ := r.cheques.GetByID(t.Context(), r.tid, ids[2])
+	require.Equal(t, "200003", third.Number())
+	require.True(t, third.IsPostDated(), "dated two months on")
+
+	_, err = series.Handle(t.Context(), command.RecordChequeSeriesCommand{TenantID: r.tid, CustomerLeadID: r.lead})
+	require.ErrorIs(t, err, cheque.ErrInvalid, "an empty series")
+	withAlloc := cmd("200010")
+	withAlloc.Cheques[0].Allocations = []command.AllocationInput{{OrderID: uuid.NewString(), AmountPaise: 1}}
+	_, err = series.Handle(t.Context(), withAlloc)
+	require.ErrorIs(t, err, command.ErrAllocationOrder)
+}
+
 // A cancelled order is owed nothing: a cheque cannot be allocated to it (RCV-M12).
 func TestCheque_CancelledOrderCannotBeAllocated(t *testing.T) {
 	t.Parallel()

@@ -280,6 +280,36 @@ func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
 	}}), cheque.ErrClearedLineFixed, "a cleared line cannot be dropped")
 }
 
+// A series of PDCs is one transaction: a number already in play refuses the whole series and logs none
+// of it (RCV-I14).
+func TestChequeSeries_ADuplicateRefusesTheWholeSeries(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	today := expiry.BusinessDay(time.Now(), 330)
+	lead := uuid.NewString()
+	series := command.NewRecordChequeSeriesHandler(tx, cheques, adapters.NewOrderRepository(pool, tx), policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	cmd := func(numbers ...string) command.RecordChequeSeriesCommand {
+		c := command.RecordChequeSeriesCommand{TenantID: tid, CustomerLeadID: lead, DraweeBank: "SBI", DrawerName: "Gupta Pharma", By: actor}
+		for i, n := range numbers {
+			c.Cheques = append(c.Cheques, command.SeriesCheque{Number: n, ChequeDate: today.AddDate(0, i, 0), AmountPaise: 30000})
+		}
+		return c
+	}
+	res, err := series.Handle(ctx, cmd("400001", "400002"))
+	require.NoError(t, err)
+	require.Len(t, res.ChequeIDs, 2)
+	_, err = series.Handle(ctx, cmd("400003", "400004", "400002"))
+	require.ErrorIs(t, err, cheque.ErrDuplicate)
+	rows, err := cheques.ListCheques(ctx, tid, query.ChequeFilter{State: string(cheque.StateInHand)}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "nothing of the refused series was logged")
+}
+
 // A handed-back cheque frees its (bank, number); a cheque dated in the future cannot be deposited.
 func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
 	pool := ordersPool(t)

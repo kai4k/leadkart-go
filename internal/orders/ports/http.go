@@ -114,6 +114,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/cheques", paymentRead(handleListCheques(log, a)))
 	mux.Handle("GET /api/v1/orders/cheques/{chequeId}", paymentRead(handleGetCheque(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques", paymentRecord(handleRecordCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheque-series", paymentRecord(handleRecordChequeSeries(log, a)))
 	mux.Handle("PUT /api/v1/orders/cheques/{chequeId}/allocations", paymentRecord(handleSetChequeAllocations(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/deposits", reconcile(handleDepositCheque(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/clearances", reconcile(handleClearCheque(log, a)))
