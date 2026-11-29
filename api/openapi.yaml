@@ -6546,7 +6546,7 @@ components:
       description: |
         A company's commerce policy, grouped as the PATCH `changes` are. Integer
         money is paise; `*_bps` are basis points (500 is 5%). Dates are `YYYY-MM-DD`.
-      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule]
+      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule, approvals]
       properties:
         expiry:
           type: object
@@ -6632,6 +6632,23 @@ components:
           properties:
             mode: { type: string, enum: [off, optional, required], description: 'Whether the product form records a drug schedule. Default optional. Turning it off is refused (`errors["drug_schedule.mode"]: [schedule_in_use]`) while any product carries a class.' }
             classes: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/CompanyScheduleClassDto' }, description: 'The classes a product may carry. Read-only here: it changes through /company/drug-schedule-classes (`managed_elsewhere` on the settings PATCH).' }
+        approvals:
+          type: object
+          description: 'The limits a member may give or post without asking someone above them, per rank tier (approvals design 2026-11-29). Each tier is at least the one below it (`tier_order`); a discount tier above `pricing.discount_max_bps` reads as the cap. The Administrator tier and the owner have the cap for a discount and no write-off limit. PATCH keys are `approvals.discount_limit_bps.<tier>` and `approvals.write_off_limit_paise.<tier>`.'
+          required: [discount_limit_bps, write_off_limit_paise]
+          properties:
+            discount_limit_bps: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
+            write_off_limit_paise: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
+
+    CompanyApprovalTierLimits:
+      type: object
+      description: One limit per rank tier below the Administrator tier (bps for a discount, paise for a write-off).
+      required: [default, team_lead, manager, senior_manager]
+      properties:
+        default:        { type: integer, format: int64, minimum: 0 }
+        team_lead:      { type: integer, format: int64, minimum: 0 }
+        manager:        { type: integer, format: int64, minimum: 0 }
+        senior_manager: { type: integer, format: int64, minimum: 0 }
 
     CompanySettingOption:
       type: object
