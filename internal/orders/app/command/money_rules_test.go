@@ -202,7 +202,7 @@ func approvedOrder(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
-	appr, err := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
+	appr, err := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, noSellers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)

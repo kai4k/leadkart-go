@@ -627,7 +627,7 @@ func newServer(
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
 	if cfg.home != nil {
-		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, verifier, validator)
+		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, ordersports.TargetReach, verifier, validator)
 	}
 	if verifier == nil {
 		return mux
@@ -1316,7 +1316,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// composition root binds them; the business day (which month is past) is the company's policy.
 	policyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	targetReader := ordersadapters.NewTargetReader(pool, tx)
-	people, products := targetPeople{tx: tx}, targetProducts{tx: tx}
+	people, products := newTargetPeople(pool, tx), targetProducts{tx: tx}
 	businessOffset := func(ctx context.Context, tenantID tenant.ID) (int, error) {
 		v, err := policyReplica.ReadPolicy(ctx, tenantID)
 		if err != nil {
@@ -1331,7 +1331,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		Commands: ordersapp.Commands{
 			CreateQuotation:    orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, now, newQuotationID),
 			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
-			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, now, newOrderID).WithSellers(leadAssignments),
+			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, leadAssignments, now, newOrderID),
 			RejectQuotation:    orderscommand.NewRejectQuotationHandler(quotations, now),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, enqueuer, now),
@@ -1343,7 +1343,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			CancelOrder:        orderscommand.NewCancelOrderHandler(orders, now),
 			RecordPayment:      orderscommand.NewRecordPaymentHandler(orders, payments, now, newPaymentID),
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
-			SetTargets:         orderscommand.NewSetTargetsHandler(ordersadapters.NewTargetPlanRepository(pool, tx), people, products, businessOffset, now),
+			SetTargets:         orderscommand.NewSetTargetsHandler(tx, ordersadapters.NewTargetPlanRepository(pool, tx), people, products, businessOffset, now),
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),

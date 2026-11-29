@@ -38,7 +38,7 @@ func confirmedOrder(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.I
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
-	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
+	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, noSellers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)

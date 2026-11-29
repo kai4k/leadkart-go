@@ -85,7 +85,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	approve := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, now, oID)
+	approve := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, noSellers, now, oID)
 	appr, err := approve.Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
@@ -174,7 +174,7 @@ func TestCancelOrder(t *testing.T) {
 		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
-	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
+	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, noSellers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)
