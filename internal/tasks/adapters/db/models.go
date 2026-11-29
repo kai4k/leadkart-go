@@ -819,6 +819,171 @@ type PlatformVerificationCall struct {
 	LoggedByMembershipID  pgtype.UUID
 }
 
+type PurchaseBill struct {
+	ID               pgtype.UUID
+	TenantID         pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	InvoiceNo        string
+	InvoiceKey       string
+	FiscalYear       string
+	BillDate         pgtype.Date
+	DueOn            pgtype.Date
+	Review           string
+	ItcEligible      bool
+	SupplierState    string
+	CompanyState     string
+	Lines            []byte
+	TaxablePaise     int64
+	CgstPaise        int64
+	SgstPaise        int64
+	IgstPaise        int64
+	TotalPaise       int64
+	PaidPaise        int64
+	DebitedPaise     int64
+	OutstandingPaise int64
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+}
+
+type PurchaseDebitNote struct {
+	ID                pgtype.UUID
+	TenantID          pgtype.UUID
+	NumberSeq         int64
+	SupplierID        pgtype.UUID
+	BillID            pgtype.UUID
+	Reason            string
+	SupplierCreditRef string
+	Lines             []byte
+	AmountPaise       int64
+	CreatedAt         pgtype.Timestamptz
+	CreatedBy         pgtype.UUID
+}
+
+type PurchaseDocumentCounter struct {
+	TenantID pgtype.UUID
+	Kind     string
+	LastUsed int64
+}
+
+type PurchaseGoodsReceipt struct {
+	ID              pgtype.UUID
+	TenantID        pgtype.UUID
+	NumberSeq       int64
+	SupplierID      pgtype.UUID
+	PurchaseOrderID pgtype.UUID
+	SupplierRef     string
+	ReceivedOn      pgtype.Date
+	Billing         string
+	Notes           string
+	Lines           []byte
+	Version         int64
+	CreatedAt       pgtype.Timestamptz
+	CreatedBy       pgtype.UUID
+}
+
+type PurchaseJobworkChallan struct {
+	ID              pgtype.UUID
+	TenantID        pgtype.UUID
+	NumberSeq       int64
+	JobWorkerID     pgtype.UUID
+	ChallanDate     pgtype.Date
+	Purpose         string
+	State           string
+	Lines           []byte
+	Receipts        []byte
+	TotalValuePaise int64
+	Version         int64
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	CreatedBy       pgtype.UUID
+}
+
+type PurchaseMaterial struct {
+	ID             pgtype.UUID
+	TenantID       pgtype.UUID
+	Name           string
+	NameKey        string
+	Unit           string
+	Hsn            string
+	GstRateBps     int32
+	ReorderLevel   int64
+	QuantityOnHand int64
+	IsActive       bool
+	Version        int64
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type PurchaseMaterialMovement struct {
+	ID                pgtype.UUID
+	TenantID          pgtype.UUID
+	MaterialID        pgtype.UUID
+	Kind              string
+	Quantity          int64
+	OnHandAfter       int64
+	Reference         string
+	OccurredAt        pgtype.Timestamptz
+	ActorMembershipID pgtype.UUID
+}
+
+type PurchasePurchaseOrder struct {
+	ID         pgtype.UUID
+	TenantID   pgtype.UUID
+	NumberSeq  int64
+	SupplierID pgtype.UUID
+	State      string
+	ExpectedOn pgtype.Date
+	Notes      string
+	Reason     string
+	Lines      []byte
+	TotalPaise int64
+	Version    int64
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+	CreatedBy  pgtype.UUID
+}
+
+type PurchaseSupplier struct {
+	ID               pgtype.UUID
+	TenantID         pgtype.UUID
+	Name             string
+	Kind             string
+	Gstin            *string
+	Pan              *string
+	StateCode        string
+	Address          string
+	Phone            string
+	Email            string
+	PaymentTermsDays int32
+	MsmeUdyam        string
+	MsmeCategory     string
+	DrugLicence      string
+	MfgLicence       string
+	IsActive         bool
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+}
+
+type PurchaseSupplierPayment struct {
+	ID             pgtype.UUID
+	TenantID       pgtype.UUID
+	NumberSeq      int64
+	SupplierID     pgtype.UUID
+	AmountPaise    int64
+	Method         string
+	Reference      string
+	PaidOn         pgtype.Date
+	Allocations    []byte
+	OnAccountPaise int64
+	CreatedAt      pgtype.Timestamptz
+	CreatedBy      pgtype.UUID
+}
+
 // Reference data from BRD Appendix C.5: a suggested GST rate (basis points) per ProductCategory. NOT applied to a product: the rate is the company GST rate entry the product names. Read-only for tenants; SuperAdmin write endpoint TODO.
 type SharedProductCategoryGstDefault struct {
 	Category          string
