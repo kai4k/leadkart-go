@@ -141,6 +141,20 @@ func TestHomeCheques_ReadsTheRegister(t *testing.T) {
 		VALUES (gen_random_uuid(), $1, gen_random_uuid(), '999999', 'Stale Bank', 'stale bank', 'Drawer', 777, current_date - 200, current_date - 200,
 		        'in_hand', 1, gen_random_uuid(), now(), now())`, tid.String())
 	require.NoError(t, err)
+	// a bounce whose 30 notice days ran out 10 days ago is lapsed, not "notice due" for ever; a settled
+	// bounce is not open (RCV-I8)
+	_, err = owner.Exec(ctx, `WITH c AS (
+			INSERT INTO orders.cheques (id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawer_name,
+				amount_paise, cheque_date, received_on, state, presentations, created_by_membership_id, recorded_at, updated_at)
+			VALUES (gen_random_uuid(), $1, gen_random_uuid(), '999998', 'Lapsed Bank', 'lapsed bank', 'Drawer', 888, current_date - 45, current_date - 45,
+			        'bounced', 1, gen_random_uuid(), now(), now()),
+			       (gen_random_uuid(), $1, gen_random_uuid(), '999997', 'Settled Bank', 'settled bank', 'Drawer', 999, current_date - 12, current_date - 12,
+			        'settled', 1, gen_random_uuid(), now(), now())
+			RETURNING id, tenant_id, cheque_date)
+		INSERT INTO orders.cheque_returns (id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on, settled_on, created_by_membership_id, recorded_at)
+		SELECT gen_random_uuid(), tenant_id, id, 1, 'insufficient_funds', true, cheque_date + 5,
+		       CASE WHEN cheque_date = current_date - 12 THEN current_date ELSE NULL END, gen_random_uuid(), now() FROM c`, tid.String())
+	require.NoError(t, err)
 
 	got, err := facts.Cheques(tenancy.WithID(ctx, tenancy.ID(tid.String())), tenancy.ID(tid.String()), homefacts.LeadRestriction{}, today)
 	require.NoError(t, err)
@@ -153,8 +167,8 @@ func TestHomeCheques_ReadsTheRegister(t *testing.T) {
 	require.Equal(t, inHandDue, got.ToDeposit.Count, "the stale cheque is not counted")
 	require.NotEqual(t, "999999", got.FirstToDeposit.Number, "the stale cheque is never the first to deposit")
 	require.Equal(t, deposited, got.InClearing.Count)
-	require.Equal(t, bounced, got.BouncedOpen.Count)
-	require.Equal(t, bounced, got.NoticesDue, "every bounced cheque here is a Section 138 return with no notice yet")
+	require.Equal(t, bounced, got.BouncedOpen.Count, "the settled bounce is not open")
+	require.Equal(t, bounced-1, got.NoticesDue, "every bounced cheque here is a Section 138 return with no notice yet, but the lapsed one")
 	require.NotNil(t, got.FirstToDeposit)
 	require.NotNil(t, got.FirstNoticeDue)
 	require.Equal(t, got.FirstNoticeDue.NoticeDueBy, time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -10+30), "the memo date plus 30 days")

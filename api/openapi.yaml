@@ -5179,14 +5179,15 @@ paths:
         `view` picks a list on the company's business date: `to_deposit` (in hand, its date has
         arrived and it is not stale), `post_dated` (in hand, its date is ahead), `stale` (in hand, more
         than three months past its date: it can only be handed back), `in_clearing` (deposited),
-        `bounced`, `cleared`, `returned`; anything else is 400 `invalid_cheque_view`. Follows the
+        `bounced` (open bounces only), `cleared`, `returned`, `settled` (bounced, then paid); anything
+        else is 400 `invalid_cheque_view`. Follows the
         caller's orders lead scope (ADR 0075). Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
-        - { name: view, in: query, required: false, schema: { type: string, enum: [to_deposit, post_dated, stale, in_clearing, bounced, cleared, returned] } }
+        - { name: view, in: query, required: false, schema: { type: string, enum: [to_deposit, post_dated, stale, in_clearing, bounced, cleared, returned, settled] } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
       responses:
@@ -5507,8 +5508,10 @@ paths:
       tags: [orders]
       summary: Record that the drawer paid after the bounce
       description: |
-        Stops the Section 138 clock of the latest return (`legal.stage` becomes `settled`). `on` defaults
-        to the business date. Gate `orders.cheques.reconcile`.
+        Stops the Section 138 clock of the latest return (`legal.stage` becomes `settled`) and moves the
+        cheque from `bounced` to the terminal state `settled`, so it leaves the Bounced list and the Home's
+        open-bounce counter. `on` defaults to the business date, not after it, not before the bounce.
+        Gate `orders.cheques.reconcile`.
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
@@ -10062,7 +10065,7 @@ components:
         drawee_bank: { type: string }
         drawer_name: { type: string }
         cheque_date: { type: string, format: date }
-        state: { type: string, enum: [in_hand, deposited, cleared, bounced, returned] }
+        state: { type: string, enum: [in_hand, deposited, cleared, bounced, returned, settled] }
         amount_paise: { type: integer, format: int64 }
 
     DepositSlipDto:
@@ -10192,7 +10195,7 @@ components:
         amount_paise:      { type: integer, format: int64 }
         cheque_date:       { type: string, format: date }
         received_on:       { type: string, format: date }
-        state:             { type: string, enum: [in_hand, deposited, cleared, bounced, returned] }
+        state:             { type: string, enum: [in_hand, deposited, cleared, bounced, returned, settled], description: '`settled`: bounced, then the drawer paid (terminal; not an open bounce).' }
         presentations:     { type: integer, minimum: 1 }
         post_dated:        { type: boolean }
         stale_on:          { type: string, format: date, description: 'The last day it can be presented: three months after the cheque date.' }

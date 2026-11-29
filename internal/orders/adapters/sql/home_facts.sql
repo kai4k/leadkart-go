@@ -249,17 +249,26 @@ ORDER  BY cheque_date, id
 LIMIT  1;
 
 -- name: HomeChequeNoticesDue :many
--- Bounced cheques whose open Section 138 return has no demand notice yet, the longest-waiting first, and
--- how many there are (window count over the matches: the set is the bounced cheques, a handful).
+-- Bounced cheques whose open Section 138 return has no demand notice yet and whose 30 days have not run
+-- out (memo + 30 >= today: a lapsed notice window is not "due" for ever), the longest-waiting first, and
+-- how many there are (window count over the matches: the set is the bounced cheques, a handful). A
+-- settled bounce is state `settled`, so it is not here. The open bounces are read through
+-- idx_orders_cheques_tenant_state, then each one's current return by its unique key (a LATERAL with
+-- LIMIT 1, so the planner does not turn it into a walk over every return of the company once the memo
+-- window narrows them).
 SELECT c.id, c.customer_lead_id, c.cheque_number, r.memo_received_on,
        (count(*) OVER ())::bigint AS total
 FROM   orders.cheques c
-JOIN   orders.cheque_returns r ON r.tenant_id = c.tenant_id AND r.cheque_id = c.id AND r.presentation = c.presentations
+CROSS  JOIN LATERAL (
+         SELECT x.memo_received_on, x.s138_eligible, x.notice_sent_on
+         FROM   orders.cheque_returns x
+         WHERE  x.tenant_id = c.tenant_id AND x.cheque_id = c.id AND x.presentation = c.presentations
+         LIMIT  1) r
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    c.state = 'bounced'
 AND    r.s138_eligible
 AND    r.notice_sent_on IS NULL
-AND    r.settled_on IS NULL
+AND    r.memo_received_on >= sqlc.arg('today')::date - 30
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR c.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 ORDER  BY r.memo_received_on, c.id
 LIMIT  1;

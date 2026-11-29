@@ -212,6 +212,12 @@ func TestNoticeAndSettle(t *testing.T) {
 	if err := c.Settle(day("2026-12-20")); err != nil || c.Returns()[0].SettledOn == nil {
 		t.Fatalf("settle: %v", err)
 	}
+	if c.State() != cheque.StateSettled {
+		t.Fatalf("a settled bounce is no longer open: state = %s", c.State())
+	}
+	if err := c.Represent(day("2026-12-21")); !errors.Is(err, cheque.ErrInvalidTransition) {
+		t.Fatalf("re-present a settled cheque: %v", err)
+	}
 	tech := mustNew(t, nil)
 	must(t, tech.Deposit(day("2026-12-10")))
 	must(t, tech.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")}))

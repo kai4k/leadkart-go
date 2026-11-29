@@ -41,12 +41,13 @@ const (
 	ChequeViewBounced    = "bounced"
 	ChequeViewCleared    = "cleared"
 	ChequeViewReturned   = "returned" // handed back to the drawer
+	ChequeViewSettled    = "settled"  // bounced, then the drawer paid: closed
 )
 
 // IsValidChequeView reports whether v names a list.
 func IsValidChequeView(v string) bool {
 	switch v {
-	case ChequeViewToDeposit, ChequeViewPostDated, ChequeViewStale, ChequeViewInClearing, ChequeViewBounced, ChequeViewCleared, ChequeViewReturned:
+	case ChequeViewToDeposit, ChequeViewPostDated, ChequeViewStale, ChequeViewInClearing, ChequeViewBounced, ChequeViewCleared, ChequeViewReturned, ChequeViewSettled:
 		return true
 	}
 	return false
@@ -134,6 +135,8 @@ func viewFilter(view string, today time.Time) (state string, dueBy, datedAfter *
 		return string(cheque.StateCleared), nil, nil
 	case ChequeViewReturned:
 		return string(cheque.StateReturned), nil, nil
+	case ChequeViewSettled:
+		return string(cheque.StateSettled), nil, nil
 	}
 	return "", nil, nil
 }

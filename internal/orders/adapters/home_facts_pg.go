@@ -233,7 +233,7 @@ func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefact
 			}
 		}
 		if t.BouncedCount > 0 {
-			rows, err := q.HomeChequeNoticesDue(ctx, db.HomeChequeNoticesDueParams{TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads})
+			rows, err := q.HomeChequeNoticesDue(ctx, db.HomeChequeNoticesDueParams{TenantID: s.tenant, Today: pgconv.PgDate(today), RestrictLeads: s.r.Restricted, LeadIds: s.leads})
 			if err != nil {
 				return homefacts.Cheques{}, fmt.Errorf("orders home: cheque notices due: %w", err)
 			}

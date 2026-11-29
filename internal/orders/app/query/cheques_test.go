@@ -42,6 +42,7 @@ func TestListCheques_ViewsAreStatesAndDateRanges(t *testing.T) {
 		query.ChequeViewBounced:    {"bounced", "", ""},
 		query.ChequeViewCleared:    {"cleared", "", ""},
 		query.ChequeViewReturned:   {"returned", "", ""},
+		query.ChequeViewSettled:    {"settled", "", ""},
 	} {
 		t.Run(view, func(t *testing.T) {
 			t.Parallel()

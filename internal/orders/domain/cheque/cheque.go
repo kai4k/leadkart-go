@@ -2,8 +2,8 @@
 // (design cheque-deposits-design.md, approach B). It is kept beside orders.payments: a payment
 // row is written only when the cheque CLEARS, one per allocation, so "received" stays real money.
 //
-// States: in_hand -> deposited -> cleared | bounced; bounced -> in_hand (re-presented);
-// in_hand -> returned (handed back to the drawer). Nothing is deleted.
+// States: in_hand -> deposited -> cleared | bounced; bounced -> in_hand (re-presented) | settled (the
+// drawer paid after the bounce); in_hand -> returned (handed back to the drawer). Nothing is deleted.
 //
 // Rules: a cheque is valid for three months from its date (RBI, 2012), so it cannot be deposited
 // or re-presented after that (ErrStale) and cannot be deposited before its date (ErrNotDue).
@@ -62,12 +62,15 @@ const (
 	StateCleared   State = "cleared"
 	StateBounced   State = "bounced"
 	StateReturned  State = "returned"
+	// StateSettled is a bounced cheque whose drawer paid after the bounce: the legal clock stopped and
+	// the cheque is no longer open.
+	StateSettled State = "settled"
 )
 
 // IsValid reports whether s is a known state.
 func (s State) IsValid() bool {
 	switch s {
-	case StateInHand, StateDeposited, StateCleared, StateBounced, StateReturned:
+	case StateInHand, StateDeposited, StateCleared, StateBounced, StateReturned, StateSettled:
 		return true
 	}
 	return false
@@ -249,7 +252,7 @@ func FreshFrom(today time.Time) time.Time {
 // Allocate replaces the orders this cheque pays. Allowed until the cheque is cleared; the
 // sum may not exceed the amount (the rest is unallocated and can be allocated later).
 func (c *Cheque) Allocate(allocs []Allocation) error {
-	if c.state == StateCleared || c.state == StateReturned {
+	if c.state == StateCleared || c.state == StateReturned || c.state == StateSettled {
 		return fmt.Errorf("%w: a %s cheque's allocations are fixed", ErrInvalidTransition, c.state)
 	}
 	var sum int64
@@ -454,7 +457,8 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership
 	return nil
 }
 
-// Settle records that the drawer paid after the bounce: the legal clock stops.
+// Settle records that the drawer paid after the bounce: the legal clock stops and the cheque leaves
+// the open bounces (bounced to settled, a terminal state).
 func (c *Cheque) Settle(on time.Time) error {
 	r, err := c.openReturn("settle")
 	if err != nil {
@@ -463,7 +467,7 @@ func (c *Cheque) Settle(on time.Time) error {
 	if err := notBefore(on, c.bouncedOn, "settled before the bounce"); err != nil {
 		return err
 	}
-	r.SettledOn = &on
+	r.SettledOn, c.state = &on, StateSettled
 	c.recordEvent(SettledEvent{base: c.stamp(on), SettledOn: on})
 	return nil
 }
