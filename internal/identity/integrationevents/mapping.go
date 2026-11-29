@@ -529,12 +529,19 @@ func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
 		return out
 	}
 	out := &MemberHandoverPlan{
-		HandoverID:         mustParseUUID(p.ID),
-		To:                 string(p.To),
-		TargetMembershipID: mustParseUUID(p.Target.String()),
-		Reason:             p.Reason,
-		LeadCandidates:     ids(p.LeadCands),
-		TaskCandidates:     ids(p.TaskCands),
+		HandoverID:     mustParseUUID(p.ID),
+		To:             string(p.To),
+		Reason:         p.Reason,
+		LeadCandidates: ids(p.LeadCands),
+		TaskCandidates: ids(p.TaskCands),
+		LeadReach:      HandoverReach{All: p.LeadReach.All, Team: p.LeadReach.Team},
+		TaskReach:      HandoverReach{All: p.TaskReach.All, Team: p.TaskReach.Team},
+	}
+	if !p.Target.IsZero() {
+		out.TargetMembershipID = mustParseUUID(p.Target.String())
+	}
+	if !p.Manager.IsZero() {
+		out.ManagerMembershipID = mustParseUUID(p.Manager.String())
 	}
 	if !p.RequestedBy.IsZero() {
 		out.RequestedBy = mustParseUUID(p.RequestedBy.String())

@@ -68,8 +68,8 @@ func NewMemberHandoverHandler(bulk BulkReassignWorkItemsHandler, repo workitem.R
 // to the lowest id), moves every open task, and records the outcome. A receiver that cannot take
 // the work falls back to the plan's target, then to leaving the tasks where they are.
 func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCommand) error {
-	if cmd.TenantID.IsZero() || cmd.FromMember == "" || cmd.Target == "" || cmd.HandoverID == uuid.Nil {
-		return errors.New("tasks member handover: tenant, handover, member and target required")
+	if cmd.TenantID.IsZero() || cmd.FromMember == "" || cmd.HandoverID == uuid.Nil {
+		return errors.New("tasks member handover: tenant, handover and member required")
 	}
 	chosen, receiver := cmd.To, cmd.Target
 	if cmd.To == HandoverChosenAuto {
@@ -83,8 +83,11 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 			receiver = picked
 		}
 	}
-	assigned, err := h.moveAll(ctx, cmd, receiver)
-	if isIneligible(err) && receiver != cmd.Target {
+	assigned, err := 0, ErrInvalidAssignee // nobody may take the work: it stays where it is
+	if receiver != "" {
+		assigned, err = h.moveAll(ctx, cmd, receiver)
+	}
+	if isIneligible(err) && receiver != cmd.Target && cmd.Target != "" {
 		chosen, receiver = HandoverChosenManager, cmd.Target
 		assigned, err = h.moveAll(ctx, cmd, receiver)
 	}

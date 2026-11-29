@@ -51,14 +51,30 @@ type MemberHandoverPlan struct {
 	RequestedBy uuid.UUID `json:"requested_by,omitzero"`
 	// OperatorPersonID is the platform person who deactivated, set instead of RequestedBy when platform
 	// staff (no member of the company) made the deactivation: the moves are stamped with it.
-	OperatorPersonID   uuid.UUID `json:"operator_person_id,omitzero"`
-	To                 string    `json:"to"`
-	TargetMembershipID uuid.UUID `json:"target_membership_id"`
+	OperatorPersonID uuid.UUID `json:"operator_person_id,omitzero"`
+	To               string    `json:"to"`
+	// TargetMembershipID is absent when nobody may take the work (the work then stays where it is).
+	TargetMembershipID uuid.UUID `json:"target_membership_id,omitzero"`
+	// ManagerMembershipID is "the team lead" for the work: the nearest member up the leaver's chain
+	// (else a Company Owner) who may take every kind of it; the next receiver after a named member who
+	// can no longer take it. Absent when nobody may.
+	ManagerMembershipID uuid.UUID `json:"manager_membership_id,omitzero"`
 	// Reason is what every moved record's history row carries ("Left the company: …"), built once by
 	// identity and already cut to the smallest column it lands in: the modules write it as given.
 	Reason         string      `json:"reason"`
 	LeadCandidates []uuid.UUID `json:"lead_candidates,omitzero"`
 	TaskCandidates []uuid.UUID `json:"task_candidates,omitzero"`
+	// LeadReach and TaskReach are the deactivating caller's write scope for each kind (ADR 0076 W5):
+	// the modules re-check every receiver against it when the work moves.
+	LeadReach HandoverReach `json:"lead_reach"`
+	TaskReach HandoverReach `json:"task_reach"`
+}
+
+// HandoverReach is a caller's write scope for one kind of work (a field, not an event): the whole
+// company, their team (the caller's own subtree), or, with neither, only the caller.
+type HandoverReach struct {
+	All  bool `json:"all"`
+	Team bool `json:"team"`
 }
 
 // Topic returns the canonical wire alias.

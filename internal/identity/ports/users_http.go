@@ -308,12 +308,15 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		leads, tasks := handoverReaches(r.Context())
 		err := a.Commands.DeactivateUser.Handle(r.Context(), command.DeactivateUserCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
 			Actor:        authn.AuthorityFrom(r.Context()),
 			Handover:     ho,
+			LeadReach:    leads,
+			TaskReach:    tasks,
 		})
 		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
 	})

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -53,6 +54,17 @@ func parseHandoverRequest(w http.ResponseWriter, in *HandoverRequestDto) (*comma
 		return nil, false
 	}
 	return out, true
+}
+
+// handoverReaches are the caller's write scopes for leads and tasks, read from their permissions as
+// the member picker reads them (ADR 0076 W5): a hand-over never moves work outside them.
+func handoverReaches(ctx context.Context) (leads, tasks membership.HandoverReach) {
+	purposes := searchPurposes()
+	reach := func(p leadscope.Perms) membership.HandoverReach {
+		in, _ := authn.LeadScopeInput(ctx, p)
+		return membership.HandoverReach{All: in.All, Team: in.Team}
+	}
+	return reach(purposes["leads"].perms), reach(purposes["tasks"].perms)
 }
 
 // attachHandovers puts each inactive member's latest handover on their row of a list page, so the
@@ -107,13 +119,17 @@ func handleGetHandoverPreview(log *slog.Logger, a app.Application) http.Handler 
 		if !ok {
 			return
 		}
-		v, err := a.Queries.HandoverPreview.Handle(r.Context(), query.HandoverPreviewQuery{TenantID: tenant.ID(tid), MembershipID: id})
+		leads, tasks := handoverReaches(r.Context())
+		v, err := a.Queries.HandoverPreview.Handle(r.Context(), query.HandoverPreviewQuery{
+			TenantID: tenant.ID(tid), MembershipID: id, Actor: authn.AuthorityFrom(r.Context()), LeadReach: leads, TaskReach: tasks,
+		})
 		if err != nil {
-			writeUserReadError(w, log, r, err)
+			// refused exactly as the deactivation would refuse it: 404 for a member not here, 403 by rank
+			writeUserMutationError(w, log, r, err)
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, HandoverPreviewDto{
-			EffectiveManager: v.EffectiveManager.String(), DirectReports: v.DirectReports,
+			EffectiveManager: v.EffectiveManager.String(), WorkManager: v.WorkManager.String(), DirectReports: v.DirectReports,
 			PendingRequestsRaised: v.PendingRequestsRaised, RequestsWaitingOnThem: v.RequestsWaitingOnThem,
 			AutoCandidates: v.AutoCandidates,
 		})

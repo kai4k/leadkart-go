@@ -71,8 +71,8 @@ func NewMemberHandoverHandler(bulk BulkAssignLeadsHandler, holdings crmlead.Hold
 // in the meantime) falls back to the plan's target, and then to leaving the leads where they are
 // under the team lead's custody: the result says so (chosen fallback, remaining > 0).
 func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCommand) error {
-	if cmd.TenantID.IsZero() || cmd.FromMember == "" || cmd.Target == "" || cmd.HandoverID == uuid.Nil {
-		return errors.New("crm member handover: tenant, handover, member and target required")
+	if cmd.TenantID.IsZero() || cmd.FromMember == "" || cmd.HandoverID == uuid.Nil {
+		return errors.New("crm member handover: tenant, handover and member required")
 	}
 	chosen := cmd.To
 	receiver := cmd.Target
@@ -87,8 +87,11 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 			receiver = picked
 		}
 	}
-	assigned, err := h.moveAll(ctx, cmd, receiver)
-	if errors.Is(err, ErrAssigneeNotEligible) && receiver != cmd.Target {
+	assigned, err := 0, ErrAssigneeNotEligible // nobody may take the work: it stays where it is
+	if receiver != "" {
+		assigned, err = h.moveAll(ctx, cmd, receiver)
+	}
+	if errors.Is(err, ErrAssigneeNotEligible) && receiver != cmd.Target && cmd.Target != "" {
 		chosen, receiver = HandoverChosenManager, cmd.Target
 		assigned, err = h.moveAll(ctx, cmd, receiver)
 	}

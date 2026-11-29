@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -20,9 +24,10 @@ import (
 )
 
 // ErrHandoverAssigneeNotEligible surfaces when the member the admin named to receive a leaver's
-// work is not an active member of the company other than the leaver. Wire: 422 assignee_not_eligible.
+// work is not an active member of the company other than the leaver, or is outside the caller's
+// write scope for leads or tasks (one answer for all, ADR 0076 W5). Wire: 422 assignee_not_eligible.
 // Only the plan's own input is refused (ADR 0077); the deactivation writes nothing.
-var ErrHandoverAssigneeNotEligible = errors.New("deactivate_user: the member to hand the work to must be active in this company and not the leaver")
+var ErrHandoverAssigneeNotEligible = errors.New("deactivate_user: the member to hand the work to must be active in this company, inside your scope, and not the leaver")
 
 // ErrHandoverAssigneeLacksPermission surfaces when the member named to receive a leaver's work is
 // active but cannot work every kind of record the leaver may hold (crm.leads.manage and
@@ -104,7 +109,10 @@ type HandoverDeps struct {
 	Requests permissionrequest.Repository
 	Transfer TransferReportsHandler
 	Store    HandoverStore
-	NewID    func() string
+	// Team is the reporting tree a team-scoped caller's write scope is resolved over (ADR 0076 W5);
+	// a caller whose scope is the company never reads it.
+	Team  leadscope.TeamReader
+	NewID func() string
 }
 
 // WithHandover returns the handler with the pieces a handover plan needs. A handler without them
@@ -118,102 +126,60 @@ func (h DeactivateUserHandler) WithHandover(d HandoverDeps) DeactivateUserHandle
 	return h
 }
 
-// handoverOutcome is what the deactivation settled in its own transaction.
-type handoverOutcome struct {
-	plan      membership.HandoverPlan
-	reportsTo membership.ID
-}
+// handoverScopes are the caller's write scopes for the two kinds of work: a receiver outside them is
+// never planned, and the modules check the same reach again when the work moves (ADR 0076 W5).
+type handoverScopes struct{ leads, tasks leadscope.Scope }
 
-// resolveHandover validates the admin's choice and builds the plan the event carries, before
-// anything is written. It reads the leaver's team lead (the effective manager, else an active
-// Company Owner), checks a named receiver, and for auto lists the teammates that hold the
-// permission to work each kind.
-func (h DeactivateUserHandler) resolveHandover(ctx context.Context, cmd DeactivateUserCommand, actor authority.Actor, leaver *membership.Membership, now time.Time) (membership.HandoverPlan, error) {
-	req := *cmd.Handover
-	if req.WorkTo == "" {
-		req.WorkTo = membership.HandoverToManager
+func (h DeactivateUserHandler) scopesOf(ctx context.Context, tenantID tenant.ID, actor authority.Actor, leads, tasks membership.HandoverReach) (handoverScopes, error) {
+	resolve := func(r membership.HandoverReach) (leadscope.Scope, error) {
+		return leadscope.Resolve(ctx, h.handover.Team, tenancy.ID(tenantID.String()), leadscope.Input{
+			MembershipID: actor.MembershipID().String(), All: r.All, Team: r.Team,
+		})
 	}
-	if !req.WorkTo.Valid() {
-		return membership.HandoverPlan{}, fmt.Errorf("%w: unknown handover target %q", ErrHandoverAssigneeNotEligible, req.WorkTo)
-	}
-	lead, err := h.handover.Transfer.defaultManager(ctx, cmd.TenantID, leaver, now)
+	ls, err := resolve(leads)
 	if err != nil {
-		return membership.HandoverPlan{}, err
+		return handoverScopes{}, fmt.Errorf("handover: lead scope: %w", err)
 	}
-	plan := membership.HandoverPlan{ID: h.handover.NewID(), To: req.WorkTo, Target: lead, Lead: lead, Reason: HandoverReason(cmd.Reason)}
-	if actor.ActsAsMemberOf(cmd.TenantID) {
-		plan.RequestedBy = actor.MembershipID()
-	} else {
-		// platform staff (an operator in a foreign company, an impersonation session) are no member of
-		// the company: the moves are stamped with the operator's person, never with the leaver
-		plan.OperatorPersonID = actor.OperatorPersonID()
-	}
-	switch req.WorkTo {
-	case membership.HandoverToMember:
-		if req.WorkMemberID.IsZero() || req.WorkMemberID == leaver.ID() {
-			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
-		}
-		named, err := h.w.facts.memberships.GetByID(ctx, cmd.TenantID, req.WorkMemberID)
-		if errors.Is(err, membership.ErrNotFound) {
-			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
-		}
-		if err != nil {
-			return membership.HandoverPlan{}, err
-		}
-		mem, leads, tasks, err := h.worksKinds(ctx, cmd.TenantID, named, now)
-		switch {
-		case errors.Is(err, ErrMemberRolesInconsistent):
-			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
-		case err != nil:
-			return membership.HandoverPlan{}, err
-		case !mem.IsActive():
-			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
-		case !leads || !tasks:
-			// the receiver must be able to work every kind of record the leaver may hold
-			return membership.HandoverPlan{}, ErrHandoverAssigneeLacksPermission
-		}
-		plan.Target = req.WorkMemberID
-	case membership.HandoverToAuto:
-		if plan.LeadCands, plan.TaskCands, err = h.autoCandidates(ctx, cmd.TenantID, lead, leaver.ID(), now); err != nil {
-			return membership.HandoverPlan{}, err
-		}
-	}
-	return plan, nil
-}
-
-// autoCandidates are the leaver's teammates (the team lead's other direct reports) who are active
-// and hold, through a role or an override, the permission to work leads and tasks.
-func (h DeactivateUserHandler) autoCandidates(ctx context.Context, tenantID tenant.ID, lead, leaver membership.ID, now time.Time) (leads, tasks []membership.ID, err error) {
-	mates, err := h.w.facts.memberships.ListDirectReports(ctx, tenantID, lead)
+	ts, err := resolve(tasks)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list teammates: %w", err)
+		return handoverScopes{}, fmt.Errorf("handover: task scope: %w", err)
 	}
-	for _, m := range mates {
-		if m.ID() == leaver || m.Status() != membership.StatusActive {
-			continue
-		}
-		mem, worksLeads, worksTasks, err := h.worksKinds(ctx, tenantID, m, now)
-		if err != nil {
-			if errors.Is(err, ErrMemberRolesInconsistent) {
-				continue
-			}
-			return nil, nil, err
-		}
-		if !mem.IsActive() {
-			continue
-		}
-		if worksLeads {
-			leads = append(leads, m.ID())
-		}
-		if worksTasks {
-			tasks = append(tasks, m.ID())
-		}
-	}
-	return leads, tasks, nil
+	return handoverScopes{leads: ls, tasks: ts}, nil
 }
 
-// worksKinds says whether m holds, through a live role or an override, the permission to work
-// leads (crm.leads.manage) and tasks (tasks.work_items.manage).
+// receiver is what one member may take of a leaver's work: whether they are active (their person
+// too), and for each kind whether they hold the permission to work it and are inside the caller's
+// write scope for it.
+type receiver struct {
+	active                bool
+	leadsPerm, tasksPerm  bool
+	leadsScope, taskScope bool
+}
+
+func (r receiver) leads() bool    { return r.active && r.leadsPerm && r.leadsScope }
+func (r receiver) tasks() bool    { return r.active && r.tasksPerm && r.taskScope }
+func (r receiver) takesAll() bool { return r.leads() && r.tasks() }
+
+// receiverOf judges m as a receiver. A member whose roles do not load consistently is not guessed
+// about: they receive nothing.
+func (h DeactivateUserHandler) receiverOf(ctx context.Context, tenantID tenant.ID, m *membership.Membership, s handoverScopes, now time.Time) (receiver, error) {
+	mem, leads, tasks, err := h.worksKinds(ctx, tenantID, m, now)
+	if errors.Is(err, ErrMemberRolesInconsistent) {
+		return receiver{}, nil
+	}
+	if err != nil {
+		return receiver{}, err
+	}
+	id := m.ID().String()
+	return receiver{
+		active: mem.IsActive(), leadsPerm: leads, tasksPerm: tasks,
+		leadsScope: s.leads.MayAssignTo(id), taskScope: s.tasks.MayAssignTo(id),
+	}, nil
+}
+
+// worksKinds says whether m holds, through a live role or an override (tenant.admin implying what it
+// implies, [permission.Holds]), the permission to work leads (crm.leads.manage) and tasks
+// (tasks.work_items.manage).
 func (h DeactivateUserHandler) worksKinds(ctx context.Context, tenantID tenant.ID, m *membership.Membership, now time.Time) (mem authority.Member, leads, tasks bool, err error) {
 	mem, roles, err := h.w.facts.project(ctx, tenantID, m, now)
 	if err != nil {
@@ -225,11 +191,245 @@ func (h DeactivateUserHandler) worksKinds(ctx context.Context, tenantID tenant.I
 			live = append(live, r)
 		}
 	}
-	held := make(map[string]bool)
-	for _, p := range permissionNames(m.EffectivePermissions(live, now)) {
-		held[p] = true
+	held := permissionNames(m.EffectivePermissions(live, now))
+	p := permission.IdentityPermissions
+	return mem, permission.Holds(held, p.Crm.Leads.Manage), permission.Holds(held, p.Tasks.WorkItems.Manage), nil
+}
+
+// teamLead is the leaver's team lead: the nearest active member above them, else the lowest-id
+// active Company Owner. It is "" when there is nobody, which only matters when there are reports to
+// move (TransferReports then refuses with manager_not_eligible) — never a reason to block the rest.
+func (h DeactivateUserHandler) teamLead(ctx context.Context, tenantID tenant.ID, leaver *membership.Membership, now time.Time) (membership.ID, error) {
+	lead, err := h.handover.Transfer.defaultManager(ctx, tenantID, leaver, now)
+	if errors.Is(err, authority.ErrManagerNotEligible) {
+		return "", nil
 	}
-	return mem, held[permission.IdentityPermissions.Crm.Leads.Manage], held[permission.IdentityPermissions.Tasks.WorkItems.Manage], nil
+	return lead, err
+}
+
+// workManager is who "the team lead" means for the work (LVR-I6): the nearest member up the leaver's
+// chain who may take every kind of it (active, holds the permissions, inside the caller's write
+// scope), else the lowest-id active Company Owner who may. It is "" when nobody may: the work then
+// stays where it is, in the team lead's custody, and the hand-over reads needs_owner, rather than
+// going to someone who cannot work it.
+func (h DeactivateUserHandler) workManager(ctx context.Context, tenantID tenant.ID, leaver *membership.Membership, s handoverScopes, now time.Time) (membership.ID, error) {
+	cur := leaver.ReportsTo()
+	for range hierarchy.MaxReportingDepth {
+		if cur.IsZero() || cur == leaver.ID() {
+			break
+		}
+		up, r, err := h.chainStep(ctx, tenantID, cur, s, now)
+		if errors.Is(err, membership.ErrNotFound) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if r.takesAll() {
+			return up.ID(), nil
+		}
+		cur = up.ReportsTo()
+	}
+	owners, err := h.w.facts.owners(ctx, tenantID, now)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]membership.ID, 0, len(owners))
+	for _, o := range owners {
+		if o.IsActive() && o.ID() != leaver.ID() {
+			ids = append(ids, o.ID())
+		}
+	}
+	loaded, err := h.w.facts.memberships.GetByIDs(ctx, tenantID, ids)
+	if err != nil {
+		return "", fmt.Errorf("handover: load owners: %w", err)
+	}
+	slices.SortFunc(loaded, func(a, b *membership.Membership) int { return strings.Compare(a.ID().String(), b.ID().String()) }) // the lowest id that may
+	for _, o := range loaded {
+		r, err := h.receiverOf(ctx, tenantID, o, s, now)
+		if err != nil {
+			return "", err
+		}
+		if r.takesAll() {
+			return o.ID(), nil
+		}
+	}
+	return "", nil
+}
+
+// chainStep loads one manager of the leaver's chain and judges them as a receiver. A chain walk cannot
+// be batched (each step's id is the previous step's manager); it is bounded by the reporting-depth cap.
+func (h DeactivateUserHandler) chainStep(ctx context.Context, tenantID tenant.ID, id membership.ID, s handoverScopes, now time.Time) (*membership.Membership, receiver, error) {
+	up, err := h.w.facts.memberships.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, receiver{}, err
+	}
+	r, err := h.receiverOf(ctx, tenantID, up, s, now)
+	return up, r, err
+}
+
+// planInputs are the parts of a plan both the deactivation and its preview decide the same way.
+type planInputs struct {
+	scopes  handoverScopes
+	lead    membership.ID
+	manager membership.ID
+}
+
+func (h DeactivateUserHandler) planInputs(ctx context.Context, tenantID tenant.ID, actor authority.Actor, leaver *membership.Membership, leads, tasks membership.HandoverReach, now time.Time) (planInputs, error) {
+	s, err := h.scopesOf(ctx, tenantID, actor, leads, tasks)
+	if err != nil {
+		return planInputs{}, err
+	}
+	lead, err := h.teamLead(ctx, tenantID, leaver, now)
+	if err != nil {
+		return planInputs{}, err
+	}
+	manager, err := h.workManager(ctx, tenantID, leaver, s, now)
+	if err != nil {
+		return planInputs{}, err
+	}
+	return planInputs{scopes: s, lead: lead, manager: manager}, nil
+}
+
+// resolveHandover validates the admin's choice and builds the plan the event carries. It runs after
+// the deactivation policy said yes (LVR-I1) and before anything is written: a refusal writes
+// nothing. The work goes to the work manager ([DeactivateUserHandler.workManager]), a named member
+// (checked for the permissions and the caller's scope), or, for auto, to the lightest-loaded of the
+// teammates who may take that kind.
+func (h DeactivateUserHandler) resolveHandover(ctx context.Context, cmd DeactivateUserCommand, actor authority.Actor, leaver *membership.Membership, now time.Time) (membership.HandoverPlan, error) {
+	req := *cmd.Handover
+	if req.WorkTo == "" {
+		req.WorkTo = membership.HandoverToManager
+	}
+	if !req.WorkTo.Valid() {
+		return membership.HandoverPlan{}, fmt.Errorf("%w: unknown handover target %q", ErrHandoverAssigneeNotEligible, req.WorkTo)
+	}
+	in, err := h.planInputs(ctx, cmd.TenantID, actor, leaver, cmd.LeadReach, cmd.TaskReach, now)
+	if err != nil {
+		return membership.HandoverPlan{}, err
+	}
+	plan := membership.HandoverPlan{
+		ID: h.handover.NewID(), To: req.WorkTo, Target: in.manager, Manager: in.manager, Lead: in.lead,
+		Reason: handoverReason(cmd.Reason), LeadReach: cmd.LeadReach, TaskReach: cmd.TaskReach,
+	}
+	if actor.ActsAsMemberOf(cmd.TenantID) {
+		plan.RequestedBy = actor.MembershipID()
+	} else {
+		// platform staff (an operator in a foreign company, an impersonation session) are no member of
+		// the company: the moves are stamped with the operator's person, never with the leaver
+		plan.OperatorPersonID = actor.OperatorPersonID()
+	}
+	switch req.WorkTo {
+	case membership.HandoverToMember:
+		if err := h.checkNamed(ctx, cmd.TenantID, req.WorkMemberID, leaver.ID(), in.scopes, now); err != nil {
+			return membership.HandoverPlan{}, err
+		}
+		plan.Target = req.WorkMemberID
+	case membership.HandoverToAuto:
+		if plan.LeadCands, plan.TaskCands, err = h.autoCandidates(ctx, cmd.TenantID, in.lead, leaver.ID(), in.scopes, now); err != nil {
+			return membership.HandoverPlan{}, err
+		}
+	}
+	return plan, nil
+}
+
+// checkNamed refuses a named receiver who is unknown, the leaver, inactive or outside the caller's
+// write scope (assignee_not_eligible, one answer for all), or who cannot work leads and tasks
+// (assignee_not_eligible with lacks_permission on the field).
+func (h DeactivateUserHandler) checkNamed(ctx context.Context, tenantID tenant.ID, id, leaver membership.ID, s handoverScopes, now time.Time) error {
+	if id.IsZero() || id == leaver {
+		return ErrHandoverAssigneeNotEligible
+	}
+	named, err := h.w.facts.memberships.GetByID(ctx, tenantID, id)
+	if errors.Is(err, membership.ErrNotFound) {
+		return ErrHandoverAssigneeNotEligible
+	}
+	if err != nil {
+		return err
+	}
+	r, err := h.receiverOf(ctx, tenantID, named, s, now)
+	switch {
+	case err != nil:
+		return err
+	case !r.active || !r.leadsScope || !r.taskScope:
+		return ErrHandoverAssigneeNotEligible
+	case !r.leadsPerm || !r.tasksPerm:
+		// the receiver must be able to work every kind of record the leaver may hold
+		return ErrHandoverAssigneeLacksPermission
+	}
+	return nil
+}
+
+// autoCandidates are the leaver's teammates (the team lead's other direct reports) who may take a
+// kind of work: active, holding the permission to work it, inside the caller's scope for it.
+func (h DeactivateUserHandler) autoCandidates(ctx context.Context, tenantID tenant.ID, lead, leaver membership.ID, s handoverScopes, now time.Time) (leads, tasks []membership.ID, err error) {
+	if lead.IsZero() {
+		return nil, nil, nil
+	}
+	mates, err := h.w.facts.memberships.ListDirectReports(ctx, tenantID, lead)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list teammates: %w", err)
+	}
+	for _, m := range mates {
+		if m.ID() == leaver || m.Status() != membership.StatusActive {
+			continue
+		}
+		r, err := h.receiverOf(ctx, tenantID, m, s, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		if r.leads() {
+			leads = append(leads, m.ID())
+		}
+		if r.tasks() {
+			tasks = append(tasks, m.ID())
+		}
+	}
+	return leads, tasks, nil
+}
+
+// PlanFor answers, by the deactivation's own rules and the same reads, what deactivating a member
+// would decide (the dialog's preview, LVR-M1): the team lead, who "the team lead" means for the work,
+// the direct reports and how many teammates auto-assign would choose from. It applies the
+// deactivation's own policy first (LVR-M2): a caller who may not deactivate the member is refused
+// exactly as the deactivation would refuse them. It reads only the member, their chain, their
+// reports and their teammates.
+func (h DeactivateUserHandler) PlanFor(ctx context.Context, tenantID tenant.ID, id membership.ID, actor authority.Actor, leads, tasks membership.HandoverReach) (membership.PlannedHandover, error) {
+	if !actor.Valid() {
+		return membership.PlannedHandover{}, authority.ErrNoAuthority
+	}
+	if h.handover == nil {
+		return membership.PlannedHandover{}, errors.New("handover preview: the handler has no handover dependencies")
+	}
+	now := h.w.now()
+	ctx = tenancy.WithID(ctx, tenancy.ID(tenantID.String()))
+	leaver, target, err := h.w.facts.memberByID(ctx, tenantID, id, now)
+	if err != nil {
+		return membership.PlannedHandover{}, translateAuthorityWrite("handover_preview", err)
+	}
+	fresh, err := h.w.facts.freshActor(ctx, tenantID, actor, now)
+	if err != nil {
+		return membership.PlannedHandover{}, err
+	}
+	if err := h.mayDeactivate(ctx, tenantID, fresh, target, now); err != nil {
+		return membership.PlannedHandover{}, err
+	}
+	in, err := h.planInputs(ctx, tenantID, fresh, leaver, leads, tasks, now)
+	if err != nil {
+		return membership.PlannedHandover{}, err
+	}
+	reports, err := h.w.facts.memberships.ListDirectReports(ctx, tenantID, id)
+	if err != nil {
+		return membership.PlannedHandover{}, fmt.Errorf("handover preview: reports: %w", err)
+	}
+	lc, tc, err := h.autoCandidates(ctx, tenantID, in.lead, id, in.scopes, now)
+	if err != nil {
+		return membership.PlannedHandover{}, err
+	}
+	return membership.PlannedHandover{
+		TeamLead: in.lead, WorkManager: in.manager, DirectReports: len(reports),
+		AutoCandidates: len(slices.Compact(slices.Sorted(slices.Values(append(lc, tc...))))),
+	}, nil
 }
 
 // joiningUnitOfWork runs fn in the transaction already in ctx when there is one, else opens its own:
@@ -251,7 +451,7 @@ func (h TransferReportsHandler) joiningTx() TransferReportsHandler {
 
 // moveReports re-parents the leaver's direct reports under the chosen manager (default the team
 // lead) by the TransferReports rules. A leaver with no reports moves nothing and needs no manager.
-func (h DeactivateUserHandler) moveReports(ctx context.Context, cmd DeactivateUserCommand, plan membership.HandoverPlan, reason string) (TransferReportsResult, membership.ID, error) {
+func (h DeactivateUserHandler) moveReports(ctx context.Context, cmd DeactivateUserCommand, plan membership.HandoverPlan) (TransferReportsResult, membership.ID, error) {
 	reports, err := h.w.facts.memberships.ListDirectReports(ctx, cmd.TenantID, cmd.MembershipID)
 	if err != nil {
 		return TransferReportsResult{}, "", fmt.Errorf("list direct reports: %w", err)
@@ -261,7 +461,7 @@ func (h DeactivateUserHandler) moveReports(ctx context.Context, cmd DeactivateUs
 	}
 	res, err := h.handover.Transfer.Handle(ctx, TransferReportsCommand{
 		TenantID: cmd.TenantID, FromMembershipID: cmd.MembershipID, NewManagerID: cmd.Handover.ReportsToID,
-		Reason: reason, Actor: cmd.Actor,
+		Reason: plan.Reason, Actor: cmd.Actor,
 	})
 	to := cmd.Handover.ReportsToID
 	if to.IsZero() {
@@ -278,9 +478,9 @@ const (
 	handoverReasonMaxBytes = 1000
 )
 
-// HandoverReason is the reason every row of the handover carries, built once here and carried on the
+// handoverReason is the reason every row of the handover carries, built once here and carried on the
 // plan so CRM and Tasks write it as given: "Left the company: " and the deactivation reason, cut by
 // whole characters to fit every column it lands in (never a byte slice, which can split a character).
-func HandoverReason(reason string) string {
+func handoverReason(reason string) string {
 	return textlimit.Cut("Left the company: "+strings.TrimSpace(reason), handoverReasonMaxChars, handoverReasonMaxBytes)
 }

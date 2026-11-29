@@ -8,6 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -27,6 +29,17 @@ func (s *recordingHandoverStore) Insert(_ context.Context, h command.HandoverRec
 
 func (s *recordingHandoverStore) InsertResult(context.Context, command.HandoverResult) (bool, error) {
 	return true, nil
+}
+
+// fakeTeam is the reporting tree under each listed member (themself excluded), all active.
+type fakeTeam map[membership.ID][]membership.ID
+
+func (f fakeTeam) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
+	out := []hierarchy.Node{{ID: id, Active: true}}
+	for _, m := range f[membership.ID(id)] {
+		out = append(out, hierarchy.Node{ID: m.String(), Active: true, Depth: 1})
+	}
+	return out, nil
 }
 
 type handoverWorld struct {
@@ -59,11 +72,33 @@ func (w *handoverWorld) raise(t *testing.T, requester membership.ID) *permission
 	return r
 }
 
+// companyReach is a caller whose write scope for leads and tasks is the whole company.
+var companyReach = membership.HandoverReach{All: true}
+
 func (w *handoverWorld) deactivate(t *testing.T, ho *command.HandoverRequest) error {
 	t.Helper()
 	return w.h.Handle(t.Context(), command.DeactivateUserCommand{
 		TenantID: awTenant, MembershipID: w.leaver.ID(), Reason: "resigned", Actor: w.adminActor(t), Handover: ho,
+		LeadReach: companyReach, TaskReach: companyReach,
 	})
+}
+
+// worker is a role that may work leads and tasks.
+func (w *handoverWorld) worker(t *testing.T) *role.Role {
+	t.Helper()
+	p := permission.IdentityPermissions
+	return w.addRole(t, 9, "Worker", false, role.HierarchyLevelTeamLead, p.Crm.Leads.Manage, p.Tasks.WorkItems.Manage)
+}
+
+func planOf(t *testing.T, m *membership.Membership) membership.HandoverPlan {
+	t.Helper()
+	for _, e := range m.PullEvents() {
+		if d, ok := e.(membership.DeactivatedEvent); ok {
+			return d.Handover
+		}
+	}
+	t.Fatal("no deactivation event")
+	return membership.HandoverPlan{}
 }
 
 // ADR 0077: one deactivation settles, in its own transaction, what identity owns: the leaver's
@@ -93,7 +128,9 @@ func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
 		t.Fatalf("handover rows: %d", len(w.store.rows))
 	}
 	row := w.store.rows[0]
-	if row.WorkTo != membership.HandoverToManager || row.WorkTarget != w.mgrM.ID() || row.ReportsMoved != 2 || row.RequestsCancelled != 1 || row.ReportsTo != w.mgrM.ID() {
+	// the team lead (a Sales Manager) takes the reports; they cannot work leads, so the work goes up
+	// the chain to who may: the owner, whose tenant.admin implies both permissions (LVR-I6)
+	if row.WorkTo != membership.HandoverToManager || row.WorkTarget != w.ownerM.ID() || row.ReportsMoved != 2 || row.RequestsCancelled != 1 || row.ReportsTo != w.mgrM.ID() {
 		t.Fatalf("row: %+v", row)
 	}
 	// what the digests of the finished handover will tell: the team lead and who moved
@@ -107,8 +144,109 @@ func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
 			plan = d.Handover
 		}
 	}
-	if plan.ID == "" || plan.To != membership.HandoverToManager || plan.Target != w.mgrM.ID() {
+	if plan.ID == "" || plan.To != membership.HandoverToManager || plan.Target != w.ownerM.ID() || plan.Manager != w.ownerM.ID() || !plan.LeadReach.All || !plan.TaskReach.All {
 		t.Fatalf("the event carries no plan: %+v", plan)
+	}
+}
+
+// LVR-I6: "the team lead" for the work is the nearest member up the chain who may work leads and
+// tasks; one who may takes it, and a chain where nobody (not even an owner) may leaves the work where
+// it is (no target) instead of handing it to someone who cannot work it.
+func TestDeactivateUser_HandoverManagerTargetMustWorkTheRecords(t *testing.T) {
+	t.Parallel()
+	t.Run("a team lead who may takes it", func(t *testing.T) {
+		t.Parallel()
+		w := newHandoverWorld(t)
+		lead := w.memberReporting(t, w.mgrM.ID(), w.worker(t))
+		leaver := w.memberReporting(t, lead.ID(), w.exec)
+		if err := w.h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: leaver.ID(), Reason: "resigned", Actor: w.adminActor(t),
+			Handover: &command.HandoverRequest{}, LeadReach: companyReach, TaskReach: companyReach}); err != nil {
+			t.Fatalf("deactivate: %v", err)
+		}
+		if p := planOf(t, leaver); p.Target != lead.ID() || p.Lead != lead.ID() {
+			t.Fatalf("plan: target %s lead %s, want %s", p.Target, p.Lead, lead.ID())
+		}
+	})
+	t.Run("a chain where nobody may leaves the work where it is", func(t *testing.T) {
+		t.Parallel()
+		w := newHandoverWorld(t)
+		// the caller's scope reaches only themself: nobody up the chain is inside it
+		if err := w.h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: w.leaver.ID(), Reason: "resigned", Actor: w.adminActor(t),
+			Handover: &command.HandoverRequest{}}); err != nil {
+			t.Fatalf("deactivate: %v", err)
+		}
+		if p := planOf(t, w.leaver); p.ID == "" || !p.Target.IsZero() || !p.Manager.IsZero() || p.Lead != w.mgrM.ID() {
+			t.Fatalf("plan: %+v, want no work target and the team lead kept for the reports", p)
+		}
+		if w.store.rows[0].ReportsMoved != 2 {
+			t.Fatalf("the reports still move under the team lead: %+v", w.store.rows[0])
+		}
+	})
+}
+
+// LVR-I1: the deactivation policy decides before any plan is resolved. The company's only owner, who
+// has nobody above them and no other owner, is the last owner (409), not a missing manager (422); and a
+// caller without rank over the leaver is refused by rank, whatever the plan names.
+func TestDeactivateUser_HandoverPolicyDecidesBeforeThePlan(t *testing.T) {
+	t.Parallel()
+	solo := newHandoverWorld(t)
+	err := solo.h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: solo.ownerM.ID(), Reason: "resigned", Actor: superActor(t),
+		Handover: &command.HandoverRequest{}, LeadReach: companyReach, TaskReach: companyReach})
+	if !errors.Is(err, authority.ErrLastOwnerProtected) {
+		t.Fatalf("the sole owner: err = %v, want last_owner_protected, never manager_not_eligible", err)
+	}
+	if solo.ownerM.Status() != membership.StatusActive || len(solo.store.rows) != 0 {
+		t.Fatal("a refused deactivation wrote something")
+	}
+	junior := actorAs(t, solo.exec1.ID(), authority.RankUser)
+	err = solo.h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: solo.leaver.ID(), Reason: "resigned", Actor: junior,
+		Handover: &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: "0190a000-0000-7000-8000-0000000000ff"}})
+	if errors.Is(err, command.ErrHandoverAssigneeNotEligible) || err == nil {
+		t.Fatalf("a caller without rank: err = %v, want the rank refusal before the plan's", err)
+	}
+}
+
+// LVR-M1, LVR-M2: the preview is the deactivation's own planner. It answers what the deactivation
+// would decide (the team lead, who takes the work, the candidates) and refuses a caller the
+// deactivation would refuse.
+func TestHandoverPreview_IsTheDeactivationsOwnPlan(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	mate := w.memberReporting(t, w.mgrM.ID(), w.worker(t))
+	got, err := w.h.PlanFor(t.Context(), awTenant, w.leaver.ID(), w.adminActor(t), companyReach, companyReach)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if got.TeamLead != w.mgrM.ID() || got.WorkManager != w.ownerM.ID() || got.DirectReports != 2 || got.AutoCandidates != 1 {
+		t.Fatalf("preview %+v; want lead %s, work to the owner, 2 reports, 1 candidate (%s)", got, w.mgrM.ID(), mate.ID())
+	}
+	if _, err := w.h.PlanFor(t.Context(), awTenant, w.leaver.ID(), actorAs(t, w.exec1.ID(), authority.RankUser), companyReach, companyReach); err == nil {
+		t.Fatal("a caller without rank over the member was answered a preview")
+	}
+	if w.leaver.Status() != membership.StatusActive || len(w.store.rows) != 0 {
+		t.Fatal("a preview wrote something")
+	}
+}
+
+// LVR-I9: writes follow the caller's write scope (ADR 0076 W5). A team-scoped caller cannot name a
+// receiver outside their own subtree, nor see one planned for them.
+func TestDeactivateUser_HandoverReceiverMustBeInsideTheCallersScope(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	team := membership.HandoverReach{Team: true}
+	outside := w.memberReporting(t, w.ownerM.ID(), w.worker(t)) // works both, but under the owner, not the caller
+	caller := w.adminActor(t)
+	w.h = w.h.WithHandover(command.HandoverDeps{
+		Requests: w.requests, Store: w.store, Transfer: w.transferWorld.h, Team: fakeTeam{caller.MembershipID(): {w.leaver.ID(), w.exec1.ID()}},
+		NewID: func() string { return "0190a000-0000-7000-8000-0000000000d2" },
+	})
+	err := w.h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: w.leaver.ID(), Reason: "resigned", Actor: caller,
+		Handover: &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: outside.ID()}, LeadReach: team, TaskReach: team})
+	if !errors.Is(err, command.ErrHandoverAssigneeNotEligible) {
+		t.Fatalf("a receiver outside the caller's team: err = %v", err)
+	}
+	if w.leaver.Status() != membership.StatusActive || len(w.store.rows) != 0 {
+		t.Fatal("a refused plan wrote something")
 	}
 }
 

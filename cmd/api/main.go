@@ -734,6 +734,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	authorityLock := adapters.NewAuthorityLockPG()                                                         // ADR 0069: per-tenant lock for every authority-changing command
 	personChangeGuard := command.NewPersonChangeGuard(tx, authorityLock, memberships, roles, persons, now) // last-owner guard for person-level changes
 	permResolver := permissions.NewResolver(memberships, roles, time.Now)
+	// One deactivation handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
+	deactivateUser := command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, now).WithHandover(command.HandoverDeps{
+		Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
+		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
+		Team:     newProductionHierarchyReader(tx),
+	})
 
 	// Read-side adapters per ADR 00xx boundary discipline (app/query/
 	// depends on the interface; concrete sqlc-aware impl lives in
@@ -875,11 +881,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				SuspendTenant:                  command.NewSuspendTenantHandler(tenants, memberships, now),
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
-				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
-				DeactivateUser: command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, now).WithHandover(command.HandoverDeps{
-					Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
-					Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
-				}),
+				UpdateUserProfile:              command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
+				DeactivateUser:                 deactivateUser,
 				ReactivateUser:                 command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, now),
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -930,7 +933,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
 				GetHandover:               query.NewGetHandoverHandler(memberHandovers),
 				GetHandovers:              query.NewGetHandoversHandler(memberHandovers),
-				HandoverPreview:           query.NewHandoverPreviewHandler(memberships, roles, permissionRequests, now),
+				HandoverPreview:           query.NewHandoverPreviewHandler(deactivateUser, permissionRequests),
 				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
 				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(tx)),
 				ListUsers:                 query.NewListUsersHandler(memberships, persons),

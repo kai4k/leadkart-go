@@ -32,6 +32,14 @@ func NewMemberHandoverSubscriber(h command.MemberHandoverHandler, log *slog.Logg
 	return &MemberHandoverSubscriber{handler: h, log: log}
 }
 
+// idOrEmpty is the id as a string; "" for the nil UUID (no such member).
+func idOrEmpty(id uuid.UUID) string {
+	if id == uuid.Nil {
+		return ""
+	}
+	return id.String()
+}
+
 // Handle is the typed cqrs handler for `identity.membership_deactivated.v1`.
 func (s *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityevents.MembershipDeactivatedV1) error {
 	p := evt.Handover
@@ -44,7 +52,7 @@ func (s *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityeven
 	}
 	cmd := command.MemberHandoverCommand{
 		TenantID: tenant.ID(evt.TenantIDClaim.String()), HandoverID: p.HandoverID,
-		FromMember: evt.MembershipID.String(), To: p.To, Target: p.TargetMembershipID.String(),
+		FromMember: evt.MembershipID.String(), To: p.To, Target: idOrEmpty(p.TargetMembershipID),
 		Candidates: cands, Reason: p.Reason, At: evt.OccurredAtUTC,
 	}
 	if p.RequestedBy != uuid.Nil {

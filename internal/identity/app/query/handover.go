@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -141,81 +138,66 @@ func (h GetHandoverHandler) Handle(ctx context.Context, q GetHandoverQuery) (*Ha
 
 // HandoverPreviewView is what a deactivation would do, for the dialog (ADR 0077).
 type HandoverPreviewView struct {
-	// EffectiveManager is the team lead: the nearest active manager above the member, else empty.
+	// EffectiveManager is the team lead the reports go to by default: the nearest active manager
+	// above the member, else an active Company Owner; empty when there is nobody.
 	EffectiveManager membership.ID
-	DirectReports    int
+	// WorkManager is who "the team lead" means for the work: the nearest member up the chain (else a
+	// Company Owner) who may take every kind of it inside the caller's scope; empty when nobody may,
+	// and the work then waits for an owner.
+	WorkManager   membership.ID
+	DirectReports int
 	// PendingRequestsRaised are the member's Pending permission requests, which the deactivation cancels.
 	PendingRequestsRaised int
 	// RequestsWaitingOnThem are Pending requests of others that wait for this member to decide.
 	RequestsWaitingOnThem int
-	// AutoCandidates are the teammates auto-assign would choose from (hold the permission to work leads or tasks).
+	// AutoCandidates are the teammates auto-assign would choose from (may take leads or tasks).
 	AutoCandidates int
 }
 
-// HandoverPreviewQuery asks what deactivating a member would do.
+// HandoverPreviewQuery asks what deactivating a member would do. Actor and the reaches are the
+// caller's, as for the deactivation itself: the preview is refused as the deactivation would be.
 type HandoverPreviewQuery struct {
 	TenantID     tenant.ID
 	MembershipID membership.ID
+	Actor        authority.Actor
+	LeadReach    membership.HandoverReach
+	TaskReach    membership.HandoverReach
 }
 
-// HandoverPreviewHandler computes [HandoverPreviewView]. It reads the company's memberships once
-// and the roles of the teammates once, whatever the team's size.
+// HandoverPlanner decides a hand-over by the deactivation's own rules (the deactivate command
+// implements it), so the preview and the deactivation can never disagree (LVR-M1).
+type HandoverPlanner interface {
+	PlanFor(ctx context.Context, tenantID tenant.ID, id membership.ID, actor authority.Actor, leads, tasks membership.HandoverReach) (membership.PlannedHandover, error)
+}
+
+// HandoverPreviewHandler computes [HandoverPreviewView]: the plan from the deactivation's planner,
+// the request counts from the requests store.
 type HandoverPreviewHandler struct {
-	memberships membership.Repository
-	roles       role.Repository
-	requests    permissionrequest.Repository
-	now         func() time.Time
+	planner  HandoverPlanner
+	requests permissionrequest.Repository
 }
 
-// NewHandoverPreviewHandler wires the handler. Nil now means time.Now.
-func NewHandoverPreviewHandler(m membership.Repository, r role.Repository, p permissionrequest.Repository, now func() time.Time) HandoverPreviewHandler {
-	if m == nil || r == nil || p == nil {
-		panic("query: NewHandoverPreviewHandler memberships, roles and requests required")
+// NewHandoverPreviewHandler wires the handler.
+func NewHandoverPreviewHandler(planner HandoverPlanner, p permissionrequest.Repository) HandoverPreviewHandler {
+	if planner == nil || p == nil {
+		panic("query: NewHandoverPreviewHandler planner and requests required")
 	}
-	if now == nil {
-		now = time.Now
-	}
-	return HandoverPreviewHandler{memberships: m, roles: r, requests: p, now: now}
+	return HandoverPreviewHandler{planner: planner, requests: p}
 }
 
-// Handle reads the preview; [membership.ErrNotFound] when the member is not in the tenant.
+// Handle reads the preview. A member not in the tenant, or one the caller may not deactivate, is
+// refused as the deactivation refuses it.
 func (h HandoverPreviewHandler) Handle(ctx context.Context, q HandoverPreviewQuery) (HandoverPreviewView, error) {
 	if q.TenantID.IsZero() || q.MembershipID.IsZero() {
 		return HandoverPreviewView{}, errors.New("handover_preview: tenant and member required")
 	}
-	all, err := h.memberships.ListForTenant(ctx, q.TenantID)
+	plan, err := h.planner.PlanFor(ctx, q.TenantID, q.MembershipID, q.Actor, q.LeadReach, q.TaskReach)
 	if err != nil {
-		return HandoverPreviewView{}, fmt.Errorf("handover_preview: list members: %w", err)
+		return HandoverPreviewView{}, err
 	}
-	byID := make(map[membership.ID]*membership.Membership, len(all))
-	for _, m := range all {
-		byID[m.ID()] = m
-	}
-	leaver, ok := byID[q.MembershipID]
-	if !ok {
-		return HandoverPreviewView{}, fmt.Errorf("handover_preview: %w", membership.ErrNotFound)
-	}
-	var out HandoverPreviewView
-	cur := leaver.ReportsTo()
-	for range hierarchy.MaxReportingDepth {
-		up, found := byID[cur]
-		if cur.IsZero() || !found {
-			break
-		}
-		if up.Status() == membership.StatusActive {
-			out.EffectiveManager = up.ID()
-			break
-		}
-		cur = up.ReportsTo()
-	}
-	var mates []*membership.Membership
-	for _, m := range all {
-		if m.ReportsTo() == q.MembershipID {
-			out.DirectReports++
-		}
-		if !out.EffectiveManager.IsZero() && m.ReportsTo() == out.EffectiveManager && m.ID() != q.MembershipID && m.Status() == membership.StatusActive {
-			mates = append(mates, m)
-		}
+	out := HandoverPreviewView{
+		EffectiveManager: plan.TeamLead, WorkManager: plan.WorkManager,
+		DirectReports: plan.DirectReports, AutoCandidates: plan.AutoCandidates,
 	}
 	pending, err := h.requests.GetPendingForMembership(ctx, q.TenantID, q.MembershipID)
 	if err != nil {
@@ -227,44 +209,5 @@ func (h HandoverPreviewHandler) Handle(ctx context.Context, q HandoverPreviewQue
 		return HandoverPreviewView{}, fmt.Errorf("handover_preview: waiting: %w", err)
 	}
 	out.RequestsWaitingOnThem = waiting.Waiting
-	if out.AutoCandidates, err = h.countCandidates(ctx, q.TenantID, mates); err != nil {
-		return HandoverPreviewView{}, err
-	}
 	return out, nil
-}
-
-// countCandidates counts the teammates who hold the permission to work leads or tasks (the rule
-// the deactivation's auto-assign uses), with one read of their roles.
-func (h HandoverPreviewHandler) countCandidates(ctx context.Context, tenantID tenant.ID, mates []*membership.Membership) (int, error) {
-	var roleIDs []role.ID
-	for _, m := range mates {
-		roleIDs = append(roleIDs, m.RoleAssignments()...)
-	}
-	byID := make(map[role.ID]*role.Role)
-	if len(roleIDs) > 0 {
-		loaded, err := h.roles.GetByIDsIncludingInactive(ctx, tenantID, slices.Compact(slices.Sorted(slices.Values(roleIDs))))
-		if err != nil {
-			return 0, fmt.Errorf("handover_preview: roles: %w", err)
-		}
-		for _, r := range loaded {
-			byID[r.ID()] = r
-		}
-	}
-	n := 0
-	now := h.now()
-	for _, m := range mates {
-		var live []*role.Role
-		for _, id := range m.RoleAssignments() {
-			if r, ok := byID[id]; ok && r.IsActive() {
-				live = append(live, r)
-			}
-		}
-		for _, p := range m.EffectivePermissions(live, now) {
-			if name := p.Name(); name == permission.IdentityPermissions.Crm.Leads.Manage || name == permission.IdentityPermissions.Tasks.WorkItems.Manage {
-				n++
-				break
-			}
-		}
-	}
-	return n, nil
 }

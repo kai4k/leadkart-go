@@ -44,6 +44,17 @@ func ImpliedByTenantAdmin(name string) bool {
 	return IsKnown(name) && !IsPlatformReserved(name)
 }
 
+// Holds reports whether an effective permission set (a member's, in their own company) satisfies
+// name: it names it, or it holds tenant.admin and tenant.admin implies it. It is the rule a member is
+// judged by when someone else's work is handed to them (ADR 0077): an owner whose only grant is
+// tenant.admin works leads and tasks like anyone who holds them by name.
+func Holds(effective []string, name string) bool {
+	if slices.Contains(effective, name) {
+		return true
+	}
+	return slices.Contains(effective, IdentityPermissions.Meta.TenantAdmin) && ImpliedByTenantAdmin(name)
+}
+
 // IsPlatformManagedRole reports whether name is one of the three role-management permissions
 // (identity.roles.create, update, manage). Owner ruling 2026-11-25 (ADR 0073 addendum): a company
 // never creates, edits or deletes its own roles. No tenant-plane grant satisfies them, explicit or

@@ -413,8 +413,12 @@ type HandoverWorkResultDto struct {
 }
 
 // HandoverPreviewDto — GET /api/v1/users/{userId}/handover-previews: what deactivating the member would do.
+// EffectiveManager is the team lead the reports go to by default; WorkManager is who "the team lead"
+// means for the work (the nearest member up the chain, else an owner, who may take leads and tasks
+// inside the caller's scope), absent when nobody may.
 type HandoverPreviewDto struct {
 	EffectiveManager      string `json:"effective_manager,omitzero"`
+	WorkManager           string `json:"work_manager,omitzero"`
 	DirectReports         int    `json:"direct_reports"`
 	PendingRequestsRaised int    `json:"pending_requests_raised"`
 	RequestsWaitingOnThem int    `json:"requests_waiting_on_them"`

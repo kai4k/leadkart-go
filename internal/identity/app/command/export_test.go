@@ -17,6 +17,9 @@ func (h ChangePasswordHandler) WithPasswordVerifier(verify func(password, encode
 	return h
 }
 
+// HandoverReason is the reason every row of a hand-over carries (LVR-I2), for the tests.
+var HandoverReason = handoverReason
+
 // WithGateAcquire swaps the slot acquisition so a test can refuse an attempt
 // before it is registered, the way a saturated gate or a gone request does.
 func (h LoginHandler) WithGateAcquire(acquire func(ctx context.Context) (func(), error)) LoginHandler {
