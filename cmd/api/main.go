@@ -1143,13 +1143,14 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 	tx := pg.NewTransactor(pool)
 
 	repo := tasksadapters.NewWorkItemRepository(pool, tx)
-	members := newTasksMembershipAdapter(pool, tx)
+	tree := newProductionHierarchyReader(tx)
+	members := bridges.TaskMembers{Directory: tree}
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
 	reassign := taskscommand.NewReassignWorkItemHandler(repo, members, now)
 
 	return tasksapp.Application{
 		// the team tier of the work-item scope walks the reporting tree (ADR 0076 section 2.3)
-		Team: newProductionHierarchyReader(tx),
+		Team: tree,
 		Commands: tasksapp.Commands{
 			CreateWorkItem:        taskscommand.NewCreateWorkItemHandler(repo, members, now, newWorkItemID),
 			StartWorkItem:         taskscommand.NewStartWorkItemHandler(repo, now),

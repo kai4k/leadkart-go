@@ -357,16 +357,6 @@ func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tena
 				out.Overdue = int(row.N)
 			}
 		}
-		last, err := r.q.WithTx(tx).LastWorkItemAssignedAtForAssignee(ctx, db.LastWorkItemAssignedAtForAssigneeParams{
-			TenantID:             pgconv.PgUUID(tid),
-			AssigneeMembershipID: pgUUIDOpt(assignee),
-		})
-		if err != nil {
-			return fmt.Errorf("tasks repo: last assignment: %w", err)
-		}
-		if len(last) > 0 {
-			out.LastAssignedAt = pgconv.TimeFromPg(last[0])
-		}
 		return nil
 	})
 	return out, err

@@ -62,7 +62,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	companysettingscommand "github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	companysettingsjobs "github.com/leadkart/leadkart-go/internal/companysettings/app/jobs"
@@ -76,6 +75,7 @@ import (
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identityjobs "github.com/leadkart/leadkart-go/internal/identity/app/jobs"
+	identitypermissions "github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -314,9 +314,18 @@ func run(ctx context.Context, stdout *os.File) error {
 	// ADR 0077: a deactivation's handover plan moves the leaver's leads, then reports the result.
 	crmAssign := crmcommand.NewAssignLeadHandler(crmLeads, crmadapters.NewAssignmentHistoryRepository(pool, tx), crmReminders, tx, reminderTree, time.Now,
 		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
-	crmMemberHandover := crmsubscribers.NewMemberHandoverSubscriber(crmcommand.NewMemberHandoverHandler(
-		crmcommand.NewBulkAssignLeadsHandler(crmAssign, crmLeads, tx, func() string { return ids.NewV7().String() }),
-		crmadapters.NewHoldingsReader(pool, tx), tx, crmadapters.NewOutboxEnqueuer()), logger)
+	// The receiver is re-checked when the work moves (ADR 0077, LVR-I6): identity answers who may work
+	// leads and tasks now, through the one bridge both modules ask.
+	identityMemberships := adapters.NewMembershipRepository(pool, tx)
+	workPermissions := bridges.WorkPermissions{
+		Memberships: identityMemberships,
+		Resolver:    identitypermissions.NewResolver(identityMemberships, adapters.NewRoleRepository(pool, tx), time.Now),
+	}
+	crmMemberHandover := crmsubscribers.NewMemberHandoverSubscriber(crmcommand.NewMemberHandoverHandler(crmcommand.MemberHandoverDeps{
+		Bulk:  crmcommand.NewBulkAssignLeadsHandler(crmAssign, crmLeads, tx, func() string { return ids.NewV7().String() }),
+		Reads: crmadapters.NewHandoverReadsPG(pool, tx), Reminders: crmReminders, Perms: workPermissions, Team: reminderTree,
+		UoW: tx, Enqueuer: crmadapters.NewOutboxEnqueuer(), Now: time.Now,
+	}), logger)
 
 	// Platform subscriber: identity.tenant_registered.v1 → init a zero-balance
 	// LeadCredit row for the new tenant (BRD §6.2). Cross-module consumer of
@@ -348,11 +357,13 @@ func run(ctx context.Context, stdout *os.File) error {
 	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete, logger)
 	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
 	// ADR 0077: a deactivation's handover plan moves the leaver's open tasks, then reports the result.
-	tasksMemberHandover := taskssubscribers.NewMemberHandoverSubscriber(taskscommand.NewMemberHandoverHandler(
-		taskscommand.NewBulkReassignWorkItemsHandler(
-			taskscommand.NewReassignWorkItemHandler(tasksRepo, activeTaskMembers{reminderTree}, time.Now),
+	tasksMemberHandover := taskssubscribers.NewMemberHandoverSubscriber(taskscommand.NewMemberHandoverHandler(taskscommand.MemberHandoverDeps{
+		Bulk: taskscommand.NewBulkReassignWorkItemsHandler(
+			taskscommand.NewReassignWorkItemHandler(tasksRepo, bridges.TaskMembers{Directory: reminderTree}, time.Now),
 			tasksRepo, func() string { return ids.NewV7().String() }),
-		tasksRepo, tx, tasksadapters.NewOutboxEnqueuer()), logger)
+		Repo: tasksRepo, Reads: tasksadapters.NewHandoverReadsPG(pool, tx), Perms: workPermissions, Team: reminderTree,
+		UoW: tx, Enqueuer: tasksadapters.NewOutboxEnqueuer(), Now: time.Now,
+	}), logger)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
 
@@ -753,12 +764,4 @@ func (e *riverRescanEnqueuer) EnqueueExpiryRescan(ctx context.Context, tenantID 
 		return fmt.Errorf("insert expiry rescan job: %w", err)
 	}
 	return nil
-}
-
-// activeTaskMembers answers Tasks' "is this an active member of the company" from the hierarchy
-// reader, the same directory the CRM side asks.
-type activeTaskMembers struct{ r *hierarchypg.Reader }
-
-func (m activeTaskMembers) ExistsActiveInTenant(ctx context.Context, tenantID tenant.ID, membershipID string) (bool, error) {
-	return m.r.IsActiveMember(ctx, tenancy.ID(tenantID.String()), membershipID)
 }

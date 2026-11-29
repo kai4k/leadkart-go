@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/handover"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
@@ -20,7 +21,7 @@ const (
 )
 
 // handoverKinds are the kinds of work a handover waits on before it is done.
-var handoverKinds = []string{"leads", "tasks"}
+var handoverKinds = []string{handover.KindLeads, handover.KindTasks}
 
 // HandoverView is a leaver's latest handover with what the modules reported.
 type HandoverView struct {

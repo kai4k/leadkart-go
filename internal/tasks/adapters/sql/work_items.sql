@@ -181,16 +181,6 @@ WHERE  tenant_id = $1
   AND  state IN ('pending', 'in_progress', 'overdue')
 GROUP  BY state;
 
--- name: LastWorkItemAssignedAtForAssignee :many
--- When a task was last given to the member (zero or one row): the handover's tie-break (ADR 0077).
--- idx_work_item_assignment_history_assignee_assigned serves it as one index probe.
-SELECT assigned_at
-FROM   tasks.work_item_assignment_history
-WHERE  tenant_id = $1
-  AND  assignee_membership_id = $2
-ORDER  BY assigned_at DESC
-LIMIT  1;
-
 -- name: DashboardCounts :one
 -- Single-query CTE produces the BRD §6.8 dashboard counts:
 --   today           — open tasks due on the same UTC day as as_of

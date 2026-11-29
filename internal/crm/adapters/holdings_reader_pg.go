@@ -55,13 +55,6 @@ func (r *HoldingsReader) HoldingsOf(ctx context.Context, tenantID tenant.ID, mem
 			return fmt.Errorf("crm holdings: pending reminders: %w", err)
 		}
 		out.PendingReminders = int(n)
-		last, err := q.LastLeadAssignedAtForAssignee(ctx, db.LastLeadAssignedAtForAssigneeParams{TenantID: pgconv.PgUUID(tid), AssigneeMembershipID: pgconv.PgUUID(mid)})
-		if err != nil {
-			return fmt.Errorf("crm holdings: last assignment: %w", err)
-		}
-		if len(last) > 0 {
-			out.LastAssignedAt = pgconv.TimeFromPg(last[0])
-		}
 		return nil
 	})
 	return out, err

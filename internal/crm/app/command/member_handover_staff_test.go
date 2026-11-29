@@ -1,9 +1,12 @@
 package command_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 )
 
 // ADR 0077: a deactivation made by platform staff, who are no member of the company, stamps every
@@ -14,29 +17,37 @@ func TestMemberHandover_StaffDeactivationStampsTheOperatorNeverTheLeaver(t *test
 	lead := w.leadOf(t, memLeaver, "")
 	operator := uuid.NewString()
 	cmd := handoverCmd("manager", memHeir)
-	cmd.RequestedBy, cmd.OperatorPersonID = "", operator
+	cmd.Plan.RequestedBy, cmd.Plan.OperatorPersonID = "", operator
 
 	if err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
 	rows := w.history.ForLead(testTenantID, lead)
-	last := rows[len(rows)-1]
-	if w.holder(t, lead) != memHeir || !last.ByStaff() || last.ActOperatorID() != operator || last.AssignedByMembershipID() != "" || last.BatchID() != cmd.HandoverID.String() {
+	at := slices.IndexFunc(rows, func(e *assignmenthistory.Entry) bool { return e.BatchID() == cmd.Plan.ID })
+	if at < 0 {
+		t.Fatal("no history row of the hand-over")
+	}
+	last := rows[at]
+	if w.holder(t, lead) != memHeir || !last.ByStaff() || last.ActOperatorID() != operator || last.AssignedByMembershipID() != "" || last.BatchID() != cmd.Plan.ID {
 		t.Fatalf("history row: staff=%v operator=%q member=%q batch=%q", last.ByStaff(), last.ActOperatorID(), last.AssignedByMembershipID(), last.BatchID())
 	}
 }
 
-// A plan with neither the deactivating member nor an operator is refused: the leaver is never the stamp.
-func TestMemberHandover_WithoutAnActorIsRefused(t *testing.T) {
+// LVR-I4: a plan with neither the deactivating member nor an operator moves nothing (the leaver is
+// never the stamp) and ends in a terminal fallback result, never an error that retries for ever.
+func TestMemberHandover_WithoutAnActorIsATerminalFallback(t *testing.T) {
 	t.Parallel()
-	w, h, _ := newHandoverWorld(t, onlyThese{memHeir: true, memLeaver: true})
+	w, h, ev := newHandoverWorld(t, onlyThese{memHeir: true, memLeaver: true})
 	lead := w.leadOf(t, memLeaver, "")
 	cmd := handoverCmd("manager", memHeir)
-	cmd.RequestedBy = ""
-	if err := h.Handle(t.Context(), cmd); err == nil {
-		t.Fatal("a handover with no actor was accepted")
+	cmd.Plan.RequestedBy = ""
+	if err := h.Handle(t.Context(), cmd); err != nil {
+		t.Fatalf("an actor-less plan must report, not retry: %v", err)
 	}
 	if w.holder(t, lead) != memLeaver {
-		t.Fatal("a refused handover moved a lead")
+		t.Fatal("an actor-less handover moved a lead")
+	}
+	if r := resultOf(t, ev); r.Chosen != "fallback" || r.Remaining != 1 {
+		t.Fatalf("result: %+v", r)
 	}
 }

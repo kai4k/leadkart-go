@@ -4,24 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/handover"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-)
-
-// How a handover chose its receiver (ADR 0077); the strings are the wire values of the result.
-const (
-	HandoverChosenManager  = "manager"
-	HandoverChosenMember   = "member"
-	HandoverChosenAuto     = "auto"
-	HandoverChosenFallback = "fallback"
 )
 
 // OutboxEnqueuer writes integration events no aggregate carries, in the active unit of work.
@@ -29,160 +22,185 @@ type OutboxEnqueuer interface {
 	EnqueueInTx(ctx context.Context, events ...integrationevents.Event) error
 }
 
-// MemberHandoverCommand moves every lead a deactivated member holds, as the plan their
-// deactivation carried (ADR 0077). To is manager, member or auto; Target is the receiver for
-// manager and member and the fallback for auto; Candidates are the teammates auto picks the
-// lightest-loaded from (identity resolved them: they hold crm.leads.manage).
+// HeldReminder is a pending reminder a leaver holds on a lead someone else owns, with that owner.
+type HeldReminder struct {
+	ID        reminder.ID
+	LeadOwner string
+}
+
+// HandoverLeadReads are the reads a hand-over of leads needs (ADR 0077), each one statement.
+type HandoverLeadReads interface {
+	// LeadLoads is every member's open leads and when a lead was last given to them, in one read.
+	LeadLoads(ctx context.Context, tenantID tenant.ID, members []string) (map[string]handover.Load, error)
+	// LeadBatch is what the batch's history rows took from the leaver so far (see [handover.Batch]).
+	LeadBatch(ctx context.Context, tenantID tenant.ID, batchID, from string, receivers []string) (handover.Batch, error)
+	// LeadsLeftWith is what stayed with the member: every lead they hold and their pending reminders on
+	// a lead someone else (or nobody) holds.
+	LeadsLeftWith(ctx context.Context, tenantID tenant.ID, member string) (int, error)
+	// RemindersOnOthersLeads is up to limit of the member's pending reminders on a lead someone else
+	// holds, with that lead's holder (no cursor: a moved reminder drops out of the next read).
+	RemindersOnOthersLeads(ctx context.Context, tenantID tenant.ID, member string, limit int) ([]HeldReminder, error)
+}
+
+// LeadWorkAuthorizer answers whether a member holds the permission to work leads (crm.leads.manage)
+// now: identity owns permissions, the composition root binds it (ADR 0077, LVR-I6).
+type LeadWorkAuthorizer interface {
+	MayWorkLeads(ctx context.Context, tenantID tenant.ID, member string) (bool, error)
+}
+
+// MemberHandoverCommand moves every lead a deactivated member holds, as the plan their deactivation
+// carried (ADR 0077). Reach is the deactivating caller's lead scope: no receiver outside it.
 type MemberHandoverCommand struct {
-	TenantID    tenant.ID
-	HandoverID  uuid.UUID
-	FromMember  string
-	To          string
-	Target      string
-	Candidates  []string
-	RequestedBy string // the admin who deactivated; empty when platform staff did
-	// OperatorPersonID is the platform person who deactivated, set when RequestedBy is empty: the moves
-	// are stamped with it, never with the leaver (ADR 0077).
-	OperatorPersonID string
-	Reason           string
-	At               time.Time
+	TenantID tenant.ID
+	Plan     handover.Plan
+	Reach    leadscope.Input
+	At       time.Time
 }
 
-// MemberHandoverHandler runs the handover of a leaver's leads: it picks the receiver, moves
-// every lead (stage by stage in bulks of [MaxBulkLeads], one transaction each, reminders
-// following their lead), and reports the result on the outbox. It is replay-safe: a bulk call
-// moves only what the leaver still holds, so a redelivery finds nothing left to do.
+// followerPage bounds one read of the reminders that follow their lead's owner.
+const followerPage = 200
+
+// MemberHandoverHandler runs the hand-over of a leaver's leads through [handover.Run]: the receiver
+// chain, the replay rule and the counts are the shared ones; this handler is the CRM's [handover.Mover].
+// It reports the outcome on the outbox.
 type MemberHandoverHandler struct {
-	bulk     BulkAssignLeadsHandler
-	holdings crmlead.HoldingsReader
-	uow      pg.UnitOfWork
-	enqueuer OutboxEnqueuer
+	bulk      BulkAssignLeadsHandler
+	reads     HandoverLeadReads
+	reminders reminder.Repository
+	perms     LeadWorkAuthorizer
+	team      leadscope.TeamReader
+	uow       pg.UnitOfWork
+	enqueuer  OutboxEnqueuer
+	now       func() time.Time
 }
 
-// NewMemberHandoverHandler wires the handler.
-func NewMemberHandoverHandler(bulk BulkAssignLeadsHandler, holdings crmlead.HoldingsReader, uow pg.UnitOfWork, enqueuer OutboxEnqueuer) MemberHandoverHandler {
-	if holdings == nil || uow == nil || enqueuer == nil {
-		panic("command: NewMemberHandoverHandler holdings, uow and enqueuer required")
+// MemberHandoverDeps are the handler's collaborators.
+type MemberHandoverDeps struct {
+	Bulk      BulkAssignLeadsHandler
+	Reads     HandoverLeadReads
+	Reminders reminder.Repository
+	Perms     LeadWorkAuthorizer
+	// Team is the reporting tree a team-scoped caller's reach is resolved over.
+	Team     leadscope.TeamReader
+	UoW      pg.UnitOfWork
+	Enqueuer OutboxEnqueuer
+	Now      func() time.Time
+}
+
+// NewMemberHandoverHandler wires the handler. Every collaborator but Now is required.
+func NewMemberHandoverHandler(d MemberHandoverDeps) MemberHandoverHandler {
+	if d.Reads == nil || d.Reminders == nil || d.Perms == nil || d.Team == nil || d.UoW == nil || d.Enqueuer == nil {
+		panic("command: NewMemberHandoverHandler reads, reminders, permissions, team, uow and enqueuer required")
 	}
-	return MemberHandoverHandler{bulk: bulk, holdings: holdings, uow: uow, enqueuer: enqueuer}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return MemberHandoverHandler{bulk: d.Bulk, reads: d.Reads, reminders: d.Reminders, perms: d.Perms, team: d.Team, uow: d.UoW, enqueuer: d.Enqueuer, now: d.Now}
 }
 
-// Handle moves the leads and records the outcome. A receiver that cannot take the work (it left
-// in the meantime) falls back to the plan's target, and then to leaving the leads where they are
-// under the team lead's custody: the result says so (chosen fallback, remaining > 0).
+// Handle hands the leads on and records the outcome. A plan that cannot be stamped, a receiver who
+// cannot take the work and a chain where nobody may each end in a result (fallback, what is left),
+// never in a retry.
 func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCommand) error {
-	if cmd.TenantID.IsZero() || cmd.FromMember == "" || cmd.HandoverID == uuid.Nil {
-		return errors.New("crm member handover: tenant, handover and member required")
+	if cmd.TenantID.IsZero() {
+		return errors.New("crm member handover: tenant required")
 	}
-	chosen := cmd.To
-	receiver := cmd.Target
-	if cmd.To == HandoverChosenAuto {
-		picked, err := h.lightest(ctx, cmd.TenantID, cmd.Candidates, cmd.FromMember)
-		if err != nil {
-			return err
-		}
-		if picked == "" {
-			chosen = HandoverChosenManager // nobody qualifies: the team lead takes it
-		} else {
-			receiver = picked
-		}
+	in := cmd.Reach
+	in.MembershipID = cmd.Plan.RequestedBy
+	scope, err := leadscope.Resolve(ctx, h.team, tenancy.ID(cmd.TenantID.String()), in)
+	if err != nil {
+		return fmt.Errorf("crm member handover: caller's scope: %w", err)
 	}
-	assigned, err := 0, ErrAssigneeNotEligible // nobody may take the work: it stays where it is
-	if receiver != "" {
-		assigned, err = h.moveAll(ctx, cmd, receiver)
+	out, err := handover.Run(ctx, cmd.Plan, leadMover{h: h, tid: cmd.TenantID, plan: cmd.Plan, scope: scope})
+	if err != nil {
+		return fmt.Errorf("crm member handover: %w", err)
 	}
-	if errors.Is(err, ErrAssigneeNotEligible) && receiver != cmd.Target && cmd.Target != "" {
-		chosen, receiver = HandoverChosenManager, cmd.Target
-		assigned, err = h.moveAll(ctx, cmd, receiver)
-	}
-	if errors.Is(err, ErrAssigneeNotEligible) {
-		chosen, receiver = HandoverChosenFallback, ""
-		assigned, err = 0, nil
-	}
+	tid, from, to, err := handover.ResultIDs(cmd.TenantID.String(), cmd.Plan.From, out.Receiver)
 	if err != nil {
 		return err
 	}
-	left, err := h.openOrAll(ctx, cmd.TenantID, cmd.FromMember)
+	hid, err := uuid.Parse(cmd.Plan.ID)
 	if err != nil {
-		return err
+		return fmt.Errorf("crm member handover: handover id: %w", err)
 	}
 	ev := integrationevents.CrmLeadsHandedOverV1{
-		HandoverID: cmd.HandoverID, Chosen: chosen, Assigned: assigned, Remaining: left, OccurredAtUTC: cmd.At.UTC(),
-	}
-	for _, f := range []struct {
-		raw string
-		dst *uuid.UUID
-	}{{cmd.TenantID.String(), &ev.TenantIDClaim}, {cmd.FromMember, &ev.FromMembershipID}, {receiver, &ev.TargetMembershipID}} {
-		if f.raw == "" {
-			continue
-		}
-		id, perr := uuid.Parse(f.raw)
-		if perr != nil {
-			return fmt.Errorf("crm member handover: parse id %q: %w", f.raw, perr)
-		}
-		*f.dst = id
+		HandoverID: hid, TenantIDClaim: tid, FromMembershipID: from, TargetMembershipID: to,
+		Chosen: out.Chosen, Assigned: out.Assigned, Remaining: out.Remaining, OccurredAtUTC: cmd.At.UTC(),
 	}
 	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		return h.enqueuer.EnqueueInTx(ctx, ev)
 	})
 }
 
-// moveAll bulk-assigns until the leaver holds nothing a call can move.
-func (h MemberHandoverHandler) moveAll(ctx context.Context, cmd MemberHandoverCommand, receiver string) (int, error) {
-	if cmd.RequestedBy == "" && cmd.OperatorPersonID == "" {
-		return 0, errors.New("crm member handover: the deactivating member or operator is required")
+// leadMover is the CRM's [handover.Mover] for one plan.
+type leadMover struct {
+	h     MemberHandoverHandler
+	tid   tenant.ID
+	plan  handover.Plan
+	scope leadscope.Scope
+}
+
+// MayReceive is the W5 target rule inside the caller's scope (active, in scope) and the permission to
+// work leads, both read now: a receiver who lost either since the plan takes nothing (LVR-I6).
+func (m leadMover) MayReceive(ctx context.Context, member string) (bool, error) {
+	ok, err := assigneeRule(m.h.bulk.assign.members, m.scope, m.tid)(ctx, member)
+	if err != nil || !ok {
+		return false, err
 	}
-	total := 0
+	return m.h.perms.MayWorkLeads(ctx, m.tid, member)
+}
+
+func (m leadMover) Loads(ctx context.Context, members []string) (map[string]handover.Load, error) {
+	return m.h.reads.LeadLoads(ctx, m.tid, members)
+}
+
+func (m leadMover) Batch(ctx context.Context, receivers []string) (handover.Batch, error) {
+	return m.h.reads.LeadBatch(ctx, m.tid, m.plan.ID, m.plan.From, receivers)
+}
+
+func (m leadMover) MoveSome(ctx context.Context, receiver string) (int, int, error) {
+	res, err := m.h.bulk.Handle(ctx, BulkAssignLeadsCommand{
+		TenantID: m.tid, ToAssignee: receiver, ActedBy: m.plan.RequestedBy, ActOperatorID: m.plan.OperatorPersonID, Reason: m.plan.Reason,
+		FromAssignee: m.plan.From, Scope: m.scope, BatchID: m.plan.ID,
+	})
+	if errors.Is(err, ErrAssigneeNotEligible) {
+		return 0, 0, handover.ErrIneligible
+	}
+	return res.Assigned, res.Remaining, err
+}
+
+// MoveFollowers hands the leaver's pending reminders on a lead someone else owns to that lead's owner
+// (LVR-I7), stamped like the rest of the hand-over and in its batch. One transaction per page.
+func (m leadMover) MoveFollowers(ctx context.Context) error {
+	now := m.h.now()
 	for {
-		res, err := h.bulk.Handle(ctx, BulkAssignLeadsCommand{
-			TenantID: cmd.TenantID, ToAssignee: receiver, ActedBy: cmd.RequestedBy, ActOperatorID: cmd.OperatorPersonID, Reason: cmd.Reason,
-			FromAssignee: cmd.FromMember, Scope: leadscope.All(), BatchID: cmd.HandoverID.String(),
-		})
+		page, err := m.h.reads.RemindersOnOthersLeads(ctx, m.tid, m.plan.From, followerPage)
 		if err != nil {
-			return total, err
+			return fmt.Errorf("crm member handover: reminders on others' leads: %w", err)
 		}
-		total += res.Assigned
-		if res.Remaining == 0 || res.Assigned == 0 {
-			return total, nil
-		}
-	}
-}
-
-// lightest is the candidate holding the fewest open (non-terminal) leads; ties go to the lowest
-// id so a redelivery chooses the same member. "" when there are no candidates.
-func (h MemberHandoverHandler) lightest(ctx context.Context, tid tenant.ID, candidates []string, leaver string) (string, error) {
-	best, bestLoad, bestLast := "", 0, time.Time{}
-	for _, c := range slices.Sorted(slices.Values(candidates)) { // sorted: a redelivery chooses the same member
-		if c == leaver {
-			continue
-		}
-		hold, err := h.holdings.HoldingsOf(ctx, tid, c)
-		if err != nil {
-			return "", fmt.Errorf("crm member handover: load of %s: %w", c, err)
-		}
-		load := 0
-		for stage, n := range hold.LeadsByStage {
-			if !crmlead.Stage(stage).IsTerminal() {
-				load += n
+		moved := 0
+		if err := m.h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+			for _, held := range page {
+				if err := m.h.reminders.UpdateByID(ctx, m.tid, held.ID, func(r *reminder.Reminder) (bool, error) {
+					if r.State().IsTerminal() || r.AssignedToMembershipID() != m.plan.From {
+						return false, nil // finished or moved since the read
+					}
+					moved++
+					return true, r.ReassignAs(held.LeadOwner, m.plan.RequestedBy, m.plan.OperatorPersonID, m.plan.Reason, m.plan.ID, now)
+				}); err != nil {
+					return fmt.Errorf("move reminder %s: %w", held.ID, err)
+				}
 			}
+			return nil
+		}); err != nil {
+			return fmt.Errorf("crm member handover: %w", err)
 		}
-		// fewest open leads; on a tie, the member who was last given a lead longest ago (never = longest)
-		if best == "" || load < bestLoad || (load == bestLoad && hold.LastAssignedAt.Before(bestLast)) {
-			best, bestLoad, bestLast = c, load, hold.LastAssignedAt
+		if len(page) < followerPage || moved == 0 {
+			return nil // the last page, or one that moved nothing (it would be read again): done
 		}
 	}
-	return best, nil
 }
 
-// openOrAll is how many leads the member still holds, any stage (what stayed behind).
-func (h MemberHandoverHandler) openOrAll(ctx context.Context, tid tenant.ID, member string) (int, error) {
-	hold, err := h.holdings.HoldingsOf(ctx, tid, member)
-	if err != nil {
-		return 0, fmt.Errorf("crm member handover: holdings of %s: %w", member, err)
-	}
-	n := 0
-	for _, c := range hold.LeadsByStage {
-		n += c
-	}
-	return n, nil
+func (m leadMover) Left(ctx context.Context) (int, error) {
+	return m.h.reads.LeadsLeftWith(ctx, m.tid, m.plan.From)
 }

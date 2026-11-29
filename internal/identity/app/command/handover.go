@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/handover"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -34,13 +35,12 @@ var ErrHandoverAssigneeNotEligible = errors.New("deactivate_user: the member to 
 // tasks.work_items.manage). Wire: 422 assignee_not_eligible with a field error on the member.
 var ErrHandoverAssigneeLacksPermission = errors.New("deactivate_user: the member to hand the work to lacks the permission to work leads and tasks")
 
-// Kinds of work a handover moves, and how a receiver was chosen (ADR 0077).
+// The kinds of work a handover moves and how a receiver was chosen are the one vocabulary every
+// module shares (common/handover, LVR-I11).
 const (
-	HandoverKindLeads = "leads"
-	HandoverKindTasks = "tasks"
-	// ChosenFallback: the named receiver could not take the work when it ran, the work stayed with
-	// the team lead's custody.
-	ChosenFallback = "fallback"
+	HandoverKindLeads = handover.KindLeads
+	HandoverKindTasks = handover.KindTasks
+	ChosenFallback    = handover.ChosenFallback
 )
 
 // HandoverRequest is what the admin chose in the deactivate dialog (ADR 0077).

@@ -183,17 +183,6 @@ WHERE  tenant_id = $1
   AND  assignee_membership_id = $2
 GROUP  BY stage;
 
--- name: LastLeadAssignedAtForAssignee :many
--- When a lead was last given to the member (zero or one row): the handover's tie-break (ADR 0077).
--- idx_crm_leads_tenant_assignee finds the member's leads; the sort is over that one member's rows.
-SELECT assigned_at
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  assignee_membership_id = $2
-  AND  assigned_at IS NOT NULL
-ORDER  BY assigned_at DESC
-LIMIT  1;
-
 -- name: CountPendingRemindersOnLeadsOf :one
 -- Pending reminders on the leads one member holds, whoever each reminds.
 SELECT count(*)::bigint

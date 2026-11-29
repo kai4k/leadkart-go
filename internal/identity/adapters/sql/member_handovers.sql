@@ -14,8 +14,8 @@ SELECT id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
        requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
 FROM   identity.member_handovers
-WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
-  AND  membership_id = sqlc.arg(membership_id)::uuid
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  membership_id = sqlc.arg('membership_id')::uuid
 ORDER  BY created_at DESC, id DESC
 LIMIT  1;
 
@@ -56,8 +56,9 @@ WHERE  h.id = sqlc.arg(handover_id)::uuid
 ON CONFLICT (handover_id, kind) DO NOTHING;
 
 -- name: ListMemberHandoverResults :many
+-- One handover's results (the leaver's detail page, the completion check): its primary key.
 SELECT handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining, created_at
 FROM   identity.member_handover_results
-WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
-  AND  handover_id = sqlc.arg(handover_id)::uuid
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  handover_id = sqlc.arg('handover_id')::uuid
 ORDER  BY kind;

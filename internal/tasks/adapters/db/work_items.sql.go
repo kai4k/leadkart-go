@@ -423,42 +423,6 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 	return err
 }
 
-const lastWorkItemAssignedAtForAssignee = `-- name: LastWorkItemAssignedAtForAssignee :many
-SELECT assigned_at
-FROM   tasks.work_item_assignment_history
-WHERE  tenant_id = $1
-  AND  assignee_membership_id = $2
-ORDER  BY assigned_at DESC
-LIMIT  1
-`
-
-type LastWorkItemAssignedAtForAssigneeParams struct {
-	TenantID             pgtype.UUID
-	AssigneeMembershipID pgtype.UUID
-}
-
-// When a task was last given to the member (zero or one row): the handover's tie-break (ADR 0077).
-// idx_work_item_assignment_history_assignee_assigned serves it as one index probe.
-func (q *Queries) LastWorkItemAssignedAtForAssignee(ctx context.Context, arg LastWorkItemAssignedAtForAssigneeParams) ([]pgtype.Timestamptz, error) {
-	rows, err := q.db.Query(ctx, lastWorkItemAssignedAtForAssignee, arg.TenantID, arg.AssigneeMembershipID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.Timestamptz
-	for rows.Next() {
-		var assigned_at pgtype.Timestamptz
-		if err := rows.Scan(&assigned_at); err != nil {
-			return nil, err
-		}
-		items = append(items, assigned_at)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listLeadWorkItemsPage = `-- name: ListLeadWorkItemsPage :many
 SELECT id, tenant_id, type, priority, state,
        title, description,

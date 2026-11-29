@@ -2,7 +2,6 @@ package crmlead
 
 import (
 	"context"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -13,9 +12,6 @@ import (
 type Holdings struct {
 	LeadsByStage     map[string]int
 	PendingReminders int
-	// LastAssignedAt is when a lead was last given to the member (zero: never); the handover's
-	// tie-break prefers the member who has waited longest (ADR 0077).
-	LastAssignedAt time.Time
 }
 
 // HoldingsReader reads [Holdings]. Read-only; the SQL adapter counts, it never loads aggregates.

@@ -135,6 +135,10 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 	}{
 		{"the latest handovers of a page", "ListLatestMemberHandovers", "membership_ids", "idx_member_handovers_member", map[string]any{"membership_ids": members}},
 		{"their results", "ListMemberHandoverResultsOf", "handover_ids", "member_handover_results_pkey", map[string]any{"handover_ids": handovers}},
+		// LVR-M5: the leaver's detail page and the results subscriber read one member's latest handover
+		// and one handover's results
+		{"one member's latest handover", "GetLatestMemberHandover", "membership_id", "idx_member_handovers_member", map[string]any{"membership_id": members[0]}},
+		{"one handover's results", "ListMemberHandoverResults", "handover_id", "member_handover_results_pkey", map[string]any{"handover_id": handovers[0]}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/member_handovers.sql", tc.query)
 		args := st.Args(nil, map[string]any{"tenant_id": tenantID.String(), tc.arg: tc.args[tc.arg]})

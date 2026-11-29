@@ -11,6 +11,7 @@ package adapters_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -119,9 +120,13 @@ func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
-		// exactly the batch's own index, then each lead by primary key: no other index of either
-		// table stands in, and no sequential scan beside them
-		require.Equal(t, []string{"crm_leads_pkey", "idx_assignment_history_tenant_batch"}, pgtest.IndexNames(got), "%s plan:\n%s", mode, got)
+		// exactly the batch's own index, then each lead by one of its two id keys (leadByIDKeys, the
+		// package's rule for every read of leads by id: the planner takes either from one ANALYZE to the
+		// next): no other index of either table stands in, and no sequential scan beside them
+		used := pgtest.IndexNames(got)
+		require.Len(t, used, 2, "%s plan:\n%s", mode, got)
+		require.Contains(t, used, "idx_assignment_history_tenant_batch", "%s plan:\n%s", mode, got)
+		require.True(t, slices.ContainsFunc(used, func(ix string) bool { return slices.Contains(leadByIDKeys, ix) }), "%s plan probes leads by something else:\n%s", mode, got)
 		require.NotContains(t, got, "Seq Scan", "%s plan scans a whole table", mode)
 	}
 }

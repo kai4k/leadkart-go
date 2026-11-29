@@ -100,9 +100,6 @@ type OpenCounts struct {
 	Pending    int
 	InProgress int
 	Overdue    int
-	// LastAssignedAt is when a task was last given to the member (zero: never); the handover's
-	// tie-break prefers the member who has waited longest (ADR 0077).
-	LastAssignedAt time.Time
 }
 
 // ListFilter narrows the work-item-list result set. All fields are

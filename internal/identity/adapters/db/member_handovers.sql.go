@@ -241,6 +241,7 @@ type ListMemberHandoverResultsRow struct {
 	CreatedAt          pgtype.Timestamptz
 }
 
+// One handover's results (the leaver's detail page, the completion check): its primary key.
 func (q *Queries) ListMemberHandoverResults(ctx context.Context, arg ListMemberHandoverResultsParams) ([]ListMemberHandoverResultsRow, error) {
 	rows, err := q.db.Query(ctx, listMemberHandoverResults, arg.TenantID, arg.HandoverID)
 	if err != nil {

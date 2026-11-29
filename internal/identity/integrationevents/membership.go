@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/handover"
 )
 
 // MembershipCreatedV1 — a Person joined a tenant (or rejoined after a
@@ -75,6 +77,30 @@ type MemberHandoverPlan struct {
 type HandoverReach struct {
 	All  bool `json:"all"`
 	Team bool `json:"team"`
+}
+
+// ForKind is the plan as the module that owns kind (common/handover KindLeads, KindTasks) runs it, with
+// the caller's reach for that kind: the one mapping every module's subscriber uses (LVR-I11).
+func (p MemberHandoverPlan) ForKind(leaver uuid.UUID, kind string) (handover.Plan, HandoverReach) {
+	str := func(id uuid.UUID) string {
+		if id == uuid.Nil {
+			return ""
+		}
+		return id.String()
+	}
+	cands, reach := p.LeadCandidates, p.LeadReach
+	if kind == handover.KindTasks {
+		cands, reach = p.TaskCandidates, p.TaskReach
+	}
+	out := handover.Plan{
+		ID: str(p.HandoverID), From: str(leaver), To: p.To, Target: str(p.TargetMembershipID), Manager: str(p.ManagerMembershipID),
+		RequestedBy: str(p.RequestedBy), OperatorPersonID: str(p.OperatorPersonID), Reason: p.Reason,
+		Candidates: make([]string, 0, len(cands)),
+	}
+	for _, c := range cands {
+		out.Candidates = append(out.Candidates, c.String())
+	}
+	return out, reach
 }
 
 // Topic returns the canonical wire alias.
