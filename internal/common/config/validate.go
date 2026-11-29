@@ -284,7 +284,7 @@ func validateHTTP(cfg AppConfig) error {
 		}
 	}
 	// Both sign-in buckets a person's attempts from one address pass through must let
-	// the wrong passwords reach the lockout. A ceiling above its pair limit is the
+	// the wrong passwords reach the lockout, and be full again when the lock lifts. A ceiling above its pair limit is the
 	// intended shape but is not required: a lower one only makes the pair limit moot.
 	for _, r := range []struct {
 		name  string
@@ -297,6 +297,10 @@ func validateHTTP(cfg AppConfig) error {
 			return fmt.Errorf("config: RateLimit.%s burst must be at least %d so a person's wrong passwords reach the account lockout (423) before a 429 (got %d)",
 				r.name, MinLoginPairBurst, r.limit.Burst)
 		}
+		if r.limit.PerMinute*LoginLockoutDuration.Minutes() < float64(r.limit.Burst) {
+			return fmt.Errorf("config: RateLimit.%s must refill its burst within the %v account lockout, so a person who waits it out is not met by a 429: PerMinute >= Burst / %v (got %v, %d)",
+				r.name, LoginLockoutDuration, LoginLockoutDuration.Minutes(), r.limit.PerMinute, r.limit.Burst)
+		}
 	}
 	return nil
 }
@@ -307,6 +311,12 @@ func validateHTTP(cfg AppConfig) error {
 // sees the lockout's 423, not a 429. cmd/api pins it to person.MaxFailedLogins + 2
 // (the config package does not import a module's domain).
 const MinLoginPairBurst = 12
+
+// LoginLockoutDuration is how long the account lockout holds an account once its wrong
+// passwords reach the threshold (person.LockoutDuration, 15 minutes; cmd/api pins the
+// two equal). Each sign-in bucket must refill its whole burst within it, so a person who
+// waits out the lock does not then meet a 429 from the bucket they emptied reaching it.
+const LoginLockoutDuration = 15 * time.Minute
 
 // isPlaceholder reports whether s contains a known placeholder
 // substring. Case-folded; trims whitespace at the boundaries. The

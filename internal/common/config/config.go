@@ -209,7 +209,7 @@ type RouteLimit struct {
 // The two routes whose body names an account (sign-in and the password-reset
 // request) are limited in two tiers (ADR 0068 D11 addendum, 2026-11-29): the primary
 // bucket is per (client, account) pair, the account being a keyed stand-in of the
-// typed email, and the *Client bucket is the per-client ceiling over every account,
+// email's canonical form (the trimmed, lowercased input when it is not an address), and the *Client bucket is the per-client ceiling over every account,
 // sized for an office NAT or a mobile carrier's shared address. Relax a pair and its
 // ceiling together: a ceiling below its pair limit makes the pair limit moot.
 type RateLimitConfig struct {

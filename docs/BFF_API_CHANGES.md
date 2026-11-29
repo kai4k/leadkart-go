@@ -523,7 +523,7 @@ The 4x cap was in the descriptions only; the `maxItems` of each list still said 
 
 ## 4z. Sign-in limited per address and account (branch `fix/login-limit-per-account`, after 4y; owner decision 2026-11-29)
 
-Sign-in was limited per client address (30 a minute, burst 10), so an office or a mobile carrier's shared address met `429` at sign-in, and from one address ten wrong passwords could not reach the lockout (the live test "too many wrong passwords lock the member" got `429` where it waited for `423`). The limit is now per (address, account) under a per-address ceiling, the Auth0 / Okta shape (ADR 0068 D11 addendum). No answer changes shape: the `429` is the same `rate_limited` body with `Retry-After`; only when it comes changes. The account is a keyed hash of the email as typed and is never looked up, so the `429` is identical for an unknown, known or malformed email. The BFF needs no change; it already forwards the end client in `X-Forwarded-For`.
+Sign-in was limited per client address (30 a minute, burst 10), so an office or a mobile carrier's shared address met `429` at sign-in, and from one address ten wrong passwords could not reach the lockout (the live test "too many wrong passwords lock the member" got `429` where it waited for `423`). The limit is now per (address, account) under a per-address ceiling, the Auth0 / Okta shape (ADR 0068 D11 addendum). No answer changes shape: the `429` is the same `rate_limited` body with `Retry-After`; only when it comes changes. The account is a keyed hash of the email's canonical form (the one sign-in uses: trimmed, display name dropped, lowercased), or of the trimmed, lowercased input when it is not an address, so spellings of one address share one budget; it is never looked up, so the `429` is identical for an unknown, known or malformed email. The BFF needs no change; it already forwards the end client in `X-Forwarded-For`.
 
 | Route | What changed | Answers | Web must do |
 |---|---|---|---|
@@ -531,6 +531,14 @@ Sign-in was limited per client address (30 a minute, burst 10), so an office or 
 | `POST /auth/request-password-reset` | Per address and email: 5 a minute, burst 5 (the numbers of the old per-address limit, so the resend pause is still at most 12 s). Per address over every email: 20 a minute, burst 10. | `204`, `429` | Nothing; the check-your-email countdown still reads `Retry-After`. |
 | `POST /auth/refresh` | Per address: 300 a minute, burst 60 (was 120 / 30), sized for a 200-rep office's morning. | `429` later | Nothing. |
 | `POST /auth/reset-password` | Per address: 20 a minute, burst 10 (was 10 / 5), matching the reset-request ceiling. | `429` later | Nothing. |
+
+## 4aa. One reset email a minute per person (branch `fix/login-limit-minors`, after 4z; login-limit review LLR-M4)
+
+The per-(address, email) reset-request limit is per address, and it lets new pairs through when its key map is full, so a botnet could email-bomb one person. The account itself now records when its pending reset was requested, and a repeat within 60 s of it (`person.PasswordResetResendInterval`, Supabase Auth's per-user recovery frequency) sends nothing, whoever asks and from wherever. The answer does not change: still `204`, after the same 300 ms floor, so it reveals nothing about the account. The link already sent stays the valid one; once 60 s have passed a new request supersedes it as before.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/request-password-reset` | A request within 60 s of the person's pending reset sends no email and keeps the link already sent. The per-address `429` resend pause (at most 12 s) is unchanged. | `204` (unchanged), `429` (unchanged) | Nothing in code. A "resend" pressed within a minute of the first email sends nothing: if the screen offers resend, count it down from 60 s rather than from `Retry-After` alone, or say "the link we sent still works". A live or e2e test that requests two resets for one person and waits for the second email must wait 60 s between them. |
 
 ## 5. Not decided yet (do not build around these)
 

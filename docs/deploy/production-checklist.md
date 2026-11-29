@@ -179,6 +179,7 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 | Signal | Meaning | Alert when |
 |---|---|---|
 | `leadkart.http.trusted_proxy_header_unusable` (counter) | a trusted proxy sent no usable `X-Forwarded-For`: its users share a bucket | rate > 0 for 5 minutes |
+| `leadkart.http.account_limit_capped` (counter; `http.request.method`, `http.route`) | the per-(address, account) map of sign-in or the reset request is full, so new pairs pass on unmetered by that tier (only the per-address ceiling and the lockout count them); a key-flooding attack is likely. The api also logs a WARN naming the route at most once a minute | rate > 0 for 5 minutes |
 | `leadkart.outbox.oldest_unacked_age_seconds` (gauge) | age of the oldest outbox row the worker has not acknowledged | above 300 for 5 minutes (a dead or wedged worker; the api also logs a WARN at boot) |
 | `leadkart.identity.login_phantom_failures.rows` (gauge) | rows in the phantom failed-login table | still growing for 30 minutes, or above 100,000 (the purge job is not running) |
 | River job failures (`river_job` with state `discarded`, or the worker's job error log) | background jobs failing, `identity.login_phantom_purge` included | any discarded job |
