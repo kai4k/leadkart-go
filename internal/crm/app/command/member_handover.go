@@ -146,8 +146,8 @@ func (h MemberHandoverHandler) moveAll(ctx context.Context, cmd MemberHandoverCo
 // lightest is the candidate holding the fewest open (non-terminal) leads; ties go to the lowest
 // id so a redelivery chooses the same member. "" when there are no candidates.
 func (h MemberHandoverHandler) lightest(ctx context.Context, tid tenant.ID, candidates []string, leaver string) (string, error) {
-	best, bestLoad := "", 0
-	for _, c := range slices.Sorted(slices.Values(candidates)) {
+	best, bestLoad, bestLast := "", 0, time.Time{}
+	for _, c := range slices.Sorted(slices.Values(candidates)) { // sorted: a redelivery chooses the same member
 		if c == leaver {
 			continue
 		}
@@ -161,8 +161,9 @@ func (h MemberHandoverHandler) lightest(ctx context.Context, tid tenant.ID, cand
 				load += n
 			}
 		}
-		if best == "" || load < bestLoad {
-			best, bestLoad = c, load
+		// fewest open leads; on a tie, the member who was last given a lead longest ago (never = longest)
+		if best == "" || load < bestLoad || (load == bestLoad && hold.LastAssignedAt.Before(bestLast)) {
+			best, bestLoad, bestLast = c, load, hold.LastAssignedAt
 		}
 	}
 	return best, nil

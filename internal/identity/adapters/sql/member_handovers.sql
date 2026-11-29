@@ -3,14 +3,14 @@
 -- name: InsertMemberHandover :exec
 -- Written once, in the transaction of the deactivation that carried the plan.
 INSERT INTO identity.member_handovers (
-    id, tenant_id, membership_id, requested_by_membership_id, reason, work_to,
+    id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
     work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
     requests_cancelled, created_at
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: GetLatestMemberHandover :many
 -- A leaver's latest handover (zero or one row); idx_member_handovers_member.
-SELECT id, tenant_id, membership_id, requested_by_membership_id, reason, work_to,
+SELECT id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
        requests_cancelled, created_at
 FROM   identity.member_handovers
@@ -20,10 +20,17 @@ ORDER  BY created_at DESC, id DESC
 LIMIT  1;
 
 -- name: InsertMemberHandoverResult :exec
--- One row per kind; a redelivered event hits the primary key and is dropped.
+-- One row per kind, authored as the handover it answers; a redelivered event hits the primary key
+-- and is dropped, and a result for a handover that does not exist writes nothing.
 INSERT INTO identity.member_handover_results (
-    handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining,
+    created_by_membership_id, created_at
+)
+SELECT h.id, h.tenant_id, sqlc.arg(kind)::text, sqlc.narg(target_membership_id)::uuid, sqlc.arg(chosen)::text,
+       sqlc.arg(assigned)::integer, sqlc.arg(remaining)::integer, h.created_by_membership_id, sqlc.arg(created_at)::timestamptz
+FROM   identity.member_handovers h
+WHERE  h.id = sqlc.arg(handover_id)::uuid
+  AND  h.tenant_id = sqlc.arg(tenant_id)::uuid
 ON CONFLICT (handover_id, kind) DO NOTHING;
 
 -- name: ListMemberHandoverResults :many

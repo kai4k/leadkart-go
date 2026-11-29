@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -19,6 +20,11 @@ import (
 // work is not an active member of the company other than the leaver. Wire: 422 assignee_not_eligible.
 // Only the plan's own input is refused (ADR 0077); the deactivation writes nothing.
 var ErrHandoverAssigneeNotEligible = errors.New("deactivate_user: the member to hand the work to must be active in this company and not the leaver")
+
+// ErrHandoverAssigneeLacksPermission surfaces when the member named to receive a leaver's work is
+// active but cannot work every kind of record the leaver may hold (crm.leads.manage and
+// tasks.work_items.manage). Wire: 422 assignee_not_eligible with a field error on the member.
+var ErrHandoverAssigneeLacksPermission = errors.New("deactivate_user: the member to hand the work to lacks the permission to work leads and tasks")
 
 // Kinds of work a handover moves, and how a receiver was chosen (ADR 0077).
 const (
@@ -87,6 +93,7 @@ func (h DeactivateUserHandler) WithHandover(d HandoverDeps) DeactivateUserHandle
 	if d.Requests == nil || d.Store == nil || d.NewID == nil {
 		panic("command: DeactivateUserHandler.WithHandover requests, store and id factory required")
 	}
+	d.Transfer = d.Transfer.joiningTx()
 	h.handover = &d
 	return h
 }
@@ -113,7 +120,7 @@ func (h DeactivateUserHandler) resolveHandover(ctx context.Context, cmd Deactiva
 	if err != nil {
 		return membership.HandoverPlan{}, err
 	}
-	plan := membership.HandoverPlan{ID: h.handover.NewID(), To: req.WorkTo, Target: lead}
+	plan := membership.HandoverPlan{ID: h.handover.NewID(), To: req.WorkTo, Target: lead, Lead: lead}
 	if !actor.MembershipID().IsZero() {
 		plan.RequestedBy = actor.MembershipID()
 	}
@@ -122,12 +129,24 @@ func (h DeactivateUserHandler) resolveHandover(ctx context.Context, cmd Deactiva
 		if req.WorkMemberID.IsZero() || req.WorkMemberID == leaver.ID() {
 			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
 		}
-		_, mem, err := h.w.facts.memberByID(ctx, cmd.TenantID, req.WorkMemberID, now)
-		if errors.Is(err, membership.ErrNotFound) || (err == nil && !mem.IsActive()) {
+		named, err := h.w.facts.memberships.GetByID(ctx, cmd.TenantID, req.WorkMemberID)
+		if errors.Is(err, membership.ErrNotFound) {
 			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
 		}
 		if err != nil {
 			return membership.HandoverPlan{}, err
+		}
+		mem, leads, tasks, err := h.worksKinds(ctx, cmd.TenantID, named, now)
+		switch {
+		case errors.Is(err, ErrMemberRolesInconsistent):
+			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
+		case err != nil:
+			return membership.HandoverPlan{}, err
+		case !mem.IsActive():
+			return membership.HandoverPlan{}, ErrHandoverAssigneeNotEligible
+		case !leads || !tasks:
+			// the receiver must be able to work every kind of record the leaver may hold
+			return membership.HandoverPlan{}, ErrHandoverAssigneeLacksPermission
 		}
 		plan.Target = req.WorkMemberID
 	case membership.HandoverToAuto:
@@ -149,7 +168,7 @@ func (h DeactivateUserHandler) autoCandidates(ctx context.Context, tenantID tena
 		if m.ID() == leaver || m.Status() != membership.StatusActive {
 			continue
 		}
-		mem, roles, err := h.w.facts.project(ctx, tenantID, m, now)
+		mem, worksLeads, worksTasks, err := h.worksKinds(ctx, tenantID, m, now)
 		if err != nil {
 			if errors.Is(err, ErrMemberRolesInconsistent) {
 				continue
@@ -159,29 +178,56 @@ func (h DeactivateUserHandler) autoCandidates(ctx context.Context, tenantID tena
 		if !mem.IsActive() {
 			continue
 		}
-		live := make([]*role.Role, 0, len(roles))
-		for _, r := range roles {
-			if r.IsActive() {
-				live = append(live, r)
-			}
-		}
-		held := make(map[string]bool)
-		for _, p := range permissionNames(m.EffectivePermissions(live, now)) {
-			held[p] = true
-		}
-		if held[permission.IdentityPermissions.Crm.Leads.Manage] {
+		if worksLeads {
 			leads = append(leads, m.ID())
 		}
-		if held[permission.IdentityPermissions.Tasks.WorkItems.Manage] {
+		if worksTasks {
 			tasks = append(tasks, m.ID())
 		}
 	}
 	return leads, tasks, nil
 }
 
+// worksKinds says whether m holds, through a live role or an override, the permission to work
+// leads (crm.leads.manage) and tasks (tasks.work_items.manage).
+func (h DeactivateUserHandler) worksKinds(ctx context.Context, tenantID tenant.ID, m *membership.Membership, now time.Time) (mem authority.Member, leads, tasks bool, err error) {
+	mem, roles, err := h.w.facts.project(ctx, tenantID, m, now)
+	if err != nil {
+		return authority.Member{}, false, false, err
+	}
+	live := make([]*role.Role, 0, len(roles))
+	for _, r := range roles {
+		if r.IsActive() {
+			live = append(live, r)
+		}
+	}
+	held := make(map[string]bool)
+	for _, p := range permissionNames(m.EffectivePermissions(live, now)) {
+		held[p] = true
+	}
+	return mem, held[permission.IdentityPermissions.Crm.Leads.Manage], held[permission.IdentityPermissions.Tasks.WorkItems.Manage], nil
+}
+
+// joiningUnitOfWork runs fn in the transaction already in ctx when there is one, else opens its own:
+// a step that takes its own unit of work can run inside a larger one.
+type joiningUnitOfWork struct{ pg.UnitOfWork }
+
+func (j joiningUnitOfWork) WithinTx(ctx context.Context, scope pg.TxScope, fn func(ctx context.Context) error) error {
+	if _, ok := pg.TxFromContext(ctx); ok {
+		return fn(ctx)
+	}
+	return j.UnitOfWork.WithinTx(ctx, scope, fn)
+}
+
+// joiningTx is the handler whose unit of work joins the transaction of its caller.
+func (h TransferReportsHandler) joiningTx() TransferReportsHandler {
+	h.w.uow = joiningUnitOfWork{h.w.uow}
+	return h
+}
+
 // moveReports re-parents the leaver's direct reports under the chosen manager (default the team
 // lead) by the TransferReports rules. A leaver with no reports moves nothing and needs no manager.
-func (h DeactivateUserHandler) moveReports(ctx context.Context, cmd DeactivateUserCommand, actor authority.Actor, reason string, now time.Time) (TransferReportsResult, membership.ID, error) {
+func (h DeactivateUserHandler) moveReports(ctx context.Context, cmd DeactivateUserCommand, plan membership.HandoverPlan, reason string) (TransferReportsResult, membership.ID, error) {
 	reports, err := h.w.facts.memberships.ListDirectReports(ctx, cmd.TenantID, cmd.MembershipID)
 	if err != nil {
 		return TransferReportsResult{}, "", fmt.Errorf("list direct reports: %w", err)
@@ -189,11 +235,15 @@ func (h DeactivateUserHandler) moveReports(ctx context.Context, cmd DeactivateUs
 	if len(reports) == 0 {
 		return TransferReportsResult{}, "", nil
 	}
-	res, err := h.handover.Transfer.transferWithin(ctx, TransferReportsCommand{
+	res, err := h.handover.Transfer.Handle(ctx, TransferReportsCommand{
 		TenantID: cmd.TenantID, FromMembershipID: cmd.MembershipID, NewManagerID: cmd.Handover.ReportsToID,
-		Reason: reason, Actor: actor,
-	}, actor, now)
-	return res, res.NewManager, err
+		Reason: reason, Actor: cmd.Actor,
+	})
+	to := cmd.Handover.ReportsToID
+	if to.IsZero() {
+		to = plan.Lead
+	}
+	return res, to, err
 }
 
 // handoverReason is the reason every row of the handover carries.

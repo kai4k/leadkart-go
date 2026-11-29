@@ -29,6 +29,9 @@ type BulkReassignWorkItemsCommand struct {
 	WorkItemIDs  []workitem.ID // mode 1: these tasks
 	FromAssignee string        // mode 2: every open task this member holds
 
+	// WithoutLead (mode 2) leaves out the tasks that belong to a CRM lead: they follow the lead.
+	WithoutLead bool
+
 	// Limit caps the tasks moved by this call: 0 or above bulktransfer.Max means bulktransfer.Max.
 	Limit int
 	// OnlyVisibleTo is the caller's scope as for a single reassignment (nil = the company); a task
@@ -115,7 +118,7 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 
 // selectWorkItems picks the tasks of this call (see [bulktransfer.Pick]).
 func (h BulkReassignWorkItemsHandler) selectWorkItems(ctx context.Context, cmd BulkReassignWorkItemsCommand) ([]workitem.ID, int, error) {
-	filter := workitem.ListFilter{AssignedToMembershipID: cmd.FromAssignee, OpenOnly: true}
+	filter := workitem.ListFilter{AssignedToMembershipID: cmd.FromAssignee, OpenOnly: true, WithoutLead: cmd.WithoutLead}
 	if v := cmd.OnlyVisibleTo; v != nil {
 		filter.SelfFilter = v.Members
 		if filter.SelfFilter == nil {

@@ -164,6 +164,11 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 	// plan on its event, the leaver's pending permission requests are cancelled, their reports
 	// move, and the handover row is written. The leads and tasks move later, from the outbox. A
 	// member already inactive deactivates as the no-op it always was and carries no handover.
+	// The steps below each take the authority lock themselves (the status change through updateMember,
+	// the reports through TransferReports); their units of work join this one, so the lock is taken
+	// again in the same transaction and everything commits or rolls back together.
+	joined := h
+	joined.w.uow = joiningUnitOfWork{h.w.uow}
 	return translateAuthorityWrite("deactivate_user", h.w.locked(ctx, cmd.TenantID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor) error {
 		leaverM, leaver, err := h.w.facts.memberByID(ctx, cmd.TenantID, cmd.MembershipID, now)
 		if err != nil {
@@ -175,12 +180,8 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 				return err
 			}
 		}
-		if err := h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, cmd.MembershipID, func(m *membership.Membership) (bool, error) {
-			target, err := h.w.facts.member(ctx, cmd.TenantID, m, now)
-			if err != nil {
-				return false, err
-			}
-			return true, h.decide(ctx, cmd, actor, m, target, plan, now)
+		if err := joined.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
+			return h.decide(ctx, cmd, actor, m, target, plan, now)
 		}); err != nil || plan.IsZero() {
 			return err
 		}
@@ -196,7 +197,7 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 				return fmt.Errorf("cancel request %s: %w", r.ID(), err)
 			}
 		}
-		moved, reportsTo, err := h.moveReports(ctx, cmd, actor, reason, now)
+		moved, reportsTo, err := h.moveReports(ctx, cmd, plan, reason)
 		if err != nil {
 			return err
 		}

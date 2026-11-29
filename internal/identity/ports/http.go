@@ -183,7 +183,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("PATCH /api/v1/users/{userId}/profile",
 			writable(userSelfOrUpdate(handleUpdateUserProfile(log, a))))
 		// ADR 0077: what deactivating the member would do (the dialog's counts); gated like the deactivation.
-		mux.Handle("GET /api/v1/users/{userId}/handover-preview", usersDeactivate(handleGetHandoverPreview(log, a)))
+		mux.Handle("GET /api/v1/users/{userId}/handover-previews", usersDeactivate(handleGetHandoverPreview(log, a)))
 		mux.Handle("POST /api/v1/users/{userId}/deactivate",
 			writable(usersDeactivate(handleDeactivateUser(log, a))))
 		mux.Handle("POST /api/v1/users/{userId}/reactivate",

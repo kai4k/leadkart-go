@@ -17,7 +17,7 @@ CREATE TABLE identity.member_handovers (
     id                         uuid        PRIMARY KEY,
     tenant_id                  uuid        NOT NULL,
     membership_id              uuid        NOT NULL,
-    requested_by_membership_id uuid        NULL,
+    created_by_membership_id   uuid        NULL,
     reason                     text        NOT NULL CHECK (length(reason) <= 500),
     work_to                    text        NOT NULL CHECK (work_to IN ('manager', 'member', 'auto')),
     work_target_membership_id  uuid        NULL,
@@ -30,7 +30,7 @@ CREATE TABLE identity.member_handovers (
     CONSTRAINT fk_member_handovers_member
         FOREIGN KEY (membership_id, tenant_id) REFERENCES identity.tenant_memberships (id, tenant_id),
     CONSTRAINT fk_member_handovers_requested_by
-        FOREIGN KEY (requested_by_membership_id, tenant_id) REFERENCES identity.tenant_memberships (id, tenant_id),
+        FOREIGN KEY (created_by_membership_id, tenant_id) REFERENCES identity.tenant_memberships (id, tenant_id),
     CONSTRAINT fk_member_handovers_target
         FOREIGN KEY (work_target_membership_id, tenant_id) REFERENCES identity.tenant_memberships (id, tenant_id),
     CONSTRAINT fk_member_handovers_reports_to
@@ -49,8 +49,12 @@ CREATE TABLE identity.member_handover_results (
     chosen               text        NOT NULL CHECK (chosen IN ('manager', 'member', 'auto', 'fallback')),
     assigned             integer     NOT NULL CHECK (assigned >= 0),
     remaining            integer     NOT NULL CHECK (remaining >= 0),
+    -- the admin whose deactivation this answers (copied from the handover; NULL when platform staff made it)
+    created_by_membership_id uuid    NULL,
     created_at           timestamptz NOT NULL,
     PRIMARY KEY (handover_id, kind),
+    CONSTRAINT fk_member_handover_results_created_by
+        FOREIGN KEY (created_by_membership_id, tenant_id) REFERENCES identity.tenant_memberships (id, tenant_id),
     CONSTRAINT fk_member_handover_results_handover
         FOREIGN KEY (handover_id, tenant_id) REFERENCES identity.member_handovers (id, tenant_id),
     CONSTRAINT fk_member_handover_results_target

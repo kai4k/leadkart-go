@@ -423,6 +423,42 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 	return err
 }
 
+const lastWorkItemAssignedAtForAssignee = `-- name: LastWorkItemAssignedAtForAssignee :many
+SELECT assigned_at
+FROM   tasks.work_item_assignment_history
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = $2
+ORDER  BY assigned_at DESC
+LIMIT  1
+`
+
+type LastWorkItemAssignedAtForAssigneeParams struct {
+	TenantID             pgtype.UUID
+	AssigneeMembershipID pgtype.UUID
+}
+
+// When a task was last given to the member (zero or one row): the handover's tie-break (ADR 0077).
+// idx_work_item_assignment_history_assignee_assigned serves it as one index probe.
+func (q *Queries) LastWorkItemAssignedAtForAssignee(ctx context.Context, arg LastWorkItemAssignedAtForAssigneeParams) ([]pgtype.Timestamptz, error) {
+	rows, err := q.db.Query(ctx, lastWorkItemAssignedAtForAssignee, arg.TenantID, arg.AssigneeMembershipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Timestamptz
+	for rows.Next() {
+		var assigned_at pgtype.Timestamptz
+		if err := rows.Scan(&assigned_at); err != nil {
+			return nil, err
+		}
+		items = append(items, assigned_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLeadWorkItemsPage = `-- name: ListLeadWorkItemsPage :many
 SELECT id, tenant_id, type, priority, state,
        title, description,
@@ -662,12 +698,13 @@ WHERE  tenant_id = $1
         OR assigned_by_membership_id = $7::uuid)
   AND  ($8::uuid IS NULL OR batch_id = $8::uuid)
   AND  (NOT $9::bool OR state IN ('pending', 'in_progress', 'overdue'))
-  AND  ($10::timestamptz IS NULL OR due_at <  $10::timestamptz)
-  AND  ($11::timestamptz  IS NULL OR due_at >  $11::timestamptz)
-  AND  ($12::timestamptz IS NULL OR
-        (due_at, id) < ($12::timestamptz, $13::uuid))
+  AND  (NOT $10::bool OR lead_id IS NULL)
+  AND  ($11::timestamptz IS NULL OR due_at <  $11::timestamptz)
+  AND  ($12::timestamptz  IS NULL OR due_at >  $12::timestamptz)
+  AND  ($13::timestamptz IS NULL OR
+        (due_at, id) < ($13::timestamptz, $14::uuid))
 ORDER  BY due_at DESC, id DESC
-LIMIT  $14::int
+LIMIT  $15::int
 `
 
 type ListWorkItemsPageParams struct {
@@ -680,6 +717,7 @@ type ListWorkItemsPageParams struct {
 	AlsoAssignedBy pgtype.UUID
 	BatchID        pgtype.UUID
 	OpenOnly       bool
+	WithoutLead    bool
 	DueBefore      pgtype.Timestamptz
 	DueAfter       pgtype.Timestamptz
 	CursorDueAt    pgtype.Timestamptz
@@ -723,6 +761,7 @@ func (q *Queries) ListWorkItemsPage(ctx context.Context, arg ListWorkItemsPagePa
 		arg.AlsoAssignedBy,
 		arg.BatchID,
 		arg.OpenOnly,
+		arg.WithoutLead,
 		arg.DueBefore,
 		arg.DueAfter,
 		arg.CursorDueAt,

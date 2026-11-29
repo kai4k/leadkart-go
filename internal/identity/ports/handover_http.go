@@ -70,7 +70,7 @@ func projectHandoverToDto(v *query.HandoverView) *UserHandoverDto {
 	return out
 }
 
-// handleGetHandoverPreview serves GET /users/{userId}/handover-preview: what deactivating the
+// handleGetHandoverPreview serves GET /users/{userId}/handover-previews: what deactivating the
 // member would do. It is gated like the deactivation itself.
 func handleGetHandoverPreview(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

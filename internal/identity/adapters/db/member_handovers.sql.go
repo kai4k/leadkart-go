@@ -12,7 +12,7 @@ import (
 )
 
 const getLatestMemberHandover = `-- name: GetLatestMemberHandover :many
-SELECT id, tenant_id, membership_id, requested_by_membership_id, reason, work_to,
+SELECT id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
        requests_cancelled, created_at
 FROM   identity.member_handovers
@@ -41,7 +41,7 @@ func (q *Queries) GetLatestMemberHandover(ctx context.Context, arg GetLatestMemb
 			&i.ID,
 			&i.TenantID,
 			&i.MembershipID,
-			&i.RequestedByMembershipID,
+			&i.CreatedByMembershipID,
 			&i.Reason,
 			&i.WorkTo,
 			&i.WorkTargetMembershipID,
@@ -64,25 +64,25 @@ func (q *Queries) GetLatestMemberHandover(ctx context.Context, arg GetLatestMemb
 const insertMemberHandover = `-- name: InsertMemberHandover :exec
 
 INSERT INTO identity.member_handovers (
-    id, tenant_id, membership_id, requested_by_membership_id, reason, work_to,
+    id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
     work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
     requests_cancelled, created_at
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertMemberHandoverParams struct {
-	ID                      pgtype.UUID
-	TenantID                pgtype.UUID
-	MembershipID            pgtype.UUID
-	RequestedByMembershipID pgtype.UUID
-	Reason                  string
-	WorkTo                  string
-	WorkTargetMembershipID  pgtype.UUID
-	ReportsToMembershipID   pgtype.UUID
-	ReportsMoved            int32
-	ReportsSkipped          int32
-	RequestsCancelled       int32
-	CreatedAt               pgtype.Timestamptz
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	MembershipID           pgtype.UUID
+	CreatedByMembershipID  pgtype.UUID
+	Reason                 string
+	WorkTo                 string
+	WorkTargetMembershipID pgtype.UUID
+	ReportsToMembershipID  pgtype.UUID
+	ReportsMoved           int32
+	ReportsSkipped         int32
+	RequestsCancelled      int32
+	CreatedAt              pgtype.Timestamptz
 }
 
 // Leaver handovers (ADR 0077): identity.member_handovers and identity.member_handover_results.
@@ -92,7 +92,7 @@ func (q *Queries) InsertMemberHandover(ctx context.Context, arg InsertMemberHand
 		arg.ID,
 		arg.TenantID,
 		arg.MembershipID,
-		arg.RequestedByMembershipID,
+		arg.CreatedByMembershipID,
 		arg.Reason,
 		arg.WorkTo,
 		arg.WorkTargetMembershipID,
@@ -107,33 +107,40 @@ func (q *Queries) InsertMemberHandover(ctx context.Context, arg InsertMemberHand
 
 const insertMemberHandoverResult = `-- name: InsertMemberHandoverResult :exec
 INSERT INTO identity.member_handover_results (
-    handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining,
+    created_by_membership_id, created_at
+)
+SELECT h.id, h.tenant_id, $1::text, $2::uuid, $3::text,
+       $4::integer, $5::integer, h.created_by_membership_id, $6::timestamptz
+FROM   identity.member_handovers h
+WHERE  h.id = $7::uuid
+  AND  h.tenant_id = $8::uuid
 ON CONFLICT (handover_id, kind) DO NOTHING
 `
 
 type InsertMemberHandoverResultParams struct {
-	HandoverID         pgtype.UUID
-	TenantID           pgtype.UUID
 	Kind               string
 	TargetMembershipID pgtype.UUID
 	Chosen             string
 	Assigned           int32
 	Remaining          int32
 	CreatedAt          pgtype.Timestamptz
+	HandoverID         pgtype.UUID
+	TenantID           pgtype.UUID
 }
 
-// One row per kind; a redelivered event hits the primary key and is dropped.
+// One row per kind, authored as the handover it answers; a redelivered event hits the primary key
+// and is dropped, and a result for a handover that does not exist writes nothing.
 func (q *Queries) InsertMemberHandoverResult(ctx context.Context, arg InsertMemberHandoverResultParams) error {
 	_, err := q.db.Exec(ctx, insertMemberHandoverResult,
-		arg.HandoverID,
-		arg.TenantID,
 		arg.Kind,
 		arg.TargetMembershipID,
 		arg.Chosen,
 		arg.Assigned,
 		arg.Remaining,
 		arg.CreatedAt,
+		arg.HandoverID,
+		arg.TenantID,
 	)
 	return err
 }
@@ -151,15 +158,26 @@ type ListMemberHandoverResultsParams struct {
 	HandoverID pgtype.UUID
 }
 
-func (q *Queries) ListMemberHandoverResults(ctx context.Context, arg ListMemberHandoverResultsParams) ([]IdentityMemberHandoverResult, error) {
+type ListMemberHandoverResultsRow struct {
+	HandoverID         pgtype.UUID
+	TenantID           pgtype.UUID
+	Kind               string
+	TargetMembershipID pgtype.UUID
+	Chosen             string
+	Assigned           int32
+	Remaining          int32
+	CreatedAt          pgtype.Timestamptz
+}
+
+func (q *Queries) ListMemberHandoverResults(ctx context.Context, arg ListMemberHandoverResultsParams) ([]ListMemberHandoverResultsRow, error) {
 	rows, err := q.db.Query(ctx, listMemberHandoverResults, arg.TenantID, arg.HandoverID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []IdentityMemberHandoverResult
+	var items []ListMemberHandoverResultsRow
 	for rows.Next() {
-		var i IdentityMemberHandoverResult
+		var i ListMemberHandoverResultsRow
 		if err := rows.Scan(
 			&i.HandoverID,
 			&i.TenantID,

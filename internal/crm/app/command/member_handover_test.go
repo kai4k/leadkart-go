@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -110,6 +111,32 @@ func TestMemberHandover_AutoPicksTheLightestLoaded(t *testing.T) {
 	}
 	if r := resultOf(t, ev); r.Chosen != "auto" || r.Assigned != 1 {
 		t.Fatalf("result: %+v", r)
+	}
+}
+
+// stubHoldings answers fixed holdings per member.
+type stubHoldings map[string]crmlead.Holdings
+
+func (s stubHoldings) HoldingsOf(_ context.Context, _ tenant.ID, member string) (crmlead.Holdings, error) {
+	return s[member], nil
+}
+
+// Equal load: the candidate who was last given a lead longest ago takes the book, even when the
+// other sorts first; a member who was never given one has waited longest.
+func TestMemberHandover_AutoTieGoesToTheOneWhoWaitedLongest(t *testing.T) {
+	t.Parallel()
+	w, _, ev := newHandoverWorld(t, onlyThese{memHeir: true, memActor: true, memLeaver: true, memTeammate: true})
+	lead := w.leadOf(t, memLeaver, "")
+	h := command.NewMemberHandoverHandler(w.bulk, stubHoldings{
+		memHeir:     {LeadsByStage: map[string]int{"new": 2}, LastAssignedAt: fixedTime().Add(-time.Hour)},
+		memTeammate: {LeadsByStage: map[string]int{"new": 2}, LastAssignedAt: fixedTime().Add(-48 * time.Hour)},
+	}, fakeUoW{}, ev)
+
+	if err := h.Handle(t.Context(), handoverCmd("auto", memActor, memHeir, memTeammate)); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.holder(t, lead); got != memTeammate {
+		t.Fatalf("chose %s, want the one who waited longest %s", got, memTeammate)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -90,7 +91,7 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 	if err != nil {
 		return err
 	}
-	left, err := h.open(ctx, cmd.TenantID, cmd.FromMember)
+	left, err := h.unlinked(ctx, cmd.TenantID, cmd.FromMember)
 	if err != nil {
 		return err
 	}
@@ -128,6 +129,7 @@ func (h MemberHandoverHandler) moveAll(ctx context.Context, cmd MemberHandoverCo
 	for {
 		res, err := h.bulk.Handle(ctx, BulkReassignWorkItemsCommand{
 			TenantID: cmd.TenantID, ToAssignee: receiver, ActedBy: by, Reason: cmd.Reason, FromAssignee: cmd.FromMember,
+			WithoutLead: true, // a lead's tasks follow the lead (crm.lead_assigned.v1): one owner moves them, never two
 		})
 		if err != nil {
 			return total, err
@@ -140,20 +142,32 @@ func (h MemberHandoverHandler) moveAll(ctx context.Context, cmd MemberHandoverCo
 }
 
 func (h MemberHandoverHandler) lightest(ctx context.Context, tid tenant.ID, candidates []string, leaver string) (string, error) {
-	best, bestLoad := "", 0
-	for _, c := range slices.Sorted(slices.Values(candidates)) {
+	best, bestLoad, bestLast := "", 0, time.Time{}
+	for _, c := range slices.Sorted(slices.Values(candidates)) { // sorted: a redelivery chooses the same member
 		if c == leaver {
 			continue
 		}
-		load, err := h.open(ctx, tid, c)
+		counts, err := h.repo.CountOpenByState(ctx, tid, c)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("tasks member handover: open tasks of %s: %w", c, err)
 		}
-		if best == "" || load < bestLoad {
-			best, bestLoad = c, load
+		load := counts.Pending + counts.InProgress + counts.Overdue
+		// fewest open tasks; on a tie, the member who was last given one longest ago (never = longest)
+		if best == "" || load < bestLoad || (load == bestLoad && counts.LastAssignedAt.Before(bestLast)) {
+			best, bestLoad, bestLast = c, load, counts.LastAssignedAt
 		}
 	}
 	return best, nil
+}
+
+// unlinked counts the open tasks the member still holds that belong to no lead (what this job is
+// answerable for; a lead's tasks are the lead event's), up to one page.
+func (h MemberHandoverHandler) unlinked(ctx context.Context, tid tenant.ID, member string) (int, error) {
+	page, err := h.repo.ListPage(ctx, tid, workitem.ListFilter{AssignedToMembershipID: member, OpenOnly: true, WithoutLead: true}, pagination.Cursor{}, pagination.MaxPageSize)
+	if err != nil {
+		return 0, fmt.Errorf("tasks member handover: open tasks of %s: %w", member, err)
+	}
+	return len(page.Items), nil
 }
 
 func (h MemberHandoverHandler) open(ctx context.Context, tid tenant.ID, member string) (int, error) {

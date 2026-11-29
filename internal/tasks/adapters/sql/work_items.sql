@@ -112,6 +112,7 @@ WHERE  tenant_id = $1
         OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
   AND  (sqlc.narg('batch_id')::uuid IS NULL OR batch_id = sqlc.narg('batch_id')::uuid)
   AND  (NOT sqlc.arg('open_only')::bool OR state IN ('pending', 'in_progress', 'overdue'))
+  AND  (NOT sqlc.arg('without_lead')::bool OR lead_id IS NULL)
   AND  (sqlc.narg('due_before')::timestamptz IS NULL OR due_at <  sqlc.narg('due_before')::timestamptz)
   AND  (sqlc.narg('due_after')::timestamptz  IS NULL OR due_at >  sqlc.narg('due_after')::timestamptz)
   AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR
@@ -179,6 +180,16 @@ WHERE  tenant_id = $1
   AND  assigned_to_membership_id = $2
   AND  state IN ('pending', 'in_progress', 'overdue')
 GROUP  BY state;
+
+-- name: LastWorkItemAssignedAtForAssignee :many
+-- When a task was last given to the member (zero or one row): the handover's tie-break (ADR 0077).
+-- idx_work_item_assignment_history_assignee_assigned serves it as one index probe.
+SELECT assigned_at
+FROM   tasks.work_item_assignment_history
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = $2
+ORDER  BY assigned_at DESC
+LIMIT  1;
 
 -- name: DashboardCounts :one
 -- Single-query CTE produces the BRD §6.8 dashboard counts:

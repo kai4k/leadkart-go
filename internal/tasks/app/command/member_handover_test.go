@@ -9,8 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
 	"github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
 
@@ -94,6 +96,55 @@ func TestMemberHandover_AutoPicksTheLightestLoaded(t *testing.T) {
 		require.Equal(t, free, w.holdsOf(t, id))
 	}
 	require.Equal(t, "auto", ev.got[0].Chosen)
+}
+
+// lastAssigned adds when each member was last given a task to the fake repository's counts.
+type lastAssigned struct {
+	*workitemtest.FakeRepository
+	at map[string]time.Time
+}
+
+func (l lastAssigned) CountOpenByState(ctx context.Context, tid tenant.ID, assignee string) (workitem.OpenCounts, error) {
+	c, err := l.FakeRepository.CountOpenByState(ctx, tid, assignee)
+	c.LastAssignedAt = l.at[assignee]
+	return c, err
+}
+
+// Equal load: the candidate who was last given a task longest ago takes them, even when the other
+// sorts first.
+func TestMemberHandover_AutoTieGoesToTheOneWhoWaitedLongest(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t, 2)
+	a, b := uuid.NewString(), uuid.NewString()
+	lo, hi := min(a, b), max(a, b)
+	w.h = command.NewBulkReassignWorkItemsHandler(command.NewReassignWorkItemHandler(w.repo, newFakeMemberships(w.leaver, w.to, w.lead, lo, hi), func() time.Time { return fixedNow }), w.repo, uuid.NewString)
+	ev := &recordedHandovers{}
+	h := command.NewMemberHandoverHandler(w.h, lastAssigned{w.repo, map[string]time.Time{lo: fixedNow.Add(-time.Hour), hi: fixedNow.Add(-72 * time.Hour)}}, inlineUoW{}, ev)
+
+	require.NoError(t, h.Handle(t.Context(), w.hcmd("auto", w.to, lo, hi)))
+	require.Equal(t, hi, w.holdsOf(t, w.open[0]), "the one who waited longest, though it sorts last")
+}
+
+// A lead's tasks follow the lead (crm.lead_assigned.v1): the handover leaves them to that event, so
+// no task is ever moved by two owners, and they are not counted as left behind.
+func TestMemberHandover_LeavesALeadsTasksToTheLeadEvent(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t, 1)
+	leadTask, err := workitem.NewManual(workitem.NewParams{
+		ID: workitem.ID(uuid.NewString()), TenantID: w.tid, Type: workitem.TypeFollowUp, Title: "Call the lead",
+		AssignedToMembershipID: w.leaver, AssignedByMembershipID: w.lead, CreatedByMembershipID: w.lead,
+		DueAt: fixedNow.Add(time.Hour), Now: fixedNow, LeadID: uuid.NewString(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, w.repo.Add(t.Context(), leadTask))
+	h, ev := w.handover(t)
+
+	require.NoError(t, h.Handle(t.Context(), w.hcmd("manager", w.to)))
+
+	require.Equal(t, w.to, w.holdsOf(t, w.open[0]), "the unlinked task moved")
+	require.Equal(t, w.leaver, w.holdsOf(t, leadTask.ID()), "the lead's task is the lead event's")
+	require.Equal(t, 1, ev.got[0].Assigned)
+	require.Zero(t, ev.got[0].Remaining)
 }
 
 // No receiver can take the work: the tasks stay and the result says fallback.

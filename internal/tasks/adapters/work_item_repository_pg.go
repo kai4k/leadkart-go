@@ -176,6 +176,7 @@ func (r *WorkItemRepository) ListPage(
 		AlsoAssignedBy: pgUUIDOpt(filter.AlsoAssignedBy),
 		BatchID:        pgUUIDOpt(filter.BatchID),
 		OpenOnly:       filter.OpenOnly,
+		WithoutLead:    filter.WithoutLead,
 		DueBefore:      pgconv.PgTimestamp(filter.DueBefore),
 		DueAfter:       pgconv.PgTimestamp(filter.DueAfter),
 		CursorDueAt:    pgconv.PgTimestamp(cursor.SortValue),
@@ -355,6 +356,16 @@ func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tena
 			case workitem.StateOverdue:
 				out.Overdue = int(row.N)
 			}
+		}
+		last, err := r.q.WithTx(tx).LastWorkItemAssignedAtForAssignee(ctx, db.LastWorkItemAssignedAtForAssigneeParams{
+			TenantID:             pgconv.PgUUID(tid),
+			AssigneeMembershipID: pgUUIDOpt(assignee),
+		})
+		if err != nil {
+			return fmt.Errorf("tasks repo: last assignment: %w", err)
+		}
+		if len(last) > 0 {
+			out.LastAssignedAt = pgconv.TimeFromPg(last[0])
 		}
 		return nil
 	})

@@ -412,7 +412,7 @@ type HandoverWorkResultDto struct {
 	Left     int    `json:"left"`
 }
 
-// HandoverPreviewDto — GET /api/v1/users/{userId}/handover-preview: what deactivating the member would do.
+// HandoverPreviewDto — GET /api/v1/users/{userId}/handover-previews: what deactivating the member would do.
 type HandoverPreviewDto struct {
 	EffectiveManager      string `json:"effective_manager,omitzero"`
 	DirectReports         int    `json:"direct_reports"`

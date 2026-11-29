@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest/permissionrequesttest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
 type recordingHandoverStore struct{ rows []command.HandoverRecord }
@@ -123,15 +124,53 @@ func TestDeactivateUser_HandoverRefusesAnIneligibleReceiver(t *testing.T) {
 func TestDeactivateUser_HandoverToANamedMember(t *testing.T) {
 	t.Parallel()
 	w := newHandoverWorld(t)
-	if err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: w.tl2.ID(), ReportsToID: w.tl2.ID()}); err != nil {
+	p := permission.IdentityPermissions
+	worker := w.addRole(t, 9, "Worker", false, role.HierarchyLevelTeamLead, p.Crm.Leads.Manage, p.Tasks.WorkItems.Manage)
+	named := w.memberReporting(t, w.mgrM.ID(), worker)
+	if err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: named.ID(), ReportsToID: w.tl2.ID()}); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}
 	row := w.store.rows[0]
-	if row.WorkTarget != w.tl2.ID() || row.ReportsTo != w.tl2.ID() {
+	if row.WorkTarget != named.ID() || row.ReportsTo != w.tl2.ID() {
 		t.Fatalf("row: %+v", row)
 	}
 	if m := w.managerOf(t, w.exec1); m != w.tl2.ID() {
 		t.Errorf("report under %s, want %s", m, w.tl2.ID())
+	}
+}
+
+// A named member who cannot work leads and tasks is refused before anything is written.
+func TestDeactivateUser_HandoverRefusesAMemberWhoCannotWorkTheRecords(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: w.tl2.ID()}) // a team lead holds neither manage permission
+	if !errors.Is(err, command.ErrHandoverAssigneeLacksPermission) {
+		t.Fatalf("err = %v", err)
+	}
+	if w.leaver.Status() != membership.StatusActive || len(w.store.rows) != 0 {
+		t.Fatal("a refused plan wrote something")
+	}
+}
+
+// Auto lists, per kind, the teammates (the team lead's other reports) who hold the permission.
+func TestDeactivateUser_HandoverAutoNamesTheCandidatesPerKind(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	p := permission.IdentityPermissions
+	leadsOnly := w.addRole(t, 9, "Leads only", false, role.HierarchyLevelTeamLead, p.Crm.Leads.Manage)
+	both := w.addRole(t, 10, "Both", false, role.HierarchyLevelTeamLead, p.Crm.Leads.Manage, p.Tasks.WorkItems.Manage)
+	a, b := w.memberReporting(t, w.mgrM.ID(), leadsOnly), w.memberReporting(t, w.mgrM.ID(), both)
+	if err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToAuto}); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	var plan membership.HandoverPlan
+	for _, e := range w.leaver.PullEvents() {
+		if d, ok := e.(membership.DeactivatedEvent); ok {
+			plan = d.Handover
+		}
+	}
+	if len(plan.LeadCands) != 2 || len(plan.TaskCands) != 1 || plan.TaskCands[0] != b.ID() {
+		t.Fatalf("candidates: leads %v tasks %v (a=%s b=%s)", plan.LeadCands, plan.TaskCands, a.ID(), b.ID())
 	}
 }
 

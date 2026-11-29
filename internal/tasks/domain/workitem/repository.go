@@ -100,6 +100,9 @@ type OpenCounts struct {
 	Pending    int
 	InProgress int
 	Overdue    int
+	// LastAssignedAt is when a task was last given to the member (zero: never); the handover's
+	// tie-break prefers the member who has waited longest (ADR 0077).
+	LastAssignedAt time.Time
 }
 
 // ListFilter narrows the work-item-list result set. All fields are
@@ -113,8 +116,11 @@ type ListFilter struct {
 	// LeadID keeps the tasks raised for this CRM lead (ADR 0076 W7).
 	LeadID string
 	// OpenOnly keeps tasks that are not terminal: pending, in progress or overdue.
-	OpenOnly  bool
-	DueBefore time.Time
+	OpenOnly bool
+	// WithoutLead keeps only tasks that belong to no CRM lead: a lead's tasks follow the lead
+	// (crm.lead_assigned.v1), so a leaver's handover leaves them to that event (ADR 0077).
+	WithoutLead bool
+	DueBefore   time.Time
 	DueAfter  time.Time
 
 	// SelfFilter constrains the result set to work items assigned to one of these

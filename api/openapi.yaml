@@ -1411,7 +1411,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "Conflict with the current state of the resource (see the `error` code)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
-  /api/v1/users/{userId}/handover-preview:
+  /api/v1/users/{userId}/handover-previews:
     get:
       tags: [users]
       summary: What deactivating a member would do (the deactivate dialog's counts)

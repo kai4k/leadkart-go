@@ -267,30 +267,31 @@ type IdentityLoginPhantomFailure struct {
 
 // ADR 0077. The plan one deactivation carried and what its own transaction settled. Written once.
 type IdentityMemberHandover struct {
-	ID                      pgtype.UUID
-	TenantID                pgtype.UUID
-	MembershipID            pgtype.UUID
-	RequestedByMembershipID pgtype.UUID
-	Reason                  string
-	WorkTo                  string
-	WorkTargetMembershipID  pgtype.UUID
-	ReportsToMembershipID   pgtype.UUID
-	ReportsMoved            int32
-	ReportsSkipped          int32
-	RequestsCancelled       int32
-	CreatedAt               pgtype.Timestamptz
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	MembershipID           pgtype.UUID
+	CreatedByMembershipID  pgtype.UUID
+	Reason                 string
+	WorkTo                 string
+	WorkTargetMembershipID pgtype.UUID
+	ReportsToMembershipID  pgtype.UUID
+	ReportsMoved           int32
+	ReportsSkipped         int32
+	RequestsCancelled      int32
+	CreatedAt              pgtype.Timestamptz
 }
 
 // ADR 0077. What each module did with a handover: one row per kind of work. Written once.
 type IdentityMemberHandoverResult struct {
-	HandoverID         pgtype.UUID
-	TenantID           pgtype.UUID
-	Kind               string
-	TargetMembershipID pgtype.UUID
-	Chosen             string
-	Assigned           int32
-	Remaining          int32
-	CreatedAt          pgtype.Timestamptz
+	HandoverID            pgtype.UUID
+	TenantID              pgtype.UUID
+	Kind                  string
+	TargetMembershipID    pgtype.UUID
+	Chosen                string
+	Assigned              int32
+	Remaining             int32
+	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
 }
 
 // Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.

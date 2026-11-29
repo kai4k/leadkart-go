@@ -82,7 +82,7 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 		req bool
 	}{
 		{h.ID, &p.ID, true}, {h.TenantID.String(), &p.TenantID, true}, {h.MembershipID.String(), &p.MembershipID, true},
-		{h.RequestedBy.String(), &p.RequestedByMembershipID, false},
+		{h.RequestedBy.String(), &p.CreatedByMembershipID, false},
 		{h.WorkTarget.String(), &p.WorkTargetMembershipID, false},
 		{h.ReportsTo.String(), &p.ReportsToMembershipID, false},
 	} {

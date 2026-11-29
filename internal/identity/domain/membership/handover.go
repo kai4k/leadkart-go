@@ -28,8 +28,10 @@ type HandoverPlan struct {
 	RequestedBy ID
 	To          HandoverTo
 	Target      ID
-	LeadCands   []ID
-	TaskCands   []ID
+	// Lead is the leaver's team lead (the default receiver of their reports); not on the event.
+	Lead      ID
+	LeadCands []ID
+	TaskCands []ID
 }
 
 // IsZero reports whether there is no plan.

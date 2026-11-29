@@ -403,6 +403,43 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 	return err
 }
 
+const lastLeadAssignedAtForAssignee = `-- name: LastLeadAssignedAtForAssignee :many
+SELECT assigned_at
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = $2
+  AND  assigned_at IS NOT NULL
+ORDER  BY assigned_at DESC
+LIMIT  1
+`
+
+type LastLeadAssignedAtForAssigneeParams struct {
+	TenantID             pgtype.UUID
+	AssigneeMembershipID pgtype.UUID
+}
+
+// When a lead was last given to the member (zero or one row): the handover's tie-break (ADR 0077).
+// idx_crm_leads_tenant_assignee finds the member's leads; the sort is over that one member's rows.
+func (q *Queries) LastLeadAssignedAtForAssignee(ctx context.Context, arg LastLeadAssignedAtForAssigneeParams) ([]pgtype.Timestamptz, error) {
+	rows, err := q.db.Query(ctx, lastLeadAssignedAtForAssignee, arg.TenantID, arg.AssigneeMembershipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Timestamptz
+	for rows.Next() {
+		var assigned_at pgtype.Timestamptz
+		if err := rows.Scan(&assigned_at); err != nil {
+			return nil, err
+		}
+		items = append(items, assigned_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCrmLeadsPage = `-- name: ListCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,

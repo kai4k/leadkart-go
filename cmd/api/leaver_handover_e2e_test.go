@@ -41,7 +41,8 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 	manager, _ := mk("mgr", role.SystemRoles.Tenant.SalesManager)
 	leaver, leaverTok := mk("leaver", role.SystemRoles.Tenant.TeamLead)
 	rep, _ := mk("rep", role.SystemRoles.Tenant.SalesExecutive)
-	stranger, _ := mk("stranger", role.SystemRoles.Tenant.SalesExecutive)
+	stranger, _ := mk("stranger", role.SystemRoles.Tenant.SalesManager) // can work leads and tasks
+	cannot, _ := mk("cannot", role.SystemRoles.Tenant.HrExecutive)      // works tasks, not leads
 	reportsTo(leaver.membershipID, manager.membershipID)
 	reportsTo(rep.membershipID, leaver.membershipID)
 
@@ -53,7 +54,7 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 	}
 
 	// the preview counts what the deactivation would do
-	pr := f.authedJSON(t, http.MethodGet, "/api/v1/users/"+leaver.membershipID+"/handover-preview", owner.AccessToken, nil)
+	pr := f.authedJSON(t, http.MethodGet, "/api/v1/users/"+leaver.membershipID+"/handover-previews", owner.AccessToken, nil)
 	var preview ports.HandoverPreviewDto
 	if pr.status != http.StatusOK || json.Unmarshal(pr.body, &preview) != nil {
 		t.Fatalf("preview: %d %s", pr.status, pr.body)
@@ -72,6 +73,14 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 	}
 	if code := errCodeOf(bad); code != ports.ErrCodeAssigneeNotEligible {
 		t.Errorf("code %q, want %s", code, ports.ErrCodeAssigneeNotEligible)
+	}
+	// a receiver who cannot work leads and tasks is refused with a field error
+	lacking := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+		Reason:   "resigned",
+		Handover: &ports.HandoverRequestDto{Work: ports.HandoverWorkDto{To: "member", MembershipID: cannot.membershipID}},
+	})
+	if lacking.status != http.StatusUnprocessableEntity || errCodeOf(lacking) != ports.ErrCodeAssigneeNotEligible {
+		t.Fatalf("a receiver without the permissions: %d %s", lacking.status, lacking.body)
 	}
 	var still ports.UserDto
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users/"+leaver.membershipID, owner.AccessToken, nil); json.Unmarshal(r.body, &still) != nil || still.Status != "active" {
@@ -99,4 +108,3 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 		t.Fatalf("the report did not move under the team lead: %s", r.body)
 	}
 }
-
