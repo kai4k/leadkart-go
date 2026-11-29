@@ -208,6 +208,28 @@ type ordersPermissions struct {
 	Invoices   ordersInvoicesPermissions
 }
 
+// purchasePermissions group the Purchase bounded context surface (purchase-design.md, owner answers
+// 2026-11-30). Reading goods receipts takes Orders.Read; debit notes take Bills.Manage. There is no
+// purchase-order approval: placing an order needs only Orders.Manage.
+//
+//   - Suppliers: the supplier master (Read / Manage).
+//   - Orders: purchase orders (Read / Manage).
+//   - Receipts: goods in. Manage books a receipt against an order; Direct also books one without an
+//     order (held by the purchase manager).
+//   - Bills: supplier bills with GST input (Read / Manage; Manage also issues debit notes).
+//   - Payments: supplier payments and the payables (Read / Record).
+//   - Materials: packing material as stock (Read / Manage).
+//   - JobWork: material sent to the job worker, its balance and the ITC-04 export (Read / Manage).
+type purchasePermissions struct {
+	Suppliers struct{ Read, Manage string }
+	Orders    struct{ Read, Manage string }
+	Receipts  struct{ Manage, Direct string }
+	Bills     struct{ Read, Manage string }
+	Payments  struct{ Read, Record string }
+	Materials struct{ Read, Manage string }
+	JobWork   struct{ Read, Manage string }
+}
+
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
 // Read = the policy, its history and the GST rate list; Manage = change the
 // non-tax settings; TaxManage = change the tax, document and compliance
@@ -277,6 +299,10 @@ var IdentityPermissions = struct {
 	// Company commerce settings (ADR 0070): the versioned policy, its history
 	// and the GST rate list.
 	CompanySettings companySettingsPermissions
+
+	// Purchase bounded context — suppliers, purchase orders, goods in, bills, payments, packing
+	// material and job work.
+	Purchase purchasePermissions
 }{
 	Meta: metaPermissions{
 		TenantAdmin:                "tenant.admin",
@@ -406,6 +432,16 @@ var IdentityPermissions = struct {
 		Manage:    "company_settings.manage",
 		TaxManage: "company_settings.tax.manage",
 	},
+
+	Purchase: purchasePermissions{
+		Suppliers: struct{ Read, Manage string }{Read: "purchase.suppliers.read", Manage: "purchase.suppliers.manage"},
+		Orders:    struct{ Read, Manage string }{Read: "purchase.orders.read", Manage: "purchase.orders.manage"},
+		Receipts:  struct{ Manage, Direct string }{Manage: "purchase.receipts.manage", Direct: "purchase.receipts.direct"},
+		Bills:     struct{ Read, Manage string }{Read: "purchase.bills.read", Manage: "purchase.bills.manage"},
+		Payments:  struct{ Read, Record string }{Read: "purchase.payments.read", Record: "purchase.payments.record"},
+		Materials: struct{ Read, Manage string }{Read: "purchase.materials.read", Manage: "purchase.materials.manage"},
+		JobWork:   struct{ Read, Manage string }{Read: "purchase.jobwork.read", Manage: "purchase.jobwork.manage"},
+	},
 }
 
 func allNames() []string {
@@ -456,6 +492,15 @@ func allNames() []string {
 
 		// Company commerce settings (ADR 0070).
 		p.CompanySettings.Read, p.CompanySettings.Manage, p.CompanySettings.TaxManage,
+
+		// Purchase bounded context.
+		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage,
+		p.Purchase.Orders.Read, p.Purchase.Orders.Manage,
+		p.Purchase.Receipts.Manage, p.Purchase.Receipts.Direct,
+		p.Purchase.Bills.Read, p.Purchase.Bills.Manage,
+		p.Purchase.Payments.Read, p.Purchase.Payments.Record,
+		p.Purchase.Materials.Read, p.Purchase.Materials.Manage,
+		p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
 	}
 }
 

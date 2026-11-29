@@ -206,22 +206,74 @@ func (q *Queries) ListMaterialMovementsPage(ctx context.Context, arg ListMateria
 	return items, nil
 }
 
+const listMaterialOptions = `-- name: ListMaterialOptions :many
+SELECT id, name, unit, hsn, gst_rate_bps, quantity_on_hand, is_active
+FROM   purchase.materials
+WHERE  tenant_id = $1
+ORDER  BY is_active DESC, name_key, id
+LIMIT  $2
+`
+
+type ListMaterialOptionsParams struct {
+	TenantID pgtype.UUID
+	RowLimit int32
+}
+
+type ListMaterialOptionsRow struct {
+	ID             pgtype.UUID
+	Name           string
+	Unit           string
+	Hsn            string
+	GstRateBps     int32
+	QuantityOnHand int64
+	IsActive       bool
+}
+
+// The pickers: every material by name, active ones first. Bounded by the company's material list.
+func (q *Queries) ListMaterialOptions(ctx context.Context, arg ListMaterialOptionsParams) ([]ListMaterialOptionsRow, error) {
+	rows, err := q.db.Query(ctx, listMaterialOptions, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMaterialOptionsRow
+	for rows.Next() {
+		var i ListMaterialOptionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Unit,
+			&i.Hsn,
+			&i.GstRateBps,
+			&i.QuantityOnHand,
+			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMaterialsPage = `-- name: ListMaterialsPage :many
-SELECT id, name, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand, is_active, name_key
+SELECT id, name, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand, is_active, created_at
 FROM   purchase.materials
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR is_active = ($2::text = 'active'))
-AND    (name_key, id) > ($3::text, $4::uuid)
-ORDER  BY name_key, id
+AND    (created_at, id) < ($3::timestamptz, $4::uuid)
+ORDER  BY created_at DESC, id DESC
 LIMIT  $5
 `
 
 type ListMaterialsPageParams struct {
-	TenantID     pgtype.UUID
-	ActiveFilter string
-	CursorName   string
-	CursorID     pgtype.UUID
-	RowLimit     int32
+	TenantID        pgtype.UUID
+	ActiveFilter    string
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListMaterialsPageRow struct {
@@ -233,15 +285,16 @@ type ListMaterialsPageRow struct {
 	ReorderLevel   int64
 	QuantityOnHand int64
 	IsActive       bool
-	NameKey        string
+	CreatedAt      pgtype.Timestamptz
 }
 
-// The material list by name, keyset on (name_key, id) ASC. cursor_name ” = the first page.
+// The material list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter ” = all,
+// 'active' or 'inactive'.
 func (q *Queries) ListMaterialsPage(ctx context.Context, arg ListMaterialsPageParams) ([]ListMaterialsPageRow, error) {
 	rows, err := q.db.Query(ctx, listMaterialsPage,
 		arg.TenantID,
 		arg.ActiveFilter,
-		arg.CursorName,
+		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
 	)
@@ -261,7 +314,7 @@ func (q *Queries) ListMaterialsPage(ctx context.Context, arg ListMaterialsPagePa
 			&i.ReorderLevel,
 			&i.QuantityOnHand,
 			&i.IsActive,
-			&i.NameKey,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

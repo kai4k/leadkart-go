@@ -31,13 +31,22 @@ INSERT INTO purchase.material_movements (
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: ListMaterialsPage :many
--- The material list by name, keyset on (name_key, id) ASC. cursor_name '' = the first page.
-SELECT id, name, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand, is_active, name_key
+-- The material list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter '' = all,
+-- 'active' or 'inactive'.
+SELECT id, name, unit, hsn, gst_rate_bps, reorder_level, quantity_on_hand, is_active, created_at
 FROM   purchase.materials
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('active_filter')::text = '' OR is_active = (sqlc.arg('active_filter')::text = 'active'))
-AND    (name_key, id) > (sqlc.arg('cursor_name')::text, sqlc.arg('cursor_id')::uuid)
-ORDER  BY name_key, id
+AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListMaterialOptions :many
+-- The pickers: every material by name, active ones first. Bounded by the company's material list.
+SELECT id, name, unit, hsn, gst_rate_bps, quantity_on_hand, is_active
+FROM   purchase.materials
+WHERE  tenant_id = sqlc.arg('tenant_id')
+ORDER  BY is_active DESC, name_key, id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListMaterialMovementsPage :many

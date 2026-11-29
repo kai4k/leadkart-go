@@ -1,0 +1,257 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+// itemStamper reads the facts a document line stamps from its master: the product catalogue (through
+// the port) or the packing-material master (the module's own repository).
+type itemStamper struct {
+	products  ProductCatalogue
+	materials material.Repository
+}
+
+// itemFacts are [ItemFacts] plus the unit a material counts in.
+type itemFacts struct {
+	ItemFacts
+	Unit string
+}
+
+func (s itemStamper) facts(ctx context.Context, tenantID tenant.ID, kind, itemID string) (itemFacts, error) {
+	if kind == string(purchaseorder.LineProduct) {
+		f, err := s.products.Product(ctx, tenantID, itemID)
+		if err != nil {
+			return itemFacts{}, err
+		}
+		return itemFacts{ItemFacts: f}, nil
+	}
+	m, err := s.materials.GetByID(ctx, tenantID, material.ID(itemID))
+	if err != nil {
+		return itemFacts{}, err
+	}
+	d := m.Details()
+	return itemFacts{ItemFacts: ItemFacts{Name: d.Name, HSN: d.HSN, GSTRateBps: d.GSTRateBps, Active: m.IsActive()}, Unit: d.Unit}, nil
+}
+
+// activeFacts is [itemStamper.facts] refused when the item is inactive.
+func (s itemStamper) activeFacts(ctx context.Context, tenantID tenant.ID, kind, itemID string) (itemFacts, error) {
+	f, err := s.facts(ctx, tenantID, kind, itemID)
+	if err != nil {
+		return itemFacts{}, err
+	}
+	if !f.Active {
+		if kind == string(purchaseorder.LineProduct) {
+			return itemFacts{}, ErrProductInactive
+		}
+		return itemFacts{}, material.ErrInactive
+	}
+	return f, nil
+}
+
+// POLine is one line a person typed on a purchase order; the handler stamps the rest from the master.
+type POLine struct {
+	Kind       purchaseorder.LineKind
+	ItemID     string
+	OrderedQty int64
+	FreeQty    int64
+	RatePaise  int64
+}
+
+func stampPOLines(ctx context.Context, st itemStamper, tenantID tenant.ID, in []POLine) ([]purchaseorder.LineInput, error) {
+	out := make([]purchaseorder.LineInput, 0, len(in))
+	for _, l := range in {
+		f, err := st.activeFacts(ctx, tenantID, string(l.Kind), l.ItemID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, purchaseorder.LineInput{Kind: l.Kind, ItemID: l.ItemID, Description: f.Name, HSN: f.HSN,
+			GSTRateBps: f.GSTRateBps, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise})
+	}
+	return out, nil
+}
+
+// requireActiveSupplier loads the supplier and refuses an inactive one.
+func requireActiveSupplier(ctx context.Context, suppliers supplier.Repository, tenantID tenant.ID, id string) (*supplier.Supplier, error) {
+	s, err := suppliers.GetByID(ctx, tenantID, supplier.ID(id))
+	if err != nil {
+		return nil, err
+	}
+	if !s.IsActive() {
+		return nil, ErrSupplierInactive
+	}
+	return s, nil
+}
+
+// ----- create ---------------------------------------------------------------
+
+// POHeader is what a person types on a purchase order besides its lines.
+type POHeader struct {
+	SupplierID string
+	ExpectedOn *time.Time
+	Notes      string
+	Lines      []POLine
+}
+
+// CreatePurchaseOrderCommand is the input of POST /purchase/orders.
+type CreatePurchaseOrderCommand struct {
+	TenantID tenant.ID
+	Actor    membership.ID
+	POHeader
+}
+
+// CreatePurchaseOrderResult carries the new order's id and its number.
+type CreatePurchaseOrderResult struct {
+	OrderID purchaseorder.ID
+	Number  string
+}
+
+// CreatePurchaseOrderHandler raises a draft order; the number is taken inside the order's own transaction.
+type CreatePurchaseOrderHandler struct {
+	uow       pg.TenantUnitOfWork
+	orders    purchaseorder.Repository
+	suppliers supplier.Repository
+	stamper   itemStamper
+	numbers   docnumber.Allocator
+	now       func() time.Time
+	newID     func() purchaseorder.ID
+}
+
+// NewCreatePurchaseOrderHandler wires the handler; newID is required, now nil → time.Now.
+func NewCreatePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductCatalogue, materials material.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() purchaseorder.ID) CreatePurchaseOrderHandler {
+	if newID == nil {
+		panic("command: NewCreatePurchaseOrderHandler newID required")
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return CreatePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials},
+		numbers: numbers, now: now, newID: newID}
+}
+
+// Handle creates the draft. supplier.ErrNotFound / ErrSupplierInactive, ErrProductNotFound /
+// ErrProductInactive, material.ErrNotFound / ErrInactive, purchaseorder.ErrInvalid.
+func (h CreatePurchaseOrderHandler) Handle(ctx context.Context, cmd CreatePurchaseOrderCommand) (CreatePurchaseOrderResult, error) {
+	if err := requireTenant("create purchase order", cmd.TenantID); err != nil {
+		return CreatePurchaseOrderResult{}, err
+	}
+	var out CreatePurchaseOrderResult
+	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID); err != nil {
+			return err
+		}
+		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, cmd.Lines)
+		if err != nil {
+			return err
+		}
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, docnumber.KindPurchaseOrder)
+		if err != nil {
+			return fmt.Errorf("create purchase order: %w", err)
+		}
+		po, err := purchaseorder.New(purchaseorder.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, Now: h.now(),
+			Details: purchaseorder.Details{SupplierID: cmd.SupplierID, ExpectedOn: cmd.ExpectedOn, Notes: cmd.Notes, Lines: lines}})
+		if err != nil {
+			return err
+		}
+		if err := h.orders.Add(ctx, po); err != nil {
+			return err
+		}
+		out = CreatePurchaseOrderResult{OrderID: po.ID(), Number: docnumber.Format(docnumber.KindPurchaseOrder, seq)}
+		return nil
+	})
+	return out, err
+}
+
+// ----- change ---------------------------------------------------------------
+
+// POChange is what a write does to the loaded order.
+type POChange string
+
+// The writes on an existing order.
+const (
+	POEdit       POChange = "edit"
+	POPlace      POChange = "place"
+	POCancel     POChange = "cancel"
+	POShortClose POChange = "short_close"
+)
+
+// ChangePurchaseOrderCommand is the input of PATCH /orders/{id} and its place, cancel and short-close routes.
+type ChangePurchaseOrderCommand struct {
+	TenantID tenant.ID
+	OrderID  purchaseorder.ID
+	Change   POChange
+	// Edit is the whole new draft for [POEdit].
+	Edit POHeader
+	// Reason names why for [POCancel] and [POShortClose].
+	Reason string
+}
+
+// ChangePurchaseOrderResult is empty: the answer is the resource, read by the caller (ADR 0074).
+type ChangePurchaseOrderResult struct{}
+
+// ChangePurchaseOrderHandler edits, places, cancels or short-closes an order.
+type ChangePurchaseOrderHandler struct {
+	uow       pg.TenantUnitOfWork
+	orders    purchaseorder.Repository
+	suppliers supplier.Repository
+	stamper   itemStamper
+	now       func() time.Time
+}
+
+// NewChangePurchaseOrderHandler wires the handler; now nil → time.Now.
+func NewChangePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductCatalogue, materials material.Repository, now func() time.Time) ChangePurchaseOrderHandler {
+	if now == nil {
+		now = time.Now
+	}
+	return ChangePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials}, now: now}
+}
+
+// Handle applies the change under the order's row lock. A supplier switched off since the draft was
+// written stops the order being edited or placed.
+func (h ChangePurchaseOrderHandler) Handle(ctx context.Context, cmd ChangePurchaseOrderCommand) (ChangePurchaseOrderResult, error) {
+	if err := requireTenant("change purchase order", cmd.TenantID); err != nil {
+		return ChangePurchaseOrderResult{}, err
+	}
+	now := h.now()
+	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(po *purchaseorder.PurchaseOrder) (bool, error) {
+			merr := h.apply(ctx, po, cmd, now)
+			return merr == nil, merr
+		})
+	})
+	return ChangePurchaseOrderResult{}, err
+}
+
+func (h ChangePurchaseOrderHandler) apply(ctx context.Context, po *purchaseorder.PurchaseOrder, cmd ChangePurchaseOrderCommand, now time.Time) error {
+	switch cmd.Change {
+	case POEdit:
+		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.Edit.SupplierID); err != nil {
+			return err
+		}
+		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, cmd.Edit.Lines)
+		if err != nil {
+			return err
+		}
+		return po.Edit(purchaseorder.Details{SupplierID: cmd.Edit.SupplierID, ExpectedOn: cmd.Edit.ExpectedOn, Notes: cmd.Edit.Notes, Lines: lines}, now)
+	case POPlace:
+		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, po.SupplierID()); err != nil {
+			return err
+		}
+		return po.Place(now)
+	case POCancel:
+		return po.Cancel(cmd.Reason, now)
+	case POShortClose:
+		return po.ShortClose(cmd.Reason, now)
+	}
+	return errors.New("change purchase order: unknown change")
+}

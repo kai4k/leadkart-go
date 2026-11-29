@@ -187,55 +187,6 @@ func (q *Queries) ListPurchaseOrdersPage(ctx context.Context, arg ListPurchaseOr
 	return items, nil
 }
 
-const openOrdersForSupplierProducts = `-- name: OpenOrdersForSupplierProducts :many
-SELECT id, number_seq, expected_on, lines
-FROM   purchase.purchase_orders
-WHERE  tenant_id = $1
-AND    supplier_id = $2
-AND    state IN ('placed', 'part_received')
-ORDER  BY created_at DESC, id DESC
-LIMIT  $3
-`
-
-type OpenOrdersForSupplierProductsParams struct {
-	TenantID   pgtype.UUID
-	SupplierID pgtype.UUID
-	RowLimit   int32
-}
-
-type OpenOrdersForSupplierProductsRow struct {
-	ID         pgtype.UUID
-	NumberSeq  int64
-	ExpectedOn pgtype.Date
-	Lines      []byte
-}
-
-// Open order lines of a supplier that still expect goods: the pick list of a receipt without typing.
-func (q *Queries) OpenOrdersForSupplierProducts(ctx context.Context, arg OpenOrdersForSupplierProductsParams) ([]OpenOrdersForSupplierProductsRow, error) {
-	rows, err := q.db.Query(ctx, openOrdersForSupplierProducts, arg.TenantID, arg.SupplierID, arg.RowLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []OpenOrdersForSupplierProductsRow
-	for rows.Next() {
-		var i OpenOrdersForSupplierProductsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.ExpectedOn,
-			&i.Lines,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const updatePurchaseOrder = `-- name: UpdatePurchaseOrder :exec
 UPDATE purchase.purchase_orders SET
     supplier_id = $2, state = $3, expected_on = $4, notes = $5, reason = $6, lines = $7, total_paise = $8,

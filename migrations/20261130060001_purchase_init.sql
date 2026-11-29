@@ -73,7 +73,7 @@ CREATE TABLE purchase.materials (
     updated_at        timestamptz NOT NULL,
     UNIQUE (tenant_id, name_key)
 );
-CREATE INDEX idx_purchase_materials_tenant_name ON purchase.materials (tenant_id, name_key, id);
+CREATE INDEX idx_purchase_materials_tenant_created ON purchase.materials (tenant_id, created_at DESC, id DESC);
 
 -- The packing-material ledger: append-only, signed quantities.
 CREATE TABLE purchase.material_movements (

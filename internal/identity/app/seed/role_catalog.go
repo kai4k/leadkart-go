@@ -152,6 +152,26 @@ func DefaultRoleCatalog() []RoleSpec {
 	crmManager := slices.Concat(crmLead, []string{p.Crm.Leads.ReadUnassigned})
 	invRead := []string{p.Inventory.Catalog.Read, p.Inventory.Stock.Read}
 
+	// Purchase (purchase-design.md, owner answers 2026-11-30). Goods in belongs to the purchase team
+	// AND the godown (dispatch), by permission, not by role name. There is no PO approval flow.
+	pu := p.Purchase
+	purchaseView := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read}
+	purchaseFull := []string{
+		pu.Suppliers.Read, pu.Suppliers.Manage, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage, pu.Receipts.Direct,
+		pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record,
+		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
+	}
+	purchaseExec := []string{
+		pu.Suppliers.Read, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage,
+		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
+	}
+	// the godown books goods in against an order and sees what is on order
+	purchaseGodown := []string{pu.Orders.Read, pu.Receipts.Manage, pu.Materials.Read}
+	// accounts books the supplier's bill, pays it and files the job-work return
+	purchaseAccounts := []string{
+		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record, pu.JobWork.Read,
+	}
+
 	specs := []RoleSpec{
 		{
 			Name:            role.SystemRoles.Tenant.CompanyOwner,
@@ -173,7 +193,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.SeniorManager,
 			HierarchyLevel: role.HierarchyLevelSeniorManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope),
+				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, purchaseView),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.SalesManager,
@@ -183,7 +203,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, purchaseAccounts),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseManager,
@@ -192,13 +212,13 @@ func DefaultRoleCatalog() []RoleSpec {
 			// writes, else its writes answer 204 (ADR 0074)
 			Permissions: slices.Concat(
 				[]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Read, p.Inventory.Stock.Manage},
-				tasksTeam, directory, approver),
+				tasksTeam, directory, approver, purchaseFull),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.DispatchManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksTeam, dispatchOps, directory, approver,
-				[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}),
+				[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrManager,
@@ -228,18 +248,18 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, invRead),
+			Permissions:    slices.Concat(tasksMember, invRead, purchaseExec),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, accountsRead),
+			Permissions:    slices.Concat(tasksMember, accountsRead, purchaseAccounts),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.DispatchExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
 			// the dispatch team packs and ships every order of the company
-			Permissions: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
+			Permissions: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}, purchaseGodown),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrExecutive,

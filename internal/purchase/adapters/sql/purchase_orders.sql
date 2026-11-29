@@ -38,13 +38,3 @@ AND    (sqlc.narg('supplier_id')::uuid IS NULL OR o.supplier_id = sqlc.narg('sup
 AND    (o.created_at, o.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
 LIMIT  sqlc.arg('row_limit');
-
--- name: OpenOrdersForSupplierProducts :many
--- Open order lines of a supplier that still expect goods: the pick list of a receipt without typing.
-SELECT id, number_seq, expected_on, lines
-FROM   purchase.purchase_orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    supplier_id = sqlc.arg('supplier_id')
-AND    state IN ('placed', 'part_received')
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('row_limit');
