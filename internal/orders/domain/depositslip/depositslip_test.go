@@ -41,10 +41,10 @@ func TestSlip_DraftThenDeposited(t *testing.T) {
 	if err := s.Deposit(now, now); !errors.Is(err, depositslip.ErrInvalid) {
 		t.Fatalf("an empty slip cannot be deposited: %v", err)
 	}
-	if err := s.SetCheques([]depositslip.Line{{ChequeID: "c1", AmountPaise: 100}, {ChequeID: "c1", AmountPaise: 50}}, now); !errors.Is(err, depositslip.ErrInvalid) {
+	if err := s.ReplaceCheques([]depositslip.Line{{ChequeID: "c1", AmountPaise: 100}, {ChequeID: "c1", AmountPaise: 50}}, now); !errors.Is(err, depositslip.ErrInvalid) {
 		t.Fatalf("a cheque twice: %v", err)
 	}
-	if err := s.SetCheques([]depositslip.Line{{ChequeID: "c1", AmountPaise: 100}, {ChequeID: "c2", AmountPaise: 50}}, now); err != nil {
+	if err := s.ReplaceCheques([]depositslip.Line{{ChequeID: "c1", AmountPaise: 100}, {ChequeID: "c2", AmountPaise: 50}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if s.TotalPaise() != 150 {
@@ -60,7 +60,7 @@ func TestSlip_DraftThenDeposited(t *testing.T) {
 	if err := s.Deposit(day, now); !errors.Is(err, depositslip.ErrNotDraft) {
 		t.Fatalf("a second deposit: %v", err)
 	}
-	if err := s.SetCheques(nil, now); !errors.Is(err, depositslip.ErrNotDraft) {
+	if err := s.ReplaceCheques(nil, now); !errors.Is(err, depositslip.ErrNotDraft) {
 		t.Fatalf("a deposited slip is closed: %v", err)
 	}
 }

@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
 // arch-test:sql-contract — the receivable scan: candidates, the stamp-plus-outbox write and the plans, on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds 200,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
+// arch-test:raw-sql-justified — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
 // invoice graph, is under test) and plans the SHIPPED candidate statement.
 
 package adapters_test
@@ -79,7 +79,7 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 }
 
 // The candidate statement walks idx_orders_receivables_tenant_open_due in due-date order (no sort, no
-// scan) under a custom and a generic plan, with realistic statistics (5 companies, 40,000 receivables each).
+// scan) under a custom and a generic plan, with realistic statistics (5 companies, 12,000 receivables each).
 func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -87,7 +87,7 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
 		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.receivables`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`) // give the seeded pages back: the Home's plan gates share the table
 		_ = owner.Close(done)
 	})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -96,7 +96,7 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
 		       1000, 0, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
-		FROM generate_series(1, 200000) g`)
+		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
 	require.NoError(t, err)

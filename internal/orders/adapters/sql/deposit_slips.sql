@@ -57,13 +57,6 @@ DELETE FROM orders.deposit_slip_cheques
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    slip_id   = sqlc.arg('slip_id');
 
--- name: CloseDepositSlipCheques :exec
--- The slip is deposited: its cheques leave the "on an open slip" set.
-UPDATE orders.deposit_slip_cheques
-SET    draft = false
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    slip_id   = sqlc.arg('slip_id');
-
 -- name: ListDepositSlipCheques :many
 -- The cheques of one slip with what a printed slip shows of each.
 SELECT s.cheque_id, s.amount_paise, c.cheque_number, c.drawee_bank, c.drawer_name, c.cheque_date, c.state

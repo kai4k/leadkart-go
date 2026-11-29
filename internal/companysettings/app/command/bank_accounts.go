@@ -120,7 +120,11 @@ func (h SetBankAccountActiveHandler) Handle(ctx context.Context, cmd SetBankAcco
 		if a.Active() == cmd.Active {
 			return false, nil
 		}
-		a.SetActive(cmd.Active, h.now().UTC())
+		if cmd.Active {
+			a.Activate(h.now().UTC())
+		} else {
+			a.Deactivate(h.now().UTC())
+		}
 		return true, nil
 	})
 	if err != nil {

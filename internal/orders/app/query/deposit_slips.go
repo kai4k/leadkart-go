@@ -99,13 +99,19 @@ func NewGetDepositSlipHandler(slips depositslip.Repository, rows DepositSlipRead
 	return GetDepositSlipHandler{slips: slips, rows: rows}
 }
 
+// GetDepositSlipQuery selects one slip.
+type GetDepositSlipQuery struct {
+	TenantID tenant.ID
+	SlipID   depositslip.ID
+}
+
 // Handle returns the slip or [depositslip.ErrNotFound].
-func (h GetDepositSlipHandler) Handle(ctx context.Context, tenantID tenant.ID, id depositslip.ID) (DepositSlipView, error) {
-	s, err := h.slips.GetByID(ctx, tenantID, id)
+func (h GetDepositSlipHandler) Handle(ctx context.Context, q GetDepositSlipQuery) (DepositSlipView, error) {
+	s, err := h.slips.GetByID(ctx, q.TenantID, q.SlipID)
 	if err != nil {
 		return DepositSlipView{}, fmt.Errorf("orders get_deposit_slip: %w", err)
 	}
-	cheques, err := h.rows.Cheques(ctx, tenantID, id)
+	cheques, err := h.rows.Cheques(ctx, q.TenantID, q.SlipID)
 	if err != nil {
 		return DepositSlipView{}, fmt.Errorf("orders get_deposit_slip: cheques: %w", err)
 	}

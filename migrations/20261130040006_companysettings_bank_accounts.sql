@@ -19,7 +19,7 @@ CREATE TABLE companysettings.bank_accounts (
     created_by_membership_id uuid        NOT NULL
 );
 CREATE INDEX idx_companysettings_bank_accounts_tenant
-    ON companysettings.bank_accounts (tenant_id, active DESC, name, id);
+    ON companysettings.bank_accounts (tenant_id, created_at DESC, id DESC);
 
 ALTER TABLE companysettings.bank_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE companysettings.bank_accounts FORCE  ROW LEVEL SECURITY;

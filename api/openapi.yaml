@@ -6443,11 +6443,14 @@ paths:
       tags: [company]
       summary: List the company's bank accounts
       description: |
-        The accounts a deposit slip is paid into, active first. Requires `company_settings.read` OR
-        `orders.cheques.reconcile` (accounts builds the slips). The full account number is write-only: a
-        person reads the last four digits (`account_number_masked`).
+        The accounts a deposit slip is paid into, newest first (keyset); `active` says which take a new
+        slip. Requires `company_settings.read` OR `orders.cheques.reconcile` (accounts builds the slips).
+        The full account number is write-only: a person reads the last four digits
+        (`account_number_masked`).
       x-required-permissions: [company_settings.read, orders.cheques.reconcile]
       parameters:
+        - { $ref: '#/components/parameters/PageSize' }
+        - { $ref: '#/components/parameters/Cursor' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200':
@@ -10119,9 +10122,11 @@ components:
 
     ListBankAccountsResponse:
       type: object
-      required: [items]
+      required: [items, has_more]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/BankAccountDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
 
     BankAccountRequest:
       type: object

@@ -29,10 +29,12 @@ SET    name = sqlc.arg('name'), bank = sqlc.arg('bank'), branch = sqlc.arg('bran
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
--- name: ListBankAccounts :many
--- A company has a handful: the whole list, active first, through idx_companysettings_bank_accounts_tenant.
+-- name: ListBankAccountsPage :many
+-- Newest first, keyset on (created_at, id) through idx_companysettings_bank_accounts_tenant.
 SELECT id, tenant_id, name, bank, branch, ifsc, account_number, active, created_at, updated_at, created_by_membership_id
 FROM   companysettings.bank_accounts
 WHERE  tenant_id = sqlc.arg('tenant_id')
-ORDER  BY active DESC, name, id
-LIMIT  200;
+AND    (NOT sqlc.arg('has_cursor')::boolean
+        OR (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');

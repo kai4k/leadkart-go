@@ -11,24 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const closeDepositSlipCheques = `-- name: CloseDepositSlipCheques :exec
-UPDATE orders.deposit_slip_cheques
-SET    draft = false
-WHERE  tenant_id = $1
-AND    slip_id   = $2
-`
-
-type CloseDepositSlipChequesParams struct {
-	TenantID pgtype.UUID
-	SlipID   pgtype.UUID
-}
-
-// The slip is deposited: its cheques leave the "on an open slip" set.
-func (q *Queries) CloseDepositSlipCheques(ctx context.Context, arg CloseDepositSlipChequesParams) error {
-	_, err := q.db.Exec(ctx, closeDepositSlipCheques, arg.TenantID, arg.SlipID)
-	return err
-}
-
 const deleteDepositSlipCheques = `-- name: DeleteDepositSlipCheques :exec
 DELETE FROM orders.deposit_slip_cheques
 WHERE  tenant_id = $1

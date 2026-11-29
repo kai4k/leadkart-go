@@ -114,8 +114,8 @@ func UnmarshalFromDB(s Snapshot) *Slip {
 	}
 }
 
-// SetCheques replaces the cheques on a draft slip. Each cheque appears once.
-func (s *Slip) SetCheques(lines []Line, now time.Time) error {
+// ReplaceCheques replaces the cheques on a draft slip. Each cheque appears once.
+func (s *Slip) ReplaceCheques(lines []Line, now time.Time) error {
 	if s.state != StateDraft {
 		return ErrNotDraft
 	}

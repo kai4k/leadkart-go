@@ -66,11 +66,13 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 	if q.TenantID.IsZero() || q.CustomerLeadID == "" {
 		return CustomerAccountView{}, errors.New("orders get_customer_account: tenant and customer lead id required")
 	}
-	visible, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), q.CustomerLeadID)
+	// an unknown lead is never visible, whatever the caller's scope (a company-wide caller included):
+	// an account belongs to a customer that exists in the company
+	found, visible, err := q.Scope.LeadAccess(ctx, h.leads, tenancy.ID(q.TenantID), q.CustomerLeadID)
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: scope: %w", err)
 	}
-	if !visible {
+	if !found || !visible {
 		return CustomerAccountView{}, ErrCustomerAccountNotFound
 	}
 	p, err := h.policy.ReadPolicy(ctx, q.TenantID)

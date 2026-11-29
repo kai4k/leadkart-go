@@ -52,8 +52,10 @@ func TestEditAndActive(t *testing.T) {
 	f.IFSC = "bad"
 	require.ErrorIs(t, a.Edit(f, later), bankaccount.ErrInvalid)
 	require.Equal(t, "Bandra", a.Fields().Branch, "a refused edit changes nothing")
-	a.SetActive(false, later)
+	a.Deactivate(later)
 	require.False(t, a.Active())
+	a.Activate(later)
+	require.True(t, a.Active())
 }
 
 func TestMaskedNumber(t *testing.T) {

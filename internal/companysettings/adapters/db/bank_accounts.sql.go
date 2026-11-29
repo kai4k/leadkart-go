@@ -117,17 +117,33 @@ func (q *Queries) InsertBankAccount(ctx context.Context, arg InsertBankAccountPa
 	return err
 }
 
-const listBankAccounts = `-- name: ListBankAccounts :many
+const listBankAccountsPage = `-- name: ListBankAccountsPage :many
 SELECT id, tenant_id, name, bank, branch, ifsc, account_number, active, created_at, updated_at, created_by_membership_id
 FROM   companysettings.bank_accounts
 WHERE  tenant_id = $1
-ORDER  BY active DESC, name, id
-LIMIT  200
+AND    (NOT $2::boolean
+        OR (created_at, id) < ($3::timestamptz, $4::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  $5
 `
 
-// A company has a handful: the whole list, active first, through idx_companysettings_bank_accounts_tenant.
-func (q *Queries) ListBankAccounts(ctx context.Context, tenantID pgtype.UUID) ([]CompanysettingsBankAccount, error) {
-	rows, err := q.db.Query(ctx, listBankAccounts, tenantID)
+type ListBankAccountsPageParams struct {
+	TenantID        pgtype.UUID
+	HasCursor       bool
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+// Newest first, keyset on (created_at, id) through idx_companysettings_bank_accounts_tenant.
+func (q *Queries) ListBankAccountsPage(ctx context.Context, arg ListBankAccountsPageParams) ([]CompanysettingsBankAccount, error) {
+	rows, err := q.db.Query(ctx, listBankAccountsPage,
+		arg.TenantID,
+		arg.HasCursor,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

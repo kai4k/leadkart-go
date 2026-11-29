@@ -6,12 +6,14 @@
 package adapters_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -94,13 +96,26 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 // and a generic plan: the keyset page is served by the open-due partial index, no Sort, no Seq Scan.
 func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	pool := ordersPool(t)
-	tx := pg.NewTransactor(pool)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
-	for range 60 {
-		seedInvoiceGraph(t, tx, tid, actor)
-		seedInvoiceGraph(t, tx, other, actor)
-	}
+	// Realistic statistics (5 companies, 12,000 receivables each, a third of them paid), seeded as the schema
+	// owner with the foreign keys off (the plan, not the invoice graph, is under test) and given back after.
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(t.Context())
+		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('rl' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
+		       1000, 0, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
+		FROM generate_series(1, 60000) g`)
+	require.NoError(t, err)
+	var tid uuid.UUID
+	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5('rl1')::uuid`).Scan(&tid))
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)
 	defer conn.Release()

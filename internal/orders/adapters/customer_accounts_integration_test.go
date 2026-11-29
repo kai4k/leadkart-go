@@ -185,7 +185,7 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 }
 
 // The shipped exposure statement reads each part through its own index under a custom and a generic
-// plan, with realistic statistics (5 companies, 40,000 receivables over 4,000 customers each).
+// plan, with realistic statistics (5 companies, 12,000 receivables and 8,000 orders over 4,000 customers each).
 func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -194,8 +194,9 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		done := context.WithoutCancel(ctx)
 		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM orders.orders WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.receivables`)
-		_, _ = owner.Exec(done, `ANALYZE orders.orders`)
+		// give the seeded pages back: the Home's own plan gates share these tables
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.orders`)
 		_ = owner.Close(done)
 	})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -204,14 +205,14 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
 		       1000, 0, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90)
-		FROM generate_series(1, 200000) g`)
+		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
 			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq)
 		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid,
 		       (ARRAY['complete','complete','complete','complete','confirmed','packed','cancelled'])[1 + g % 7], '[]'::jsonb,
 		       1000, 0, 1000, now(), gen_random_uuid(), g
-		FROM generate_series(1, 100000) g`)
+		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
 	require.NoError(t, err)
@@ -233,7 +234,7 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
 		names := pgtest.IndexNames(got)
-		require.Contains(t, names, "idx_orders_receivables_customer_open", "%s plan: the receivables part reads another index:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_receivables_customer", "%s plan: the receivables part reads another index:\n%s", mode, got)
 		require.Contains(t, names, "idx_orders_orders_customer_unbilled", "%s plan: the unbilled-orders part reads another index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}

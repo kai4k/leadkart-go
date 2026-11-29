@@ -36,7 +36,7 @@ func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 		done := context.WithoutCancel(ctx)
 		_, _ = owner.Exec(done, `DELETE FROM orders.cheque_returns WHERE tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM orders.cheques WHERE tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.cheques`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.cheques`)
 		_ = owner.Close(done)
 	})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)

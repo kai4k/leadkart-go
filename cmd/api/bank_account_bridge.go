@@ -22,7 +22,7 @@ var _ orderscommand.BankAccountReader = bankAccountBridge{}
 
 // BankAccount satisfies orderscommand.BankAccountReader.
 func (b bankAccountBridge) BankAccount(ctx context.Context, tenantID tenant.ID, id string) (orderscommand.BankAccountInfo, error) {
-	v, err := b.get.Handle(ctx, tenantID, bankaccount.ID(id))
+	v, err := b.get.Handle(ctx, companysettingsquery.GetBankAccountQuery{TenantID: tenantID, ID: bankaccount.ID(id)})
 	if errors.Is(err, bankaccount.ErrNotFound) {
 		return orderscommand.BankAccountInfo{}, orderscommand.ErrBankAccountNotFound
 	}

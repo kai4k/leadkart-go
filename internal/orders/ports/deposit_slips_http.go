@@ -144,7 +144,7 @@ func mapSlipError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op s
 }
 
 func readSlip(ctx context.Context, a app.Application, tid tenant.ID, id depositslip.ID) (DepositSlipDto, error) {
-	v, err := a.Queries.GetDepositSlip.Handle(ctx, tid, id)
+	v, err := a.Queries.GetDepositSlip.Handle(ctx, query.GetDepositSlipQuery{TenantID: tid, SlipID: id})
 	return slipToDto(v), err
 }
 

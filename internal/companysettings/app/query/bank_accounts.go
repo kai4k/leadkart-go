@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -26,7 +27,9 @@ type BankAccountView struct {
 	UpdatedAt time.Time
 }
 
-func bankAccountView(a *bankaccount.Account) BankAccountView {
+// ViewOfBankAccount maps an account to its read model (the list reader and the single read share it, so
+// they can never disagree on a field).
+func ViewOfBankAccount(a *bankaccount.Account) BankAccountView {
 	f := a.Fields()
 	return BankAccountView{
 		ID: a.ID().String(), Name: f.Name, Bank: f.Bank, Branch: f.Branch, IFSC: f.IFSC,
@@ -35,33 +38,55 @@ func bankAccountView(a *bankaccount.Account) BankAccountView {
 	}
 }
 
-// ListBankAccountsHandler reads the company's accounts, active first.
+// BankAccountReader is the read side of the accounts, declared with its consumer.
+type BankAccountReader interface {
+	// ListPage returns the company's accounts newest first after cursor, at most limit.
+	ListPage(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, limit int) ([]BankAccountView, error)
+}
+
+// ListBankAccountsQuery is the cursor-paginated list of the company's accounts.
+type ListBankAccountsQuery struct {
+	TenantID tenant.ID
+	Cursor   pagination.Cursor
+	PageSize int
+}
+
+// ListBankAccountsHandler reads a keyset page of the company's accounts, newest first.
 type ListBankAccountsHandler struct {
-	accounts bankaccount.Repository
+	accounts BankAccountReader
 }
 
 // NewListBankAccountsHandler wires the handler.
-func NewListBankAccountsHandler(accounts bankaccount.Repository) ListBankAccountsHandler {
+func NewListBankAccountsHandler(accounts BankAccountReader) ListBankAccountsHandler {
 	if accounts == nil {
 		panic("query: NewListBankAccountsHandler accounts required")
 	}
 	return ListBankAccountsHandler{accounts: accounts}
 }
 
-// Handle returns the accounts.
-func (h ListBankAccountsHandler) Handle(ctx context.Context, tenantID tenant.ID) ([]BankAccountView, error) {
-	if tenantID == "" {
-		return nil, errors.New("list bank accounts: tenant id required")
+// Handle returns one page (one row more than the page holds, for HasMore).
+func (h ListBankAccountsHandler) Handle(ctx context.Context, q ListBankAccountsQuery) (pagination.Page[BankAccountView], error) {
+	if q.TenantID == "" {
+		return pagination.Page[BankAccountView]{}, errors.New("list bank accounts: tenant id required")
 	}
-	rows, err := h.accounts.List(ctx, tenantID)
+	size := pagination.ClampPageSize(q.PageSize)
+	rows, err := h.accounts.ListPage(ctx, q.TenantID, q.Cursor, size+1)
 	if err != nil {
-		return nil, fmt.Errorf("list bank accounts: %w", err)
+		return pagination.Page[BankAccountView]{}, fmt.Errorf("list bank accounts: %w", err)
 	}
-	out := make([]BankAccountView, len(rows))
-	for i, a := range rows {
-		out[i] = bankAccountView(a)
+	page := pagination.BuildPage(rows, size, func(v BankAccountView) pagination.Cursor {
+		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
+	})
+	if page.Items == nil {
+		page.Items = []BankAccountView{}
 	}
-	return out, nil
+	return page, nil
+}
+
+// GetBankAccountQuery selects one account.
+type GetBankAccountQuery struct {
+	TenantID tenant.ID
+	ID       bankaccount.ID
 }
 
 // GetBankAccountHandler reads one account.
@@ -78,10 +103,10 @@ func NewGetBankAccountHandler(accounts bankaccount.Repository) GetBankAccountHan
 }
 
 // Handle returns the account or [bankaccount.ErrNotFound].
-func (h GetBankAccountHandler) Handle(ctx context.Context, tenantID tenant.ID, id bankaccount.ID) (BankAccountView, error) {
-	a, err := h.accounts.GetByID(ctx, tenantID, id)
+func (h GetBankAccountHandler) Handle(ctx context.Context, q GetBankAccountQuery) (BankAccountView, error) {
+	a, err := h.accounts.GetByID(ctx, q.TenantID, q.ID)
 	if err != nil {
 		return BankAccountView{}, fmt.Errorf("get bank account: %w", err)
 	}
-	return bankAccountView(a), nil
+	return ViewOfBankAccount(a), nil
 }

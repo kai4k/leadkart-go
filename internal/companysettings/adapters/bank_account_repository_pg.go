@@ -11,9 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -32,7 +34,10 @@ func NewBankAccountRepository(pool *pgxpool.Pool, tx *pg.Transactor) *BankAccoun
 	return &BankAccountRepository{pool: pool, tx: tx, q: db.New(pool)}
 }
 
-var _ bankaccount.Repository = (*BankAccountRepository)(nil)
+var (
+	_ bankaccount.Repository  = (*BankAccountRepository)(nil)
+	_ query.BankAccountReader = (*BankAccountRepository)(nil)
+)
 
 // runInTx joins the transaction on ctx, else runs fn in a fresh tenant-scoped one.
 func (r *BankAccountRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
@@ -132,20 +137,28 @@ func (r *BankAccountRepository) UpdateByID(ctx context.Context, tenantID tenant.
 	})
 }
 
-// List returns the company's accounts, active first.
-func (r *BankAccountRepository) List(ctx context.Context, tenantID tenant.ID) ([]*bankaccount.Account, error) {
+// ListPage returns the company's accounts newest first after the cursor, at most limit.
+func (r *BankAccountRepository) ListPage(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, limit int) ([]query.BankAccountView, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("bank account repo: parse tenant id: %w", err)
 	}
-	var out []*bankaccount.Account
+	params := db.ListBankAccountsPageParams{TenantID: pgconv.PgUUID(tid), RowLimit: int32(limit)} //nolint:gosec // a page size
+	if cursor.ID != "" {
+		cid, perr := uuid.Parse(cursor.ID)
+		if perr != nil {
+			return nil, fmt.Errorf("bank account repo: parse cursor id: %w", perr)
+		}
+		params.HasCursor, params.CursorCreatedAt, params.CursorID = true, pgconv.PgRequiredTimestamp(cursor.SortValue), pgconv.PgUUID(cid)
+	}
+	var out []query.BankAccountView
 	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, lerr := r.q.WithTx(tx).ListBankAccounts(ctx, pgconv.PgUUID(tid))
+		rows, lerr := r.q.WithTx(tx).ListBankAccountsPage(ctx, params)
 		if lerr != nil {
 			return fmt.Errorf("bank account repo: list: %w", lerr)
 		}
 		for _, row := range rows {
-			out = append(out, rowToAccount(db.CompanysettingsBankAccount(row)))
+			out = append(out, query.ViewOfBankAccount(rowToAccount(db.CompanysettingsBankAccount(row))))
 		}
 		return nil
 	})

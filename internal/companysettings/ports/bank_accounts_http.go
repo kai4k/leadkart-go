@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
@@ -32,9 +33,11 @@ type BankAccountDto struct {
 	UpdatedAt           time.Time `json:"updated_at"`
 }
 
-// ListBankAccountsResponse is the company's accounts, active first (a company has a handful: no paging).
+// ListBankAccountsResponse is the keyset envelope of GET /company/bank-accounts, newest first.
 type ListBankAccountsResponse struct {
-	Items []BankAccountDto `json:"items"`
+	Items      []BankAccountDto `json:"items"`
+	HasMore    bool             `json:"has_more"`
+	NextCursor string           `json:"next_cursor,omitempty"`
 }
 
 // BankAccountRequest is the body of POST /company/bank-accounts and PUT /company/bank-accounts/{id}.
@@ -76,13 +79,23 @@ func handleListBankAccounts(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
-		rows, err := a.Queries.ListBankAccounts.Handle(r.Context(), tenant.ID(effTenant))
+		q := r.URL.Query()
+		cursor, err := pagination.Decode(q.Get("cursor"))
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			return
+		}
+		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListBankAccounts.Handle(r.Context(), query.ListBankAccountsQuery{TenantID: tenant.ID(effTenant), Cursor: cursor, PageSize: size})
 		if err != nil {
 			mapBankAccountError(w, log, r, "list bank accounts", err)
 			return
 		}
-		out := ListBankAccountsResponse{Items: make([]BankAccountDto, len(rows))}
-		for i, v := range rows {
+		out := ListBankAccountsResponse{Items: make([]BankAccountDto, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for i, v := range page.Items {
 			out.Items[i] = bankAccountToDto(v)
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
@@ -97,7 +110,7 @@ func answerBankAccount(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 			return authn.Satisfies(ctx, permission.IdentityPermissions.CompanySettings.Read) || authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Cheques.Reconcile)
 		},
 		Read: func(ctx context.Context) (BankAccountDto, error) {
-			v, rerr := a.Queries.GetBankAccount.Handle(ctx, tid, id)
+			v, rerr := a.Queries.GetBankAccount.Handle(ctx, query.GetBankAccountQuery{TenantID: tid, ID: id})
 			return bankAccountToDto(v), rerr
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, bankaccount.ErrNotFound) },

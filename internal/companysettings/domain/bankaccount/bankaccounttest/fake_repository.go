@@ -3,8 +3,6 @@ package bankaccounttest
 
 import (
 	"context"
-	"slices"
-	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -57,24 +55,4 @@ func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, id banka
 	}
 	r.rows[id] = snapshotOf(a)
 	return nil
-}
-
-// List returns the tenant's accounts, active first, then by name.
-func (r *FakeRepository) List(_ context.Context, tid tenant.ID) ([]*bankaccount.Account, error) {
-	var out []*bankaccount.Account
-	for _, s := range r.rows {
-		if s.TenantID == tid {
-			out = append(out, bankaccount.UnmarshalFromDB(s))
-		}
-	}
-	slices.SortFunc(out, func(a, b *bankaccount.Account) int {
-		if a.Active() != b.Active() {
-			if a.Active() {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Fields().Name, b.Fields().Name)
-	})
-	return out, nil
 }

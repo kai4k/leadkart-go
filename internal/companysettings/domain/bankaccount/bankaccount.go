@@ -108,9 +108,14 @@ func (a *Account) Edit(f Fields, now time.Time) error {
 	return nil
 }
 
-// SetActive activates or deactivates the account.
-func (a *Account) SetActive(active bool, now time.Time) {
-	a.active, a.updatedAt = active, now
+// Activate makes the account take new deposit slips again.
+func (a *Account) Activate(now time.Time) {
+	a.active, a.updatedAt = true, now
+}
+
+// Deactivate stops the account taking new deposit slips; the slips already paid into it keep their label.
+func (a *Account) Deactivate(now time.Time) {
+	a.active, a.updatedAt = false, now
 }
 
 // ID is the account id.
@@ -161,6 +166,4 @@ type Repository interface {
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Account, error)
 	// UpdateByID loads the account under a row lock, runs fn and persists when fn answers (true, nil).
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, fn func(*Account) (bool, error)) error
-	// List returns the company's accounts, active first.
-	List(ctx context.Context, tenantID tenant.ID) ([]*Account, error)
 }

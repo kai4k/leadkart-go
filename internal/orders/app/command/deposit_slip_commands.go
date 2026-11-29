@@ -122,7 +122,7 @@ func (h CreateDepositSlipHandler) Handle(ctx context.Context, cmd CreateDepositS
 		if err != nil {
 			return err
 		}
-		if err := s.SetCheques(lines, now); err != nil {
+		if err := s.ReplaceCheques(lines, now); err != nil {
 			return err
 		}
 		id = s.ID()
@@ -165,7 +165,7 @@ func (h SetDepositSlipChequesHandler) Handle(ctx context.Context, cmd SetDeposit
 			if err != nil {
 				return false, err
 			}
-			if err := s.SetCheques(lines, h.now().UTC()); err != nil {
+			if err := s.ReplaceCheques(lines, h.now().UTC()); err != nil {
 				return false, err
 			}
 			return true, nil

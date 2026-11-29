@@ -53,10 +53,12 @@ ALTER TABLE orders.receivables
     ADD COLUMN alert_tier text NULL CHECK (alert_tier IN ('due_soon', 'due_today', 'overdue')),
     ADD COLUMN alert_on   date NULL;
 
--- The gate reads one customer's exposure inside the confirm transaction: open receivables ...
-CREATE INDEX idx_orders_receivables_customer_open
-    ON orders.receivables (tenant_id, customer_lead_id)
-    WHERE outstanding_paise >= 1;
+-- The gate reads one customer's exposure inside the confirm transaction: open receivables ... The customer
+-- leads the key, and the index is not partial: the receivables list and the Home totals read a company's
+-- open rows through their own partial indexes (by due date, by issue date), and an index they could use for
+-- `tenant_id = ?` alone would compete with those plans. A customer's invoices are a handful.
+CREATE INDEX idx_orders_receivables_customer
+    ON orders.receivables (customer_lead_id, tenant_id, invoice_id);
 -- ... and orders confirmed but not yet invoiced.
 CREATE INDEX idx_orders_orders_customer_unbilled
     ON orders.orders (tenant_id, customer_lead_id)
@@ -89,7 +91,7 @@ COMMENT ON TABLE orders.customer_accounts IS
 
 ALTER TABLE orders.receivables DROP COLUMN IF EXISTS alert_on, DROP COLUMN IF EXISTS alert_tier;
 DROP INDEX IF EXISTS orders.idx_orders_orders_customer_unbilled;
-DROP INDEX IF EXISTS orders.idx_orders_receivables_customer_open;
+DROP INDEX IF EXISTS orders.idx_orders_receivables_customer;
 ALTER TABLE orders.orders
     DROP COLUMN IF EXISTS credit_override_at,
     DROP COLUMN IF EXISTS credit_override_reason,
