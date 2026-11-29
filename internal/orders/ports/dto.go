@@ -302,6 +302,7 @@ type ChequeReturnDto struct {
 	MemoReceivedOn      string  `json:"memo_received_on"`
 	BankChargePaise     int64   `json:"bank_charge_paise"`
 	CustomerChargePaise int64   `json:"customer_charge_paise"`
+	ChargedOrderID      *string `json:"charged_order_id"`
 	NoticeSentOn        *string `json:"notice_sent_on"`
 	NoticeServedOn      *string `json:"notice_served_on"`
 	SettledOn           *string `json:"settled_on"`
@@ -393,6 +394,10 @@ type BounceChequeRequest struct {
 	// CustomerChargePaise is the charge owed by the customer; omitted = the company's
 	// payment.cheque_bounce_charge_paise.
 	CustomerChargePaise *int64 `json:"customer_charge_paise,omitzero"`
+	// ChargedOrderID is the order that owes the charge (one of the orders the cheque pays; any order of
+	// the customer for a cheque that pays none); omitted = the first invoiced allocated order, else the
+	// first allocated order.
+	ChargedOrderID string `json:"charged_order_id,omitzero"`
 }
 
 // ReturnChequeRequest hands a cheque back to its drawer.

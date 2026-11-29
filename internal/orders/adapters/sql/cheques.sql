@@ -65,7 +65,7 @@ INSERT INTO orders.cheque_allocations (tenant_id, cheque_id, order_id, amount_pa
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('cheque_id'), sqlc.arg('order_id'), sqlc.arg('amount_paise'), sqlc.arg('created_by'));
 
 -- name: ListChequeAllocations :many
-SELECT cheque_id, order_id, amount_paise
+SELECT cheque_id, order_id, amount_paise, created_by_membership_id
 FROM   orders.cheque_allocations
 WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = ANY(sqlc.arg('cheque_ids')::uuid[])
 ORDER  BY cheque_id, order_id;
@@ -74,11 +74,11 @@ ORDER  BY cheque_id, order_id;
 -- One row per bounce; the notice, settlement and complaint dates are rewritten as they happen.
 INSERT INTO orders.cheque_returns (
     id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on,
-    bank_charge_paise, customer_charge_paise, created_by_membership_id, recorded_at
+    bank_charge_paise, customer_charge_paise, charged_order_id, created_by_membership_id, recorded_at
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('cheque_id'), sqlc.arg('presentation'),
     sqlc.arg('reason'), sqlc.arg('s138_eligible'), sqlc.arg('memo_received_on'),
-    sqlc.arg('bank_charge_paise'), sqlc.arg('customer_charge_paise'),
+    sqlc.arg('bank_charge_paise'), sqlc.arg('customer_charge_paise'), sqlc.narg('charged_order_id'),
     sqlc.arg('recorded_by'), sqlc.arg('recorded_at')
 )
 ON CONFLICT (tenant_id, cheque_id, presentation) DO UPDATE SET
@@ -89,7 +89,7 @@ ON CONFLICT (tenant_id, cheque_id, presentation) DO UPDATE SET
 
 -- name: ListChequeReturns :many
 SELECT id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on, bank_charge_paise,
-       customer_charge_paise, notice_sent_on, notice_served_on, settled_on, complaint_filed_on,
+       customer_charge_paise, charged_order_id, notice_sent_on, notice_served_on, settled_on, complaint_filed_on,
        created_by_membership_id, recorded_at
 FROM orders.cheque_returns
 WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = ANY(sqlc.arg('cheque_ids')::uuid[])

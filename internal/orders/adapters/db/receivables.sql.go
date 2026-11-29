@@ -85,14 +85,12 @@ CROSS  JOIN LATERAL (
          WHERE  a.tenant_id = i.tenant_id AND a.order_id = i.order_id
          AND    k.state IN ('in_hand', 'deposited')) chq
 CROSS  JOIN LATERAL (
-         -- the customer's bounce charge is owed on top of the bill: each return's charge lands on the
-         -- cheque's first order (lowest id) so a cheque over several orders charges once
+         -- the customer's bounce charge is owed on top of the bill: each return names the order that
+         -- owes it, fixed at the bounce (idx_orders_cheque_returns_charged_order), so re-allocating the
+         -- cheque never drops or moves it
          SELECT COALESCE(SUM(r.customer_charge_paise), 0)::bigint AS total
-         FROM   orders.cheque_allocations a
-         JOIN   orders.cheque_returns r ON r.tenant_id = a.tenant_id AND r.cheque_id = a.cheque_id
-         WHERE  a.tenant_id = i.tenant_id AND a.order_id = i.order_id
-         AND    NOT EXISTS (SELECT 1 FROM orders.cheque_allocations a2
-                            WHERE  a2.tenant_id = a.tenant_id AND a2.cheque_id = a.cheque_id AND a2.order_id < a.order_id)) bc
+         FROM   orders.cheque_returns r
+         WHERE  r.tenant_id = i.tenant_id AND r.charged_order_id = i.order_id) bc
 WHERE  i.tenant_id = $1
 AND    i.order_id  = $2
 ON CONFLICT (tenant_id, invoice_id) DO UPDATE SET

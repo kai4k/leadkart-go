@@ -650,6 +650,7 @@ type OrdersChequeReturn struct {
 	ComplaintFiledOn      pgtype.Date
 	CreatedByMembershipID pgtype.UUID
 	RecordedAt            pgtype.Timestamptz
+	ChargedOrderID        pgtype.UUID
 }
 
 // CreditNote aggregate per BRD §A-014. Append-only; credit_note (post-delivery) stacks, cancellation_note (pre-delivery) at most one per invoice.

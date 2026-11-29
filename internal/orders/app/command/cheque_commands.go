@@ -90,16 +90,29 @@ func toAllocations(in []AllocationInput) []cheque.Allocation {
 	return out
 }
 
-// checkAllocationOrders verifies every allocated order exists in the tenant and belongs to the
-// cheque's customer.
+// checkAllocationOrders verifies every allocated order exists in the tenant, belongs to the cheque's
+// customer and is not cancelled (a cancelled order is owed nothing: clearing a cheque would write a
+// payment to it).
 func checkAllocationOrders(ctx context.Context, orders order.Repository, tid tenant.ID, customerLeadID string, allocs []AllocationInput) error {
-	for _, a := range allocs {
-		o, err := orders.GetByID(ctx, tid, order.ID(a.OrderID))
-		if errors.Is(err, order.ErrNotFound) || (err == nil && o.CustomerLeadID().String() != customerLeadID) {
+	if len(allocs) == 0 {
+		return nil
+	}
+	ids := make([]order.ID, len(allocs))
+	for i, a := range allocs {
+		ids[i] = order.ID(a.OrderID)
+	}
+	found, err := orders.GetByIDs(ctx, tid, ids)
+	if err != nil {
+		return fmt.Errorf("read the orders of the allocations: %w", err)
+	}
+	known := make(map[order.ID]*order.Order, len(found))
+	for _, o := range found {
+		known[o.ID()] = o
+	}
+	for _, id := range ids {
+		o, ok := known[id]
+		if !ok || o.CustomerLeadID().String() != customerLeadID || o.State() == order.StateCancelled {
 			return ErrAllocationOrder
-		}
-		if err != nil {
-			return fmt.Errorf("read order of an allocation: %w", err)
 		}
 	}
 	return nil
@@ -164,39 +177,82 @@ func (h RecordChequeHandler) Handle(ctx context.Context, cmd RecordChequeCommand
 	return c.ID(), nil
 }
 
-// SetChequeAllocationsCommand replaces the orders a cheque pays (orders.payments.record).
+// SetChequeAllocationsCommand replaces the orders a cheque pays (orders.payments.record). By is the
+// member making the change (stamped on the lines it adds or changes).
 type SetChequeAllocationsCommand struct {
 	TenantID    tenant.ID
 	ChequeID    cheque.ID
 	Allocations []AllocationInput
+	By          membership.ID
 }
 
-// SetChequeAllocationsHandler replaces a cheque's allocations.
+// SetChequeAllocationsHandler replaces a cheque's allocations. On a CLEARED cheque only the unallocated
+// rest can be allocated, and the payment of each new line is written in the same transaction (RCV-I1):
+// the money is already in the bank.
 type SetChequeAllocationsHandler struct {
+	uow     pg.UnitOfWork
 	cheques cheque.Repository
 	orders  order.Repository
+	pay     clearanceWriter
+	clock   chequeClock
 }
 
 // NewSetChequeAllocationsHandler wires the handler.
-func NewSetChequeAllocationsHandler(cheques cheque.Repository, orders order.Repository) SetChequeAllocationsHandler {
-	return SetChequeAllocationsHandler{cheques: cheques, orders: orders}
+func NewSetChequeAllocationsHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) SetChequeAllocationsHandler {
+	return SetChequeAllocationsHandler{
+		uow: uow, cheques: cheques, orders: orders,
+		pay: clearanceWriter{payments: payments, orders: orders, newPayID: newPaymentID}, clock: newChequeClock(terms, now),
+	}
 }
 
 // Handle checks the orders belong to the cheque's customer, then replaces the allocations.
+// [cheque.ErrClearedLineFixed] when a cleared line would change.
 func (h SetChequeAllocationsHandler) Handle(ctx context.Context, cmd SetChequeAllocationsCommand) error {
-	err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, c.CustomerLeadID(), cmd.Allocations); err != nil {
-			return false, err
-		}
-		if err := c.Allocate(toAllocations(cmd.Allocations)); err != nil {
-			return false, err
-		}
-		return true, nil
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+			if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, c.CustomerLeadID(), cmd.Allocations); err != nil {
+				return false, err
+			}
+			before := c.Allocations()
+			if err := c.Allocate(toAllocations(cmd.Allocations), cmd.By); err != nil {
+				return false, err
+			}
+			if c.State() != cheque.StateCleared {
+				return true, nil
+			}
+			return true, h.payAddedLines(ctx, cmd, c, before)
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("orders set_cheque_allocations: %w", err)
 	}
 	return nil
+}
+
+// payAddedLines writes the payments of the lines a cleared cheque's rest was just allocated to, on the
+// presentation that cleared and dated the day it cleared. Every order the cheque touches is locked first,
+// in id order, so the payment writers and the receivable refresh queue instead of deadlocking.
+func (h SetChequeAllocationsHandler) payAddedLines(ctx context.Context, cmd SetChequeAllocationsCommand, c *cheque.Cheque, before []cheque.Allocation) error {
+	added := c.AddedLines(before)
+	if len(added) == 0 {
+		return nil
+	}
+	touched := make([]string, 0, len(before)+len(added))
+	for _, a := range append(slices.Clone(before), added...) {
+		touched = append(touched, a.OrderID)
+	}
+	slices.Sort(touched)
+	for _, id := range slices.Compact(touched) {
+		if err := h.orders.UpdateByID(ctx, cmd.TenantID, order.ID(id), func(*order.Order) (bool, error) { return false, nil }); err != nil {
+			return fmt.Errorf("lock an order the cheque pays: %w", err)
+		}
+	}
+	now := h.clock.now().UTC()
+	received := now
+	if on := c.ClearedOn(); on != nil && on.Before(now) {
+		received = *on
+	}
+	return h.pay.write(ctx, cmd.TenantID, c, added, cmd.By, received, now)
 }
 
 // ChequeDayCommand is a lifecycle step that happens on a day (zero = the business date).
@@ -241,23 +297,29 @@ func (h DepositChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) 
 // payment: it runs the order's token transition (quotation_approved to token_paid) like the token
 // route does. Every other allocation is a balance payment.
 type ClearChequeHandler struct {
-	uow      pg.UnitOfWork
-	cheques  cheque.Repository
-	payments payment.Repository
-	orders   order.Repository
-	clock    chequeClock
-	newPayID func() payment.ID
+	uow     pg.UnitOfWork
+	cheques cheque.Repository
+	pay     clearanceWriter
+	clock   chequeClock
 }
 
 // NewClearChequeHandler wires the handler.
 func NewClearChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
-	return ClearChequeHandler{uow: uow, cheques: cheques, payments: payments, orders: orders, clock: newChequeClock(terms, now), newPayID: newPaymentID}
+	return ClearChequeHandler{uow: uow, cheques: cheques, pay: clearanceWriter{payments: payments, orders: orders, newPayID: newPaymentID}, clock: newChequeClock(terms, now)}
 }
 
-// writeClearance writes the payments of a cheque that just cleared, one per allocation, orders in id
-// order so two cheques over the same orders queue instead of deadlocking.
-func writeClearance(ctx context.Context, h ClearChequeHandler, tid tenant.ID, c *cheque.Cheque, by membership.ID, received, now time.Time) error {
-	allocs := c.Allocations()
+// clearanceWriter writes the payments a cleared cheque makes: one per allocated line.
+type clearanceWriter struct {
+	payments payment.Repository
+	orders   order.Repository
+	newPayID func() payment.ID
+}
+
+// write writes the payments of lines of cheque c (all its lines when it just cleared; the lines added to
+// its unallocated rest after clearance), orders in id order so two cheques over the same orders queue
+// instead of deadlocking.
+func (h clearanceWriter) write(ctx context.Context, tid tenant.ID, c *cheque.Cheque, lines []cheque.Allocation, by membership.ID, received, now time.Time) error {
+	allocs := slices.Clone(lines)
 	slices.SortFunc(allocs, func(a, b cheque.Allocation) int { return strings.Compare(a.OrderID, b.OrderID) })
 	for _, a := range allocs {
 		// the order row is locked first (every payment writer takes it): a token allocation advances it
@@ -325,7 +387,7 @@ func (h ClearChequeHandler) clearOne(ctx context.Context, tid tenant.ID, id cheq
 		if received.After(now) {
 			received = now
 		}
-		if err := writeClearance(ctx, h, tid, c, by, received, now); err != nil {
+		if err := h.pay.write(ctx, tid, c, c.Allocations(), by, received, now); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -343,6 +405,10 @@ type BounceChequeCommand struct {
 	// CustomerChargePaise is the charge owed by the customer; nil = the company's
 	// payment.cheque_bounce_charge_paise.
 	CustomerChargePaise *int64
+	// ChargedOrderID names the order that owes the charge; "" = the first (by id) of the cheque's
+	// allocated orders that is invoiced, else the first allocated order. A cheque that pays no order
+	// needs one named (any order of its customer) when there is a charge.
+	ChargedOrderID string
 	// By recorded the return memo; Tasks gives the follow-up to them.
 	By membership.ID
 }
@@ -395,9 +461,13 @@ func (h BounceChequeHandler) Handle(ctx context.Context, cmd BounceChequeCommand
 			presentation := c.Presentations()
 			allocs := c.Allocations()
 			now := h.clock.now().UTC()
+			chargedOrder, err := h.chargedOrder(ctx, cmd, c, charge)
+			if err != nil {
+				return false, err
+			}
 			if err := c.Bounce(cheque.BounceInput{
 				On: on, Reason: cmd.Reason, MemoReceivedOn: memo, BankChargePaise: cmd.BankChargePaise,
-				CustomerChargePaise: charge, Now: now, By: cmd.By,
+				CustomerChargePaise: charge, ChargedOrderID: chargedOrder, Now: now, By: cmd.By,
 			}); err != nil {
 				return false, err
 			}
@@ -413,6 +483,42 @@ func (h BounceChequeHandler) Handle(ctx context.Context, cmd BounceChequeCommand
 		return fmt.Errorf("orders bounce_cheque: %w", err)
 	}
 	return nil
+}
+
+// chargedOrder fixes, at the bounce, the order that owes the customer charge (RCV-I3): the one named,
+// else the first allocated order that already has an invoice (so the charge is owed at once), else the
+// first allocated order. A named order on a cheque that pays none must be an open order of its customer.
+func (h BounceChequeHandler) chargedOrder(ctx context.Context, cmd BounceChequeCommand, c *cheque.Cheque, charge int64) (string, error) {
+	if charge == 0 {
+		return "", nil
+	}
+	allocs := c.Allocations()
+	if cmd.ChargedOrderID != "" {
+		if len(allocs) == 0 {
+			if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, c.CustomerLeadID(), []AllocationInput{{OrderID: cmd.ChargedOrderID}}); err != nil {
+				return "", err
+			}
+		}
+		return cmd.ChargedOrderID, nil
+	}
+	if len(allocs) == 0 {
+		return "", nil // the domain refuses a charge with no order
+	}
+	ids := make([]order.ID, len(allocs))
+	for i, a := range allocs {
+		ids[i] = order.ID(a.OrderID)
+	}
+	paid, err := h.orders.GetByIDs(ctx, cmd.TenantID, ids) // id order
+	if err != nil {
+		return "", fmt.Errorf("read the orders the cheque pays: %w", err)
+	}
+	for _, o := range paid {
+		if o.InvoiceID() != "" {
+			return o.ID().String(), nil
+		}
+	}
+	slices.Sort(ids)
+	return ids[0].String(), nil
 }
 
 func (h BounceChequeHandler) customerCharge(ctx context.Context, cmd BounceChequeCommand) (int64, error) {

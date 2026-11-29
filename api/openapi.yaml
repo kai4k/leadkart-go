@@ -5266,7 +5266,14 @@ paths:
       tags: [orders]
       summary: Replace the orders a cheque pays
       description: |
-        Allowed until the cheque is cleared. The sum may not exceed the amount; the rest is unallocated.
+        Any line may change until the cheque clears (a bounced cheque's too). After clearance only the
+        unallocated rest can be allocated: every existing line stays exactly as it is (422
+        `cheque_allocation_fixed` otherwise) and new lines name other orders; the payment of each new
+        line (`full`, or `token` for an order waiting for its token) is written in the same transaction,
+        dated the day the cheque cleared. A handed-back or settled cheque's allocations are fixed (409
+        `invalid_cheque_transition`). Each order must be the cheque customer's and not cancelled (422
+        `allocation_order_invalid`). The sum may not exceed the amount (422 `allocation_exceeds_amount`);
+        the rest stays unallocated. A bounce's customer charge stays on the order it was fixed on.
         Answers 200 with the cheque (ADR 0074). Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
@@ -10154,7 +10161,7 @@ components:
 
     ChequeReturnDto:
       type: object
-      required: [presentation, reason, s138_eligible, memo_received_on, bank_charge_paise, customer_charge_paise, notice_sent_on, notice_served_on, settled_on, complaint_filed_on]
+      required: [presentation, reason, s138_eligible, memo_received_on, bank_charge_paise, customer_charge_paise, charged_order_id, notice_sent_on, notice_served_on, settled_on, complaint_filed_on]
       properties:
         presentation:          { type: integer, minimum: 1 }
         reason:                { type: string, enum: [insufficient_funds, exceeds_arrangement, payment_stopped, account_closed, signature_mismatch, technical] }
@@ -10162,6 +10169,7 @@ components:
         memo_received_on:      { type: string, format: date }
         bank_charge_paise:     { type: integer, format: int64 }
         customer_charge_paise: { type: integer, format: int64 }
+        charged_order_id:      { type: [string, 'null'], format: uuid, description: 'The order whose receivable owes `customer_charge_paise`, fixed at the bounce; null when there is no charge.' }
         notice_sent_on:        { type: [string, 'null'], format: date }
         notice_served_on:      { type: [string, 'null'], format: date }
         settled_on:            { type: [string, 'null'], format: date }
@@ -10255,7 +10263,8 @@ components:
         reason:                { type: string, enum: [insufficient_funds, exceeds_arrangement, payment_stopped, account_closed, signature_mismatch, technical] }
         memo_received_on:      { type: string, format: date, description: 'Defaults to `on`. Not after the business date and not before the deposit (422 `invalid_date` / `validation_failed`).' }
         bank_charge_paise:     { type: integer, format: int64, minimum: 0 }
-        customer_charge_paise: { type: integer, format: int64, minimum: 0, description: 'The charge owed by the customer; omitted = the company''s `payment.cheque_bounce_charge_paise`.' }
+        customer_charge_paise: { type: integer, format: int64, minimum: 0, description: 'The charge owed by the customer; omitted = the company''s `payment.cheque_bounce_charge_paise`; 0 waives it.' }
+        charged_order_id:      { type: string, format: uuid, description: 'The order whose receivable owes the charge, fixed now (a later change of the allocations never moves or drops it). One of the orders the cheque pays; for a cheque that pays none, any open order of the customer (422 `allocation_order_invalid` otherwise). Omitted = the first (by id) allocated order that is invoiced, else the first allocated order. A charge with no order is 422 `bounce_charge_needs_order` (name one or waive it with 0).' }
 
     ReturnChequeRequest:
       type: object

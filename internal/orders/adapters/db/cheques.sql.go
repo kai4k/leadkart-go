@@ -201,7 +201,7 @@ func (q *Queries) InsertChequeAllocation(ctx context.Context, arg InsertChequeAl
 }
 
 const listChequeAllocations = `-- name: ListChequeAllocations :many
-SELECT cheque_id, order_id, amount_paise
+SELECT cheque_id, order_id, amount_paise, created_by_membership_id
 FROM   orders.cheque_allocations
 WHERE  tenant_id = $1 AND cheque_id = ANY($2::uuid[])
 ORDER  BY cheque_id, order_id
@@ -213,9 +213,10 @@ type ListChequeAllocationsParams struct {
 }
 
 type ListChequeAllocationsRow struct {
-	ChequeID    pgtype.UUID
-	OrderID     pgtype.UUID
-	AmountPaise int64
+	ChequeID              pgtype.UUID
+	OrderID               pgtype.UUID
+	AmountPaise           int64
+	CreatedByMembershipID pgtype.UUID
 }
 
 func (q *Queries) ListChequeAllocations(ctx context.Context, arg ListChequeAllocationsParams) ([]ListChequeAllocationsRow, error) {
@@ -227,7 +228,12 @@ func (q *Queries) ListChequeAllocations(ctx context.Context, arg ListChequeAlloc
 	var items []ListChequeAllocationsRow
 	for rows.Next() {
 		var i ListChequeAllocationsRow
-		if err := rows.Scan(&i.ChequeID, &i.OrderID, &i.AmountPaise); err != nil {
+		if err := rows.Scan(
+			&i.ChequeID,
+			&i.OrderID,
+			&i.AmountPaise,
+			&i.CreatedByMembershipID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -240,7 +246,7 @@ func (q *Queries) ListChequeAllocations(ctx context.Context, arg ListChequeAlloc
 
 const listChequeReturns = `-- name: ListChequeReturns :many
 SELECT id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on, bank_charge_paise,
-       customer_charge_paise, notice_sent_on, notice_served_on, settled_on, complaint_filed_on,
+       customer_charge_paise, charged_order_id, notice_sent_on, notice_served_on, settled_on, complaint_filed_on,
        created_by_membership_id, recorded_at
 FROM orders.cheque_returns
 WHERE  tenant_id = $1 AND cheque_id = ANY($2::uuid[])
@@ -252,15 +258,34 @@ type ListChequeReturnsParams struct {
 	ChequeIds []pgtype.UUID
 }
 
-func (q *Queries) ListChequeReturns(ctx context.Context, arg ListChequeReturnsParams) ([]OrdersChequeReturn, error) {
+type ListChequeReturnsRow struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	ChequeID              pgtype.UUID
+	Presentation          int32
+	Reason                string
+	S138Eligible          bool
+	MemoReceivedOn        pgtype.Date
+	BankChargePaise       int64
+	CustomerChargePaise   int64
+	ChargedOrderID        pgtype.UUID
+	NoticeSentOn          pgtype.Date
+	NoticeServedOn        pgtype.Date
+	SettledOn             pgtype.Date
+	ComplaintFiledOn      pgtype.Date
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+}
+
+func (q *Queries) ListChequeReturns(ctx context.Context, arg ListChequeReturnsParams) ([]ListChequeReturnsRow, error) {
 	rows, err := q.db.Query(ctx, listChequeReturns, arg.TenantID, arg.ChequeIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []OrdersChequeReturn
+	var items []ListChequeReturnsRow
 	for rows.Next() {
-		var i OrdersChequeReturn
+		var i ListChequeReturnsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -271,6 +296,7 @@ func (q *Queries) ListChequeReturns(ctx context.Context, arg ListChequeReturnsPa
 			&i.MemoReceivedOn,
 			&i.BankChargePaise,
 			&i.CustomerChargePaise,
+			&i.ChargedOrderID,
 			&i.NoticeSentOn,
 			&i.NoticeServedOn,
 			&i.SettledOn,
@@ -416,18 +442,18 @@ func (q *Queries) UpdateChequeState(ctx context.Context, arg UpdateChequeStatePa
 const upsertChequeReturn = `-- name: UpsertChequeReturn :exec
 INSERT INTO orders.cheque_returns (
     id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on,
-    bank_charge_paise, customer_charge_paise, created_by_membership_id, recorded_at
+    bank_charge_paise, customer_charge_paise, charged_order_id, created_by_membership_id, recorded_at
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7,
-    $8, $9,
-    $10, $11
+    $8, $9, $10,
+    $11, $12
 )
 ON CONFLICT (tenant_id, cheque_id, presentation) DO UPDATE SET
-    notice_sent_on     = $12,
-    notice_served_on   = $13,
-    settled_on         = $14,
-    complaint_filed_on = $15
+    notice_sent_on     = $13,
+    notice_served_on   = $14,
+    settled_on         = $15,
+    complaint_filed_on = $16
 `
 
 type UpsertChequeReturnParams struct {
@@ -440,6 +466,7 @@ type UpsertChequeReturnParams struct {
 	MemoReceivedOn      pgtype.Date
 	BankChargePaise     int64
 	CustomerChargePaise int64
+	ChargedOrderID      pgtype.UUID
 	RecordedBy          pgtype.UUID
 	RecordedAt          pgtype.Timestamptz
 	NoticeSentOn        pgtype.Date
@@ -460,6 +487,7 @@ func (q *Queries) UpsertChequeReturn(ctx context.Context, arg UpsertChequeReturn
 		arg.MemoReceivedOn,
 		arg.BankChargePaise,
 		arg.CustomerChargePaise,
+		arg.ChargedOrderID,
 		arg.RecordedBy,
 		arg.RecordedAt,
 		arg.NoticeSentOn,

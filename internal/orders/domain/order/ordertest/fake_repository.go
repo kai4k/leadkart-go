@@ -7,6 +7,7 @@ package ordertest
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -57,6 +58,19 @@ func (r *FakeRepository) GetByID(
 		return nil, order.ErrNotFound
 	}
 	return o, nil
+}
+
+// GetByIDs satisfies [order.Repository].
+func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []order.ID) ([]*order.Order, error) {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	out := make([]*order.Order, 0, len(sorted))
+	for _, id := range slices.Compact(sorted) {
+		if o, ok := r.Store[id]; ok && o.TenantID() == tenantID {
+			out = append(out, o)
+		}
+	}
+	return out, nil
 }
 
 // UpdateByID satisfies [order.Repository].

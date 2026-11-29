@@ -150,7 +150,7 @@ func TestLifecycle(t *testing.T) {
 	if len(r) != 1 || !r[0].S138Eligible || r[0].Presentation != 1 {
 		t.Fatalf("returns = %+v", r)
 	}
-	if err := c.Allocate(nil); err != nil {
+	if err := c.Allocate(nil, "m1"); err != nil {
 		t.Fatalf("a bounced cheque's allocations stay editable: %v", err)
 	}
 	if err := c.Represent(day("2026-12-20"), "m1"); err != nil {
@@ -168,8 +168,81 @@ func TestLifecycle(t *testing.T) {
 	if err := c.Clear(day("2026-12-22")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Allocate([]cheque.Allocation{{OrderID: "o1", AmountPaise: 1}}); !errors.Is(err, cheque.ErrInvalidTransition) {
-		t.Fatalf("allocations after clearance: %v", err)
+}
+
+// After clearance only the unallocated rest can be allocated: the cleared lines are fixed, and the new
+// lines are what the handler pays at once (RCV-I1). Who allocated a line is kept while it is unchanged.
+func TestAllocate_AfterClearanceOnlyTheRest(t *testing.T) {
+	t.Parallel()
+	c := mustNew(t, func(in *cheque.NewInput) { in.Allocations = []cheque.Allocation{{OrderID: "o1", AmountPaise: 60000}} })
+	must(t, c.Deposit(day("2026-12-10")))
+	must(t, c.Clear(day("2026-12-11")))
+	before := c.Allocations()
+	if before[0].By != "m1" {
+		t.Fatalf("the recorder allocated the first line: %+v", before)
+	}
+	for name, allocs := range map[string][]cheque.Allocation{
+		"lower a cleared line": {{OrderID: "o1", AmountPaise: 50000}},
+		"raise a cleared line": {{OrderID: "o1", AmountPaise: 70000}},
+		"drop a cleared line":  {{OrderID: "o2", AmountPaise: 40000}},
+		"move it to another":   {},
+	} {
+		if err := c.Allocate(allocs, "m2"); !errors.Is(err, cheque.ErrClearedLineFixed) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	if err := c.Allocate([]cheque.Allocation{{OrderID: "o1", AmountPaise: 60000}, {OrderID: "o2", AmountPaise: 40001}}, "m2"); !errors.Is(err, cheque.ErrAllocationExceeds) {
+		t.Fatalf("more than the rest: %v", err)
+	}
+	must(t, c.Allocate([]cheque.Allocation{{OrderID: "o1", AmountPaise: 60000}, {OrderID: "o2", AmountPaise: 40000}}, "m2"))
+	added := c.AddedLines(before)
+	if len(added) != 1 || added[0].OrderID != "o2" || added[0].By != "m2" || c.UnallocatedPaise() != 0 {
+		t.Fatalf("added = %+v, unallocated = %d", added, c.UnallocatedPaise())
+	}
+	for _, a := range c.Allocations() {
+		if a.OrderID == "o1" && a.By != "m1" {
+			t.Fatalf("the unchanged line keeps who allocated it: %+v", a)
+		}
+	}
+	// a settled or handed-back cheque's allocations are fixed outright
+	d := mustNew(t, nil)
+	must(t, d.ReturnToDrawer(day("2026-12-02"), "paid by UPI"))
+	if err := d.Allocate(nil, "m2"); !errors.Is(err, cheque.ErrInvalidTransition) {
+		t.Fatalf("handed back: %v", err)
+	}
+}
+
+// The customer charge of a bounce is fixed on one order when it is recorded (RCV-I3): one of the orders
+// the cheque pays; a charge with no order is refused; no charge needs no order.
+func TestBounce_ChargeIsFixedOnAnOrder(t *testing.T) {
+	t.Parallel()
+	bounce := func(c *cheque.Cheque, charge int64, order string) error {
+		must(t, c.Deposit(day("2026-12-10")))
+		return c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonInsufficientFunds, MemoReceivedOn: day("2026-12-12"),
+			CustomerChargePaise: charge, ChargedOrderID: order, By: "m1"})
+	}
+	if err := bounce(mustNew(t, nil), 500, ""); !errors.Is(err, cheque.ErrChargeNeedsOrder) {
+		t.Fatalf("a charge with no order: %v", err)
+	}
+	paysO1 := func(in *cheque.NewInput) { in.Allocations = []cheque.Allocation{{OrderID: "o1", AmountPaise: 100}} }
+	if err := bounce(mustNew(t, paysO1), 500, "o9"); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("a charge on an order the cheque does not pay: %v", err)
+	}
+	c := mustNew(t, paysO1)
+	must(t, bounce(c, 500, "o1"))
+	must(t, c.Allocate(nil, "m1"))
+	if got := c.Returns()[0]; got.ChargedOrderID != "o1" || got.RecordedBy != "m1" {
+		t.Fatalf("the charge stays on its order after re-allocation: %+v", got)
+	}
+	free := mustNew(t, nil)
+	must(t, bounce(free, 0, "o1"))
+	if free.Returns()[0].ChargedOrderID != "" {
+		t.Fatal("no charge, no charged order")
+	}
+	open := mustNew(t, nil)
+	must(t, bounce(open, 500, "o7"))
+	if open.Returns()[0].ChargedOrderID != "o7" {
+		t.Fatal("a cheque that pays no order takes the order the caller names")
 	}
 }
 

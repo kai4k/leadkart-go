@@ -86,6 +86,42 @@ func (r *OrderRepository) GetByID(ctx context.Context, tenantID tenant.ID, id or
 	return out, nil
 }
 
+// GetByIDs returns the orders of ids in the tenant, in id order, in one read. Joins the transaction in
+// ctx when there is one.
+func (r *OrderRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []order.ID) ([]*order.Order, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		u, perr := parseUUID("order id", id.String())
+		if perr != nil {
+			return nil, perr
+		}
+		list = append(list, u)
+	}
+	var out []*order.Order
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, gerr := r.q.WithTx(tx).GetOrdersByIDs(ctx, db.GetOrdersByIDsParams{TenantID: tid, Ids: list})
+		if gerr != nil {
+			return fmt.Errorf("orders repo: get orders: %w", gerr)
+		}
+		for _, row := range rows {
+			o, herr := orderRowToAggregate(row)
+			if herr != nil {
+				return herr
+			}
+			out = append(out, o)
+		}
+		return nil
+	})
+	return out, err
+}
+
 // UpdateByID runs the UpdateFn against a row-locked order.
 func (r *OrderRepository) UpdateByID(
 	ctx context.Context, tenantID tenant.ID, id order.ID,

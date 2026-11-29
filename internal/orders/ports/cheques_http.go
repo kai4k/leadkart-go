@@ -32,6 +32,8 @@ const (
 	errCodeInvalidChequeState   = "invalid_cheque_transition"
 	errCodeInvalidChequeDate    = "invalid_date"
 	errCodeChequeLeadNotInScope = "lead_not_found"
+	errCodeChargeNeedsOrder     = "bounce_charge_needs_order"
+	errCodeClearedLineFixed     = "cheque_allocation_fixed"
 )
 
 func parseChequeID(w http.ResponseWriter, r *http.Request) (cheque.ID, bool) {
@@ -80,8 +82,13 @@ func chequeToDto(v query.ChequeView) ChequeDto {
 		out.Allocations = append(out.Allocations, ChequeAllocationDto{OrderID: a.OrderID, AmountPaise: a.AmountPaise})
 	}
 	for _, x := range c.Returns() {
+		var charged *string
+		if x.ChargedOrderID != "" {
+			charged = &x.ChargedOrderID
+		}
 		out.Returns = append(out.Returns, ChequeReturnDto{
-			Presentation: x.Presentation, Reason: string(x.Reason), S138Eligible: x.S138Eligible, MemoReceivedOn: x.MemoReceivedOn.Format(dateLayout),
+			ChargedOrderID: charged,
+			Presentation:   x.Presentation, Reason: string(x.Reason), S138Eligible: x.S138Eligible, MemoReceivedOn: x.MemoReceivedOn.Format(dateLayout),
 			BankChargePaise: x.BankChargePaise, CustomerChargePaise: x.CustomerChargePaise, NoticeSentOn: dateStr(x.NoticeSentOn),
 			NoticeServedOn: dateStr(x.NoticeServedOn), SettledOn: dateStr(x.SettledOn), ComplaintFiledOn: dateStr(x.ComplaintFiledOn),
 		})
@@ -126,6 +133,10 @@ func mapChequeError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationExceeds, "")
 	case errors.Is(err, command.ErrAllocationOrder):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationOrder, "")
+	case errors.Is(err, cheque.ErrClearedLineFixed):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeClearedLineFixed, "the cheque has cleared: its allocated lines are fixed; only the unallocated rest can go to other orders")
+	case errors.Is(err, cheque.ErrChargeNeedsOrder):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeChargeNeedsOrder, "name the order that owes the bounce charge (charged_order_id), or waive it with customer_charge_paise 0")
 	case errors.Is(err, command.ErrFutureDate):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidChequeDate, err.Error())
 	case errors.Is(err, cheque.ErrInvalid):
@@ -304,8 +315,8 @@ func allocationInputs(in []ChequeAllocationDto) []command.AllocationInput {
 }
 
 func handleSetChequeAllocations(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "set cheque allocations", func(ctx context.Context, tid tenant.ID, id cheque.ID, _ membership.ID, req SetChequeAllocationsRequest, _ func(string, string) (time.Time, bool)) error {
-		return a.Commands.SetChequeAllocations.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, Allocations: allocationInputs(req.Allocations)})
+	return chequeWrite(log, a, "set cheque allocations", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req SetChequeAllocationsRequest, _ func(string, string) (time.Time, bool)) error {
+		return a.Commands.SetChequeAllocations.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, Allocations: allocationInputs(req.Allocations), By: by})
 	})
 }
 
@@ -339,9 +350,15 @@ func handleBounceCheque(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return nil
 		}
+		charged := ""
+		if req.ChargedOrderID != "" {
+			if charged, ok = authn.CanonicalID(req.ChargedOrderID); !ok {
+				return command.ErrAllocationOrder // not an order of this customer
+			}
+		}
 		return a.Commands.BounceCheque.Handle(ctx, command.BounceChequeCommand{
 			TenantID: tid, ChequeID: id, On: on, Reason: cheque.ReturnReason(req.Reason), MemoReceivedOn: memo,
-			BankChargePaise: req.BankChargePaise, CustomerChargePaise: req.CustomerChargePaise, By: by,
+			BankChargePaise: req.BankChargePaise, CustomerChargePaise: req.CustomerChargePaise, ChargedOrderID: charged, By: by,
 		})
 	})
 }

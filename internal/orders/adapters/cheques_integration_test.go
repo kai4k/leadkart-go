@@ -25,7 +25,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -87,6 +89,15 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	require.NoError(t, err)
 	require.Len(t, got.Returns(), 1)
 	require.EqualValues(t, 500, got.Returns()[0].BankChargePaise)
+	require.Equal(t, inv.OrderID().String(), got.Returns()[0].ChargedOrderID, "the charge is fixed on the invoiced order at the bounce")
+
+	// re-allocating the bounced cheque never drops or moves the charge (RCV-I3)
+	setAlloc := command.NewSetChequeAllocationsHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
+	require.NoError(t, setAlloc.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Equal(t, total+charge, r.OutstandingPaise, "the charge stays owed with no allocation left")
+	require.NoError(t, setAlloc.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor,
+		Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: total}}}))
 
 	require.NoError(t, represent.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
 	r, _ = store.Get(ctx, tid, invID.String())
@@ -213,6 +224,60 @@ func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
 		}
 	}
 	require.True(t, afterClearance, "the event says the cheque had cleared")
+}
+
+// The unallocated rest of a cleared cheque goes to another order of the customer, and its payment is
+// written in the same transaction as the allocation (RCV-I1), on the presentation that cleared.
+func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	orders := adapters.NewOrderRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	first, err := orders.GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	second, err := order.New(order.NewInput{NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid,
+		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(first.CustomerLeadID().String()),
+		ConfirmedItems: []quotation.LineItem{sampleLineItem()}, CreatedByMembershipID: actor, Now: nowUTC()})
+	require.NoError(t, err)
+	require.NoError(t, orders.Add(ctx, second))
+	today := expiry.BusinessDay(time.Now(), 330)
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+
+	id, err := command.NewRecordChequeHandler(cheques, orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: first.CustomerLeadID().String(), Number: "007101", DraweeBank: "Axis Bank", DrawerName: "Verma Pharma",
+		AmountPaise: inv.GrandTotalPaise() + 25000, ChequeDate: today,
+		Allocations: []command.AllocationInput{{OrderID: first.ID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,
+	})
+	require.NoError(t, err)
+	require.NoError(t, command.NewDepositChequeHandler(cheques, policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, command.NewClearChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID).Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+
+	set := command.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, policy, nil, newPayID)
+	require.NoError(t, set.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor, Allocations: []command.AllocationInput{
+		{OrderID: first.ID().String(), AmountPaise: inv.GrandTotalPaise()}, {OrderID: second.ID().String(), AmountPaise: 25000},
+	}}))
+	paid, err := payments.ListByOrder(ctx, tid, second.ID())
+	require.NoError(t, err)
+	require.Len(t, paid, 1, "the rest's payment is written with the allocation")
+	require.EqualValues(t, 25000, paid[0].AmountPaise())
+	require.Equal(t, payment.KindToken, paid[0].Kind(), "the second order had no token yet: the rest pays it")
+	got, err := orders.GetByID(ctx, tid, second.ID())
+	require.NoError(t, err)
+	require.Equal(t, order.StateTokenPaid, got.State())
+	c, err := cheques.GetByID(ctx, tid, id)
+	require.NoError(t, err)
+	require.Zero(t, c.UnallocatedPaise())
+	require.ErrorIs(t, set.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor, Allocations: []command.AllocationInput{
+		{OrderID: second.ID().String(), AmountPaise: 25000},
+	}}), cheque.ErrClearedLineFixed, "a cleared line cannot be dropped")
 }
 
 // A handed-back cheque frees its (bank, number); a cheque dated in the future cannot be deposited.

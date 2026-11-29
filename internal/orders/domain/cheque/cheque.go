@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -102,10 +103,13 @@ func (r ReturnReason) IsValid() bool {
 // S138Eligible reports whether a return for this reason can found a Section 138 complaint.
 func (r ReturnReason) S138Eligible() bool { return r.IsValid() && r != ReasonTechnical }
 
-// Allocation is the part of a cheque that pays one order (the balance, kind "full").
+// Allocation is the part of a cheque that pays one order (a token or the balance; the kind is derived
+// at clearance from the order's state).
 type Allocation struct {
 	OrderID     string
 	AmountPaise int64
+	// By is the member who allocated this line (kept while the line is unchanged).
+	By membership.ID
 }
 
 // Return is one bounce of a cheque. Facts only; see [ClockOf] for the derived deadlines.
@@ -116,11 +120,16 @@ type Return struct {
 	MemoReceivedOn      time.Time
 	BankChargePaise     int64
 	CustomerChargePaise int64
-	NoticeSentOn        *time.Time
-	NoticeServedOn      *time.Time
-	SettledOn           *time.Time
-	ComplaintFiledOn    *time.Time
-	RecordedAt          time.Time
+	// ChargedOrderID is the order whose receivable owes CustomerChargePaise, fixed when the bounce is
+	// recorded (a later change of the allocations never moves or drops it); "" when there is no charge.
+	ChargedOrderID   string
+	NoticeSentOn     *time.Time
+	NoticeServedOn   *time.Time
+	SettledOn        *time.Time
+	ComplaintFiledOn *time.Time
+	RecordedAt       time.Time
+	// RecordedBy is the member who recorded the return memo.
+	RecordedBy membership.ID
 }
 
 var (
@@ -212,7 +221,7 @@ func New(in NewInput) (*Cheque, error) {
 		receivedOn: in.ReceivedOn, state: StateInHand, presentations: 1, notes: strings.TrimSpace(in.Notes),
 		createdBy: in.CreatedBy, recordedAt: in.Now,
 	}
-	if err := c.Allocate(in.Allocations); err != nil {
+	if err := c.Allocate(in.Allocations, in.CreatedBy); err != nil {
 		return nil, err
 	}
 	c.events = nil // the recorded event below says it all
@@ -249,11 +258,22 @@ func FreshFrom(today time.Time) time.Time {
 	return d
 }
 
-// Allocate replaces the orders this cheque pays. Allowed until the cheque is cleared; the
-// sum may not exceed the amount (the rest is unallocated and can be allocated later).
-func (c *Cheque) Allocate(allocs []Allocation) error {
-	if c.state == StateCleared || c.state == StateReturned || c.state == StateSettled {
+// ErrClearedLineFixed is returned when an allocation change would lower, raise or remove a line of a
+// cheque that already cleared: that line's payment is written. Map to 422.
+var ErrClearedLineFixed = errors.New("cheque: a cleared cheque's allocated lines are fixed; only its unallocated rest can go to other orders")
+
+// Allocate replaces the orders this cheque pays, as member by. Any line may change until the cheque
+// clears. After clearance only the UNALLOCATED REST can be allocated: every existing line must stay as
+// it is ([ErrClearedLineFixed]) and new lines name other orders; the caller writes the payment of each
+// new line at once ([Cheque.AddedLines]). A handed-back or settled cheque's allocations are fixed. The sum
+// may not exceed the amount (the rest is unallocated and can be allocated later).
+func (c *Cheque) Allocate(allocs []Allocation, by membership.ID) error {
+	if c.state == StateReturned || c.state == StateSettled {
 		return fmt.Errorf("%w: a %s cheque's allocations are fixed", ErrInvalidTransition, c.state)
+	}
+	held := make(map[string]Allocation, len(c.allocations))
+	for _, a := range c.allocations {
+		held[a.OrderID] = a
 	}
 	var sum int64
 	seen := map[string]bool{}
@@ -267,7 +287,20 @@ func (c *Cheque) Allocate(allocs []Allocation) error {
 		}
 		seen[a.OrderID] = true
 		sum += a.AmountPaise
+		a.By = by
+		if old, ok := held[a.OrderID]; ok && old.AmountPaise == a.AmountPaise {
+			a.By = old.By // an unchanged line keeps who allocated it
+		} else if ok && c.state == StateCleared {
+			return ErrClearedLineFixed
+		}
 		out = append(out, a)
+	}
+	if c.state == StateCleared {
+		for order := range held {
+			if !seen[order] {
+				return ErrClearedLineFixed
+			}
+		}
 	}
 	if sum > c.amountPaise {
 		return ErrAllocationExceeds
@@ -275,6 +308,18 @@ func (c *Cheque) Allocate(allocs []Allocation) error {
 	c.allocations = out
 	c.recordEvent(AllocatedEvent{base: c.stamp(c.recordedAt), Allocations: c.Allocations()})
 	return nil
+}
+
+// AddedLines is the lines of the cheque that were not among before (by order): after an allocation of
+// a cleared cheque's rest, the lines whose payments are still to be written.
+func (c *Cheque) AddedLines(before []Allocation) []Allocation {
+	var out []Allocation
+	for _, a := range c.allocations {
+		if !slices.ContainsFunc(before, func(b Allocation) bool { return b.OrderID == a.OrderID }) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (c *Cheque) requireState(want State, to string) error {
@@ -340,10 +385,17 @@ type BounceInput struct {
 	MemoReceivedOn      time.Time
 	BankChargePaise     int64
 	CustomerChargePaise int64
-	Now                 time.Time
+	// ChargedOrderID is the order that owes the customer charge: one of the cheque's allocated orders, or
+	// (a cheque that pays no order) any order of the customer the caller checked. Required when
+	// CustomerChargePaise > 0 ([ErrChargeNeedsOrder]); ignored when there is no charge.
+	ChargedOrderID string
+	Now            time.Time
 	// By is the member who recorded the return memo (Tasks gives the follow-up to them).
 	By membership.ID
 }
+
+// ErrChargeNeedsOrder is returned for a customer bounce charge with no order to owe it on. Map to 422.
+var ErrChargeNeedsOrder = errors.New("cheque: a customer bounce charge needs an order to be owed on")
 
 // Bounce records the bank's return of a deposited cheque, or of a CLEARED one whose return memo came
 // late (a bounce after clearance: the caller then reverses the payments the clearance wrote, see
@@ -376,17 +428,35 @@ func (c *Cheque) Bounce(in BounceInput) error {
 			return err
 		}
 	}
+	charged, err := chargedOrderOf(c.allocations, in)
+	if err != nil {
+		return err
+	}
 	c.state, c.bouncedOn = StateBounced, &in.On
 	c.returns = append(c.returns, Return{
 		Presentation: c.presentations, Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(),
 		MemoReceivedOn: in.MemoReceivedOn, BankChargePaise: in.BankChargePaise,
-		CustomerChargePaise: in.CustomerChargePaise, RecordedAt: in.Now,
+		CustomerChargePaise: in.CustomerChargePaise, ChargedOrderID: charged, RecordedAt: in.Now, RecordedBy: in.By,
 	})
 	c.recordEvent(BouncedEvent{
 		base: c.stamp(in.On), Presentation: c.presentations, Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(), AmountPaise: c.amountPaise,
 		MemoReceivedOn: in.MemoReceivedOn, By: in.By, AfterClearance: afterClearance,
 	})
 	return nil
+}
+
+// chargedOrderOf is the order the customer charge is fixed on: none without a charge; with one, the
+// order named, which must be one of the allocated orders when the cheque pays any.
+func chargedOrderOf(allocs []Allocation, in BounceInput) (string, error) {
+	switch {
+	case in.CustomerChargePaise == 0:
+		return "", nil
+	case in.ChargedOrderID == "":
+		return "", ErrChargeNeedsOrder
+	case len(allocs) > 0 && !slices.ContainsFunc(allocs, func(a Allocation) bool { return a.OrderID == in.ChargedOrderID }):
+		return "", invalid("the bounce charge goes on one of the orders the cheque pays")
+	}
+	return in.ChargedOrderID, nil
 }
 
 func (c *Cheque) clearedOnIf(cleared bool) *time.Time {

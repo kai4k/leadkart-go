@@ -101,7 +101,10 @@ func TestDepositSlip_MakeDepositAndClearAllButOne(t *testing.T) {
 	require.Equal(t, cheque.StateCleared, gotA.State())
 	require.Equal(t, cheque.StateDeposited, gotB.State(), "the excepted cheque is left for the accountant to bounce or clear")
 	// the accountant bounces b, then clears the whole slip again: nothing left to clear, nothing breaks
-	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: b, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
+	// (it pays no order, so the company's bounce charge needs an order named, or is waived)
+	require.ErrorIs(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: b, Reason: cheque.ReasonInsufficientFunds, By: r.actor}), cheque.ErrChargeNeedsOrder)
+	waive := int64(0)
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: b, Reason: cheque.ReasonInsufficientFunds, CustomerChargePaise: &waive, By: r.actor}))
 	require.NoError(t, r.clearAll.Handle(t.Context(), command.ClearDepositSlipCommand{TenantID: r.tid, SlipID: slipID, By: r.actor}))
 	gotB, _ = r.cheques.GetByID(t.Context(), r.tid, b)
 	require.Equal(t, cheque.StateBounced, gotB.State(), "a cheque that is no longer deposited is skipped, not cleared")

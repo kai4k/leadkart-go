@@ -228,6 +228,59 @@ func TestCheque_BalanceChequeBouncingAfterClearanceKeepsTheOrderState(t *testing
 	require.NotEqual(t, order.StateQuotationApproved, got.State())
 }
 
+func (r *chequeRig) addOrder(t *testing.T) order.ID {
+	t.Helper()
+	o, err := order.New(order.NewInput{NumberSeq: 2, ID: order.ID(uuid.NewString()), TenantID: r.tid,
+		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(r.lead),
+		ConfirmedItems:        []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100}},
+		CreatedByMembershipID: r.actor, Now: now()})
+	require.NoError(t, err)
+	require.NoError(t, r.orders.Add(t.Context(), o))
+	return o.ID()
+}
+
+// The unallocated rest of a CLEARED cheque can be allocated, and its payment is written at once: the
+// money is in the bank (RCV-I1). The cleared line itself is fixed.
+func TestCheque_ClearedRestIsAllocatedAndPaidAtOnce(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004550", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 60000}))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+
+	second := r.addOrder(t)
+	other := membership.ID(uuid.NewString())
+	set := command.NewSetChequeAllocationsHandler(fakeUoW{}, r.cheques, r.payments, r.orders, terms30(), r.clock(), func() payment.ID { return payment.ID(uuid.NewString()) })
+	require.ErrorIs(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,
+		Allocations: []command.AllocationInput{{OrderID: r.orderID.String(), AmountPaise: 50000}}}), cheque.ErrClearedLineFixed)
+	require.NoError(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,
+		Allocations: []command.AllocationInput{{OrderID: r.orderID.String(), AmountPaise: 60000}, {OrderID: second.String(), AmountPaise: 40000}}}))
+
+	paid, err := r.payments.ListByOrder(t.Context(), r.tid, second)
+	require.NoError(t, err)
+	require.Len(t, paid, 1, "the new line's payment is written with the allocation")
+	require.EqualValues(t, 40000, paid[0].AmountPaise())
+	require.Equal(t, id.String(), paid[0].ChequeID())
+	require.Equal(t, 1, paid[0].ChequePresentation())
+	require.Equal(t, other, paid[0].RecordedByMembership())
+	first, _ := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.Len(t, first, 1, "the cleared line is not paid twice")
+	c, _ := r.cheques.GetByID(t.Context(), r.tid, id)
+	require.Zero(t, c.UnallocatedPaise())
+}
+
+// A cancelled order is owed nothing: a cheque cannot be allocated to it (RCV-M12).
+func TestCheque_CancelledOrderCannotBeAllocated(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
+		return true, o.Cancel("customer withdrew", r.actor, now())
+	}))
+	_, err := r.record.Handle(t.Context(), r.newCmd("004551", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 1}))
+	require.ErrorIs(t, err, command.ErrAllocationOrder)
+}
+
 // A date the client sends is never after the company's business day: a PDC cannot be deposited "on its
 // date" ahead of time, and no memo, notice or settlement is dated tomorrow (RCV-I4).
 func TestCheque_DatesAfterTheBusinessDayAreRefused(t *testing.T) {
@@ -254,7 +307,8 @@ func TestCheque_DatesAfterTheBusinessDayAreRefused(t *testing.T) {
 	require.ErrorIs(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: due, On: tomorrow, By: r.actor}), command.ErrFutureDate)
 	require.ErrorIs(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: due, Reason: cheque.ReasonTechnical, MemoReceivedOn: tomorrow, By: r.actor}), command.ErrFutureDate,
 		"a memo received tomorrow")
-	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: due, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
+	charged := r.orderID.String() // the cheque pays no order: the charge is put on one of the customer's
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: due, Reason: cheque.ReasonInsufficientFunds, ChargedOrderID: charged, By: r.actor}))
 	notice := command.NewChequeNoticeHandler(r.cheques, terms30(), r.clock())
 	require.ErrorIs(t, notice.Handle(t.Context(), command.ChequeNoticeCommand{TenantID: r.tid, ChequeID: due, ServedOn: &tomorrow, By: r.actor}), command.ErrFutureDate,
 		"served tomorrow")
