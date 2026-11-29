@@ -1,0 +1,111 @@
+package purchaseorder_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
+)
+
+var now = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+
+func lines() []purchaseorder.LineInput {
+	return []purchaseorder.LineInput{
+		{Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 100, FreeQty: 10, RatePaise: 5000, GSTRateBps: 1200},
+		{Kind: purchaseorder.LineMaterial, ItemID: ids.NewV7().String(), OrderedQty: 500, RatePaise: 200, GSTRateBps: 1800},
+	}
+}
+
+func draft(t *testing.T) *purchaseorder.PurchaseOrder {
+	t.Helper()
+	po, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+		NumberSeq: 1, Actor: membership.ID(ids.NewV7().String()), Now: now,
+		Details: purchaseorder.Details{SupplierID: ids.NewV7().String(), Lines: lines()}})
+	require.NoError(t, err)
+	return po
+}
+
+func TestNew_TotalsAndNumbering(t *testing.T) {
+	t.Parallel()
+	po := draft(t)
+	require.Equal(t, purchaseorder.StateDraft, po.State())
+	require.Len(t, po.Lines(), 2)
+	require.Equal(t, 2, po.Lines()[1].LineNo)
+	// 100 x 50.00 = 5000.00 + 12% = 5600.00; 500 x 2.00 = 1000.00 + 18% = 1180.00 (the free units cost nothing)
+	require.EqualValues(t, 560000+118000, po.Total())
+}
+
+func TestNew_Refusals(t *testing.T) {
+	t.Parallel()
+	in := purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+		NumberSeq: 1, Actor: membership.ID(ids.NewV7().String()), Now: now,
+		Details: purchaseorder.Details{SupplierID: ids.NewV7().String()}}
+	_, err := purchaseorder.New(in)
+	require.ErrorIs(t, err, purchaseorder.ErrInvalid, "a PO without lines")
+	in.Details.Lines = []purchaseorder.LineInput{{Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 0, RatePaise: 1}}
+	_, err = purchaseorder.New(in)
+	require.ErrorIs(t, err, purchaseorder.ErrInvalid, "zero quantity")
+	in.Details.Lines = []purchaseorder.LineInput{{Kind: "gift", ItemID: ids.NewV7().String(), OrderedQty: 1}}
+	_, err = purchaseorder.New(in)
+	require.ErrorIs(t, err, purchaseorder.ErrInvalid, "unknown kind")
+}
+
+func TestLifecycle(t *testing.T) {
+	t.Parallel()
+	po := draft(t)
+	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 1}}, 0, now), purchaseorder.ErrNotReceivable, "a draft takes no goods")
+	require.NoError(t, po.Edit(purchaseorder.Details{SupplierID: po.SupplierID(), Lines: lines()[:1]}, now))
+	require.Len(t, po.Lines(), 1)
+	require.NoError(t, po.Place(now))
+	require.ErrorIs(t, po.Place(now), purchaseorder.ErrInvalidTransition)
+	require.ErrorIs(t, po.Edit(purchaseorder.Details{SupplierID: po.SupplierID(), Lines: lines()}, now), purchaseorder.ErrInvalidTransition, "a placed order is not edited")
+	require.NoError(t, po.Cancel("ordered twice", now))
+	require.Equal(t, purchaseorder.StateCancelled, po.State())
+	require.ErrorIs(t, po.Place(now), purchaseorder.ErrInvalidTransition)
+}
+
+func TestApplyReceipt_PartThenFull(t *testing.T) {
+	t.Parallel()
+	po := draft(t)
+	require.NoError(t, po.Place(now))
+	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 60, Free: 6}}, 0, now))
+	require.Equal(t, purchaseorder.StatePartReceived, po.State())
+	require.ErrorIs(t, po.Cancel("too late", now), purchaseorder.ErrInvalidTransition, "a part-received order is short-closed, not cancelled")
+	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 40, Free: 4}, {LineNo: 2, Qty: 500}}, 0, now))
+	require.Equal(t, purchaseorder.StateReceived, po.State())
+	l, ok := po.Line(1)
+	require.True(t, ok)
+	require.EqualValues(t, 100, l.ReceivedQty)
+	require.EqualValues(t, 10, l.ReceivedFreeQty)
+}
+
+func TestApplyReceipt_OverReceiptGuard(t *testing.T) {
+	t.Parallel()
+	po := draft(t)
+	require.NoError(t, po.Place(now))
+	err := po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 101, Free: 10}}, 0, now)
+	require.ErrorIs(t, err, purchaseorder.ErrOverReceipt)
+	l, _ := po.Line(1)
+	require.Zero(t, l.ReceivedQty, "a refused receipt changes nothing")
+	require.Equal(t, purchaseorder.StatePlaced, po.State())
+	// 5% excess is tolerated when the company allows it: 110 ordered + free, 115 fits
+	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 105, Free: 10}}, 500, now))
+	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 9, Qty: 1}}, 0, now), purchaseorder.ErrInvalid)
+}
+
+func TestShortClose(t *testing.T) {
+	t.Parallel()
+	po := draft(t)
+	require.ErrorIs(t, po.ShortClose("x", now), purchaseorder.ErrInvalidTransition, "a draft is cancelled, not short-closed")
+	require.NoError(t, po.Place(now))
+	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 10}}, 0, now))
+	require.ErrorIs(t, po.ShortClose(" ", now), purchaseorder.ErrInvalid, "a reason is required")
+	require.NoError(t, po.ShortClose("supplier out of stock", now))
+	require.Equal(t, purchaseorder.StateShortClosed, po.State())
+	require.False(t, po.State().Receivable())
+}

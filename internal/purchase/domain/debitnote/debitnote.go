@@ -1,0 +1,251 @@
+// Package debitnote owns the [DebitNote] aggregate (DN-0001): what the company sends back or
+// claims from a supplier. Reasons: expired and damaged (goods go back, taken from quarantine through
+// Inventory's return_to_maker), short (the supplier billed more than it sent) and rate_difference
+// (billed above the agreed rate); the last two have no stock lines.
+//
+// A debit note is a commercial document. It lowers the outstanding amount of the bill it names. The
+// ITC reversal follows the supplier's own GST credit note, whose number is recorded on this note
+// when the supplier sends it ([DebitNote.RecordCreditNote]).
+package debitnote
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
+)
+
+// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
+var ErrInvalid = errors.New("debitnote: invalid")
+
+// MaxLines bounds a document.
+const MaxLines = 100
+
+// ID is the debit note primary key (UUIDv7).
+type ID string
+
+// String returns the UUID string.
+func (i ID) String() string { return string(i) }
+
+// Reason is why the note is issued.
+type Reason string
+
+// The closed set of reasons; they match the CHECK of purchase.debit_notes.reason.
+const (
+	ReasonExpired        Reason = "expired"
+	ReasonDamaged        Reason = "damaged"
+	ReasonShort          Reason = "short"
+	ReasonRateDifference Reason = "rate_difference"
+)
+
+// IsValid reports whether r is in the closed set.
+func (r Reason) IsValid() bool {
+	return r == ReasonExpired || r == ReasonDamaged || r == ReasonShort || r == ReasonRateDifference
+}
+
+// ReturnsGoods reports whether the reason sends stock back to the maker.
+func (r Reason) ReturnsGoods() bool { return r == ReasonExpired || r == ReasonDamaged }
+
+// Line is one debited item.
+type Line struct {
+	LineNo      int    `json:"line_no"`
+	ProductID   string `json:"product_id,omitempty"`
+	BatchID     string `json:"batch_id,omitempty"`
+	Description string `json:"description"`
+	HSN         string `json:"hsn"`
+	GSTRateBps  int    `json:"gst_rate_bps"`
+	Qty         int64  `json:"qty"`
+	RatePaise   int64  `json:"rate_paise"`
+}
+
+// Taxable is the amount before GST.
+func (l Line) Taxable() int64 { return l.Qty * l.RatePaise }
+
+// Total is the amount with GST (half-up rounding of the tax).
+func (l Line) Total() int64 {
+	t := l.Taxable()
+	return t + (t*int64(l.GSTRateBps)+5000)/10000
+}
+
+// LineInput is the editable part of a line.
+type LineInput = Line
+
+// NewInput is the constructor input.
+type NewInput struct {
+	ID         ID
+	TenantID   tenant.ID
+	NumberSeq  int64
+	Actor      membership.ID
+	SupplierID string
+	// BillID is the bill whose outstanding amount the note lowers; empty for none.
+	BillID string
+	Reason Reason
+	Lines  []LineInput
+	Now    time.Time
+}
+
+// DebitNote is the aggregate root.
+type DebitNote struct {
+	id                ID
+	tenantID          tenant.ID
+	numberSeq         int64
+	supplierID        string
+	billID            string
+	reason            Reason
+	supplierCreditRef string
+	lines             []Line
+	createdAt         time.Time
+	createdBy         membership.ID
+	events            []Event
+}
+
+func buildLines(reason Reason, in []LineInput) ([]Line, error) {
+	if len(in) == 0 || len(in) > MaxLines {
+		return nil, fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
+	}
+	out := make([]Line, 0, len(in))
+	for i, l := range in {
+		pre := fmt.Sprintf("line %d", i+1)
+		if err := validate.Positive(ErrInvalid, pre+" qty", l.Qty); err != nil {
+			return nil, err
+		}
+		if err := validate.Positive(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
+			return nil, err
+		}
+		if l.GSTRateBps < 0 || l.GSTRateBps > 2800 {
+			return nil, fmt.Errorf("%w: %s: gst_rate_bps must be 0..2800", ErrInvalid, pre)
+		}
+		desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
+		if err != nil {
+			return nil, err
+		}
+		if reason.ReturnsGoods() {
+			if err := validate.UUID(ErrInvalid, pre+" product_id", l.ProductID); err != nil {
+				return nil, err
+			}
+			if err := validate.UUID(ErrInvalid, pre+" batch_id", l.BatchID); err != nil {
+				return nil, err
+			}
+		} else if l.BatchID != "" {
+			return nil, fmt.Errorf("%w: %s: a %s note has no stock lines", ErrInvalid, pre, reason)
+		}
+		out = append(out, Line{LineNo: i + 1, ProductID: l.ProductID, BatchID: l.BatchID, Description: desc, HSN: l.HSN,
+			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise})
+	}
+	return out, nil
+}
+
+// New constructs a debit note.
+func New(in NewInput) (*DebitNote, error) {
+	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+		return nil, err
+	}
+	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+		return nil, err
+	}
+	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+		return nil, err
+	}
+	if err := validate.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
+		return nil, err
+	}
+	if in.BillID != "" {
+		if err := validate.UUID(ErrInvalid, "bill_id", in.BillID); err != nil {
+			return nil, err
+		}
+	}
+	if in.NumberSeq <= 0 || !in.Reason.IsValid() {
+		return nil, fmt.Errorf("%w: number_seq and a known reason are required", ErrInvalid)
+	}
+	lines, err := buildLines(in.Reason, in.Lines)
+	if err != nil {
+		return nil, err
+	}
+	now := in.Now.UTC()
+	d := &DebitNote{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
+		reason: in.Reason, lines: lines, createdAt: now, createdBy: in.Actor}
+	d.recordEvent(ChangedEvent{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, Action: ActionIssued, At: now})
+	return d, nil
+}
+
+// RecordCreditNote notes the supplier's GST credit-note number against this debit note.
+func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
+	r, err := validate.Text(ErrInvalid, "supplier_credit_ref", ref, 100, false)
+	if err != nil {
+		return err
+	}
+	d.supplierCreditRef = r
+	d.recordEvent(ChangedEvent{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, Action: ActionCreditNoteRecorded, At: now.UTC()})
+	return nil
+}
+
+// Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
+type Snapshot struct {
+	ID                ID
+	TenantID          tenant.ID
+	NumberSeq         int64
+	SupplierID        string
+	BillID            string
+	Reason            Reason
+	SupplierCreditRef string
+	Lines             []Line
+	CreatedAt         time.Time
+	CreatedBy         membership.ID
+}
+
+// UnmarshalFromDB rehydrates without validating or emitting events.
+func UnmarshalFromDB(s Snapshot) *DebitNote {
+	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, lines: s.Lines, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+}
+
+// ID returns the primary key.
+func (d *DebitNote) ID() ID { return d.id }
+
+// TenantID returns the owning company.
+func (d *DebitNote) TenantID() tenant.ID { return d.tenantID }
+
+// NumberSeq is the sequence value of the display number (DN-0001).
+func (d *DebitNote) NumberSeq() int64 { return d.numberSeq }
+
+// SupplierID returns the supplier debited.
+func (d *DebitNote) SupplierID() string { return d.supplierID }
+
+// BillID returns the bill the note lowers, or "".
+func (d *DebitNote) BillID() string { return d.billID }
+
+// Reason returns why the note was issued.
+func (d *DebitNote) Reason() Reason { return d.reason }
+
+// SupplierCreditRef returns the supplier's credit-note number, or "".
+func (d *DebitNote) SupplierCreditRef() string { return d.supplierCreditRef }
+
+// Lines returns a copy of the lines.
+func (d *DebitNote) Lines() []Line { return append([]Line(nil), d.lines...) }
+
+// Amount is the value of the note with GST.
+func (d *DebitNote) Amount() int64 {
+	var t int64
+	for _, l := range d.lines {
+		t += l.Total()
+	}
+	return t
+}
+
+// CreatedAt returns the creation instant.
+func (d *DebitNote) CreatedAt() time.Time { return d.createdAt }
+
+// CreatedBy returns the member that issued the note.
+func (d *DebitNote) CreatedBy() membership.ID { return d.createdBy }
+
+// PullEvents drains the recorded domain events.
+func (d *DebitNote) PullEvents() []Event {
+	out := d.events
+	d.events = nil
+	return out
+}
+
+func (d *DebitNote) recordEvent(e Event) { d.events = append(d.events, e) }
