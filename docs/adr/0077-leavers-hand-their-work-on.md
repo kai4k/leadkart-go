@@ -26,3 +26,7 @@ The deactivation carries a handover plan (approach C of the design): identity's 
 - The three manual steps remain for what is left (`needs_owner`) and for a rehire's territory, but are no longer the way to do a normal leave.
 - Quotations, orders, payments and consignment notes follow their lead and need no move. A request waiting on the leaver is already with the next manager up.
 - Known gaps, recorded: notification digests, the lead filter by handover id, and excluding lead-linked tasks from the Tasks job are not built; a lead-linked task is moved with the rest and may be moved again by its lead's own event. The receiver's permission to work the records is checked for auto candidates (identity resolved them) but not for a named member.
+
+## Fitness function
+
+`TestArch_AuthorityWritesGoThroughTheAuthorityWriter` holds that the plan's writes (the status change, the request cancellations, the reports' move) happen inside the authority writer's lock. `TestArch_RouteHasSpecOperation` and `TestArch_BFFRouteGateTable` hold the new route in the spec and the gate table. The behaviour is held by `handover_test.go` (identity), the two `member_handover_test.go` files (CRM, Tasks), `member_handover_pg_integration_test.go` and `cmd/api/leaver_handover_e2e_test.go`.
