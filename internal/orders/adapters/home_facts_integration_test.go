@@ -249,8 +249,8 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state IN ('complete', 'invoiced', 'dispatched')`,
-		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity)
-		 SELECT i.tenant_id, i.id, 0, 'invoice', o.seller_membership_id, o.customer_lead_id, md5('gp' || (o.number_seq % 300))::uuid, i.issued_at, o.subtotal_paise, 10
+		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity, created_by_membership_id)
+		 SELECT i.tenant_id, i.id, 0, 'invoice', o.seller_membership_id, o.customer_lead_id, md5('gp' || (o.number_seq % 300))::uuid, i.issued_at, o.subtotal_paise, 10, md5('gm')::uuid
 		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
 		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)

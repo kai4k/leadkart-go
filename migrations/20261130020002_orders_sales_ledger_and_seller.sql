@@ -2,8 +2,8 @@
 --
 -- seller_membership_id on an order is the member who gets the credit for it: the customer
 -- lead's assignee when the order is created, never recomputed (the office often keys a rep's
--- order, so created_by is the wrong person). Nothing is live, so there is no backfill: a
--- database that holds orders is recreated.
+-- order, so created_by is the wrong person). Orders that already exist are credited to their
+-- creator, and the ledger starts empty (no backfill of past invoices).
 --
 -- orders.sales_ledger is a projection, like orders.receivables: one row per invoice line and
 -- one per credit note (negative, the pre-tax share of the credit), written in the transaction
@@ -13,7 +13,12 @@
 -- +goose Up
 -- +goose StatementBegin
 
-ALTER TABLE orders.orders ADD COLUMN seller_membership_id uuid NOT NULL;
+-- Safe on a database that already holds orders: the column is added empty, filled for every
+-- existing order from its creator (created_by_membership_id, the nearest thing an existing row
+-- has to a seller: the lead's assignee at that time was never stored), then made NOT NULL.
+ALTER TABLE orders.orders ADD COLUMN seller_membership_id uuid;
+UPDATE orders.orders SET seller_membership_id = created_by_membership_id WHERE seller_membership_id IS NULL;
+ALTER TABLE orders.orders ALTER COLUMN seller_membership_id SET NOT NULL;
 
 -- The "booked" measure: a member's orders placed in a window.
 CREATE INDEX idx_orders_orders_tenant_seller_created
@@ -33,6 +38,8 @@ CREATE TABLE orders.sales_ledger (
     -- pre-tax paise; negative on a credit note
     paise                bigint      NOT NULL,
     quantity             bigint      NOT NULL DEFAULT 0,
+    -- the member who issued the invoice or credit note the row came from
+    created_by_membership_id uuid    NOT NULL,
     PRIMARY KEY (tenant_id, source_id, line_no)
 );
 

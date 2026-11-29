@@ -15,6 +15,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -165,6 +167,69 @@ func (h *WorkItemOverdueSubscriber) Handle(ctx context.Context, evt *tasksevents
 		return fmt.Errorf("notifications work-item-overdue: %w", err)
 	}
 	return nil
+}
+
+// HandlerTargetSet is the CI-stable name of the target-set handler.
+const HandlerTargetSet = "notifications.subscribers.TargetSet"
+
+// TargetSetSubscriber tells a member their sales target for a month was set.
+type TargetSetSubscriber struct {
+	create command.CreateNotificationHandler
+	log    *slog.Logger
+}
+
+// NewTargetSetSubscriber wires the subscriber. log is required.
+func NewTargetSetSubscriber(create command.CreateNotificationHandler, log *slog.Logger) *TargetSetSubscriber {
+	if log == nil {
+		panic("subscribers: NewTargetSetSubscriber log required")
+	}
+	return &TargetSetSubscriber{create: create, log: log}
+}
+
+// Handle is the typed cqrs handler for orders.target_plan_set.v1. A cleared target (no value)
+// says nothing; the notification names the month and the amount.
+func (h *TargetSetSubscriber) Handle(ctx context.Context, evt *ordersevents.TargetPlanSetV1) error {
+	if evt.MembershipID == "" || evt.ValuePaise == nil {
+		return nil
+	}
+	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+		TenantID:              tenant.ID(evt.TenantID),
+		RecipientMembershipID: membership.ID(evt.MembershipID),
+		Category:              notification.CategoryTargetSet,
+		Title:                 TargetSetTitle(evt.Period, *evt.ValuePaise),
+		SourceModule:          "orders",
+		SourceEntityType:      "target_plan",
+		SourceEntityID:        evt.PlanID + "@" + strconv.Itoa(evt.Version),
+		DeepLink:              "/reports/targets/month",
+		CreatedByMembershipID: membership.ID(evt.ChangedByMembershipID),
+	})
+	if err != nil {
+		return fmt.Errorf("notifications target-set: %w", err)
+	}
+	return nil
+}
+
+// TargetSetTitle is the line the member reads: "Your 2026-12 target: Rs 6,50,000".
+func TargetSetTitle(period string, paise int64) string {
+	return fmt.Sprintf("Your %s target: Rs %s", period, indianGroup(paise/100))
+}
+
+// indianGroup writes whole rupees with lakh/crore grouping (6,50,000).
+func indianGroup(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	if len(s) <= 3 {
+		return s
+	}
+	head, tail := s[:len(s)-3], s[len(s)-3:]
+	var parts []string
+	for len(head) > 2 {
+		parts = append([]string{head[len(head)-2:]}, parts...)
+		head = head[:len(head)-2]
+	}
+	if head != "" {
+		parts = append([]string{head}, parts...)
+	}
+	return strings.Join(parts, ",") + "," + tail
 }
 
 // OrderConfirmedSubscriber notifies the order confirmer that the order is set.

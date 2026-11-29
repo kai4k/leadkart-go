@@ -40,6 +40,8 @@ CREATE TABLE orders.target_plan_lines (
     plan_id    uuid   NOT NULL,
     product_id uuid   NOT NULL,
     quantity   bigint NOT NULL CHECK (quantity > 0),
+    -- who set the line; NULL when platform staff did
+    created_by_membership_id uuid NULL,
     PRIMARY KEY (tenant_id, plan_id, product_id),
     FOREIGN KEY (tenant_id, plan_id) REFERENCES orders.target_plans (tenant_id, id)
 );
@@ -54,7 +56,7 @@ CREATE TABLE orders.target_plan_history (
     value_paise              bigint      NULL,
     lines                    jsonb       NOT NULL DEFAULT '[]'::jsonb,
     -- NULL when platform staff made the change; act_sub then holds the operator's subject
-    changed_by_membership_id uuid        NULL,
+    created_by_membership_id uuid        NULL,
     act_sub                  text        NOT NULL DEFAULT '' CHECK (length(act_sub) <= 200),
     reason                   text        NOT NULL DEFAULT '' CHECK (length(reason) <= 500),
     changed_at               timestamptz NOT NULL,

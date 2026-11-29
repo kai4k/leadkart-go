@@ -34,6 +34,13 @@ AND    membership_id = ANY(sqlc.arg('member_ids')::uuid[])
 ORDER  BY membership_id
 FOR UPDATE;
 
+-- name: LockTargetPlanByID :one
+SELECT id, membership_id, period, value_paise, version, updated_by, updated_at
+FROM   orders.target_plans
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id')
+FOR UPDATE;
+
 -- name: ListLinesOfPlans :many
 SELECT plan_id, product_id, quantity
 FROM   orders.target_plan_lines
@@ -63,22 +70,22 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    plan_id   = sqlc.arg('plan_id');
 
 -- name: InsertTargetPlanLine :exec
-INSERT INTO orders.target_plan_lines (tenant_id, plan_id, product_id, quantity)
-VALUES (sqlc.arg('tenant_id'), sqlc.arg('plan_id'), sqlc.arg('product_id'), sqlc.arg('quantity'));
+INSERT INTO orders.target_plan_lines (tenant_id, plan_id, product_id, quantity, created_by_membership_id)
+VALUES (sqlc.arg('tenant_id'), sqlc.arg('plan_id'), sqlc.arg('product_id'), sqlc.arg('quantity'), sqlc.narg('created_by_membership_id'));
 
 -- name: InsertTargetPlanHistory :exec
 INSERT INTO orders.target_plan_history (
     tenant_id, id, plan_id, membership_id, period, version, value_paise, lines,
-    changed_by_membership_id, act_sub, reason, changed_at
+    created_by_membership_id, act_sub, reason, changed_at
 ) VALUES (
     sqlc.arg('tenant_id'), sqlc.arg('id'), sqlc.arg('plan_id'), sqlc.arg('membership_id'), sqlc.arg('period'),
     sqlc.arg('version'), sqlc.narg('value_paise'), sqlc.arg('lines'),
-    sqlc.narg('changed_by_membership_id'), sqlc.arg('act_sub'), sqlc.arg('reason'), sqlc.arg('changed_at')
+    sqlc.narg('created_by_membership_id'), sqlc.arg('act_sub'), sqlc.arg('reason'), sqlc.arg('changed_at')
 );
 
 -- name: ListTargetPlanHistory :many
 SELECT id, plan_id, membership_id, period, version, value_paise, lines,
-       changed_by_membership_id, act_sub, reason, changed_at
+       created_by_membership_id, act_sub, reason, changed_at
 FROM   orders.target_plan_history
 WHERE  tenant_id     = sqlc.arg('tenant_id')
 AND    membership_id = sqlc.arg('membership_id')

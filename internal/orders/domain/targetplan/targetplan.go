@@ -26,6 +26,9 @@ const MaxReasonChars = 500
 // ErrInvalidPeriod is a month that is not YYYY-MM.
 var ErrInvalidPeriod = errors.New("targetplan: invalid period")
 
+// ErrNotFound is a plan that is not stored.
+var ErrNotFound = errors.New("targetplan: not found")
+
 // ErrInvalidPlan is a plan that breaks a rule of its own (a negative value, a bad line).
 var ErrInvalidPlan = errors.New("targetplan: invalid plan")
 
@@ -96,6 +99,7 @@ type Plan struct {
 	updatedBy    membership.ID
 	updatedAt    time.Time
 	pending      *Change
+	events       []SetEvent
 }
 
 // New is the empty plan of a member-month that has none yet (version 0, not yet stored).
@@ -196,7 +200,31 @@ func (p *Plan) Set(in SetInput) (bool, error) {
 	p.updatedAt = in.Now
 	c := in.Change
 	p.pending = &c
+	p.events = append(p.events, SetEvent{
+		TenantID: p.tenantID, PlanID: p.id, MembershipID: p.membershipID, Period: p.period,
+		ValuePaise: copyInt(p.valuePaise), Version: p.version, ChangedBy: in.Change.Actor, At: in.Now,
+	})
 	return true, nil
+}
+
+// SetEvent is a plan's value or lines changing: the member whose month it is hears of it.
+type SetEvent struct {
+	TenantID     tenant.ID
+	PlanID       string
+	MembershipID membership.ID
+	Period       Period
+	ValuePaise   *int64
+	Version      int
+	// ChangedBy is empty when platform staff made the change.
+	ChangedBy membership.ID
+	At        time.Time
+}
+
+// PullEvents returns the events recorded since the last pull, once.
+func (p *Plan) PullEvents() []SetEvent {
+	out := p.events
+	p.events = nil
+	return out
 }
 
 func sortedLines(l []Line) []Line {
@@ -282,6 +310,9 @@ type Products interface {
 
 // Repository stores plans.
 type Repository interface {
+	// UpdateByID locks one stored plan and lets fn change it; fn returns true to persist the
+	// change (and its history row). A plan that does not exist is [ErrNotFound].
+	UpdateByID(ctx context.Context, tenantID tenant.ID, id string, fn func(*Plan) (bool, error)) error
 	// UpdateMonth locks the plans of members for one month, gives fn a map holding a plan
 	// for EVERY asked member (a member without a stored plan gets an empty one at version 0),
 	// and persists the plans fn changed ([Plan.TakeChange] non-nil) with their history rows,

@@ -98,8 +98,8 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid
 		   FROM orders.orders x
 		   WHERE x.tenant_id = $1::uuid AND x.state IN ('complete', 'invoiced', 'dispatched')`,
-		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity)
-		   SELECT i.tenant_id, i.id, 0, 'invoice', x.seller_membership_id, x.customer_lead_id, pr.id, i.issued_at, x.subtotal_paise, 10
+		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity, created_by_membership_id)
+		   SELECT i.tenant_id, i.id, 0, 'invoice', x.seller_membership_id, x.customer_lead_id, pr.id, i.issued_at, x.subtotal_paise, 10, $2::uuid
 		   FROM orders.invoices i JOIN orders.orders x ON x.tenant_id = i.tenant_id AND x.id = i.order_id
 		   JOIN perf_products pr ON pr.rn = 1 + (x.number_seq % 300)
 		   WHERE i.tenant_id = $1::uuid`,

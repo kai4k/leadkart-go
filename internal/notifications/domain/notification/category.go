@@ -48,6 +48,10 @@ const (
 
 	// CategoryReminder — CRM reminder due (per BRD §4.6).
 	CategoryReminder Category = "reminder"
+
+	// CategoryTargetSet — the recipient's sales target for a month was set or changed
+	// (TargetPlanSetV1 subscriber).
+	CategoryTargetSet Category = "target_set"
 )
 
 // String returns the wire form.
@@ -58,7 +62,7 @@ func (c Category) IsValid() bool {
 	switch c {
 	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
-		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder:
+		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryTargetSet:
 		return true
 	}
 	return false

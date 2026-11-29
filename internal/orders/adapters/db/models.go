@@ -717,16 +717,17 @@ type OrdersReceivable struct {
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.
 type OrdersSalesLedger struct {
-	TenantID           pgtype.UUID
-	SourceID           pgtype.UUID
-	LineNo             int32
-	Kind               string
-	SellerMembershipID pgtype.UUID
-	CustomerLeadID     pgtype.UUID
-	ProductID          pgtype.UUID
-	OccurredAt         pgtype.Timestamptz
-	Paise              int64
-	Quantity           int64
+	TenantID              pgtype.UUID
+	SourceID              pgtype.UUID
+	LineNo                int32
+	Kind                  string
+	SellerMembershipID    pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	ProductID             pgtype.UUID
+	OccurredAt            pgtype.Timestamptz
+	Paise                 int64
+	Quantity              int64
+	CreatedByMembershipID pgtype.UUID
 }
 
 // A member's sales target for one month: a value in paise (NULL = cleared) and product lines. Never deleted; a team's target is the sum of its subtree, computed by the reads.
@@ -752,17 +753,18 @@ type OrdersTargetPlanHistory struct {
 	Version               int32
 	ValuePaise            *int64
 	Lines                 []byte
-	ChangedByMembershipID pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
 	ActSub                string
 	Reason                string
 	ChangedAt             pgtype.Timestamptz
 }
 
 type OrdersTargetPlanLine struct {
-	TenantID  pgtype.UUID
-	PlanID    pgtype.UUID
-	ProductID pgtype.UUID
-	Quantity  int64
+	TenantID              pgtype.UUID
+	PlanID                pgtype.UUID
+	ProductID             pgtype.UUID
+	Quantity              int64
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.

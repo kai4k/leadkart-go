@@ -7,12 +7,12 @@
 -- sale price (pre-tax), the one the order subtotal and the Home use.
 INSERT INTO orders.sales_ledger (
     tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id,
-    product_id, occurred_at, paise, quantity
+    product_id, occurred_at, paise, quantity, created_by_membership_id
 )
 SELECT i.tenant_id, i.id, (l.n - 1)::int, 'invoice', o.seller_membership_id, o.customer_lead_id,
        (l.item->>'product_id')::uuid, i.issued_at,
        ((l.item->>'quantity')::bigint * (l.item->>'unit_sale_paise')::bigint),
-       (l.item->>'quantity')::bigint
+       (l.item->>'quantity')::bigint, i.issued_by_membership_id
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 CROSS  JOIN LATERAL jsonb_array_elements(i.line_items) WITH ORDINALITY AS l(item, n)
@@ -25,13 +25,13 @@ ON CONFLICT (tenant_id, source_id, line_no) DO NOTHING;
 -- included, and no product lines), credited to the seller of the invoice's order.
 INSERT INTO orders.sales_ledger (
     tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id,
-    product_id, occurred_at, paise, quantity
+    product_id, occurred_at, paise, quantity, created_by_membership_id
 )
 SELECT c.tenant_id, c.id, 0, 'credit_note', o.seller_membership_id, o.customer_lead_id,
        NULL, c.issued_at,
        -(CASE WHEN i.grand_total_paise = 0 THEN 0
               ELSE round(c.amount_paise::numeric * i.subtotal_paise / i.grand_total_paise)::bigint END),
-       0
+       0, c.issued_by_membership_id
 FROM   orders.credit_notes c
 JOIN   orders.invoices     i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
 JOIN   orders.orders       o ON o.tenant_id = i.tenant_id AND o.id = i.order_id

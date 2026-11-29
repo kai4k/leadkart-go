@@ -66,6 +66,7 @@ const (
 	permCatalogRead   = "inventory.catalog.read"
 	permDispatchRead  = "dispatch.consignment_notes.read"
 	permLeadsRead     = "crm.leads.read"
+	permTargetsManage = "orders.targets.manage"
 
 	fanOut = 4
 )
@@ -254,6 +255,8 @@ type targetFacts struct {
 	// ownGoal and ownSold are the caller's own target and sales this month.
 	ownGoal *int64
 	ownSold int64
+	// toSet is how many members in scope have no target for next month (asked from day 25).
+	toSet int64
 }
 
 // memberScope is the caller's orders scope as a restriction on members (whose targets and
@@ -301,7 +304,45 @@ func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group
 			return wrap("own sales", err)
 		})
 	}
-	return func() targetFacts { return targetFacts{goals: goals, byDay: byDay, ownGoal: ownGoal, ownSold: ownSold} }
+	var toSet int64
+	if n.nextTargets && clk.today.Day() >= targetsToSetFromDay {
+		group.Go(func() error {
+			v, err := h.membersWithoutNextTarget(ctx, q, clk)
+			toSet = v
+			return wrap("targets to set", err)
+		})
+	}
+	return func() targetFacts {
+		return targetFacts{goals: goals, byDay: byDay, ownGoal: ownGoal, ownSold: ownSold, toSet: toSet}
+	}
+}
+
+// membersWithoutNextTarget counts the members in the caller's scope that have no target for next
+// month, the caller excluded (nobody sets their own). A restricted scope names its members, so the
+// count is exact over those still active; the whole company is counted from its active members.
+func (h SummaryHandler) membersWithoutNextTarget(ctx context.Context, q Query, clk clock) (int64, error) {
+	next := clk.monthEnd.Format(periodLayout)
+	m := q.memberScope()
+	planned, err := h.orders.Goals(ctx, q.TenantID, next, m)
+	if err != nil {
+		return 0, err
+	}
+	if m.All {
+		active, err := h.identity.ActiveMembers(ctx, q.TenantID)
+		if err != nil {
+			return 0, err
+		}
+		return max(0, active-1-int64(len(planned))), nil
+	}
+	var n int64
+	for _, id := range m.Members {
+		if id != q.MembershipID && q.Scope.MayAssignTo(id) {
+			if _, has := planned[id]; !has {
+				n++
+			}
+		}
+	}
+	return n, nil
 }
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine

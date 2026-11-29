@@ -24,8 +24,14 @@ func Handlers(
 	workItemOverdue *WorkItemOverdueSubscriber,
 	orderConfirmed *OrderConfirmedSubscriber,
 	stockAlerts *StockAlertSubscriber,
+	targetSet *TargetSetSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
+	if targetSet != nil {
+		// Replay-safe: one inbox line saying a target was set; the dedup window keeps a double
+		// delivery to one row.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerTargetSet, targetSet.Handle)))
+	}
 	if leadAssigned != nil {
 		// Replay-safe (also the next two and order-confirmed): the handler only writes one
 		// inbox notification saying something happened, and the happening does not

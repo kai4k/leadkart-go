@@ -202,8 +202,8 @@ func (r *TargetReader) History(ctx context.Context, tenantID tenancy.ID, member,
 		}
 		for _, row := range rows {
 			h := query.HistoryRow{Version: int(row.Version), ValuePaise: row.ValuePaise, Reason: row.Reason, ChangedAt: pgconv.TimeFromPg(row.ChangedAt)}
-			if row.ChangedByMembershipID.Valid {
-				h.ChangedBy = id(row.ChangedByMembershipID)
+			if row.CreatedByMembershipID.Valid {
+				h.ChangedBy = id(row.CreatedByMembershipID)
 			}
 			if err := json.Unmarshal(row.Lines, &h.Lines); err != nil {
 				return fmt.Errorf("orders targets: history lines: %w", err)

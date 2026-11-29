@@ -270,7 +270,7 @@ func (q *Queries) InsertTargetPlan(ctx context.Context, arg InsertTargetPlanPara
 const insertTargetPlanHistory = `-- name: InsertTargetPlanHistory :exec
 INSERT INTO orders.target_plan_history (
     tenant_id, id, plan_id, membership_id, period, version, value_paise, lines,
-    changed_by_membership_id, act_sub, reason, changed_at
+    created_by_membership_id, act_sub, reason, changed_at
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8,
@@ -287,7 +287,7 @@ type InsertTargetPlanHistoryParams struct {
 	Version               int32
 	ValuePaise            *int64
 	Lines                 []byte
-	ChangedByMembershipID pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
 	ActSub                string
 	Reason                string
 	ChangedAt             pgtype.Timestamptz
@@ -303,7 +303,7 @@ func (q *Queries) InsertTargetPlanHistory(ctx context.Context, arg InsertTargetP
 		arg.Version,
 		arg.ValuePaise,
 		arg.Lines,
-		arg.ChangedByMembershipID,
+		arg.CreatedByMembershipID,
 		arg.ActSub,
 		arg.Reason,
 		arg.ChangedAt,
@@ -312,15 +312,16 @@ func (q *Queries) InsertTargetPlanHistory(ctx context.Context, arg InsertTargetP
 }
 
 const insertTargetPlanLine = `-- name: InsertTargetPlanLine :exec
-INSERT INTO orders.target_plan_lines (tenant_id, plan_id, product_id, quantity)
-VALUES ($1, $2, $3, $4)
+INSERT INTO orders.target_plan_lines (tenant_id, plan_id, product_id, quantity, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertTargetPlanLineParams struct {
-	TenantID  pgtype.UUID
-	PlanID    pgtype.UUID
-	ProductID pgtype.UUID
-	Quantity  int64
+	TenantID              pgtype.UUID
+	PlanID                pgtype.UUID
+	ProductID             pgtype.UUID
+	Quantity              int64
+	CreatedByMembershipID pgtype.UUID
 }
 
 func (q *Queries) InsertTargetPlanLine(ctx context.Context, arg InsertTargetPlanLineParams) error {
@@ -329,6 +330,7 @@ func (q *Queries) InsertTargetPlanLine(ctx context.Context, arg InsertTargetPlan
 		arg.PlanID,
 		arg.ProductID,
 		arg.Quantity,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }
@@ -374,7 +376,7 @@ func (q *Queries) ListLinesOfPlans(ctx context.Context, arg ListLinesOfPlansPara
 
 const listTargetPlanHistory = `-- name: ListTargetPlanHistory :many
 SELECT id, plan_id, membership_id, period, version, value_paise, lines,
-       changed_by_membership_id, act_sub, reason, changed_at
+       created_by_membership_id, act_sub, reason, changed_at
 FROM   orders.target_plan_history
 WHERE  tenant_id     = $1
 AND    membership_id = $2
@@ -397,7 +399,7 @@ type ListTargetPlanHistoryRow struct {
 	Version               int32
 	ValuePaise            *int64
 	Lines                 []byte
-	ChangedByMembershipID pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
 	ActSub                string
 	Reason                string
 	ChangedAt             pgtype.Timestamptz
@@ -420,7 +422,7 @@ func (q *Queries) ListTargetPlanHistory(ctx context.Context, arg ListTargetPlanH
 			&i.Version,
 			&i.ValuePaise,
 			&i.Lines,
-			&i.ChangedByMembershipID,
+			&i.CreatedByMembershipID,
 			&i.ActSub,
 			&i.Reason,
 			&i.ChangedAt,
@@ -559,6 +561,44 @@ func (q *Queries) ListTargetPlans(ctx context.Context, arg ListTargetPlansParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockTargetPlanByID = `-- name: LockTargetPlanByID :one
+SELECT id, membership_id, period, value_paise, version, updated_by, updated_at
+FROM   orders.target_plans
+WHERE  tenant_id = $1
+AND    id        = $2
+FOR UPDATE
+`
+
+type LockTargetPlanByIDParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+type LockTargetPlanByIDRow struct {
+	ID           pgtype.UUID
+	MembershipID pgtype.UUID
+	Period       string
+	ValuePaise   *int64
+	Version      int32
+	UpdatedBy    pgtype.UUID
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) LockTargetPlanByID(ctx context.Context, arg LockTargetPlanByIDParams) (LockTargetPlanByIDRow, error) {
+	row := q.db.QueryRow(ctx, lockTargetPlanByID, arg.TenantID, arg.ID)
+	var i LockTargetPlanByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.MembershipID,
+		&i.Period,
+		&i.ValuePaise,
+		&i.Version,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const lockTargetPlansOfMonth = `-- name: LockTargetPlansOfMonth :many

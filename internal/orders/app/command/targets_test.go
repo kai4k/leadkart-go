@@ -47,6 +47,10 @@ func (f *fakePlans) UpdateMonth(_ context.Context, tn tenant.ID, period targetpl
 	return nil
 }
 
+func (f *fakePlans) UpdateByID(context.Context, tenant.ID, string, func(*targetplan.Plan) (bool, error)) error {
+	return targetplan.ErrNotFound
+}
+
 type fakePeople struct{}
 
 func (fakePeople) Members(_ context.Context, _ tenant.ID, ids []string, _ bool) ([]targetplan.Member, error) {

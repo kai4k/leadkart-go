@@ -16,7 +16,12 @@ const (
 	todayBatchesHeld     = "batches_held"
 	todayInvoicesToRaise = "invoices_to_raise"
 	todayRemindersToSend = "reminders_to_send"
+	// todayTargetsToSet: from day 25, the members in scope who have no target for next month.
+	todayTargetsToSet = "targets_to_set"
 )
+
+// targetsToSetFromDay is the day of the month the Home starts asking for next month's targets.
+const targetsToSetFromDay = 25
 
 // todayGate is the permission each kind of "today" needs: its own app's read permission.
 // The permission requests are not here: they follow the caller's approver queue
@@ -26,13 +31,14 @@ var todayGate = map[string]string{
 	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
+	todayTargetsToSet: permTargetsManage,
 }
 
 // todayByKind is the kinds each Home lists, in the order it shows them.
 var todayByKind = map[Kind][]string{
-	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions},
+	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions, todayTargetsToSet},
 	KindOffice:   {todayOrdersToPack, todayParcelsNeedNote, todayLateDeliveries, todayBatchExpiring, todayBatchesHeld, todayWaitInvoice},
-	KindRep:      {todayFollowUps},
+	KindRep:      {todayFollowUps, todayTargetsToSet},
 	KindAccounts: {todayInvoicesToRaise, todayRemindersToSend},
 }
 
@@ -80,6 +86,7 @@ type needs struct {
 	goals            bool // the targets set inside the caller's scope (the goal, the team meters)
 	salesByDay       bool // the month and the one before, day by day (the owner's pace)
 	ownTarget        bool // the caller's own target and sales
+	nextTargets      bool // the members still without next month's target ("today": targets to set)
 }
 
 // leadScoped reports whether any needed fact reads inside the caller's lead scope (the
@@ -97,6 +104,7 @@ func (n *needs) targetNeeds(w wanted) {
 	n.goals = w.teamPerf || w.salesTarget
 	n.salesByDay = w.salesTarget
 	n.ownTarget = w.target
+	n.nextTargets = slices.Contains(w.today, todayTargetsToSet)
 }
 
 func (n *needs) queues(rows int, states ...string) {
