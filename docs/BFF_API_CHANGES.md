@@ -540,6 +540,19 @@ The per-(address, email) reset-request limit is per address, and it lets new pai
 |---|---|---|---|
 | `POST /auth/request-password-reset` | A request within 60 s of the person's pending reset sends no email and keeps the link already sent. The per-address `429` resend pause (at most 12 s) is unchanged. | `204` (unchanged), `429` (unchanged) | Nothing in code. A "resend" pressed within a minute of the first email sends nothing: if the screen offers resend, count it down from 60 s rather than from `Retry-After` alone, or say "the link we sent still works". A live or e2e test that requests two resets for one person and waits for the second email must wait 60 s between them. |
 
+## 4ab. The credential routes are limited per person, never per address (branch `feat/person-level-signin`, after 4aa; owner decision 2026-11-29)
+
+Supersedes the per-address parts of 4z. The owner: "I do not want this limit [per network address]. Do this check on person level." No per-address limit counts sign-in, the reset request, refresh or reset-password any more, the global anonymous per-address limiter included, so an office or a carrier's shared address signs in any number of people (ADR 0068 D11 addendum 2). The `429` is the same `rate_limited` body with `Retry-After`; no answer changes shape.
+
+| Route | Limit now | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/login` | Per person (the keyed hash of the email, as in 4z), from every address together: 12 tries in a row, then 6 a minute; ten wrong passwords always reach `423` first. | `429` only for one person's own tries | Nothing. Many personas signing in from one test host no longer meet a `429`. |
+| `POST /auth/request-password-reset` | Per person: 5 a minute, burst 5 (resend pause at most 12 s), plus the one-email-a-minute rule of 4aa. | `204`, `429` | Nothing. |
+| `POST /auth/refresh` | Per session (the refresh-token family the token belongs to): 30 a minute, burst 20. | `429 rate_limited` + `Retry-After` (new on this route) | Treat a `429` from refresh like the proxy's other `429`s: keep the session, retry after `Retry-After`; never clear the session on it. |
+| `POST /auth/reset-password` | Per person (the one a live reset token names): 10 a minute, burst 10, before any password work. A token that names no live reset is refused as before and spends nothing. | `429` (as before, now per person) | Nothing. |
+
+`LEADKART_RATE_LIMIT__LOGIN_CLIENT__*` and `__PASSWORD_RESET_REQUEST_CLIENT__*` no longer exist (pre-launch, no shim); remove them from a local `docker/.env`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

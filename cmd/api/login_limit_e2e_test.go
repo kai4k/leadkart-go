@@ -6,6 +6,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -54,5 +55,39 @@ func TestE2E_Login_ProductionLimitsLetWrongPasswordsReachTheLockout(t *testing.T
 	}
 	if s := try(colleague.Email, colleague.Password); s != http.StatusOK {
 		t.Fatalf("a colleague behind the same address = %d, want 200", s)
+	}
+}
+
+// Refresh meets no per-address limit (owner decision 2026-11-29): its budget is the
+// session's. One session over its budget answers 429 with Retry-After, while a
+// colleague's session behind the same office address refreshes.
+func TestE2E_Refresh_TheBudgetIsTheSessionsNotTheAddresss(t *testing.T) {
+	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
+		c.RateLimit.Refresh = config.RouteLimit{PerMinute: 0.01, Burst: 2}
+	})
+	rep := f.registerAndLogin(t, "budget")
+	colleague := f.registerAndLogin(t, "budget-colleague")
+	office := map[string]string{"X-Forwarded-For": "198.51.100.91"}
+	refresh := func(token string) httpResp {
+		return f.doWithHeaders(t, http.MethodPost, "/api/v1/auth/refresh", "", ports.RefreshRequest{RefreshToken: token}, office)
+	}
+	token := rep.RefreshToken
+	for i := range 2 {
+		r := refresh(token)
+		if r.status != http.StatusOK {
+			t.Fatalf("refresh %d = %d %s, want 200", i+1, r.status, r.body)
+		}
+		var out ports.LoginResponse
+		if err := json.Unmarshal(r.body, &out); err != nil {
+			t.Fatal(err)
+		}
+		token = out.RefreshToken
+	}
+	over := refresh(token)
+	if over.status != http.StatusTooManyRequests || over.header.Get("Retry-After") == "" {
+		t.Fatalf("the session's third refresh = %d (Retry-After %q), want 429 with Retry-After", over.status, over.header.Get("Retry-After"))
+	}
+	if r := refresh(colleague.RefreshToken); r.status != http.StatusOK {
+		t.Fatalf("a colleague's refresh behind the same address = %d, want 200", r.status)
 	}
 }

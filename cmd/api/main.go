@@ -514,13 +514,22 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 			RatePerSecond: apiIPRatePerSecond,
 			Burst:         apiIPRateBurst,
 		},
-		TrustedProxies:    trustedProxies,
-		RouteRateLimits:   routeRateLimits(cfg.RateLimit),
-		AccountRateLimits: accountRateLimits(cfg.RateLimit),
-		AccountKeyer:      httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
-		IdempotencyKeyer:  authn.IdempotencyCallerKeyer(verifier),
-		MemberKey:         authn.MemberKey(verifier),
+		TrustedProxies:      trustedProxies,
+		RouteRateLimits:     routeRateLimits(cfg.RateLimit),
+		AccountRateLimits:   accountRateLimits(cfg.RateLimit),
+		AccountKeyer:        httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
+		PersonLimitedRoutes: tokenLimitedRoutes,
+		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
+		MemberKey:           authn.MemberKey(verifier),
 	})), nil
+}
+
+// tokenLimitedRoutes are the credential routes whose handler limits them per person:
+// refresh per session (the family its token belongs to) and reset-password per person
+// (the one its token names). See [newTokenAttemptLimiters].
+var tokenLimitedRoutes = []string{
+	"POST /api/v1/auth/refresh",
+	"POST /api/v1/auth/reset-password",
 }
 
 // accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the
@@ -553,26 +562,42 @@ func argonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 	}
 }
 
-// routeRateLimits maps the per-route settings onto the exact "METHOD /path"
+// routeRateLimits maps the per-route, per-address settings onto the exact "METHOD /path"
 // patterns the host registers (TestRouteRateLimits_KeysAreRegisteredRoutes pins
 // each key to a real route, so a renamed path cannot silently lose its limit).
-// The two routes whose body names an account have their per-client ceiling here and
-// their per-(client, account) bucket in [accountRateLimits].
+// The four credential routes are not here: they are limited per person
+// ([accountRateLimits], [tokenLimitedRoutes]).
 func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 	return httpmw.RouteRateLimits{
-		"POST /api/v1/auth/login":                  perSecond(rl.LoginClient),
-		"POST /api/v1/auth/refresh":                perSecond(rl.Refresh),
-		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequestClient),
-		"POST /api/v1/auth/reset-password":         perSecond(rl.PasswordReset),
-		"POST /api/v1/auth/confirm-email-change":   perSecond(rl.EmailChangeConfirm),
-		"POST /api/v1/tenants":                     perSecond(rl.TenantRegistration),
+		"POST /api/v1/auth/confirm-email-change": perSecond(rl.EmailChangeConfirm),
+		"POST /api/v1/tenants":                   perSecond(rl.TenantRegistration),
 	}
 }
 
-// accountRateLimits are the per-(client, account) buckets of the credential routes
-// whose body names an account by email (owner decision 2026-11-29, ADR 0068 D11
-// addendum). Refresh, reset-password and confirm-email-change carry a high-entropy
-// token, not an account name, so they stay per client.
+// tokenAttemptLimiters are the per-session refresh budget and the per-person
+// reset-password budget the two token-carrying credential routes spend in their
+// handlers.
+type tokenAttemptLimiters struct {
+	refresh, passwordReset *httpmw.KeyedLimiter
+}
+
+func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
+	defaults := config.Defaults().RateLimit
+	orDefault := func(l, d config.RouteLimit) config.RouteLimit {
+		if l.Burst == 0 { // partial test configs; Validate guarantees it in production
+			return d
+		}
+		return l
+	}
+	return tokenAttemptLimiters{
+		refresh:       httpmw.NewKeyedLimiter(perSecond(orDefault(rl.Refresh, defaults.Refresh))),
+		passwordReset: httpmw.NewKeyedLimiter(perSecond(orDefault(rl.PasswordReset, defaults.PasswordReset))),
+	}
+}
+
+// accountRateLimits are the per-person buckets of the credential routes whose body
+// names an account by email (owner decision 2026-11-29, ADR 0068 D11 addendum 2): one
+// limit per person from every address together, and no per-address limit.
 func accountRateLimits(rl config.RateLimitConfig) httpmw.AccountRateLimits {
 	return httpmw.AccountRateLimits{
 		"POST /api/v1/auth/login":                  perSecond(rl.Login),
@@ -842,6 +867,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		slog.Warn("LEADKART_IDENTITY__LOCKOUT_KEY is not set: the phantom lockout key is derived from the JWT signing key, so a signing-key rotation resets the phantom counters while real accounts stay locked (a short 423-vs-401 oracle). Required in production.")
 	}
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
+	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
 
 	return identityWiring{
 		ArgonGate:      argonGate,
@@ -854,14 +880,14 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			Commands: app.Commands{
 				RegisterTenant:       command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate),
 				Login:                command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
-				Refresh:              command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
+				Refresh:              command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey).WithAttemptLimiter(tokenAttempts.refresh),
 				Logout:               command.NewLogoutHandler(families, now),
 				SavePreferences:      command.NewSavePreferencesHandler(preferences, now),
 				ChangePassword:       command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(changePasswordAttempts),
 				RevokeSession:        command.NewRevokeSessionHandler(families, now),
 				RevokeAllSessions:    command.NewRevokeAllSessionsHandler(families, now),
 				RequestPasswordReset: command.NewRequestPasswordResetHandler(persons, now),
-				ConfirmPasswordReset: command.NewConfirmPasswordResetHandler(persons, families, memberships, tenants, tx, breachChecker, now).WithArgonGate(argonGate),
+				ConfirmPasswordReset: command.NewConfirmPasswordResetHandler(persons, families, memberships, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.passwordReset),
 				RequestEmailChange:   command.NewRequestEmailChangeHandler(persons, now),
 				ConfirmEmailChange:   command.NewConfirmEmailChangeHandler(persons, now),
 

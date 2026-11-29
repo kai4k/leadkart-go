@@ -106,6 +106,19 @@ type RefreshHandler struct {
 	// meter provider.
 	log          *slog.Logger
 	graceReplays metric.Int64Counter
+
+	// attempts is the per-session budget of refreshes (nil = unlimited, tests only).
+	attempts AttemptLimiter
+}
+
+// WithAttemptLimiter returns the handler refreshing a session at most as often as l
+// allows, keyed by the family the presented token belongs to (owner decision
+// 2026-11-29: the credential routes meet no per-address limit). A refused refresh
+// rotates nothing and answers [TooManyAttemptsError]; a token that names no session
+// spends nothing.
+func (h RefreshHandler) WithAttemptLimiter(l AttemptLimiter) RefreshHandler {
+	h.attempts = l
+	return h
 }
 
 // WithLogger returns the handler logging every grace replay (a WARN for a refused
@@ -187,18 +200,10 @@ func NewRefreshHandler(
 //  5. Resolve Person + Tenant + Membership for the new JWT claims.
 //  6. Issue JWT.
 func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (RefreshResult, error) {
-	presentedHash, err := refreshtoken.NewTokenHash(refreshmint.HashOf(cmd.RefreshTokenPlain))
+	// 1-2. Hash the presented token, look up its family and spend the session's budget.
+	presentedHash, family, err := h.presentedFamily(ctx, cmd.RefreshTokenPlain)
 	if err != nil {
-		return RefreshResult{}, ErrRefreshRejected
-	}
-
-	// 2. Look up family by token hash.
-	family, err := h.families.GetByTokenHash(ctx, presentedHash)
-	if err != nil {
-		if errors.Is(err, refreshtoken.ErrNotFound) {
-			return RefreshResult{}, ErrRefreshRejected
-		}
-		return RefreshResult{}, fmt.Errorf("refresh: lookup family: %w", err)
+		return RefreshResult{}, err
 	}
 
 	// 3. Derive the successor. Deterministic (HMAC of family id and presented
@@ -359,6 +364,27 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		MembershipID:         m.ID(),
 		MustChangePassword:   p.MustChangePassword(),
 	}, nil
+}
+
+// presentedFamily hashes the presented plaintext, looks its family up by that hash and
+// spends one attempt of that session's budget. A token that names no family is
+// [ErrRefreshRejected] and spends nothing.
+func (h RefreshHandler) presentedFamily(ctx context.Context, plain string) (refreshtoken.TokenHash, *refreshtoken.Family, error) {
+	presentedHash, err := refreshtoken.NewTokenHash(refreshmint.HashOf(plain))
+	if err != nil {
+		return refreshtoken.TokenHash{}, nil, ErrRefreshRejected
+	}
+	family, err := h.families.GetByTokenHash(ctx, presentedHash)
+	if err != nil {
+		if errors.Is(err, refreshtoken.ErrNotFound) {
+			return refreshtoken.TokenHash{}, nil, ErrRefreshRejected
+		}
+		return refreshtoken.TokenHash{}, nil, fmt.Errorf("refresh: lookup family: %w", err)
+	}
+	if err := spendAttempt(h.attempts, family.ID().String()); err != nil {
+		return refreshtoken.TokenHash{}, nil, err
+	}
+	return presentedHash, family, nil
 }
 
 // usableTenant loads the family's tenant and ends the session of a member of a

@@ -291,13 +291,14 @@ type AttemptLimiter interface {
 	Allow(key string) (ok bool, retryAfter time.Duration)
 }
 
-// TooManyAttemptsError is returned when the person's attempt budget is spent.
-// The HTTP layer answers 429 with Retry-After (rounded up to whole seconds).
+// TooManyAttemptsError is returned when a per-person (or per-session) attempt budget
+// is spent: change-password, refresh, reset-password. The HTTP layer answers 429 with
+// Retry-After (rounded up to whole seconds).
 type TooManyAttemptsError struct {
 	RetryAfter time.Duration
 }
 
-func (e *TooManyAttemptsError) Error() string { return "change_password: too many attempts" }
+func (e *TooManyAttemptsError) Error() string { return "too many attempts" }
 
 // WithAttemptLimiter returns the handler checking the current password at most
 // as often as l allows, per person (ADR 0068 D12). Nil = unlimited (tests only).
@@ -309,10 +310,17 @@ func (h ChangePasswordHandler) WithAttemptLimiter(l AttemptLimiter) ChangePasswo
 // spendAttempt takes one attempt from the person's budget, or refuses with
 // [TooManyAttemptsError] carrying the wait.
 func (h ChangePasswordHandler) spendAttempt(id person.ID) error {
-	if h.attempts == nil {
+	return spendAttempt(h.attempts, id.String())
+}
+
+// spendAttempt takes one attempt of key's budget in l (nil = unlimited), or refuses
+// with [TooManyAttemptsError] carrying the wait. The one spend of every per-person or
+// per-session budget (change-password, refresh, reset-password).
+func spendAttempt(l AttemptLimiter, key string) error {
+	if l == nil {
 		return nil
 	}
-	if ok, wait := h.attempts.Allow(id.String()); !ok {
+	if ok, wait := l.Allow(key); !ok {
 		return &TooManyAttemptsError{RetryAfter: wait}
 	}
 	return nil

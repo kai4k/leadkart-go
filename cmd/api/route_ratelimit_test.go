@@ -28,46 +28,56 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, silentLogger(), app.Application{}, noVerifier{}, noStamp{})
-	limits := routeRateLimits(config.Defaults().RateLimit)
-	if len(limits) != 6 {
-		t.Fatalf("%d route limits, want 6", len(limits))
-	}
-	for key, cfg := range limits {
-		if cfg.RatePerSecond <= 0 || cfg.Burst <= 0 {
-			t.Errorf("%s: non-positive limit %+v", key, cfg)
-		}
+	registered := func(key string) {
+		t.Helper()
 		method, path, _ := strings.Cut(key, " ")
 		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 		if _, pattern := mux.Handler(req); pattern != key {
 			t.Errorf("limit key %q resolves to registered pattern %q", key, pattern)
 		}
 	}
+	limits := routeRateLimits(config.Defaults().RateLimit)
+	if len(limits) != 2 {
+		t.Fatalf("%d per-address route limits, want 2 (confirm-email-change, tenant registration)", len(limits))
+	}
+	for key, cfg := range limits {
+		if cfg.RatePerSecond <= 0 || cfg.Burst <= 0 {
+			t.Errorf("%s: non-positive limit %+v", key, cfg)
+		}
+		registered(key)
+	}
+	// The four credential routes are limited per person and never per address (owner
+	// decision 2026-11-29): two in the chain by the account their body names, two by
+	// their handlers.
 	accounts := accountRateLimits(config.Defaults().RateLimit)
 	if len(accounts) != 2 {
 		t.Fatalf("%d account limits, want 2 (login, request-password-reset)", len(accounts))
 	}
-	for key, pair := range accounts {
-		ceiling, ok := limits[key]
-		if !ok {
-			t.Errorf("account route %s has no per-client ceiling", key)
-			continue
+	personLimited := append([]string{}, tokenLimitedRoutes...)
+	for key := range accounts {
+		personLimited = append(personLimited, key)
+	}
+	for _, key := range personLimited {
+		registered(key)
+		if _, ok := limits[key]; ok {
+			t.Errorf("credential route %s has a per-address limit", key)
 		}
-		if ceiling.RatePerSecond < pair.RatePerSecond || ceiling.Burst < pair.Burst {
-			t.Errorf("%s: ceiling %+v below its pair limit %+v", key, ceiling, pair)
-		}
+	}
+	if len(personLimited) != 4 {
+		t.Fatalf("%d person-limited routes, want 4", len(personLimited))
 	}
 }
 
 // The config package cannot import the identity domain, so its floor for the sign-in
-// pair burst is pinned here to the lockout it must reach.
-func TestMinLoginPairBurst_IsTheLockoutThresholdPlusTwo(t *testing.T) {
+// burst is pinned here to the lockout it must reach.
+func TestMinLoginBurst_IsTheLockoutThresholdPlusTwo(t *testing.T) {
 	t.Parallel()
-	if config.MinLoginPairBurst != person.MaxFailedLogins+2 {
-		t.Fatalf("config.MinLoginPairBurst = %d, want person.MaxFailedLogins + 2 = %d", config.MinLoginPairBurst, person.MaxFailedLogins+2)
+	if config.MinLoginBurst != person.MaxFailedLogins+2 {
+		t.Fatalf("config.MinLoginBurst = %d, want person.MaxFailedLogins + 2 = %d", config.MinLoginBurst, person.MaxFailedLogins+2)
 	}
 }
 
-// The refill floor of the sign-in buckets is the time the lockout holds an account (the
+// The refill floor of the sign-in bucket is the time the lockout holds an account (the
 // lock's length, not its counting window): pinned here for the same reason.
 func TestLoginLockoutDuration_IsTheLockoutsLength(t *testing.T) {
 	t.Parallel()

@@ -611,6 +611,9 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 			RefreshTokenPlain: req.RefreshToken,
 		})
 		switch {
+		case writePasswordWorkRefusal(w, err):
+			// The session's own refresh budget is spent: 429 + Retry-After.
+			return
 		case errors.Is(err, command.ErrSessionExpired):
 			httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
 				Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
