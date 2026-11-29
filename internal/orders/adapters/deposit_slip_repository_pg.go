@@ -21,7 +21,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
@@ -43,6 +45,7 @@ func NewDepositSlipRepository(pool *pgxpool.Pool, tx *pg.Transactor) *DepositSli
 var (
 	_ depositslip.Repository  = (*DepositSlipRepository)(nil)
 	_ query.DepositSlipReader = (*DepositSlipRepository)(nil)
+	_ command.OpenSlipReader  = (*DepositSlipRepository)(nil)
 )
 
 // runInTx joins the transaction on ctx, else runs fn in a fresh tenant-scoped one.
@@ -51,6 +54,32 @@ func (r *DepositSlipRepository) runInTx(ctx context.Context, tenantID tenant.ID,
 		return fn(ctx, tx)
 	}
 	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+}
+
+// OpenSlipOf satisfies [command.OpenSlipReader]: the draft slip a cheque is on (its DS number), if any.
+// Joins the transaction on ctx.
+func (r *DepositSlipRepository) OpenSlipOf(ctx context.Context, tenantID tenant.ID, chequeID cheque.ID) (string, bool, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return "", false, err
+	}
+	cid, err := parseUUID("cheque id", chequeID.String())
+	if err != nil {
+		return "", false, err
+	}
+	var number string
+	var found bool
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).OpenSlipOfCheque(ctx, db.OpenSlipOfChequeParams{TenantID: tid, ChequeID: cid})
+		if qerr != nil {
+			return fmt.Errorf("deposit slip repo: open slip of a cheque: %w", qerr)
+		}
+		for _, seq := range rows {
+			number, found = documentnumber.Format(documentnumber.KindDepositSlip, seq), true
+		}
+		return nil
+	})
+	return number, found, err
 }
 
 func (r *DepositSlipRepository) loadLines(ctx context.Context, q *db.Queries, tid, sid uuid.UUID) ([]depositslip.Line, error) {

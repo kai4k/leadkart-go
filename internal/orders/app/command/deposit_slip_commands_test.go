@@ -39,7 +39,8 @@ type slipRig struct {
 
 func newSlipRig(t *testing.T) *slipRig {
 	t.Helper()
-	r := &slipRig{chequeRig: newChequeRig(t), slips: depositsliptest.NewFakeRepository(), bank: uuid.NewString(), closedBank: uuid.NewString()}
+	rig := newChequeRig(t)
+	r := &slipRig{chequeRig: rig, slips: rig.slips, bank: uuid.NewString(), closedBank: uuid.NewString()}
 	clock := func() time.Time { return r.today.Add(6 * time.Hour) }
 	banks := fakeBanks{r.bank: {Label: "HDFC current, HDFC Bank, ****5678", Active: true}, r.closedBank: {Label: "Old account", Active: false}}
 	r.create = command.NewCreateDepositSlipHandler(fakeUoW{}, r.slips, r.cheques, banks, documentnumbertest.NewFakeAllocator(), clock, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
@@ -114,6 +115,26 @@ func TestDepositSlip_MakeDepositAndClearAllButOne(t *testing.T) {
 	require.ErrorIs(t, r.clearAll.Handle(t.Context(), command.ClearDepositSlipCommand{TenantID: r.tid, SlipID: slipID, ExceptChequeIDs: []string{c.String()}, By: r.actor}), command.ErrExceptNotOnSlip)
 }
 
+// A cheque on a draft slip is deposited or handed back with the slip, never on its own: alone it would
+// leave the slip undepositable (RCV-I6). The refusal names the slip.
+func TestDepositSlip_ACheckOnADraftIsNotDepositedOrHandedBackAlone(t *testing.T) {
+	t.Parallel()
+	r := newSlipRig(t)
+	a := r.cheque(t, "100021", nil)
+	_, err := r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, ChequeIDs: []string{a.String()}, By: r.actor})
+	require.NoError(t, err)
+
+	err = r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: a})
+	require.ErrorIs(t, err, depositslip.ErrChequeOnOpenSlip)
+	var onSlip *command.ChequeOnOpenSlipError
+	require.ErrorAs(t, err, &onSlip)
+	require.Equal(t, "DS-0001", onSlip.SlipNumber)
+	handBack := command.NewReturnChequeHandler(fakeUoW{}, r.cheques, r.slips, terms30(), r.clock())
+	require.ErrorIs(t, handBack.Handle(t.Context(), command.ReturnChequeCommand{TenantID: r.tid, ChequeID: a, Reason: "paid by UPI"}), depositslip.ErrChequeOnOpenSlip)
+	got, _ := r.cheques.GetByID(t.Context(), r.tid, a)
+	require.Equal(t, cheque.StateInHand, got.State())
+}
+
 func TestDepositSlip_Refusals(t *testing.T) {
 	t.Parallel()
 	r := newSlipRig(t)
@@ -130,10 +151,12 @@ func TestDepositSlip_Refusals(t *testing.T) {
 	_, err = r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, ChequeIDs: []string{uuid.NewString()}, By: r.actor})
 	require.ErrorIs(t, err, cheque.ErrNotFound)
 
-	// an empty slip can be made, but not deposited
-	empty, err := r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, By: r.actor})
+	// an empty slip cannot be made (it would use up a DS number and never be deposited), nor emptied (RCV-I17)
+	_, err = r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, By: r.actor})
+	require.ErrorIs(t, err, depositslip.ErrInvalid)
+	one, err := r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, ChequeIDs: []string{a.String()}, By: r.actor})
 	require.NoError(t, err)
-	require.ErrorIs(t, r.depositAll.Handle(t.Context(), command.DepositSlipCommand{TenantID: r.tid, SlipID: empty}), depositslip.ErrInvalid)
+	require.ErrorIs(t, r.set.Handle(t.Context(), command.SetDepositSlipChequesCommand{TenantID: r.tid, SlipID: one, ChequeIDs: nil}), depositslip.ErrInvalid)
 	require.ErrorIs(t, r.depositAll.Handle(t.Context(), command.DepositSlipCommand{TenantID: r.tid, SlipID: depositslip.ID(uuid.NewString())}), depositslip.ErrNotFound)
 
 	// a post-dated cheque cannot go to the bank before its date: the slip refuses

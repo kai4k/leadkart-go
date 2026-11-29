@@ -118,7 +118,16 @@ func readChequeView(ctx context.Context, a app.Application, tid tenant.ID, id ch
 }
 
 func mapChequeError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op string, err error) {
+	var onSlip *command.ChequeOnOpenSlipError
 	switch {
+	case errors.As(err, &onSlip):
+		httpanswer.WriteJSON(w, http.StatusConflict, ChequeOnOpenSlipProblem{
+			Problem: httpanswer.Problem{
+				Type: httpanswer.ProblemType(errCodeChequeOnOpenSlip), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+				Detail: "the cheque is on draft slip " + onSlip.SlipNumber, Error: errCodeChequeOnOpenSlip, Message: "the cheque is on draft slip " + onSlip.SlipNumber,
+			},
+			SlipNumber: onSlip.SlipNumber,
+		})
 	case errors.Is(err, cheque.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeChequeNotFound, "")
 	case errors.Is(err, cheque.ErrDuplicate):

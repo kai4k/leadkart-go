@@ -57,6 +57,16 @@ DELETE FROM orders.deposit_slip_cheques
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    slip_id   = sqlc.arg('slip_id');
 
+-- name: OpenSlipOfCheque :many
+-- The draft slip a cheque is on, if any (at most one: uq_orders_deposit_slip_cheques_open).
+SELECT s.number_seq
+FROM   orders.deposit_slip_cheques l
+JOIN   orders.deposit_slips s ON s.tenant_id = l.tenant_id AND s.id = l.slip_id
+WHERE  l.tenant_id = sqlc.arg('tenant_id')
+AND    l.cheque_id = sqlc.arg('cheque_id')
+AND    l.draft
+LIMIT  1;
+
 -- name: ListDepositSlipCheques :many
 -- The cheques of one slip with what a printed slip shows of each.
 SELECT s.cheque_id, s.amount_paise, c.cheque_number, c.drawee_bank, c.drawer_name, c.cheque_date, c.state

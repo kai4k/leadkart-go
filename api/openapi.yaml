@@ -5308,7 +5308,9 @@ paths:
       description: |
         `in_hand` to `deposited`. `on` defaults to the business date. 422 `cheque_not_due` before the
         cheque's date; 422 `cheque_stale` more than three months after it (RBI); 409
-        `invalid_cheque_transition` from any other state. Answers 200 with the cheque. Gate
+        `invalid_cheque_transition` from any other state; 409 `cheque_on_open_slip` while a draft deposit
+        slip holds the cheque (deposit the slip, or take the cheque off it first): the problem carries
+        `slip_number` (`DS-0007`). Answers 200 with the cheque. Gate
         `orders.cheques.reconcile` (so the person who collected a cheque does not also clear it).
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
@@ -5449,7 +5451,8 @@ paths:
       summary: Hand an in-hand cheque back to the drawer
       description: |
         `in_hand` to `returned`, with a reason (at most 300 characters). The (bank, number) is free
-        again. Nothing is deleted. Gate `orders.cheques.reconcile`.
+        again. Nothing is deleted. 409 `cheque_on_open_slip` (with `slip_number`) while a draft deposit
+        slip holds the cheque. Gate `orders.cheques.reconcile`.
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
@@ -10104,13 +10107,13 @@ components:
       required: [bank_account_id, cheque_ids]
       properties:
         bank_account_id: { type: string, format: uuid }
-        cheque_ids: { type: array, items: { type: string, format: uuid } }
+        cheque_ids: { type: array, minItems: 1, items: { type: string, format: uuid }, description: 'At least one in-hand cheque: an empty slip is 422 `validation_failed`.' }
 
     SetDepositSlipChequesRequest:
       type: object
       required: [cheque_ids]
       properties:
-        cheque_ids: { type: array, items: { type: string, format: uuid } }
+        cheque_ids: { type: array, minItems: 1, items: { type: string, format: uuid }, description: 'The whole new set; at least one (a draft is never emptied: 422 `validation_failed`).' }
 
     DepositSlipDayRequest:
       type: object

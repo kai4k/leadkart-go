@@ -287,6 +287,42 @@ func (q *Queries) ListDepositSlipsPage(ctx context.Context, arg ListDepositSlips
 	return items, nil
 }
 
+const openSlipOfCheque = `-- name: OpenSlipOfCheque :many
+SELECT s.number_seq
+FROM   orders.deposit_slip_cheques l
+JOIN   orders.deposit_slips s ON s.tenant_id = l.tenant_id AND s.id = l.slip_id
+WHERE  l.tenant_id = $1
+AND    l.cheque_id = $2
+AND    l.draft
+LIMIT  1
+`
+
+type OpenSlipOfChequeParams struct {
+	TenantID pgtype.UUID
+	ChequeID pgtype.UUID
+}
+
+// The draft slip a cheque is on, if any (at most one: uq_orders_deposit_slip_cheques_open).
+func (q *Queries) OpenSlipOfCheque(ctx context.Context, arg OpenSlipOfChequeParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, openSlipOfCheque, arg.TenantID, arg.ChequeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var number_seq int64
+		if err := rows.Scan(&number_seq); err != nil {
+			return nil, err
+		}
+		items = append(items, number_seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateDepositSlip = `-- name: UpdateDepositSlip :exec
 UPDATE orders.deposit_slips
 SET    state = $1, deposit_on = $2, updated_at = $3

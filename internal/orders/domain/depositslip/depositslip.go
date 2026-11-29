@@ -75,7 +75,8 @@ type NewInput struct {
 	Now           time.Time
 }
 
-// NewSlip creates an empty draft slip.
+// NewSlip creates a draft slip; the caller gives it its cheques with [Slip.ReplaceCheques] before it
+// is stored (a slip holds at least one).
 func NewSlip(in NewInput) (*Slip, error) {
 	switch {
 	case in.ID == "" || in.TenantID == "" || in.BankAccountID == "" || in.CreatedBy == "" || in.Now.IsZero():
@@ -114,10 +115,14 @@ func UnmarshalFromDB(s Snapshot) *Slip {
 	}
 }
 
-// ReplaceCheques replaces the cheques on a draft slip. Each cheque appears once.
+// ReplaceCheques replaces the cheques on a draft slip. Each cheque appears once, and a slip holds at
+// least one (an empty draft would use up a DS number and could never be deposited).
 func (s *Slip) ReplaceCheques(lines []Line, now time.Time) error {
 	if s.state != StateDraft {
 		return ErrNotDraft
+	}
+	if len(lines) == 0 {
+		return fmt.Errorf("%w: a slip needs at least one cheque", ErrInvalid)
 	}
 	seen := make(map[string]bool, len(lines))
 	for _, l := range lines {

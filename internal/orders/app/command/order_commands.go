@@ -125,10 +125,10 @@ type ConfirmOrderHandler struct {
 	orders     order.Repository
 	quotations quotation.Repository
 	enqueuer   OutboxEnqueuer
-	accounts customeraccount.Repository
-	exposure customeraccount.ExposureReader
-	rules    CreditRulesReader
-	now      func() time.Time
+	accounts   customeraccount.Repository
+	exposure   customeraccount.ExposureReader
+	rules      CreditRulesReader
+	now        func() time.Time
 }
 
 // NewConfirmOrderHandler wires the handler.

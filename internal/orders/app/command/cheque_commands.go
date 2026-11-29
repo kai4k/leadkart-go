@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
@@ -265,25 +266,69 @@ type ChequeDayCommand struct {
 	By membership.ID
 }
 
+// OpenSlipReader answers whether a cheque is on a draft deposit slip (it is on at most one).
+type OpenSlipReader interface {
+	// OpenSlipOf returns the draft slip's number (DS-0007) and true, or false when the cheque is on none.
+	OpenSlipOf(ctx context.Context, tenantID tenant.ID, chequeID cheque.ID) (string, bool, error)
+}
+
+// ChequeOnOpenSlipError refuses a single-cheque deposit or hand-back of a cheque on a draft slip: it
+// would leave the slip undepositable (RCV-I6). It is [depositslip.ErrChequeOnOpenSlip]. Map to 409.
+type ChequeOnOpenSlipError struct{ SlipNumber string }
+
+// Error implements error.
+func (e *ChequeOnOpenSlipError) Error() string {
+	return "orders cheque: the cheque is on draft deposit slip " + e.SlipNumber
+}
+
+// Is makes the error match [depositslip.ErrChequeOnOpenSlip].
+func (e *ChequeOnOpenSlipError) Is(target error) bool {
+	return target == depositslip.ErrChequeOnOpenSlip
+}
+
+// notOnOpenSlip refuses a step on a cheque that a draft slip holds. The caller holds the cheque's row
+// lock, and a slip takes it before it adds the cheque, so the answer stands for the transaction.
+func notOnOpenSlip(ctx context.Context, slips OpenSlipReader, tid tenant.ID, id cheque.ID) error {
+	number, on, err := slips.OpenSlipOf(ctx, tid, id)
+	if err != nil {
+		return fmt.Errorf("read the cheque's open slip: %w", err)
+	}
+	if on {
+		return &ChequeOnOpenSlipError{SlipNumber: number}
+	}
+	return nil
+}
+
 // DepositChequeHandler puts an in-hand cheque to the bank (orders.cheques.reconcile).
 type DepositChequeHandler struct {
+	uow     pg.UnitOfWork
 	cheques cheque.Repository
+	slips   OpenSlipReader
 	clock   chequeClock
 }
 
 // NewDepositChequeHandler wires the handler.
-func NewDepositChequeHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) DepositChequeHandler {
-	return DepositChequeHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+func NewDepositChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, slips OpenSlipReader, terms InvoiceTermsReader, now func() time.Time) DepositChequeHandler {
+	if slips == nil {
+		panic("command: NewDepositChequeHandler needs the open-slip reader")
+	}
+	return DepositChequeHandler{uow: uow, cheques: cheques, slips: slips, clock: newChequeClock(terms, now)}
 }
 
-// Handle deposits the cheque: [cheque.ErrNotDue] before its date, [cheque.ErrStale] after three months.
+// Handle deposits the cheque: [cheque.ErrNotDue] before its date, [cheque.ErrStale] after three months,
+// a [*ChequeOnOpenSlipError] while a draft slip holds it (deposit the slip instead).
 func (h DepositChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) error {
 	on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
 	if err != nil {
 		return fmt.Errorf("orders deposit_cheque: %w", err)
 	}
-	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-		return true, c.Deposit(on)
+	if err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+			if err := notOnOpenSlip(ctx, h.slips, cmd.TenantID, cmd.ChequeID); err != nil {
+				return false, err
+			}
+			return true, c.Deposit(on)
+		})
 	}); err != nil {
 		return fmt.Errorf("orders deposit_cheque: %w", err)
 	}
@@ -608,23 +653,34 @@ type ReturnChequeCommand struct {
 
 // ReturnChequeHandler hands a cheque back (orders.cheques.reconcile).
 type ReturnChequeHandler struct {
+	uow     pg.UnitOfWork
 	cheques cheque.Repository
+	slips   OpenSlipReader
 	clock   chequeClock
 }
 
 // NewReturnChequeHandler wires the handler.
-func NewReturnChequeHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) ReturnChequeHandler {
-	return ReturnChequeHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+func NewReturnChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, slips OpenSlipReader, terms InvoiceTermsReader, now func() time.Time) ReturnChequeHandler {
+	if slips == nil {
+		panic("command: NewReturnChequeHandler needs the open-slip reader")
+	}
+	return ReturnChequeHandler{uow: uow, cheques: cheques, slips: slips, clock: newChequeClock(terms, now)}
 }
 
-// Handle returns the cheque to its drawer, with a reason.
+// Handle returns the cheque to its drawer, with a reason; a [*ChequeOnOpenSlipError] while a draft
+// slip holds it (take it off the slip first).
 func (h ReturnChequeHandler) Handle(ctx context.Context, cmd ReturnChequeCommand) error {
 	on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
 	if err != nil {
 		return fmt.Errorf("orders return_cheque: %w", err)
 	}
-	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-		return true, c.ReturnToDrawer(on, cmd.Reason)
+	if err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+			if err := notOnOpenSlip(ctx, h.slips, cmd.TenantID, cmd.ChequeID); err != nil {
+				return false, err
+			}
+			return true, c.ReturnToDrawer(on, cmd.Reason)
+		})
 	}); err != nil {
 		return fmt.Errorf("orders return_cheque: %w", err)
 	}

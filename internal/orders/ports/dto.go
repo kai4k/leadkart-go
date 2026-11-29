@@ -139,6 +139,13 @@ type CreditHoldProblem struct {
 	LimitPaise    int64    `json:"limit_paise"`
 }
 
+// ChequeOnOpenSlipProblem is the 409 cheque_on_open_slip of a single-cheque deposit or hand-back while a
+// draft deposit slip holds the cheque: the slip's number, so the caller can say "on slip DS-0007".
+type ChequeOnOpenSlipProblem struct {
+	httpanswer.Problem
+	SlipNumber string `json:"slip_number"`
+}
+
 // ListOrdersResponse is the wire shape returned by GET /orders/orders:
 // the keyset envelope shared by every list (ADR 0038).
 type ListOrdersResponse struct {

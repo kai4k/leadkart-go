@@ -82,6 +82,14 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 
 	_, err = create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: bank, ChequeIDs: []string{b.String()}, By: actor})
 	require.ErrorIs(t, err, depositslip.ErrChequeOnOpenSlip, "the partial unique index keeps a cheque on one open slip")
+	// a cheque on the draft is not deposited on its own (RCV-I6): the refusal names the slip
+	alone := command.NewDepositChequeHandler(tx, cheques, slips, policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: b})
+	var onSlip *command.ChequeOnOpenSlipError
+	require.ErrorAs(t, alone, &onSlip)
+	require.Equal(t, documentnumber.Format(documentnumber.KindDepositSlip, got.NumberSeq()), onSlip.SlipNumber)
+	_, onAny, err := slips.OpenSlipOf(ctx, tid, future)
+	require.NoError(t, err)
+	require.False(t, onAny, "a cheque on no slip")
 	_, err = create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: uuid.NewString(), ChequeIDs: []string{b.String()}, By: actor})
 	require.ErrorIs(t, err, command.ErrBankAccountNotFound)
 

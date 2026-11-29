@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque/chequetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip/depositsliptest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -27,6 +28,7 @@ type chequeRig struct {
 	orders   *ordertest.FakeRepository
 	cheques  *chequetest.FakeRepository
 	payments *paymenttest.FakeRepository
+	slips    *depositsliptest.FakeRepository
 	today    time.Time
 	record   command.RecordChequeHandler
 	deposit  command.DepositChequeHandler
@@ -41,6 +43,7 @@ func newChequeRig(t *testing.T) *chequeRig {
 	r := &chequeRig{
 		tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()), lead: uuid.NewString(),
 		orders: ordertest.NewFakeRepository(), cheques: chequetest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
+		slips: depositsliptest.NewFakeRepository(),
 		today: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
 	}
 	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: r.tid,
@@ -53,7 +56,7 @@ func newChequeRig(t *testing.T) *chequeRig {
 	clock := func() time.Time { return r.today.Add(6 * time.Hour) }
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
 	r.record = command.NewRecordChequeHandler(r.cheques, r.orders, terms30(), clock, newID)
-	r.deposit = command.NewDepositChequeHandler(r.cheques, terms30(), clock)
+	r.deposit = command.NewDepositChequeHandler(fakeUoW{}, r.cheques, r.slips, terms30(), clock)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 	company := terms30()
 	company.bounceCharge = 5000

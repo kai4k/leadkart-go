@@ -55,7 +55,7 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
 	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil, newID)
-	deposit := command.NewDepositChequeHandler(cheques, policy, nil)
+	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
 	bounce := command.NewBounceChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
@@ -179,7 +179,7 @@ func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
 
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 	record := command.NewRecordChequeHandler(cheques, orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
-	deposit := command.NewDepositChequeHandler(cheques, policy, nil)
+	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil)
 	clear := command.NewClearChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID)
 	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID)
 	represent := command.NewRepresentChequeHandler(cheques, policy, nil)
@@ -257,7 +257,7 @@ func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
 		Allocations: []command.AllocationInput{{OrderID: first.ID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewDepositChequeHandler(cheques, policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
 	require.NoError(t, command.NewClearChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID).Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
 
 	set := command.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, policy, nil, newPayID)
@@ -298,9 +298,10 @@ func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
 	}
 	id, err := record.Handle(ctx, cmd)
 	require.NoError(t, err)
-	require.ErrorIs(t, command.NewDepositChequeHandler(cheques, policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}), cheque.ErrNotDue)
+	slips := adapters.NewDepositSlipRepository(pool, tx)
+	require.ErrorIs(t, command.NewDepositChequeHandler(tx, cheques, slips, policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}), cheque.ErrNotDue)
 
-	require.NoError(t, command.NewReturnChequeHandler(cheques, policy, nil).Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "customer paid by UPI"}))
+	require.NoError(t, command.NewReturnChequeHandler(tx, cheques, slips, policy, nil).Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "customer paid by UPI"}))
 	_, err = record.Handle(ctx, cmd)
 	require.NoError(t, err, "the number is free again once the cheque was handed back")
 }

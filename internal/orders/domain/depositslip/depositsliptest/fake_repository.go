@@ -5,7 +5,9 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
 // FakeRepository is a map-backed repository, one instance per test. Rows are stored as snapshots, so a
@@ -43,6 +45,21 @@ func (r *FakeRepository) onOtherDraft(s *depositslip.Slip) bool {
 		}
 	}
 	return false
+}
+
+// OpenSlipOf answers the draft slip a cheque is on (the command package's OpenSlipReader).
+func (r *FakeRepository) OpenSlipOf(_ context.Context, tid tenant.ID, chequeID cheque.ID) (string, bool, error) {
+	for _, s := range r.rows {
+		if s.TenantID != tid || s.State != depositslip.StateDraft {
+			continue
+		}
+		for _, l := range s.Lines {
+			if l.ChequeID == chequeID.String() {
+				return documentnumber.Format(documentnumber.KindDepositSlip, s.NumberSeq), true, nil
+			}
+		}
+	}
+	return "", false, nil
 }
 
 // Add stores s.

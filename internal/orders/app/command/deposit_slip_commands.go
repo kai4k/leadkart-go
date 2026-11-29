@@ -61,6 +61,24 @@ func slipLines(ctx context.Context, cheques cheque.Repository, tid tenant.ID, ch
 	return lines, nil
 }
 
+// lockSlipCheques takes the row lock of every cheque on a slip, in id order, BEFORE any order lock: a
+// slip's deposit or clearance then touches the orders of each cheque without ever holding an order while
+// it waits for a cheque, so a concurrent single-cheque bounce (cheque, then its orders) queues instead of
+// deadlocking (RCV-M2).
+func lockSlipCheques(ctx context.Context, cheques cheque.Repository, tid tenant.ID, lines []depositslip.Line) error {
+	ids := make([]string, len(lines))
+	for i, l := range lines {
+		ids[i] = l.ChequeID
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if err := cheques.UpdateByID(ctx, tid, cheque.ID(id), func(*cheque.Cheque) (bool, error) { return false, nil }); err != nil {
+			return fmt.Errorf("lock a cheque on the slip: %w", err)
+		}
+	}
+	return nil
+}
+
 // CreateDepositSlipCommand makes a draft slip for a bank account with the in-hand cheques to deposit
 // (orders.cheques.reconcile).
 type CreateDepositSlipCommand struct {
@@ -209,7 +227,10 @@ func (h DepositSlipHandler) Handle(ctx context.Context, cmd DepositSlipCommand) 
 			if err := s.Deposit(on, h.clock.now().UTC()); err != nil {
 				return false, err
 			}
-			for _, l := range s.Lines() { // id order: slipLines stored them sorted
+			if err := lockSlipCheques(ctx, h.cheques, cmd.TenantID, s.Lines()); err != nil {
+				return false, err
+			}
+			for _, l := range s.Lines() { // every cheque is locked already: the order of this walk is free
 				if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cheque.ID(l.ChequeID), func(c *cheque.Cheque) (bool, error) {
 					return true, c.Deposit(on)
 				}); err != nil {
@@ -273,6 +294,9 @@ func (h ClearDepositSlipHandler) Handle(ctx context.Context, cmd ClearDepositSli
 			if !onSlip[id] {
 				return ErrExceptNotOnSlip
 			}
+		}
+		if err := lockSlipCheques(ctx, h.clear.cheques, cmd.TenantID, s.Lines()); err != nil {
+			return err
 		}
 		for _, l := range s.Lines() {
 			if slices.Contains(cmd.ExceptChequeIDs, l.ChequeID) {
