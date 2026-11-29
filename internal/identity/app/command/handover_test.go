@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -210,6 +212,44 @@ func TestDeactivateUser_HandoverAutoNamesTheCandidatesPerKind(t *testing.T) {
 	}
 	if len(plan.LeadCands) != 2 || len(plan.TaskCands) != 1 || plan.TaskCands[0] != b.ID() {
 		t.Fatalf("candidates: leads %v tasks %v (a=%s b=%s)", plan.LeadCands, plan.TaskCands, a.ID(), b.ID())
+	}
+}
+
+// LVR-I2: the hand-over reason is built once, cut by whole characters to the smallest column it lands
+// in (500 characters, 1000 bytes), and rides the plan: a multi-byte character at the limit is dropped,
+// never split into invalid UTF-8.
+func TestHandoverReason_IsCutByWholeCharactersToEveryColumn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		reason          string
+		maxChars, bytes int
+	}{
+		"curly apostrophes past the byte limit": {strings.Repeat("’", 500), 345, 999},
+		"Latin text past the character limit":   {strings.Repeat("a", 500), 500, 500},
+		"an apostrophe straddling byte 500":     {strings.Repeat("a", 463) + "’" + strings.Repeat("b", 20), 500, 502},
+	} {
+		got := command.HandoverReason(c.reason)
+		if !utf8.ValidString(got) || !strings.HasPrefix(got, "Left the company: ") {
+			t.Errorf("%s: invalid or unprefixed", name)
+		}
+		if n := utf8.RuneCountInString(got); n > 500 || len(got) > 1000 || n != c.maxChars || len(got) != c.bytes {
+			t.Errorf("%s: %d characters, %d bytes; want %d, %d", name, n, len(got), c.maxChars, c.bytes)
+		}
+	}
+	w := newHandoverWorld(t)
+	if err := w.h.Handle(t.Context(), command.DeactivateUserCommand{
+		TenantID: awTenant, MembershipID: w.leaver.ID(), Reason: strings.Repeat("’", 500), Actor: w.adminActor(t),
+		Handover: &command.HandoverRequest{WorkTo: membership.HandoverToManager},
+	}); err != nil {
+		t.Fatalf("deactivate with a 1500-byte reason: %v", err)
+	}
+	if got := w.store.rows[0].Reason; got != command.HandoverReason(strings.Repeat("’", 500)) {
+		t.Fatalf("row reason is not the plan's reason")
+	}
+	for _, e := range w.leaver.PullEvents() {
+		if d, ok := e.(membership.DeactivatedEvent); ok && d.Handover.Reason != w.store.rows[0].Reason {
+			t.Fatalf("the plan carries %q", d.Handover.Reason)
+		}
 	}
 }
 

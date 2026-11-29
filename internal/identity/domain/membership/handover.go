@@ -33,6 +33,9 @@ type HandoverPlan struct {
 	OperatorPersonID person.ID
 	To               HandoverTo
 	Target           ID
+	// Reason is the reason every row the hand-over writes carries ("Left the company: …"), already cut
+	// to fit every column it lands in: the modules write it as given.
+	Reason string
 	// Lead is the leaver's team lead (the default receiver of their reports); not on the event.
 	Lead      ID
 	LeadCands []ID

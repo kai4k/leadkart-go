@@ -192,7 +192,7 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 		}); err != nil || plan.IsZero() {
 			return err
 		}
-		reason := handoverReason(cmd.Reason)
+		reason := plan.Reason
 		pending, err := h.handover.Requests.GetPendingForMembership(ctx, cmd.TenantID, cmd.MembershipID)
 		if err != nil {
 			return fmt.Errorf("list pending requests: %w", err)

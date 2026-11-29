@@ -532,6 +532,7 @@ func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
 		HandoverID:         mustParseUUID(p.ID),
 		To:                 string(p.To),
 		TargetMembershipID: mustParseUUID(p.Target.String()),
+		Reason:             p.Reason,
 		LeadCandidates:     ids(p.LeadCands),
 		TaskCandidates:     ids(p.TaskCands),
 	}

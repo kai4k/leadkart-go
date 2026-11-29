@@ -41,7 +41,7 @@ func (s *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityeven
 	cmd := command.MemberHandoverCommand{
 		TenantID: tenant.ID(evt.TenantIDClaim.String()), HandoverID: p.HandoverID,
 		FromMember: evt.MembershipID.String(), To: p.To, Target: p.TargetMembershipID.String(),
-		Candidates: strs(p.LeadCandidates), Reason: "Left the company: " + evt.Reason, At: evt.OccurredAtUTC,
+		Candidates: strs(p.LeadCandidates), Reason: p.Reason, At: evt.OccurredAtUTC,
 	}
 	if p.RequestedBy != uuid.Nil {
 		cmd.RequestedBy = p.RequestedBy.String()

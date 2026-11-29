@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -139,7 +140,7 @@ func (h DeactivateUserHandler) resolveHandover(ctx context.Context, cmd Deactiva
 	if err != nil {
 		return membership.HandoverPlan{}, err
 	}
-	plan := membership.HandoverPlan{ID: h.handover.NewID(), To: req.WorkTo, Target: lead, Lead: lead}
+	plan := membership.HandoverPlan{ID: h.handover.NewID(), To: req.WorkTo, Target: lead, Lead: lead, Reason: HandoverReason(cmd.Reason)}
 	if actor.ActsAsMemberOf(cmd.TenantID) {
 		plan.RequestedBy = actor.MembershipID()
 	} else {
@@ -269,11 +270,17 @@ func (h DeactivateUserHandler) moveReports(ctx context.Context, cmd DeactivateUs
 	return res, to, err
 }
 
-// handoverReason is the reason every row of the handover carries.
-func handoverReason(reason string) string {
-	r := "Left the company: " + strings.TrimSpace(reason)
-	if len(r) > 500 {
-		r = r[:500]
-	}
-	return r
+// The limits of the reason a hand-over writes on every row it touches: the smallest of the columns it
+// lands in, each in its own unit (identity.member_handovers and the reporting-line history: 500
+// characters; the lead, reminder and task assignment histories: 1000 bytes).
+const (
+	handoverReasonMaxChars = MaxReasonChars
+	handoverReasonMaxBytes = 1000
+)
+
+// HandoverReason is the reason every row of the handover carries, built once here and carried on the
+// plan so CRM and Tasks write it as given: "Left the company: " and the deactivation reason, cut by
+// whole characters to fit every column it lands in (never a byte slice, which can split a character).
+func HandoverReason(reason string) string {
+	return textlimit.Cut("Left the company: "+strings.TrimSpace(reason), handoverReasonMaxChars, handoverReasonMaxBytes)
 }

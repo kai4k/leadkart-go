@@ -51,11 +51,14 @@ type MemberHandoverPlan struct {
 	RequestedBy uuid.UUID `json:"requested_by,omitzero"`
 	// OperatorPersonID is the platform person who deactivated, set instead of RequestedBy when platform
 	// staff (no member of the company) made the deactivation: the moves are stamped with it.
-	OperatorPersonID   uuid.UUID   `json:"operator_person_id,omitzero"`
-	To                 string      `json:"to"`
-	TargetMembershipID uuid.UUID   `json:"target_membership_id"`
-	LeadCandidates     []uuid.UUID `json:"lead_candidates,omitzero"`
-	TaskCandidates     []uuid.UUID `json:"task_candidates,omitzero"`
+	OperatorPersonID   uuid.UUID `json:"operator_person_id,omitzero"`
+	To                 string    `json:"to"`
+	TargetMembershipID uuid.UUID `json:"target_membership_id"`
+	// Reason is what every moved record's history row carries ("Left the company: …"), built once by
+	// identity and already cut to the smallest column it lands in: the modules write it as given.
+	Reason         string      `json:"reason"`
+	LeadCandidates []uuid.UUID `json:"lead_candidates,omitzero"`
+	TaskCandidates []uuid.UUID `json:"task_candidates,omitzero"`
 }
 
 // Topic returns the canonical wire alias.
