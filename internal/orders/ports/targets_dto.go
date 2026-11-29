@@ -37,9 +37,11 @@ type SalesTargetsResponse struct {
 	To    string `json:"to"`
 	AsOf  string `json:"as_of"`
 	// CurrentPeriod and CurrentDay are the company's business month and day of month at as_of.
-	CurrentPeriod string               `json:"current_period"`
-	CurrentDay    int                  `json:"current_day"`
-	Nodes         []SalesTargetNodeDto `json:"nodes"`
+	CurrentPeriod string `json:"current_period"`
+	CurrentDay    int    `json:"current_day"`
+	// MayEditPast is whether the caller may change a past month's targets (with a reason).
+	MayEditPast bool                 `json:"may_edit_past"`
+	Nodes       []SalesTargetNodeDto `json:"nodes"`
 }
 
 // SetSalesTargetLine is a product line in a save.

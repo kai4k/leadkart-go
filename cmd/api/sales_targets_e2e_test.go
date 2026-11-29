@@ -157,7 +157,10 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 	if s, b := c.get(repTok, "?from=2026-11&to=2026-11"); s != http.StatusOK || len(b.Nodes) != 1 || b.Nodes[0].MembershipID != rep.membershipID || b.Nodes[0].CanSet {
 		t.Errorf("rep's board: %d %+v", s, b.Nodes)
 	}
-	if s, b := c.get(owner.AccessToken, "?from=2026-10&to=2026-11"); s != http.StatusOK || len(b.Nodes) < 3 {
+	if _, b := c.get(managerTok, ""); b.MayEditPast {
+		t.Error("a manager may not reopen a past month")
+	}
+	if s, b := c.get(owner.AccessToken, "?from=2026-10&to=2026-11"); s != http.StatusOK || len(b.Nodes) < 3 || !b.MayEditPast {
 		t.Errorf("owner's board: %d %+v", s, b.Nodes)
 	} else if n := nodesByID(b)[rep.membershipID]; n.TargetPaise == nil || *n.TargetPaise != 1150000 {
 		t.Errorf("a range adds its months: %+v", n)

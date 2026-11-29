@@ -111,7 +111,10 @@ func readTargets(ctx context.Context, a app.Application, tid tenant.ID, from, to
 	if err != nil {
 		return SalesTargetsResponse{}, err
 	}
-	return targetsDto(v), nil
+	out := targetsDto(v)
+	// the save's past-month rule (command.checkPeriods): a company-wide reach reopens a past month
+	out.MayEditPast = reach.Company()
+	return out, nil
 }
 
 func handleGetTargets(log *slog.Logger, a app.Application) http.Handler {
