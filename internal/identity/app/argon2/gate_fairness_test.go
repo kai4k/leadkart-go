@@ -23,14 +23,42 @@ func blockingGateWith(size int, queue time.Duration, opts ...GateOption) (g *Gat
 	return g, release, inside
 }
 
-// One client key holds at most perClient slots; with no line of its own (WithMaxWaiting(0)) the next is
-// refused at once with ErrBusy, BEFORE it queues, so a source cannot also fill the
-// queue; another key is untouched; and the bookkeeping map is empty when all are done.
-func TestGate_OneClientCannotHoldMoreThanItsShare(t *testing.T) {
+// Owner rule (2026-11-29, no per-address limit on sign-in): the client ADDRESS bounds
+// nothing. Forty people behind one office address get slots up to the process-wide
+// pool, while one PERSON holds at most their own share and the next check of that
+// person waits its turn (here, with no line, is refused).
+func TestGate_AnAddressIsNotBoundedButAPersonIs(t *testing.T) {
 	t.Parallel()
-	g, release, inside := blockingGateWith(8, 30*time.Second, WithPerClient(2), WithMaxWaiting(0))
-	ctxA := WithClient(t.Context(), "198.51.100.1")
-	ctxB := WithClient(t.Context(), "198.51.100.2")
+	g, release, inside := blockingGateWith(40, 30*time.Second, WithPerPerson(1), WithMaxWaiting(0))
+	office := WithClient(t.Context(), "198.51.100.1")
+	var wg sync.WaitGroup
+	for i := range 40 {
+		ctx := WithPerson(office, "person-"+string(rune('A'+i%26))+string(rune('a'+i/26)))
+		wg.Go(func() {
+			if err := g.Verify(ctx, "p", "s"); err != nil {
+				t.Errorf("person %d behind the office address: %v", i, err)
+			}
+		})
+	}
+	waitFor(t, "forty people of one address inside", func() bool { return inside.Load() == 40 })
+	if err := g.Verify(WithPerson(office, "person-Aa"), "p", "s"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a second check of one person = %v, want ErrBusy (no line here)", err)
+	}
+	close(release)
+	wg.Wait()
+	if n := g.trackedPeople(); n != 0 {
+		t.Fatalf("%d people still tracked", n)
+	}
+}
+
+// One person key holds at most perPerson slots; with no line of its own (WithMaxWaiting(0)) the next is
+// refused at once with ErrBusy, BEFORE it queues, so one person cannot also fill the
+// queue; another person is untouched; and the bookkeeping map is empty when all are done.
+func TestGate_OnePersonCannotHoldMoreThanTheirShare(t *testing.T) {
+	t.Parallel()
+	g, release, inside := blockingGateWith(8, 30*time.Second, WithPerPerson(2), WithMaxWaiting(0))
+	ctxA := WithPerson(t.Context(), "person-a")
+	ctxB := WithPerson(t.Context(), "person-b")
 
 	var wg sync.WaitGroup
 	for range 2 {
@@ -40,40 +68,40 @@ func TestGate_OneClientCannotHoldMoreThanItsShare(t *testing.T) {
 			}
 		})
 	}
-	waitFor(t, "two operations of client A inside", func() bool { return inside.Load() == 2 })
+	waitFor(t, "two operations of person A inside", func() bool { return inside.Load() == 2 })
 
 	// Refused immediately (the queue timeout is 30 s: a wait would hang the test).
 	if err := g.Verify(ctxA, "p", "s"); !errors.Is(err, ErrBusy) {
-		t.Fatalf("third operation of one client = %v, want ErrBusy", err)
+		t.Fatalf("third operation of one person = %v, want ErrBusy", err)
 	}
 	if got := inside.Load(); got != 2 {
 		t.Fatalf("%d inside after the refused call, want 2", got)
 	}
-	// Another client is not affected.
+	// Another person is not affected.
 	wg.Go(func() {
 		if err := g.Verify(ctxB, "p", "s"); err != nil {
-			t.Errorf("client B: %v", err)
+			t.Errorf("person B: %v", err)
 		}
 	})
-	waitFor(t, "client B inside", func() bool { return inside.Load() == 3 })
+	waitFor(t, "person B inside", func() bool { return inside.Load() == 3 })
 
 	close(release)
 	wg.Wait()
-	if n := g.trackedClients(); n != 0 {
-		t.Fatalf("%d client keys still tracked after every operation finished", n)
+	if n := g.trackedPeople(); n != 0 {
+		t.Fatalf("%d person keys still tracked after every operation finished", n)
 	}
-	// And the client can work again.
+	// And the person can work again.
 	if err := g.Verify(ctxA, "p", "s"); err != nil {
 		t.Fatalf("after release: %v", err)
 	}
 }
 
-// A refused (per-client) call does not leave a count behind: refuse many, then the
-// client's own two release and it can take two again.
-func TestGate_RefusalsDoNotLeakClientCounts(t *testing.T) {
+// A refused (per-person) call does not leave a count behind: refuse many, then the
+// person's own one releases and the map is empty.
+func TestGate_RefusalsDoNotLeakPersonCounts(t *testing.T) {
 	t.Parallel()
-	g, release, inside := blockingGateWith(8, 30*time.Second, WithPerClient(1), WithMaxWaiting(0))
-	ctx := WithClient(t.Context(), "k")
+	g, release, inside := blockingGateWith(8, 30*time.Second, WithPerPerson(1), WithMaxWaiting(0))
+	ctx := WithPerson(t.Context(), "k")
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = g.Verify(ctx, "p", "s") })
 	waitFor(t, "holder inside", func() bool { return inside.Load() == 1 })
@@ -84,7 +112,7 @@ func TestGate_RefusalsDoNotLeakClientCounts(t *testing.T) {
 	}
 	close(release)
 	wg.Wait()
-	if n := g.trackedClients(); n != 0 {
+	if n := g.trackedPeople(); n != 0 {
 		t.Fatalf("%d keys tracked", n)
 	}
 }
@@ -128,20 +156,20 @@ func TestGate_AuthenticatedWorkKeepsItsReservedShare(t *testing.T) {
 // place: a later anonymous call is not starved by the leak.
 func TestGate_AGivenUpWaiterReturnsItsPlaces(t *testing.T) {
 	t.Parallel()
-	g, release, inside := blockingGateWith(2, 30*time.Second, WithReserved(1), WithPerClient(2))
+	g, release, inside := blockingGateWith(2, 30*time.Second, WithReserved(1), WithPerPerson(2))
 	var wg sync.WaitGroup
-	wg.Go(func() { _ = g.Verify(WithClient(t.Context(), "a"), "p", "s") })
+	wg.Go(func() { _ = g.Verify(WithPerson(t.Context(), "a"), "p", "s") })
 	waitFor(t, "holder inside", func() bool { return inside.Load() == 1 })
 
-	ctx, cancel := context.WithCancel(WithClient(t.Context(), "b"))
+	ctx, cancel := context.WithCancel(WithPerson(t.Context(), "b"))
 	done := make(chan error, 1)
 	go func() { done <- g.Verify(ctx, "p", "s") }()
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want context.Canceled", err)
 	}
-	if n := g.trackedClients(); n != 1 {
-		t.Fatalf("%d clients tracked, want only the holder", n)
+	if n := g.trackedPeople(); n != 1 {
+		t.Fatalf("%d people tracked, want only the holder", n)
 	}
 	close(release)
 	wg.Wait()

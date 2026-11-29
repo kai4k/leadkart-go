@@ -223,8 +223,8 @@ func validateArgon2(c Argon2Config) error {
 	if c.QueueTimeout < minArgon2Queue || c.QueueTimeout > maxArgon2Queue {
 		return fmt.Errorf("config: Argon2.QueueTimeout must be in [%s,%s] (got %s)", minArgon2Queue, maxArgon2Queue, c.QueueTimeout)
 	}
-	if c.MaxPerClient < 1 || c.MaxPerClient > c.MaxConcurrent {
-		return fmt.Errorf("config: Argon2.MaxPerClient must be in [1,%d] (got %d)", c.MaxConcurrent, c.MaxPerClient)
+	if c.MaxPerPerson < 1 || c.MaxPerPerson > c.MaxConcurrent {
+		return fmt.Errorf("config: Argon2.MaxPerPerson must be in [1,%d] (got %d)", c.MaxConcurrent, c.MaxPerPerson)
 	}
 	if c.ReservedAuthenticated < 0 || c.ReservedAuthenticated >= c.MaxConcurrent {
 		return fmt.Errorf("config: Argon2.ReservedAuthenticated must be in [0,%d) so anonymous work keeps at least one slot (got %d)", c.MaxConcurrent, c.ReservedAuthenticated)

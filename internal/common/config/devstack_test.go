@@ -64,7 +64,7 @@ func TestDevStack_ComposeFilesPassEveryRateLimitAndArgon2Setting(t *testing.T) {
 	}
 	want["LEADKART_ARGON2__MAX_CONCURRENT"] = strconv.Itoa(d.Argon2.MaxConcurrent)
 	want["LEADKART_ARGON2__QUEUE_TIMEOUT"] = d.Argon2.QueueTimeout.String()
-	want["LEADKART_ARGON2__MAX_PER_CLIENT"] = strconv.Itoa(d.Argon2.MaxPerClient)
+	want["LEADKART_ARGON2__MAX_PER_PERSON"] = strconv.Itoa(d.Argon2.MaxPerPerson)
 	want["LEADKART_ARGON2__RESERVED_AUTHENTICATED"] = strconv.Itoa(d.Argon2.ReservedAuthenticated)
 
 	for _, file := range []string{"compose.yml", "compose.prod.yml"} {

@@ -32,6 +32,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
@@ -264,7 +265,13 @@ func TestE2E_Login_OverlongPasswordAnswersLikeAWrongPasswordOnEveryAddressKind(t
 // The same ten simultaneous wrong logins, per kind: nine 401s and one 423, with
 // identical bodies and headers, whatever the address is.
 func TestE2E_Login_ConcurrentWrongPasswordsAnswerIdenticallyForEveryAddressKind(t *testing.T) {
-	f, _ := newE2EChainFixture(t, nil)
+	// One person may have one password check running and eight waiting (ADR 0068 D11
+	// addendum 2), so a tenth simultaneous attempt on one account can be refused
+	// 503 before it is counted. The subject here is the account's counter, not the
+	// person's share of the gate, so two run at once and all ten are admitted.
+	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
+		c.Argon2.MaxPerPerson = 2
+	})
 	kinds := seedLoginKinds(t, f)
 	multiset := func(k loginKind) map[surface]int {
 		var (
@@ -278,9 +285,8 @@ func TestE2E_Login_ConcurrentWrongPasswordsAnswerIdenticallyForEveryAddressKind(
 			go func() {
 				defer wg.Done()
 				<-start
-				// One client may have only two password operations in flight (fix round 12,
-				// item 3), so the ten simultaneous attempts come from ten clients: the
-				// subject here is the account's counter, not one source's share.
+				// Ten addresses: no address bound exists any more, but the answers must
+				// not depend on the address either.
 				r, err := f.tryDo(t.Context(), http.MethodPost, "/api/v1/auth/login", "",
 					ports.LoginRequest{Email: k.email, Password: "Wrong-Password-1!", DeviceLabel: "parity"},
 					map[string]string{"X-Forwarded-For": "203.0.113." + strconv.Itoa(10+i)})
@@ -395,27 +401,30 @@ func TestE2E_PasswordRoutes_Answer503WhenTheArgonGateIsSaturated(t *testing.T) {
 	}
 }
 
-// Fix round 12, item 3: password work is fair per client and part of the gate is kept
-// for signed-in users, through the production wiring (the client key comes from the
-// forwarded address). One client cannot hold more than two operations: its third is
-// the same 503 on every login branch, while other clients are served; and with
-// anonymous work filling its share, a signed-in change-password still gets a slot.
-func TestE2E_PasswordWork_IsFairPerClientAndSignedInWorkKeepsItsShare(t *testing.T) {
+// Password work is fair per PERSON (owner rule 2026-11-29: never per address; it was per
+// client in fix round 12) and part of the gate is kept for signed-in users, through the
+// production wiring. A person whose check is running waits their turn and, past the
+// queue timeout, gets the same 503 on every login branch (an unknown address alike);
+// another person behind the SAME address is served; and with anonymous work filling its
+// share, a signed-in change-password still gets a slot.
+func TestE2E_PasswordWork_IsFairPerPersonAndSignedInWorkKeepsItsShare(t *testing.T) {
 	f, wiring := newE2EChainFixture(t, func(c *config.AppConfig) {
-		c.Argon2 = config.Argon2Config{MaxConcurrent: 6, QueueTimeout: 100 * time.Millisecond, MaxPerClient: 2, ReservedAuthenticated: 2}
+		c.Argon2 = config.Argon2Config{MaxConcurrent: 6, QueueTimeout: 100 * time.Millisecond, MaxPerPerson: 1, ReservedAuthenticated: 2}
 	})
 	admin := f.registerAndLogin(t, "fair")
+	colleague := f.registerAndLogin(t, "fair-colleague")
 	unknown := "nobody-" + ids.NewV7().String()[24:] + "@e2e.test"
+	const office = "198.51.100.50"
 	login := func(addr, pw, xff string) httpResp {
 		return f.doWithHeaders(t, http.MethodPost, "/api/v1/auth/login", "", ports.LoginRequest{Email: addr, Password: pw, DeviceLabel: "fair"},
 			map[string]string{"X-Forwarded-For": xff})
 	}
-	hold := func(client string, n int) (release func()) {
+	hold := func(keys ...string) (release func()) {
 		var held []func()
-		for range n {
-			r, err := wiring.ArgonGate.Acquire(argon2.WithClient(t.Context(), client))
+		for _, key := range keys {
+			r, err := wiring.ArgonGate.Acquire(argon2.WithPerson(t.Context(), key))
 			if err != nil {
-				t.Fatalf("holding a slot for %s: %v", client, err)
+				t.Fatalf("holding a slot for %s: %v", key, err)
 			}
 			held = append(held, r)
 		}
@@ -428,18 +437,26 @@ func TestE2E_PasswordWork_IsFairPerClientAndSignedInWorkKeepsItsShare(t *testing
 			})
 		}
 	}
+	keyOf := func(addr string) string {
+		e, err := email.New(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return command.SignInPersonKey(e)
+	}
 
-	// Client A holds its two operations: its next login, on EVERY branch, is the same 503.
-	releaseA := hold("198.51.100.50", 2)
+	// The admin (and the unknown address) each have a check running: their next login, on
+	// EVERY branch, waits out the queue and is the same 503.
+	releaseA := hold(keyOf(admin.Email), keyOf(unknown))
 	defer releaseA()
 	var ref surface
 	for name, r := range map[string]httpResp{
-		"real, correct": login(admin.Email, admin.Password, "198.51.100.50"),
-		"real, wrong":   login(admin.Email, "Wrong-Password-1!", "198.51.100.50"),
-		"unknown":       login(unknown, "Wrong-Password-1!", "198.51.100.50"),
+		"real, correct": login(admin.Email, admin.Password, office),
+		"real, wrong":   login(admin.Email, "Wrong-Password-1!", office),
+		"unknown":       login(unknown, "Wrong-Password-1!", office),
 	} {
 		if r.status != http.StatusServiceUnavailable || decodeError(t, r.body).Error != ports.ErrCodeServiceBusy {
-			t.Fatalf("login (%s) from a client at its cap = %d %s, want 503 service_busy", name, r.status, r.body)
+			t.Fatalf("login (%s) of a person at their cap = %d %s, want 503 service_busy", name, r.status, r.body)
 		}
 		if ref == (surface{}) {
 			ref = surfaceOf(r)
@@ -447,13 +464,13 @@ func TestE2E_PasswordWork_IsFairPerClientAndSignedInWorkKeepsItsShare(t *testing
 			t.Errorf("login (%s) differs: %+v vs %+v", name, got, ref)
 		}
 	}
-	// Another client is served.
-	if r := login(admin.Email, admin.Password, "198.51.100.51"); r.status != http.StatusOK {
-		t.Fatalf("another client's login = %d %s, want 200", r.status, r.body)
+	// Another person behind the same address is served: the address bounds nothing.
+	if r := login(colleague.Email, colleague.Password, office); r.status != http.StatusOK {
+		t.Fatalf("a colleague's login from the same address = %d %s, want 200", r.status, r.body)
 	}
 	// A refused attempt counted nothing against the account: the password still works.
 	releaseA()
-	last := login(admin.Email, admin.Password, "198.51.100.50")
+	last := login(admin.Email, admin.Password, office)
 	if last.status != http.StatusOK {
 		t.Fatalf("login after the client's operations finished = %d %s", last.status, last.body)
 	}
@@ -465,10 +482,8 @@ func TestE2E_PasswordWork_IsFairPerClientAndSignedInWorkKeepsItsShare(t *testing
 
 	// Anonymous load fills the anonymous share (6 slots - 2 reserved = 4): login is refused,
 	// a signed-in change-password still gets a reserved slot.
-	releaseB := hold("203.0.113.1", 2)
+	releaseB := hold("load-1", "load-2", "load-3", "load-4")
 	defer releaseB()
-	releaseC := hold("203.0.113.2", 2)
-	defer releaseC()
 	if r := login(admin.Email, admin.Password, "198.51.100.52"); r.status != http.StatusServiceUnavailable {
 		t.Fatalf("login with the anonymous share full = %d %s, want 503", r.status, r.body)
 	}

@@ -57,6 +57,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -169,6 +170,15 @@ func run(ctx context.Context) error {
 func checkSuperAdminPassword(password string) error {
 	if err := tenant.DefaultPasswordPolicy().Check(password); err != nil {
 		return fmt.Errorf("%s does not satisfy the password policy: %w", envSuperAdminPassword, err)
+	}
+	// The breached and common password block of every other password set (ADR 0068 D13
+	// addendum). The documented dev password (LeadKart!Dev2026) passes it.
+	breached, err := adapters.NewOfflinePasswordList().IsBreached(context.Background(), password)
+	if err != nil {
+		return fmt.Errorf("%s breach check: %w", envSuperAdminPassword, err)
+	}
+	if breached {
+		return fmt.Errorf("%s is a breached or common password (it appears in the bundled breach list); choose another", envSuperAdminPassword)
 	}
 	return nil
 }

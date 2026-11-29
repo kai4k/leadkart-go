@@ -408,18 +408,18 @@ func TestValidate_TheLocalRunbooksRelaxedSignInLimitBoots(t *testing.T) {
 func TestValidate_Argon2Bounds(t *testing.T) {
 	t.Parallel()
 	for _, bad := range []config.Argon2Config{
-		{MaxConcurrent: 0, QueueTimeout: time.Second, MaxPerClient: 1},
-		{MaxConcurrent: -1, QueueTimeout: time.Second, MaxPerClient: 1},
-		{MaxConcurrent: 65, QueueTimeout: time.Second, MaxPerClient: 1},
-		{MaxConcurrent: 16, QueueTimeout: 0, MaxPerClient: 2},
-		{MaxConcurrent: 16, QueueTimeout: 99 * time.Millisecond, MaxPerClient: 2},
-		{MaxConcurrent: 16, QueueTimeout: 31 * time.Second, MaxPerClient: 2},
-		// Fix round 12: the per-client cap and the reserved share.
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 0},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 17},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 2, ReservedAuthenticated: -1},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 2, ReservedAuthenticated: 16},
-		{MaxConcurrent: 1, QueueTimeout: time.Second, MaxPerClient: 1, ReservedAuthenticated: 1},
+		{MaxConcurrent: 0, QueueTimeout: time.Second, MaxPerPerson: 1},
+		{MaxConcurrent: -1, QueueTimeout: time.Second, MaxPerPerson: 1},
+		{MaxConcurrent: 65, QueueTimeout: time.Second, MaxPerPerson: 1},
+		{MaxConcurrent: 16, QueueTimeout: 0, MaxPerPerson: 2},
+		{MaxConcurrent: 16, QueueTimeout: 99 * time.Millisecond, MaxPerPerson: 2},
+		{MaxConcurrent: 16, QueueTimeout: 31 * time.Second, MaxPerPerson: 2},
+		// The per-person cap (fix round 12's per-client cap, re-keyed 2026-11-29) and the reserved share.
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 0},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 17},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 2, ReservedAuthenticated: -1},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 2, ReservedAuthenticated: 16},
+		{MaxConcurrent: 1, QueueTimeout: time.Second, MaxPerPerson: 1, ReservedAuthenticated: 1},
 	} {
 		c := validBaseConfig()
 		c.Argon2 = bad
@@ -428,9 +428,9 @@ func TestValidate_Argon2Bounds(t *testing.T) {
 		}
 	}
 	for _, ok := range []config.Argon2Config{
-		{MaxConcurrent: 1, QueueTimeout: 100 * time.Millisecond, MaxPerClient: 1},
-		{MaxConcurrent: 64, QueueTimeout: 30 * time.Second, MaxPerClient: 64, ReservedAuthenticated: 63},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 2, ReservedAuthenticated: 0},
+		{MaxConcurrent: 1, QueueTimeout: 100 * time.Millisecond, MaxPerPerson: 1},
+		{MaxConcurrent: 64, QueueTimeout: 30 * time.Second, MaxPerPerson: 64, ReservedAuthenticated: 63},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 2, ReservedAuthenticated: 0},
 	} {
 		c := validBaseConfig()
 		c.Argon2 = ok

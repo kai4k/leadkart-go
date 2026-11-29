@@ -241,17 +241,19 @@ type RateLimitConfig struct {
 // MaxConcurrent x ~19.5 MiB. A request that cannot get a slot within
 // QueueTimeout answers 503 + Retry-After.
 //
-// Two more bounds keep one source from starving everyone (fix round 12, item 3):
-// MaxPerClient caps the slots one client key (the rate-limit key: the address, IPv6
-// per /64) holds at once; its further operations wait their turn in a line of
-// argon2.DefaultMaxWaiting places within QueueTimeout, and a full line is refused
-// with the same 503; ReservedAuthenticated keeps that many slots for signed-in work
-// (change-password, create user, a reset confirmation with a valid token), so
-// anonymous login and registration can use at most MaxConcurrent - ReservedAuthenticated.
+// Two more bounds keep one source from starving everyone: MaxPerPerson caps the
+// password checks one PERSON has running at once (a sign-in is keyed by its canonical
+// email, unknown addresses alike; owner decision 2026-11-29: nothing is bounded per
+// network address, so an office behind one address shares only the process-wide
+// pool); their further checks wait their turn in a line of argon2.DefaultMaxWaiting
+// places within QueueTimeout, and a full line is refused with the same 503;
+// ReservedAuthenticated keeps that many slots for signed-in work (change-password,
+// create user, a reset confirmation with a valid token), so anonymous login and
+// registration can use at most MaxConcurrent - ReservedAuthenticated.
 type Argon2Config struct {
 	MaxConcurrent         int           `koanf:"max_concurrent"`
 	QueueTimeout          time.Duration `koanf:"queue_timeout"`
-	MaxPerClient          int           `koanf:"max_per_client"`
+	MaxPerPerson          int           `koanf:"max_per_person"`
 	ReservedAuthenticated int           `koanf:"reserved_authenticated"`
 }
 
@@ -297,9 +299,11 @@ func Defaults() AppConfig {
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
 		// headroom on top of it, which is why production sets GOMEMLIMIT, see
 		// docker/compose.prod.yml); at ~30-50 ms an operation that is ~300-500
-		// verifications a second per core budget. 2 slots per client key (8 more may wait); 4 of the
-		// 16 slots are kept for signed-in work.
-		Argon2: Argon2Config{MaxConcurrent: 16, QueueTimeout: 2 * time.Second, MaxPerClient: 2, ReservedAuthenticated: 4},
+		// verifications a second per core budget. 1 check per person at once (8 more may wait);
+		// 4 of the 16 slots are kept for signed-in work, so anonymous sign-in has 12: forty
+		// people signing in at the same instant behind one address finish in about four
+		// rounds of 30-50 ms, far inside the 2 s queue (TestE2E_Login_FortyAtOnceFromOneAddress).
+		Argon2: Argon2Config{MaxConcurrent: 16, QueueTimeout: 2 * time.Second, MaxPerPerson: 1, ReservedAuthenticated: 4},
 	}
 }
 
@@ -402,7 +406,7 @@ func structToMap(cfg AppConfig) map[string]any {
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,
 			"queue_timeout":  cfg.Argon2.QueueTimeout.String(),
-			"max_per_client": cfg.Argon2.MaxPerClient, "reserved_authenticated": cfg.Argon2.ReservedAuthenticated,
+			"max_per_person": cfg.Argon2.MaxPerPerson, "reserved_authenticated": cfg.Argon2.ReservedAuthenticated,
 		},
 		"identity": map[string]any{"lockout_key": cfg.Identity.LockoutKey},
 		"listen": map[string]any{

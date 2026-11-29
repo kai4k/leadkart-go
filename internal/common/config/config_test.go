@@ -188,7 +188,7 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 	if cfg.RateLimit != want {
 		t.Fatalf("RateLimit defaults = %+v, want %+v", cfg.RateLimit, want)
 	}
-	if cfg.Argon2 != (config.Argon2Config{MaxConcurrent: 16, QueueTimeout: 2 * time.Second, MaxPerClient: 2, ReservedAuthenticated: 4}) {
+	if cfg.Argon2 != (config.Argon2Config{MaxConcurrent: 16, QueueTimeout: 2 * time.Second, MaxPerPerson: 1, ReservedAuthenticated: 4}) {
 		t.Fatalf("Argon2 defaults = %+v", cfg.Argon2)
 	}
 }

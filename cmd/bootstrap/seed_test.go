@@ -127,4 +127,12 @@ func TestCheckSuperAdminPassword(t *testing.T) {
 	if err := checkSuperAdminPassword("Ab1!cdef"); err != nil {
 		t.Fatalf("8 characters with four classes must pass: %v", err)
 	}
+	// The breached and common password block of every other password set (ADR 0068 D13
+	// addendum): a composition-passing common password is refused, without naming it.
+	for _, common := range []string{"Welcome@123", "Admin@2026", "P@ssw0rd1!"} {
+		err := checkSuperAdminPassword(common)
+		if err == nil || strings.Contains(err.Error(), common) || !strings.Contains(err.Error(), "breach") {
+			t.Fatalf("%q: error %v, want the breached-password refusal without the password", common, err)
+		}
+	}
 }

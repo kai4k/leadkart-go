@@ -551,9 +551,10 @@ func pseudonymSecret(cfg config.AppConfig) (secret []byte, fromSigningKey bool, 
 	return []byte(cfg.JWT.SigningKey), true, nil
 }
 
-// argonClientContext names the caller (the rate-limit key: the forwarded client,
-// IPv6 per /64) in the request context, so the Argon2 gate can bound the password
-// work one client has in flight (ADR 0068 D12, fix round 12 item 3).
+// argonClientContext names the caller (the forwarded client, IPv6 per /64) in the
+// request context: the refresh grace replay binds a consumed token to it
+// (argon2.ClientFrom). The Argon2 gate does NOT bound work by it any more; it bounds
+// work per person (owner decision 2026-11-29, ADR 0068 D12 note).
 func argonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -845,7 +846,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		argonCfg = config.Defaults().Argon2 // partial test configs; Validate guarantees it in production
 	}
 	argonGate := argon2.NewGate(argonCfg.MaxConcurrent, argonCfg.QueueTimeout,
-		argon2.WithPerClient(argonCfg.MaxPerClient), argon2.WithReserved(argonCfg.ReservedAuthenticated))
+		argon2.WithPerPerson(argonCfg.MaxPerPerson), argon2.WithReserved(argonCfg.ReservedAuthenticated))
 	changePasswordLimit := cfg.RateLimit.ChangePassword
 	if changePasswordLimit.Burst == 0 {
 		changePasswordLimit = config.Defaults().RateLimit.ChangePassword

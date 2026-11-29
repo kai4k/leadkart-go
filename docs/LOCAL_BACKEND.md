@@ -32,7 +32,6 @@ LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE=1200
 LEADKART_RATE_LIMIT__REFRESH__BURST=200
 LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE=60
 LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST=30
-LEADKART_ARGON2__MAX_PER_CLIENT=8
 LEADKART_ARGON2__QUEUE_TIMEOUT=10s
 # Idle timeout: a session not refreshed for this long ends (default 24h, the owner's ruling
 # of 2026-11-21; the web refreshes whenever its 10-minute access token runs out, so only a
@@ -229,15 +228,17 @@ works against this stack; it registers its own throwaway tenant each time.
 Everything from one machine is one client address (the BFF sends the browser's address, and
 local browsers are all `127.0.0.1` or `::1`), so parallel workers share every per-client budget.
 The `.env` block in section 1 relaxes what can be relaxed, with values that pass validation
-(rate: `PER_MINUTE` finite and above 0, `BURST` 1..1000; Argon2: `MAX_PER_CLIENT` 1..16,
-`QUEUE_TIMEOUT` 100ms..30s):
+(rate: `PER_MINUTE` finite and above 0, `BURST` 1..1000; Argon2: `QUEUE_TIMEOUT`
+100ms..30s). The Argon2 gate no longer bounds a client address (it bounds one check per
+person, `MAX_PER_PERSON`, default 1), so parallel workers signing in different personas from
+one machine share only the process-wide slots; a `LEADKART_ARGON2__MAX_PER_CLIENT` line left
+in an older `docker/.env` is ignored, delete it:
 
 | Setting | Default | Local value | Why |
 |---|---|---|---|
 | `LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE` / `BURST` | 6 / 12 (per person, any address) | 600 / 200 | a test signs one persona in many times |
 | `LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE` / `BURST` | 30 / 20 (per session) | 1200 / 200 | silent refresh |
 | `LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE` / `BURST` | 5 / 5 (per person) | 60 / 30 | the persona set-up rotates passwords |
-| `LEADKART_ARGON2__MAX_PER_CLIENT` | 2 slots (+ up to 8 waiting) | 8 | parallel workers sign in at once |
 | `LEADKART_ARGON2__QUEUE_TIMEOUT` | 2s | 10s | a waiting sign-in is served instead of `503 service_busy` |
 
 Effect observed with these values: 40 consecutive logins from the host all answered `200`.
@@ -342,6 +343,6 @@ free again after `docker:down`.
 | login answers `403 tenant_not_active` (right password) | owner ruling 2026-11-21: only an ACTIVE company's members sign in. The company is `pending`; a refresh answers `401 refresh_rejected` with `reason: tenant_not_active`. A company registered through `POST /tenants` is created active, so the persona flow in section 5 signs in as before. **A dev database created before this change holds tenants registered as `pending`**: migration `20261121000002_identity_pending_tenants_active` activates them on the next `task docker:up:full` (the `migrate` service), so nothing to do; if you stopped before migrating, run it, or `POST /tenants/{id}/activate` as the SuperAdmin | activate the company (`POST /tenants/{id}/activate`), as the SuperAdmin |
 | `POST /tenants/{id}/activate` answers 200 (the tenant, unchanged) for a company you just registered | it is already active (registration creates it active): activating an active company changes nothing, no event | none |
 | login answers `429` | the per-route or the global (10/s, burst 60) limit | section 6 |
-| login answers `503 service_busy` | the Argon2 gate: a wait ran out or a client's line of 8 was full | raise `MAX_PER_CLIENT` / `QUEUE_TIMEOUT` (section 6) |
+| login answers `503 service_busy` | the Argon2 gate: a wait ran out, or one persona's line of 8 was full (many parallel sign-ins of the SAME persona) | raise `QUEUE_TIMEOUT` (section 6), or sign the persona in once and reuse the session |
 | every user is throttled together | trusted proxies unset or not matching: all clients share the gateway address | section 2: check `trusted proxies in effect` in the api log and the WARN about an unusable header |
 | `jq: command not found` | not installed on this machine | the commands here use `sed` only |
