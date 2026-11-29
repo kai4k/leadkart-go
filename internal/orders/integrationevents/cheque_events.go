@@ -120,8 +120,12 @@ func (e ChequeNoticeSentV1) TenantIDString() string { return e.TenantID }
 var (
 	_ TenantScoped = ChequeRecordedV1{}
 	_              = register(ChequeRecordedV1{})
+	_ TenantScoped = ChequeDepositedV1{}
 	_              = register(ChequeDepositedV1{})
+	_ TenantScoped = ChequeClearedV1{}
 	_              = register(ChequeClearedV1{})
+	_ TenantScoped = ChequeBouncedV1{}
 	_              = register(ChequeBouncedV1{})
+	_ TenantScoped = ChequeNoticeSentV1{}
 	_              = register(ChequeNoticeSentV1{})
 )

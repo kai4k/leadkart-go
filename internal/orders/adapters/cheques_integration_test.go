@@ -6,6 +6,7 @@
 package adapters_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -23,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // A cheque is promised money until it clears: in_cheques_paise shows it on the receivable while it
@@ -100,28 +104,28 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 
 	// every persisted step wrote its event to the outbox, in the same transaction: recorded, deposited,
 	// bounced, deposited again, cleared (the allocation and re-presentation events are intra-module)
-	evRows, err := pool.Query(t.Context(),
-		`SELECT payload->'metadata'->>'event_type' FROM common.outbox
-		 WHERE convert_from(decode(payload->>'payload', 'base64'), 'UTF8')::json->>'cheque_id' = $1
-		 ORDER BY "offset"`, id.String())
-	require.NoError(t, err)
 	var published []string
-	for evRows.Next() {
-		var topic string
-		require.NoError(t, evRows.Scan(&topic))
+	var bounced integrationevents.ChequeBouncedV1
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		var probe struct {
+			ChequeID string `json:"cheque_id"`
+		}
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &probe))
+		if probe.ChequeID != id.String() {
+			continue // another test's event on the shared relay
+		}
+		topic := row.Message.Metadata.Get(messaging.HeaderEventType)
 		published = append(published, topic)
+		if topic == integrationevents.TopicChequeBouncedV1 {
+			require.NoError(t, json.Unmarshal(row.Message.Payload, &bounced))
+		}
 	}
-	require.NoError(t, evRows.Err())
 	require.Equal(t, []string{
-		"orders.cheque_recorded.v1", "orders.cheque_deposited.v1", "orders.cheque_bounced.v1",
-		"orders.cheque_deposited.v1", "orders.cheque_cleared.v1",
+		integrationevents.TopicChequeRecordedV1, integrationevents.TopicChequeDepositedV1, integrationevents.TopicChequeBouncedV1,
+		integrationevents.TopicChequeDepositedV1, integrationevents.TopicChequeClearedV1,
 	}, published, "every persisted step wrote its event to the outbox, in order")
-	var s138 bool
-	require.NoError(t, pool.QueryRow(t.Context(),
-		`SELECT (convert_from(decode(payload->>'payload', 'base64'), 'UTF8')::json->>'s138_eligible')::boolean FROM common.outbox
-		 WHERE payload->'metadata'->>'event_type' = 'orders.cheque_bounced.v1'
-		 AND convert_from(decode(payload->>'payload', 'base64'), 'UTF8')::json->>'cheque_id' = $1`, id.String()).Scan(&s138))
-	require.True(t, s138, "the bounce event carries the Section 138 flag")
+	require.True(t, bounced.S138Eligible, "the bounce event carries the Section 138 flag")
+	require.Equal(t, lead, bounced.CustomerLeadID)
 
 	otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.String()))
 	_, err = cheques.GetByID(otherCtx, other, id)
