@@ -66,25 +66,25 @@ func loginBody(addr string) string {
 	return `{"email":` + strconv.Quote(addr) + `,"password":"wrong"}`
 }
 
-// admits sends n requests and fails unless every one passes the limiters.
-func admits(t *testing.T, h http.Handler, client, body string, n int) {
+// passed sends n requests and returns how many got past the limiters.
+func passed(t *testing.T, h http.Handler, client, body string, n int) int {
 	t.Helper()
-	for i := 1; i <= n; i++ {
-		if w := signInAs(t.Context(), h, client, body); w.Code == http.StatusTooManyRequests {
-			t.Fatalf("request %d of %d from %s refused early", i, n, client)
+	got := 0
+	for range n {
+		if w := signInAs(t.Context(), h, client, body); w.Code != http.StatusTooManyRequests {
+			got++
 		}
 	}
+	return got
 }
 
-func refused(t *testing.T, h http.Handler, client, body, why string) {
+// refusal sends one request and reports whether it is a 429 carrying Retry-After in
+// whole seconds.
+func refusal(t *testing.T, h http.Handler, client, body string) bool {
 	t.Helper()
 	w := signInAs(t.Context(), h, client, body)
-	if w.Code != http.StatusTooManyRequests {
-		t.Fatalf("%s: %d, want 429", why, w.Code)
-	}
-	if s, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || s < 1 {
-		t.Fatalf("%s: Retry-After %q, want whole seconds", why, w.Header().Get("Retry-After"))
-	}
+	s, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	return w.Code == http.StatusTooManyRequests && err == nil && s >= 1
 }
 
 // The primary sign-in limit is per (client, account): one account from one client
@@ -94,10 +94,18 @@ func TestAccountRateLimit_CountsEachClientAndAccountPair(t *testing.T) {
 	t.Parallel()
 	h := accountChain(t, slowLimit(100), slowLimit(3))
 	const office = "198.51.100.1"
-	admits(t, h, office, loginBody("alice@example.com"), 3)
-	refused(t, h, office, loginBody("alice@example.com"), "alice's fourth try from the office")
-	admits(t, h, office, loginBody("bob@example.com"), 3)
-	admits(t, h, "198.51.100.2", loginBody("alice@example.com"), 3)
+	if got := passed(t, h, office, loginBody("alice@example.com"), 3); got != 3 {
+		t.Fatalf("alice from the office: %d of 3 passed", got)
+	}
+	if !refusal(t, h, office, loginBody("alice@example.com")) {
+		t.Fatal("alice's fourth try from the office was not a 429 with Retry-After")
+	}
+	if got := passed(t, h, office, loginBody("bob@example.com"), 3); got != 3 {
+		t.Fatalf("bob behind the same address: %d of 3 passed", got)
+	}
+	if got := passed(t, h, "198.51.100.2", loginBody("alice@example.com"), 3); got != 3 {
+		t.Fatalf("alice from another address: %d of 3 passed", got)
+	}
 }
 
 // One account from many addresses is never refused by the pair limit: each address
@@ -106,7 +114,10 @@ func TestAccountRateLimit_OneAccountFromManyClients(t *testing.T) {
 	t.Parallel()
 	h := accountChain(t, slowLimit(100), slowLimit(2))
 	for i := range 20 {
-		admits(t, h, "198.51.100."+strconv.Itoa(10+i), loginBody("alice@example.com"), 2)
+		client := "198.51.100." + strconv.Itoa(10+i)
+		if got := passed(t, h, client, loginBody("alice@example.com"), 2); got != 2 {
+			t.Fatalf("alice from %s: %d of 2 passed", client, got)
+		}
 	}
 }
 
@@ -116,10 +127,16 @@ func TestAccountRateLimit_ManyAccountsFromOneClientMeetTheCeiling(t *testing.T) 
 	t.Parallel()
 	h := accountChain(t, slowLimit(5), slowLimit(3))
 	for i := range 5 {
-		admits(t, h, "198.51.100.1", loginBody("user"+strconv.Itoa(i)+"@example.com"), 1)
+		if got := passed(t, h, "198.51.100.1", loginBody("user"+strconv.Itoa(i)+"@example.com"), 1); got != 1 {
+			t.Fatalf("account %d from one address was refused under the ceiling", i)
+		}
 	}
-	refused(t, h, "198.51.100.1", loginBody("fresh@example.com"), "a sixth account from the same address")
-	admits(t, h, "198.51.100.2", loginBody("fresh@example.com"), 1)
+	if !refusal(t, h, "198.51.100.1", loginBody("fresh@example.com")) {
+		t.Fatal("a sixth account from the same address was not refused by the ceiling")
+	}
+	if got := passed(t, h, "198.51.100.2", loginBody("fresh@example.com"), 1); got != 1 {
+		t.Fatal("another address shares the ceiling")
+	}
 }
 
 // The pair limit never asks whether an account exists, and treats what does not parse
@@ -130,12 +147,20 @@ func TestAccountRateLimit_EveryInputIsCountedAlike(t *testing.T) {
 	t.Parallel()
 	h := accountChain(t, slowLimit(100), slowLimit(2))
 	for _, typed := range []string{"nobody-ever@example.com", "not-an-address", "", "a b@c"} {
-		admits(t, h, "198.51.100.1", loginBody(typed), 2)
-		refused(t, h, "198.51.100.1", loginBody(typed), "third try of "+strconv.Quote(typed))
+		if got := passed(t, h, "198.51.100.1", loginBody(typed), 2); got != 2 {
+			t.Errorf("%q: %d of 2 passed", typed, got)
+		}
+		if !refusal(t, h, "198.51.100.1", loginBody(typed)) {
+			t.Errorf("%q: the third try was not refused", typed)
+		}
 	}
-	admits(t, h, "198.51.100.3", loginBody("carol@example.com"), 1)
-	admits(t, h, "198.51.100.3", loginBody(" Carol@Example.COM"), 1)
-	refused(t, h, "198.51.100.3", loginBody("CAROL@example.com"), "a third spelling of one address")
+	got := passed(t, h, "198.51.100.3", loginBody("carol@example.com"), 1) + passed(t, h, "198.51.100.3", loginBody(" Carol@Example.COM"), 1)
+	if got != 2 {
+		t.Fatalf("two spellings of carol: %d of 2 passed", got)
+	}
+	if !refusal(t, h, "198.51.100.3", loginBody("CAROL@example.com")) {
+		t.Fatal("a third spelling of one address has its own pair")
+	}
 }
 
 // A body the route cannot parse names no account: only the per-client ceiling counts
@@ -152,7 +177,9 @@ func TestAccountRateLimit_AMalformedBodyMeetsTheCeilingOnly(t *testing.T) {
 					t.Fatalf("request %d = %d %q, want the handler to read the body unchanged", i, w.Code, w.Body.String())
 				}
 			}
-			refused(t, h, "198.51.100.1", body, "the fifth malformed body")
+			if !refusal(t, h, "198.51.100.1", body) {
+				t.Fatal("the fifth malformed body was not refused by the ceiling")
+			}
 		})
 	}
 }
@@ -187,9 +214,15 @@ func TestAccountRateLimit_AFullPairMapFallsBackToTheCeiling(t *testing.T) {
 	pair := slowLimit(1)
 	pair.MaxKeys = 1
 	h := accountChain(t, slowLimit(100), pair)
-	admits(t, h, "198.51.100.1", loginBody("alice@example.com"), 1)
-	refused(t, h, "198.51.100.1", loginBody("alice@example.com"), "alice's tracked pair")
-	admits(t, h, "198.51.100.1", loginBody("bob@example.com"), 3)
+	if got := passed(t, h, "198.51.100.1", loginBody("alice@example.com"), 1); got != 1 {
+		t.Fatal("alice's first try was refused")
+	}
+	if !refusal(t, h, "198.51.100.1", loginBody("alice@example.com")) {
+		t.Fatal("alice's tracked pair lost its bucket")
+	}
+	if got := passed(t, h, "198.51.100.1", loginBody("bob@example.com"), 3); got != 3 {
+		t.Fatalf("bob's untracked pair at the cap: %d of 3 passed, want all (the ceiling counts them)", got)
+	}
 }
 
 func TestPublicChain_RefusesAnAccountLimitWithoutItsKeyerOrCeiling(t *testing.T) {
