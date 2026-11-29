@@ -24,6 +24,7 @@ func seedPending(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenant
 		ID:                    consignmentnote.ID(ids.NewV7().String()),
 		TenantID:              tID,
 		OrderID:               consignmentnote.OrderID(ids.NewV7().String()),
+		CustomerLeadID:        consignmentnote.LeadID(ids.NewV7().String()),
 		CarrierName:           "BlueDart",
 		BoxCount:              3,
 		WeightGrams:           7500,

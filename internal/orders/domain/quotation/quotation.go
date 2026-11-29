@@ -66,6 +66,24 @@ type LineItem struct {
 	GstRateBps    int32 // basis points (12% = 1200)
 }
 
+// Totals sums items to (subtotal, tax, grand), the one money rule of a quotation, the order made
+// from it and its invoice (RW2-1). Per ADR 0061:
+//
+//	line_subtotal = unit_sale_paise * quantity
+//	line_tax      = line_subtotal * gst_rate_bps / 10000
+//
+// Integer-only, tax floored per line — the bps representation carries no rounding risk.
+func Totals(items []LineItem) (subtotal, tax, grand int64) {
+	for _, it := range items {
+		lineSubtotal := it.UnitSalePaise * int64(it.Quantity)
+		lineTax := lineSubtotal * int64(it.GstRateBps) / 10000
+		subtotal += lineSubtotal
+		tax += lineTax
+	}
+	grand = subtotal + tax
+	return
+}
+
 // Validate enforces per-item invariants. Used by ctor + mutators.
 func (li LineItem) Validate() error {
 	if li.ProductID == "" {

@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 )
 
@@ -88,6 +90,13 @@ type PublicChainConfig struct {
 	// none.
 	RouteRateLimits RouteRateLimits
 
+	// AccountRateLimits are the per-(client, account) buckets of the credential routes
+	// whose body names an account, applied after the route's per-client ceiling (its
+	// RouteRateLimits entry, which every account route must have); AccountKeyer reads
+	// the account. Set both or neither. Empty = none.
+	AccountRateLimits AccountRateLimits
+	AccountKeyer      AccountKeyer
+
 	// MemberKey names the signed-in member behind a request ("" when anonymous or the
 	// token does not verify). When it returns one, the GLOBAL limiter keys the request by
 	// that member instead of the client address, so an office behind one NAT address does not
@@ -119,6 +128,7 @@ func (c PublicChainConfig) limiterClock() func() time.Time {
 //	BodyLimit         — 1 MiB request-body cap (OWASP API4)
 //	IPRateLimit       — per-client-IP token bucket (trusted-proxy aware)
 //	RouteRateLimit    — tighter per-route, per-client buckets (when configured)
+//	AccountRateLimit  — per-(client, account) buckets of the routes that name an account
 //	RefuseUnreadableQuery — 400 for a query string holding U+0000 or non-UTF-8 bytes
 //	Idempotency       — X-Command-Id replay protection
 //	(per-route auth + handler — wired by ports.AddRoutes)
@@ -142,6 +152,16 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	}
 	if cfg.IPRateLimit.RatePerSecond <= 0 || cfg.IPRateLimit.Burst <= 0 {
 		panic("httpmw: PublicChain IPRateLimit must set RatePerSecond and Burst")
+	}
+	if (len(cfg.AccountRateLimits) > 0) != (cfg.AccountKeyer != nil) {
+		panic("httpmw: PublicChain AccountRateLimits and AccountKeyer go together")
+	}
+	for route := range cfg.AccountRateLimits {
+		// Without a ceiling, made-up accounts would each get a fresh pair bucket and one
+		// source would meet no per-route limit at all.
+		if _, ok := cfg.RouteRateLimits[route]; !ok {
+			panic("httpmw: PublicChain account route " + route + " needs a per-client ceiling in RouteRateLimits")
+		}
 	}
 
 	keyer := ClientIPKeyer(cfg.TrustedProxies)
@@ -183,6 +203,9 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		// IPv6BlockRateMultiplier times the per-/64 rate: without it one /48 is 65 536
 		// /64s, each with its own full bucket. IPv4 has no block key and is unaffected.
 		mws = append(mws, routeRateLimit(scaledRouteLimits(cfg.RouteRateLimits, IPv6BlockRateMultiplier), ClientBlockKeyer(cfg.TrustedProxies), cfg.limiterClock()))
+	}
+	if len(cfg.AccountRateLimits) > 0 {
+		mws = append(mws, accountRateLimit(cfg.AccountRateLimits, keyer, cfg.AccountKeyer, cfg.Logger, otel.Meter("leadkart/httpmw"), cfg.limiterClock()))
 	}
 	// After the rate limiters (a flood of bad queries is still counted), before
 	// anything that reads the query.

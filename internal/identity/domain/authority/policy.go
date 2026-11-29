@@ -1010,6 +1010,19 @@ func (a Actor) DecidesWholeTenant(tenantID tenant.ID) bool {
 	return sameTenant(tenantID, a.tenantID) && a.Rank() <= RankAdmin
 }
 
+// RequesterRankFloor - H4, the rank half of [Actor.MayDeny] in a store's terms: in tenantID the
+// actor decides only the requests of members it strictly outranks, those whose rank is numerically
+// above floor. bound is false where rank does not limit the actor at all (an exempt actor: a super
+// user, an operator in another tenant). The zero Actor is bound at [RankNone], above which no rank
+// lies, so it decides nobody. The approver queue's count applies it in SQL (review FA-I4), so the
+// count is the set the policy would let the caller decide, not every request in their scope.
+func (a Actor) RequesterRankFloor(tenantID tenant.ID) (floor Rank, bound bool) {
+	if a.exemptIn(tenantID) {
+		return 0, false
+	}
+	return a.Rank(), true
+}
+
 // MayDecideAny - H4: can the actor decide ANY request in tenantID at all? It is
 // the cheap pre-check that lets the approver queue answer an empty page without
 // scanning anything: false for an impersonation session, an actor of another

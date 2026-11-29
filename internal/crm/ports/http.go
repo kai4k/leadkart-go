@@ -155,26 +155,6 @@ func scopeAssignees(scope leadscope.Scope) []string {
 	return members
 }
 
-// assigneeEligibility is ADR 0076 W5 as the command's predicate: a restricted caller may hand a
-// lead to an active member of their own team (the scope knows who that is); an all-scope caller
-// to any ACTIVE member of the company, which the hierarchy reader confirms (it answers nothing
-// for an id that is not a member here, and the member's status when it is).
-func assigneeEligibility(a app.Application, scope leadscope.Scope, tid tenant.ID) command.AssigneeEligibility {
-	return func(ctx context.Context, member string) (bool, error) {
-		if !scope.Unrestricted() {
-			return scope.MayAssignTo(member), nil
-		}
-		if a.Directory == nil {
-			return false, errors.New("crm: no member directory wired")
-		}
-		active, err := a.Directory.IsActiveMember(ctx, tenancy.ID(tid), member)
-		if err != nil {
-			return false, fmt.Errorf("crm: look up assignee: %w", err)
-		}
-		return active, nil
-	}
-}
-
 // inactiveInScope lists the members who have left and whose leads the caller may see: every
 // leaver of the company for an all-scope caller, the leavers inside the team otherwise. The list is
 // non-nil even when empty, so "nobody" is never mistaken for "no filter".
@@ -201,7 +181,7 @@ func scopeOr500(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.
 	scope, err := assigneeScope(r.Context(), a)
 	if err != nil {
 		log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		return nil, false
 	}
 	return scope, true
@@ -219,24 +199,23 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
 		params := r.URL.Query()
 		cursor, err := pagination.Decode(params.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize, err := pagination.ParsePageSize(params.Get("page_size"))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+		if !ok {
 			return
 		}
 		filter, err := parseListFilter(params)
@@ -245,7 +224,7 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 			if fe, ok := errors.AsType[filterError](err); ok {
 				code = fe.code
 			}
-			writeError(w, http.StatusBadRequest, code, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, code, err.Error())
 			return
 		}
 
@@ -254,20 +233,20 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		selfFilter := scopeAssignees(ls)
 		if status := strings.TrimSpace(params.Get("assignee_status")); status != "" {
 			// the handover queue (ADR 0076 section 5.1): the leads of members who have left
 			if status != "inactive" {
-				writeError(w, http.StatusBadRequest, errCodeInvalidAssigneeStatus, "assignee_status must be inactive")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidAssigneeStatus, "assignee_status must be inactive")
 				return
 			}
 			in, err := inactiveInScope(r.Context(), a, tid, ls)
 			if err != nil {
 				log.ErrorContext(r.Context(), "crm: handover queue", "err", err)
-				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 				return
 			}
 			filter.AssigneeIn = in
@@ -282,7 +261,7 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		// Same-membership ?assignee=self is harmless + the SQL collapses
 		// to a single predicate.
 		if filter.AssigneeMembershipID != "" && !inScope(selfFilter, filter.AssigneeMembershipID) {
-			writeError(w, http.StatusForbidden, errCodeForbidden,
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden,
 				"caller lacks crm.leads.read_all; ?assignee must be the caller's own membership or, with crm.leads.read_team, one of their team")
 			return
 		}
@@ -292,7 +271,7 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list leads", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListLeadsResponse{
@@ -303,7 +282,7 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range page.Items {
 			out.Items = append(out.Items, leadViewToDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -311,7 +290,7 @@ func handleGetLead(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -322,14 +301,14 @@ func handleGetLead(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readLeadDto(r.Context(), a, tid, id)
 		switch {
 		case errors.Is(err, query.ErrLeadNotFound):
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "crm: get lead", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -365,7 +344,7 @@ func writeLeadResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a
 			return readLeadDto(ctx, a, tid, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrLeadNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -373,7 +352,7 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -383,47 +362,46 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req AssignLeadRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		assignee, ok := authn.CanonicalID(req.AssigneeMembershipID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
 			return
 		}
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out, err := a.Commands.AssignLead.Handle(r.Context(), command.AssignLeadCommand{
 			TenantID: tid, LeadID: id, AssigneeMembershipID: assignee,
 			AssignedByMembershipID: c.MembershipID, Reason: req.Reason,
-			OnlyAssignedTo:   scopeAssignees(ls),
-			EligibleAssignee: assigneeEligibility(a, ls, tid),
+			OnlyAssignedTo: scopeAssignees(ls), Scope: ls,
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		case errors.Is(err, command.ErrAssigneeNotEligible):
-			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "crm: assign lead", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, AssignLeadResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, AssignLeadResponse{
 			AssignmentID:         out.AssignmentID.String(),
 			AssigneeMembershipID: assignee,
 		})
@@ -434,7 +412,7 @@ func handleChangeStage(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -444,17 +422,17 @@ func handleChangeStage(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req ChangeStageRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		stage, err := crmlead.ParseStage(req.NewStage)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidStage, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStage, err.Error())
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -473,7 +451,7 @@ func handleChangeTemperature(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -483,17 +461,17 @@ func handleChangeTemperature(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req ChangeTemperatureRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		temp, err := crmlead.ParseTemperature(req.NewTemperature)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidTemperature, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidTemperature, err.Error())
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -512,7 +490,7 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -522,17 +500,17 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req LogCallRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		outcome, err := calllog.ParseOutcome(req.Outcome)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidOutcome, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidOutcome, err.Error())
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -545,20 +523,20 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
-			writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		case errors.Is(err, command.ErrLeadTerminal):
-			writeError(w, http.StatusConflict, errCodeLeadTerminal, "")
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadTerminal, "")
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "crm: log call", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, LogCallResponse{CallID: out.CallID.String()})
+		httpanswer.WriteJSON(w, http.StatusCreated, LogCallResponse{CallID: out.CallID.String()})
 	})
 }
 
@@ -566,7 +544,7 @@ func handleConvertLead(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -576,7 +554,7 @@ func handleConvertLead(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -595,7 +573,7 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -605,16 +583,16 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req LoseLeadRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for lose")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for lose")
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -634,7 +612,7 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 func parseLeadID(w http.ResponseWriter, r *http.Request) (crmlead.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("leadId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCodeInvalidLeadID, "leadId path parameter must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidLeadID, "leadId path parameter must be a UUID")
 		return "", false
 	}
 	return crmlead.ID(id), true
@@ -732,25 +710,25 @@ func filterNonEmpty(in []string) []string {
 // for a text over its limit, "<field>_invalid_characters" for one holding U+0000.
 func writeTooLong(w http.ResponseWriter, err error) {
 	te, _ := textlimit.Of(err)
-	writeError(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 }
 
 // mapMutationErr maps a failed lead write (err is never nil); success is [writeLeadResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
 	case errors.Is(err, command.ErrLeadNotFound):
-		writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 	case errors.Is(err, command.ErrLeadTerminal):
-		writeError(w, http.StatusConflict, errCodeLeadTerminal, "")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadTerminal, "")
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
 	case errors.Is(err, crmlead.ErrInvalid):
-		writeError(w, http.StatusUnprocessableEntity, errCodeInvalidStage, err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidStage, err.Error())
 	case errors.Is(err, crmlead.ErrTerminal):
-		writeError(w, http.StatusConflict, errCodeLeadTerminal, "")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadTerminal, "")
 	default:
 		log.ErrorContext(r.Context(), "crm: "+op, "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 }
 
@@ -795,21 +773,4 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		ProfileUpdatedAt:             v.ProfileUpdatedAt,
 		ProfileUpdatedByMembershipID: v.ProfileUpdatedByMembershipID,
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorResponse{
-		Type:    "https://leadkart.api/errors/" + code,
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
 }

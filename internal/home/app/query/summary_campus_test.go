@@ -25,16 +25,16 @@ func ownerScenario() deps {
 			Oldest: []homefacts.ReceivableRow{{InvoiceID: "i1", InvoiceNumber: "INV-1", CustomerLeadID: "l2", IssuedAt: now.AddDate(0, 0, -68), OutstandingPaise: 6000000}},
 		},
 		collected: []homefacts.DayAmount{{Date: "2026-11-24", Paise: 1200000}},
-		customers: map[string]homefacts.OrderRow{"o2": {CustomerLeadID: "l3", Items: 2}, "o3": {CustomerLeadID: "l4", Items: 3}},
+		customers: map[string]homefacts.OrderRow{"o2": {Items: 2}, "o3": {Items: 3}}, // only the size is read from the orders
 	}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{
+	l := &fakeLeads{names: leadNames{
 		"l1": {Name: "Sai Medicals", City: "Pune"}, "l2": {Name: "Samarth Agencies", City: "Pune"},
 		"l3": {Name: "Sanjivani Medicals", City: "Latur"}, "l4": {Name: "Mahalaxmi Medical", City: "Sangli"},
 	}}
 	d := &fakeDispatch{state: homefacts.DispatchState{
 		ToSend: 5, ToSendOver: 1, OnRoad: 4, Late: 2,
-		Road:    []homefacts.Consignment{{ID: "c1", OrderID: "o2", Docket: "CN-5507", ExpectedAt: now.AddDate(0, 0, -2)}},
-		Waiting: []homefacts.Consignment{{ID: "c9", OrderID: "o3", Carrier: "Speedline Cargo"}},
+		Road:    []homefacts.Consignment{{ID: "c1", OrderID: "o2", CustomerLeadID: "l3", Docket: "CN-5507", ExpectedAt: now.AddDate(0, 0, -2)}},
+		Waiting: []homefacts.Consignment{{ID: "c9", OrderID: "o3", CustomerLeadID: "l4", Carrier: "Speedline Cargo"}},
 	}}
 	i := &fakeInventory{alerts: homefacts.StockAlerts{
 		Totals: map[string]int64{"batch_expiring": 2, "batch_expired": 1, "low_stock": 3, "batch_held": 1},
@@ -44,8 +44,9 @@ func ownerScenario() deps {
 		},
 	}}
 	r := &fakeReminders{agenda: homefacts.Agenda{DueToday: 12, Rows: []homefacts.Reminder{{ID: "r1", LeadName: "Dr. Mehta Clinic", City: "Pune", DueAt: now.Add(-time.Hour)}}}}
-	id := &fakeIdentity{members: 2, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: now}}}}
-	return deps{o: o, l: l, d: d, i: i, r: r, id: id}
+	id := &fakeIdentity{members: 2}
+	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: now}}}}
+	return deps{o: o, l: l, d: d, i: i, r: r, id: id, q: q}
 }
 
 var everything = []string{
@@ -109,8 +110,8 @@ func TestToday_EachKindTheCallerMaySee_WithItsFirstRecord_AndNoKindWithNothingTo
 
 	// A kind whose gate the caller lacks is not in the list; one with nothing to do is not either.
 	quiet := ownerScenario()
-	quiet.id.approvals = homefacts.Approvals{}
-	s = askAs(t, quiet, query.KindOwner, "identity.roles.approve")
+	quiet.q.approvals = homefacts.Approvals{}
+	s = askAs(t, quiet, query.KindOwner)
 	require.Equal(t, &query.Today{Items: []query.Row{}}, s.Widgets.Today, "nothing to do: an empty list, never null")
 
 	rep := askAs(t, ownerScenario(), query.KindRep, "crm.leads.read")

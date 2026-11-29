@@ -54,6 +54,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
@@ -498,6 +499,13 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 	if len(trustedProxies) == 0 {
 		logger.Warn("no trusted proxies: X-Forwarded-For is ignored, so behind a BFF all clients share one rate-limit bucket (set LEADKART_HTTP__TRUSTED_PROXIES; production refuses to start without a decision)")
 	}
+	secret, _, err := pseudonymSecret(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(secret) == 0 {
+		return nil, errors.New("rate limit: no server secret to key accounts with (set LEADKART_IDENTITY__LOCKOUT_KEY or LEADKART_JWT__SIGNING_KEY)")
+	}
 	return httpmw.Chain(argonClientContext(trustedProxies), httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           logger,
 		IdempotencyStore: store,
@@ -506,11 +514,32 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 			RatePerSecond: apiIPRatePerSecond,
 			Burst:         apiIPRateBurst,
 		},
-		TrustedProxies:   trustedProxies,
-		RouteRateLimits:  routeRateLimits(cfg.RateLimit),
-		IdempotencyKeyer: authn.IdempotencyCallerKeyer(verifier),
-		MemberKey:        authn.MemberKey(verifier),
+		TrustedProxies:    trustedProxies,
+		RouteRateLimits:   routeRateLimits(cfg.RateLimit),
+		AccountRateLimits: accountRateLimits(cfg.RateLimit),
+		AccountKeyer:      httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
+		IdempotencyKeyer:  authn.IdempotencyCallerKeyer(verifier),
+		MemberKey:         authn.MemberKey(verifier),
 	})), nil
+}
+
+// accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the
+// phantom counter's under the same server secret.
+const accountLimitKeyLabel = "leadkart/rate-limit/account/v1"
+
+// pseudonymSecret is the server secret of the email stand-ins (ADR 0068 D12): the
+// phantom failed-login rows and the account key of the sign-in limit. It is
+// LEADKART_IDENTITY__LOCKOUT_KEY; outside production an unset key falls back to the
+// JWT signing key (fromSigningKey reports it; production requires the dedicated key).
+func pseudonymSecret(cfg config.AppConfig) (secret []byte, fromSigningKey bool, err error) {
+	key, err := cfg.Identity.LockoutKeyBytes()
+	if err != nil {
+		return nil, false, err
+	}
+	if key != nil {
+		return key, false, nil
+	}
+	return []byte(cfg.JWT.SigningKey), true, nil
 }
 
 // argonClientContext names the caller (the rate-limit key: the forwarded client,
@@ -527,18 +556,32 @@ func argonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 // routeRateLimits maps the per-route settings onto the exact "METHOD /path"
 // patterns the host registers (TestRouteRateLimits_KeysAreRegisteredRoutes pins
 // each key to a real route, so a renamed path cannot silently lose its limit).
+// The two routes whose body names an account have their per-client ceiling here and
+// their per-(client, account) bucket in [accountRateLimits].
 func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
-	perSecond := func(l config.RouteLimit) httpmw.LimiterConfig {
-		return httpmw.LimiterConfig{RatePerSecond: l.PerMinute / 60, Burst: l.Burst}
-	}
 	return httpmw.RouteRateLimits{
-		"POST /api/v1/auth/login":                  perSecond(rl.Login),
+		"POST /api/v1/auth/login":                  perSecond(rl.LoginClient),
 		"POST /api/v1/auth/refresh":                perSecond(rl.Refresh),
-		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequest),
+		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequestClient),
 		"POST /api/v1/auth/reset-password":         perSecond(rl.PasswordReset),
 		"POST /api/v1/auth/confirm-email-change":   perSecond(rl.EmailChangeConfirm),
 		"POST /api/v1/tenants":                     perSecond(rl.TenantRegistration),
 	}
+}
+
+// accountRateLimits are the per-(client, account) buckets of the credential routes
+// whose body names an account by email (owner decision 2026-11-29, ADR 0068 D11
+// addendum). Refresh, reset-password and confirm-email-change carry a high-entropy
+// token, not an account name, so they stay per client.
+func accountRateLimits(rl config.RateLimitConfig) httpmw.AccountRateLimits {
+	return httpmw.AccountRateLimits{
+		"POST /api/v1/auth/login":                  perSecond(rl.Login),
+		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequest),
+	}
+}
+
+func perSecond(l config.RouteLimit) httpmw.LimiterConfig {
+	return httpmw.LimiterConfig{RatePerSecond: l.PerMinute / 60, Burst: l.Burst}
 }
 
 // newServer builds the public HTTP handler tree per Mat Ryer 2024.
@@ -584,7 +627,7 @@ func newServer(
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
 	if cfg.home != nil {
-		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, verifier, validator)
+		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, verifier, validator)
 	}
 	if verifier == nil {
 		return mux
@@ -791,13 +834,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	// A dedicated key (LEADKART_IDENTITY__LOCKOUT_KEY) so that rotating the JWT signing
 	// key does not reset the phantom counters while real accounts stay locked. Outside
 	// production an unset key falls back to the signing key, with a WARN.
-	lockoutKey, err := cfg.Identity.LockoutKeyBytes()
+	lockoutKey, fromSigningKey, err := pseudonymSecret(cfg)
 	if err != nil {
 		return identityWiring{}, err
 	}
-	if lockoutKey == nil {
+	if fromSigningKey {
 		slog.Warn("LEADKART_IDENTITY__LOCKOUT_KEY is not set: the phantom lockout key is derived from the JWT signing key, so a signing-key rotation resets the phantom counters while real accounts stay locked (a short 423-vs-401 oracle). Required in production.")
-		lockoutKey = []byte(cfg.JWT.SigningKey)
 	}
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 
@@ -892,7 +934,6 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetPerson:                 query.NewGetPersonHandler(persons),
 				GetPersonByEmail:          query.NewGetPersonByEmailHandler(persons),
 				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons),
-				ListAllTenants:            query.NewListAllTenantsHandler(tenants),
 				ListTenantsPage:           query.NewListTenantsPageHandler(tenants),
 				ListImpersonationSessions: query.NewListImpersonationSessionsHandler(impersonationStore, tenants),
 				PlatformStats: query.NewCachedPlatformStatsHandler(
@@ -1042,8 +1083,8 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 
-	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, now, newHistoryID)
 	tree := newProductionHierarchyReader(tx)
+	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, tree, now, newHistoryID)
 	return crmWiringResult{
 		App: crmapp.Application{
 			// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
@@ -1053,7 +1094,7 @@ func buildCrmApp(pool *pgxpool.Pool, now func() time.Time) crmWiringResult {
 			Holdings:  crmadapters.NewHoldingsReader(pool, tx),
 			Commands: crmapp.Commands{
 				IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
-				CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, now, newCrmLeadID, newHistoryID),
+				CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, tree, now, newCrmLeadID, newHistoryID),
 				UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
 				AssignLead:            assignLead,
 				BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
@@ -1199,6 +1240,8 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now),
 		now, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })}
 	newID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
+	// a note names its order (Orders' number) and the order's customer (CRM's name), batched per read (RW2-2)
+	noteNames := dispatchquery.WithNames(ordersadapters.NewOrderNumbers(pool, tx), crmadapters.NewLeadDirectory(pool, tx))
 
 	var notes consignmentnote.Repository = repo
 	if hooks.notes != nil {
@@ -1226,10 +1269,10 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 			MarkFailed:            dispatchcommand.NewMarkFailedHandler(repo, now),
 		},
 		Queries: dispatchapp.Queries{
-			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo),
-			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo),
+			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo, noteNames),
+			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo, noteNames),
 			ListConsignmentNotes: dispatchquery.NewListConsignmentNotesPageHandler(
-				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), ordersOfLeads{tx: tx}),
+				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), noteNames),
 		},
 	}
 }
@@ -1250,6 +1293,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// the customer's name and phone on every order and quotation, and the customer-name search, come
 	// from CRM's lead directory (Orders keeps only the lead id)
 	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
+	businessDay := ordersquery.WithPolicy(ordersadapters.NewPolicyReplicaRepository(pool, tx)) // placed_from / placed_to in the company's day
 	enqueuer := ordersadapters.NewOutboxEnqueuer()
 	// Inventory knows which batches an order holds and when they expire; this module
 	// cannot read its schema, so the composition root binds the pack gate to an
@@ -1288,8 +1332,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
-			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListOrdersPage:         ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:     ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:           ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
 			GetInvoiceByOrder:      ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
 			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),

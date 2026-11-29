@@ -3,6 +3,7 @@ package query_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -14,7 +15,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// directoryFake is a leadcontact.Directory over lead id -> contact that counts its calls.
+// directoryFake is a leadcontact.Directory over lead id -> contact that counts its calls. searchHits
+// are the company's leads whose name matches; assigneeOf says whose each one is, for the scoped search.
 type directoryFake struct {
 	contacts      map[string]leadcontact.Contact
 	contactsCalls int
@@ -22,6 +24,8 @@ type directoryFake struct {
 	searchCalls   int
 	searchLimit   int
 	searchHits    []string
+	assigneeOf    map[string]string
+	scopedCalls   int
 	err           error
 }
 
@@ -41,6 +45,21 @@ func (d *directoryFake) SearchByName(_ context.Context, _ tenancy.ID, _ string, 
 	d.searchCalls++
 	d.searchLimit = limit
 	return d.searchHits, d.err
+}
+
+// SearchByNameAssignedTo answers only the matches assigned to one of assignees, at most limit of them,
+// as the scoped statement does: matches outside the scope are never counted.
+func (d *directoryFake) SearchByNameAssignedTo(_ context.Context, _ tenancy.ID, _ string, assignees []string, limit int) ([]string, error) {
+	d.searchCalls++
+	d.scopedCalls++
+	d.searchLimit = limit
+	out := []string{}
+	for _, id := range d.searchHits {
+		if slices.Contains(assignees, d.assigneeOf[id]) && len(out) < limit {
+			out = append(out, id)
+		}
+	}
+	return out, d.err
 }
 
 // LB-7: a page names its customers with ONE directory read, whatever the number of rows and however many
@@ -103,7 +122,7 @@ func TestListOrders_CustomerSearchIntersectsTheScope(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			dir := &directoryFake{searchHits: tc.hits}
+			dir := &directoryFake{searchHits: tc.hits, assigneeOf: leads.assignee}
 			r := &fakeOrderReader{rows: orderViews(1)}
 			page, err := query.NewListOrdersPageHandler(r, leads, query.WithCustomers(dir)).Handle(t.Context(),
 				query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: tc.scope, Filter: query.OrderListFilter{Customer: "gup"}})
@@ -134,6 +153,55 @@ func TestListQuotations_CustomerSearchTooBroadIsRefused(t *testing.T) {
 		query.ListQuotationsPageQuery{TenantID: "t1", Scope: leadscope.All(), Filter: query.QuotationListFilter{Customer: "a"}})
 	require.ErrorIs(t, err, query.ErrCustomerSearchTooBroad)
 	require.Equal(t, 2001, dir.searchLimit, "asks for one more than it accepts")
+}
+
+// RG2-I1: a restricted caller's search runs inside their scope, so the cap counts only the leads they
+// may see. A company with 2,500 "Sha..." leads, three of them the rep's, answers the rep's three; the
+// refusal (which would tell them how many leads OUTSIDE their scope share the prefix) never happens.
+func TestCustomerSearch_RestrictedScopeCountsOnlyItsOwnMatches(t *testing.T) {
+	t.Parallel()
+	hits := make([]string, 0, 2500)
+	assignee := map[string]string{}
+	for i := range 2500 {
+		id := fmt.Sprintf("l-%04d", i)
+		hits = append(hits, id)
+		assignee[id] = scopePeer
+	}
+	for _, id := range []string{"l-0007", "l-1200", "l-2499"} {
+		assignee[id] = scopeMe
+	}
+	for name, run := range map[string]func(dir *directoryFake, scope leadscope.Scope) (any, []string, error){
+		"orders": func(dir *directoryFake, scope leadscope.Scope) (any, []string, error) {
+			r := &fakeOrderReader{rows: orderViews(1)}
+			page, err := query.NewListOrdersPageHandler(r, &leadsFake{assignee: assignee}, query.WithCustomers(dir)).Handle(t.Context(),
+				query.ListOrdersPageQuery{TenantID: scopeTenant, Scope: scope, Filter: query.OrderListFilter{Customer: "sha"}})
+			return page, r.gotF.LeadIDs, err
+		},
+		"quotations": func(dir *directoryFake, scope leadscope.Scope) (any, []string, error) {
+			r := &fakeQuotationReader{rows: []query.QuotationView{{ID: "q1"}}}
+			page, err := query.NewListQuotationsPageHandler(r, &leadsFake{assignee: assignee}, query.WithCustomers(dir)).Handle(t.Context(),
+				query.ListQuotationsPageQuery{TenantID: scopeTenant, Scope: scope, Filter: query.QuotationListFilter{Customer: "sha"}})
+			return page, r.gotF.LeadIDs, err
+		},
+	} {
+		t.Run(name+" own scope is answered", func(t *testing.T) {
+			t.Parallel()
+			dir := &directoryFake{searchHits: hits, assigneeOf: assignee}
+			_, bound, err := run(dir, scopeOf(t, leadscope.Input{MembershipID: scopeMe}))
+			require.NoError(t, err)
+			require.Equal(t, 1, dir.scopedCalls, "the search ran inside the scope")
+			got := slices.Clone(bound)
+			slices.Sort(got)
+			require.Equal(t, []string{"l-0007", "l-1200", "l-2499"}, got)
+		})
+		t.Run(name+" the whole company is still refused", func(t *testing.T) {
+			t.Parallel()
+			dir := &directoryFake{searchHits: hits, assigneeOf: assignee}
+			_, _, err := run(dir, leadscope.All())
+			require.ErrorIs(t, err, query.ErrCustomerSearchTooBroad)
+			require.Zero(t, dir.scopedCalls)
+		})
+	}
 }
 
 func TestListOrders_NoCustomerSearchNeverTouchesTheDirectorySearch(t *testing.T) {

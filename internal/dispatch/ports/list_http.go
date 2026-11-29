@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
@@ -26,34 +27,26 @@ func notesScope(ctx context.Context, a app.Application) (leadscope.Scope, error)
 // newest first, optionally of one status, inside the caller's orders scope.
 func listNotes(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenant.ID) {
 	q := r.URL.Query()
-	cursor, err := pagination.Decode(q.Get("cursor"))
+	cursor, err := pagination.Decode(q.Get("cursor")) // the UUID id rule lives in Decode
 	if err != nil {
-		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return
 	}
-	// a cursor that decodes but whose id is not a UUID is as invalid as one that does not decode
-	if cursor.ID != "" {
-		if _, ok := authn.CanonicalID(cursor.ID); !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-			return
-		}
-	}
-	pageSize, err := pagination.ParsePageSize(q.Get("page_size"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+	pageSize, ok := httpanswer.PageSize(w, q.Get("page_size"))
+	if !ok {
 		return
 	}
 	status := strings.TrimSpace(q.Get("status"))
 	if status != "" {
 		if _, err := consignmentnote.ParseStatus(status); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status must be one of pending, dispatched, in_transit, delivered, failed")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status must be one of pending, dispatched, in_transit, delivered, failed")
 			return
 		}
 	}
 	scope, err := notesScope(r.Context(), a)
 	if err != nil {
 		log.ErrorContext(r.Context(), "dispatch: list consignment notes: scope", "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		return
 	}
 	page, err := a.Queries.ListConsignmentNotes.Handle(r.Context(), query.ListConsignmentNotesPageQuery{
@@ -61,12 +54,12 @@ func listNotes(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.A
 	})
 	if err != nil {
 		log.ErrorContext(r.Context(), "dispatch: list consignment notes", "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		return
 	}
 	out := ListConsignmentNotesResponse{Items: make([]ConsignmentNoteDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 	for _, v := range page.Items {
 		out.Items = append(out.Items, consignmentNoteToDto(v))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpanswer.WriteJSON(w, http.StatusOK, out)
 }

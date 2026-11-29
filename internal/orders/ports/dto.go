@@ -63,6 +63,9 @@ type QuotationDto struct {
 	State             string        `json:"state"`
 	RevisionNumber    int64         `json:"revision_number"`
 	Items             []LineItemDto `json:"items"`
+	SubtotalPaise     int64         `json:"subtotal_paise"`
+	TaxPaise          int64         `json:"tax_paise"`
+	GrandTotalPaise   int64         `json:"grand_total_paise"`
 	RejectionReason   string        `json:"rejection_reason,omitzero"`
 	CreatedAt         time.Time     `json:"created_at"`
 }
@@ -211,15 +214,4 @@ type MintCreditNoteRequest struct {
 type MintCreditNoteResponse struct {
 	CreditNoteID  string `json:"credit_note_id"`
 	NumberDisplay string `json:"number_display"`
-}
-
-// errorResponse is the wire shape for non-success responses.
-type errorResponse struct {
-	Type    string              `json:"type,omitzero"`
-	Title   string              `json:"title,omitzero"`
-	Status  int                 `json:"status,omitzero"`
-	Detail  string              `json:"detail,omitzero"`
-	Error   string              `json:"error"`
-	Message string              `json:"message,omitzero"`
-	Errors  map[string][]string `json:"errors,omitzero"`
 }

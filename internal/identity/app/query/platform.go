@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PersonView is the wire-shape of a [person.Person] for Platform read endpoints.
@@ -151,38 +150,6 @@ func (h ListPersonMembershipsHandler) Handle(ctx context.Context, q ListPersonMe
 	out := make([]UserView, 0, len(mems))
 	for _, m := range mems {
 		out = append(out, composeUserView(m, p))
-	}
-	return out, nil
-}
-
-// ----- ListAllTenantsQuery -------------------------------------------------
-
-// ListAllTenantsQuery returns every Tenant for the platform-operator dashboard.
-// No server-side filtering at v0.2; result set is small enough for client-side pagination.
-type ListAllTenantsQuery struct{}
-
-// ListAllTenantsHandler runs the cross-tenant lookup.
-type ListAllTenantsHandler struct {
-	tenants tenant.Repository
-}
-
-// NewListAllTenantsHandler wires the handler.
-func NewListAllTenantsHandler(t tenant.Repository) ListAllTenantsHandler {
-	if t == nil {
-		panic("query: NewListAllTenantsHandler tenants repository required")
-	}
-	return ListAllTenantsHandler{tenants: t}
-}
-
-// Handle returns the full TenantView slice ordered by created_at DESC.
-func (h ListAllTenantsHandler) Handle(ctx context.Context, _ ListAllTenantsQuery) ([]TenantView, error) {
-	tenants, err := h.tenants.ListAll(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list_all_tenants: %w", err)
-	}
-	out := make([]TenantView, 0, len(tenants))
-	for _, t := range tenants {
-		out = append(out, projectTenant(t))
 	}
 	return out, nil
 }

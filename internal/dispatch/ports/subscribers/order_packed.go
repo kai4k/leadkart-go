@@ -72,6 +72,7 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 	out, err := h.cmd.Handle(ctx, command.CreateConsignmentNoteCommand{
 		TenantID:              tenant.ID(evt.TenantID),
 		OrderID:               consignmentnote.OrderID(evt.OrderID),
+		CustomerLeadID:        consignmentnote.LeadID(evt.CustomerLeadID),
 		CarrierName:           defaultCarrierName(evt.CarrierName),
 		BoxCount:              evt.BoxCount,
 		WeightGrams:           evt.WeightGrams,

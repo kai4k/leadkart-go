@@ -1,17 +1,16 @@
 package ports
 
 import (
-	"encoding/json"
 	"errors"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
@@ -65,16 +64,16 @@ func handleGetSettings(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		v, err := a.Queries.GetSettings.Handle(r.Context(), query.GetSettingsQuery{TenantID: tenant.ID(effTenant)})
 		if err != nil {
 			log.ErrorContext(r.Context(), "get company settings failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, settingsViewToDto(v))
+		httpanswer.WriteJSON(w, http.StatusOK, settingsViewToDto(v))
 	})
 }
 
@@ -82,12 +81,12 @@ func handlePatchSettings(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		op := ""
@@ -109,7 +108,7 @@ func handlePatchSettings(log *slog.Logger, a app.Application) http.Handler {
 			errs["changes"] = []string{commercepolicy.CodeRequired}
 		}
 		if len(errs) > 0 {
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, errs)
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, errs)
 			return
 		}
 		res, err := a.Commands.ChangeSettings.Handle(r.Context(), command.ChangeSettingsCommand{
@@ -130,7 +129,7 @@ func handlePatchSettings(log *slog.Logger, a app.Application) http.Handler {
 		if !res.UpdatedAt.IsZero() {
 			dto.UpdatedAt = &res.UpdatedAt
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -138,25 +137,29 @@ func handleListHistory(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.DecodeSequence(q.Get("cursor")) // the history pages by version, not by a UUID
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			return
+		}
+		size, ok := httpanswer.PageSize(w, q.Get("page_size")) // the one rule of every list
+		if !ok {
 			return
 		}
 		page, err := a.Queries.ListHistory.Handle(r.Context(), query.ListHistoryQuery{
-			TenantID: tenant.ID(effTenant), Cursor: cursor, PageSize: parsePageSize(q.Get("page_size")),
+			TenantID: tenant.ID(effTenant), Cursor: cursor, PageSize: size,
 		})
 		switch {
 		case errors.Is(err, pagination.ErrInvalidCursor):
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "list company settings history failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]HistoryEntryDto, 0, len(page.Items))
@@ -166,7 +169,7 @@ func handleListHistory(log *slog.Logger, a app.Application) http.Handler {
 				ActorMembershipID: e.ActorMembershipID, ChangedBySupport: e.ImpersonatorOperatorID != "", ChangedAt: e.ChangedAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, ListHistoryResponse{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor})
+		httpanswer.WriteJSON(w, http.StatusOK, ListHistoryResponse{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor})
 	})
 }
 
@@ -174,7 +177,7 @@ func handleListGSTRates(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		view, err := a.Queries.ListGSTRates.Handle(r.Context(), query.ListGSTRatesQuery{
@@ -182,14 +185,14 @@ func handleListGSTRates(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list gst rates failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		items := make([]GSTRateDto, 0, len(view.Items))
 		for _, rt := range view.Items {
 			items = append(items, rateToDto(rt))
 		}
-		writeJSON(w, http.StatusOK, ListGSTRatesResponse{PolicyVersion: view.PolicyVersion, Items: items})
+		httpanswer.WriteJSON(w, http.StatusOK, ListGSTRatesResponse{PolicyVersion: view.PolicyVersion, Items: items})
 	})
 }
 
@@ -197,12 +200,12 @@ func handleCreateGSTRate(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		op := ""
@@ -214,7 +217,7 @@ func handleCreateGSTRate(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if req.RateBps == nil {
-			writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
 				map[string][]string{"rate_bps": {commercepolicy.CodeRequired}})
 			return
 		}
@@ -227,7 +230,7 @@ func handleCreateGSTRate(log *slog.Logger, a app.Application) http.Handler {
 			writeCommandError(w, r, log, "create gst rate", err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, GSTRateChangedDto{GSTRateDto: rateToDto(out.Rate), PolicyVersion: out.PolicyVersion})
+		httpanswer.WriteJSON(w, http.StatusCreated, GSTRateChangedDto{GSTRateDto: rateToDto(out.Rate), PolicyVersion: out.PolicyVersion})
 	})
 }
 
@@ -235,12 +238,12 @@ func handlePatchGSTRate(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		op := ""
@@ -264,7 +267,7 @@ func handlePatchGSTRate(log *slog.Logger, a app.Application) http.Handler {
 			writeCommandError(w, r, log, "patch gst rate", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, GSTRateChangedDto{GSTRateDto: rateToDto(out.Rate), PolicyVersion: out.PolicyVersion})
+		httpanswer.WriteJSON(w, http.StatusOK, GSTRateChangedDto{GSTRateDto: rateToDto(out.Rate), PolicyVersion: out.PolicyVersion})
 	})
 }
 
@@ -272,22 +275,22 @@ func handleListScheduleClasses(log *slog.Logger, a app.Application) http.Handler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
 		status, ok := lifecycle.ParseStatusFilter(r.URL.Query().Get("status"))
 		if !ok {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, inactive, all")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, inactive, all")
 			return
 		}
 		view, err := a.Queries.ListScheduleClasses.Handle(r.Context(), query.ListScheduleClassesQuery{TenantID: tenant.ID(effTenant), Status: status})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list drug schedule classes failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		counts := view.Counts
-		writeJSON(w, http.StatusOK, ScheduleClassesDto{PolicyVersion: view.PolicyVersion, Mode: view.Mode, Items: classesToDto(view.Items), StatusCounts: &counts})
+		httpanswer.WriteJSON(w, http.StatusOK, ScheduleClassesDto{PolicyVersion: view.PolicyVersion, Mode: view.Mode, Items: classesToDto(view.Items), StatusCounts: &counts})
 	})
 }
 
@@ -296,12 +299,12 @@ func handleListScheduleClasses(log *slog.Logger, a app.Application) http.Handler
 func scheduleActor(w http.ResponseWriter, r *http.Request) (tenant.ID, membership.ID, string, bool) {
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 		return "", "", "", false
 	}
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 		return "", "", "", false
 	}
 	op := ""
@@ -328,7 +331,7 @@ func handleCreateScheduleClass(log *slog.Logger, a app.Application) http.Handler
 			writeCommandError(w, r, log, "create drug schedule class", err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, scheduleChangedDto(out))
+		httpanswer.WriteJSON(w, http.StatusCreated, scheduleChangedDto(out))
 	})
 }
 
@@ -354,7 +357,7 @@ func handlePatchScheduleClass(log *slog.Logger, a app.Application) http.Handler 
 			writeCommandError(w, r, log, "patch drug schedule class", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, scheduleChangedDto(out))
+		httpanswer.WriteJSON(w, http.StatusOK, scheduleChangedDto(out))
 	})
 }
 
@@ -391,7 +394,7 @@ func handleChangeScheduleClassStatus(log *slog.Logger, a app.Application, reacti
 			writeCommandError(w, r, log, what, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, scheduleChangedDto(out))
+		httpanswer.WriteJSON(w, http.StatusOK, scheduleChangedDto(out))
 	})
 }
 
@@ -407,27 +410,27 @@ func writeCommandError(w http.ResponseWriter, r *http.Request, log *slog.Logger,
 	switch {
 	case errors.As(err, &vc):
 		cur := vc.Current
-		writeJSON(w, http.StatusConflict, ErrorResponse{
-			Type: problemType(ErrCodeSettingsVersionConflict), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+		httpanswer.WriteJSON(w, http.StatusConflict, ErrorResponse{
+			Type: httpanswer.ProblemType(ErrCodeSettingsVersionConflict), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
 			Detail: "the settings changed since this form was loaded; reload and apply the change again",
 			Error:  ErrCodeSettingsVersionConflict, Message: "the settings changed since this form was loaded; reload and apply the change again",
 			CurrentVersion: &cur,
 		})
 	case errors.As(err, &needTax):
-		writeError(w, http.StatusForbidden, ErrCodeForbidden, "missing permission company_settings.tax.manage for: "+strings.Join(needTax.Keys, ", "))
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "missing permission company_settings.tax.manage for: "+strings.Join(needTax.Keys, ", "))
 	case errors.As(err, &needManage):
-		writeError(w, http.StatusForbidden, ErrCodeForbidden, "missing permission company_settings.manage for: "+strings.Join(needManage.Keys, ", "))
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "missing permission company_settings.manage for: "+strings.Join(needManage.Keys, ", "))
 	case errors.Is(err, commercesettings.ErrGSTRateNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeNotFound, "gst rate not found")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "gst rate not found")
 	case errors.Is(err, commercesettings.ErrScheduleClassNameTaken):
-		writeError(w, http.StatusConflict, ErrCodeScheduleClassNameTaken, "an active drug schedule class already has this name; rename one of them first")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeScheduleClassNameTaken, "an active drug schedule class already has this name; rename one of them first")
 	case errors.Is(err, commercesettings.ErrScheduleClassNotFound):
-		writeError(w, http.StatusNotFound, ErrCodeNotFound, "drug schedule class not found")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "drug schedule class not found")
 	case commercepolicy.Fields(err) != nil:
-		writeFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, commercepolicy.Fields(err))
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, commercepolicy.Fields(err))
 	default:
 		log.ErrorContext(r.Context(), what+" failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 	}
 }
 
@@ -481,53 +484,6 @@ func parsePathUUID(w http.ResponseWriter, r *http.Request, name string) (uuid.UU
 			return id, true
 		}
 	}
-	writeError(w, http.StatusBadRequest, ErrCodeInvalidID, name+" path parameter must be a UUID")
+	httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidID, name+" path parameter must be a UUID")
 	return uuid.Nil, false
-}
-
-// parsePageSize returns the supplied page_size, 0 when absent or unreadable (the
-// query handler then clamps to the default).
-func parsePageSize(raw string) int {
-	if raw == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-// writeJSON encodes body to w with the status code.
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-// writeError emits the Problem Details + legacy error/message shape.
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, ErrorResponse{
-		Type: problemType(code), Title: http.StatusText(status), Status: status,
-		Detail: message, Error: code, Message: message,
-	})
-}
-
-// msgFieldsInvalid is the fixed message of a refusal that names its fields.
-const msgFieldsInvalid = "one or more fields are invalid; see errors"
-
-// writeFieldErrors emits 4xx with errors{field:[code]}.
-func writeFieldErrors(w http.ResponseWriter, status int, code string, errs map[string][]string) {
-	writeJSON(w, status, ErrorResponse{
-		Type: problemType(code), Title: http.StatusText(status), Status: status,
-		Detail: msgFieldsInvalid, Error: code, Message: msgFieldsInvalid, Errors: errs,
-	})
-}
-
-// problemType returns the RFC 9457 type URI for an error code.
-func problemType(code string) string {
-	if code == "" {
-		return ""
-	}
-	return "https://leadkart.api/errors/" + code
 }

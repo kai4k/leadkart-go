@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
@@ -30,7 +32,7 @@ type bulkWorld struct {
 func newBulkWorld(t *testing.T) *bulkWorld {
 	t.Helper()
 	w := &bulkWorld{leads: newFakeLeads(), reminders: newFakeReminders(), history: newFakeHistory()}
-	w.assign = command.NewAssignLeadHandler(w.leads, w.history, w.reminders, fakeUoW{}, fixedTime, newTestHistoryID)
+	w.assign = command.NewAssignLeadHandler(w.leads, w.history, w.reminders, fakeUoW{}, everyoneActive{}, fixedTime, newTestHistoryID)
 	w.bulk = command.NewBulkAssignLeadsHandler(w.assign, w.leads, fakeUoW{}, uuid.NewString)
 	return w
 }
@@ -40,7 +42,7 @@ func (w *bulkWorld) leadOf(t *testing.T, member, end string) crmlead.ID {
 	t.Helper()
 	id := seedLead(t, w.leads)
 	if member != "" {
-		if _, err := w.assign.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: member, AssignedByMembershipID: memActor}); err != nil {
+		if _, err := w.assign.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: member, AssignedByMembershipID: memActor, Scope: scopeAll}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,8 +68,6 @@ func (w *bulkWorld) holder(t *testing.T, id crmlead.ID) string {
 	return l.AssigneeMembershipID()
 }
 
-func always(context.Context, string) (bool, error) { return true, nil }
-
 // ADR 0076 L6: one call moves a list of leads in any stage, writes one history row per lead that
 // share a batch id, moves the pending reminders, and reports a lead outside the caller's scope as
 // skipped (lead_not_found) without touching it.
@@ -85,7 +85,7 @@ func TestBulkAssign_ByLeadIDs(t *testing.T) {
 	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{
 		TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "leaver",
 		LeadIDs:        []crmlead.ID{open, customer, lost, someoneElses},
-		OnlyAssignedTo: []string{memLeaver}, EligibleAssignee: always,
+		OnlyAssignedTo: []string{memLeaver}, Scope: scopeAll,
 	})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
@@ -120,7 +120,7 @@ func TestBulkAssign_EverythingOfAMember(t *testing.T) {
 	}
 	customer := w.leadOf(t, memLeaver, "converted")
 	other := w.leadOf(t, memActor, "")
-	cmd := command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "leaver", FromAssignee: memLeaver, EligibleAssignee: always}
+	cmd := command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "leaver", FromAssignee: memLeaver, Scope: scopeAll}
 
 	narrowed := cmd
 	narrowed.Stages = []crmlead.Stage{crmlead.StageConverted}
@@ -154,7 +154,7 @@ func TestBulkAssign_TargetRules(t *testing.T) {
 	t.Parallel()
 	w := newBulkWorld(t)
 	already, mine := w.leadOf(t, memHeir, ""), w.leadOf(t, memLeaver, "")
-	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{already, mine}, EligibleAssignee: always})
+	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{already, mine}, Scope: scopeAll})
 	if err != nil || out.Assigned != 2 {
 		t.Fatalf("with one already there: %+v, %v", out, err)
 	}
@@ -163,12 +163,16 @@ func TestBulkAssign_TargetRules(t *testing.T) {
 	}
 
 	next := w.leadOf(t, memLeaver, "")
+	ownScope, err := leadscope.Resolve(t.Context(), teamOf{}, tenancy.ID(testTenantID), leadscope.Input{MembershipID: memActor})
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, err = w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{next},
-		EligibleAssignee: func(context.Context, string) (bool, error) { return false, nil }})
+		Scope: ownScope}) // an own scope hands a lead to nobody else
 	if !errors.Is(err, command.ErrAssigneeNotEligible) || w.holder(t, next) != memLeaver {
 		t.Fatalf("ineligible target: %v, holder %s", err, w.holder(t, next))
 	}
-	_, err = w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", EligibleAssignee: always})
+	_, err = w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", Scope: scopeAll})
 	if err == nil {
 		t.Error("a call with neither lead ids nor a source member was accepted")
 	}
@@ -193,7 +197,7 @@ func (s *spyLeads) ListPage(ctx context.Context, tid tenant.ID, f crmlead.ListFi
 
 func (w *bulkWorld) spied() *spyLeads {
 	spy := &spyLeads{Repository: w.leads}
-	w.assign = command.NewAssignLeadHandler(spy, w.history, w.reminders, fakeUoW{}, fixedTime, newTestHistoryID)
+	w.assign = command.NewAssignLeadHandler(spy, w.history, w.reminders, fakeUoW{}, everyoneActive{}, fixedTime, newTestHistoryID)
 	w.bulk = command.NewBulkAssignLeadsHandler(w.assign, spy, fakeUoW{}, uuid.NewString)
 	return spy
 }
@@ -203,7 +207,7 @@ func TestBulkAssign_NonAdjacentDuplicateIDsCountOnce(t *testing.T) {
 	t.Parallel()
 	w := newBulkWorld(t)
 	a, b := w.leadOf(t, memLeaver, ""), w.leadOf(t, memLeaver, "")
-	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{a, b, a}, EligibleAssignee: always})
+	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{a, b, a}, Scope: scopeAll})
 	if err != nil || out.Assigned != 2 {
 		t.Fatalf("[a b a]: %+v, %v, want 2 assigned", out, err)
 	}
@@ -220,7 +224,7 @@ func TestBulkAssign_LocksLeadsInIDOrder(t *testing.T) {
 	}
 	spy := w.spied()
 	named := []crmlead.ID{ids[2], ids[0], ids[3], ids[1]}
-	if _, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: named, EligibleAssignee: always}); err != nil {
+	if _, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: named, Scope: scopeAll}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.IsSorted(spy.locked) {
@@ -235,7 +239,7 @@ func TestAssign_RefusesALeadThatMovedSinceSelection(t *testing.T) {
 	t.Parallel()
 	w := newBulkWorld(t)
 	id := w.leadOf(t, memLeaver, "")
-	_, err := w.assign.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor, ExpectedAssignee: memActor})
+	_, err := w.assign.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor, ExpectedAssignee: memActor, Scope: scopeAll})
 	if !errors.Is(err, command.ErrLeadMoved) || w.holder(t, id) != memLeaver {
 		t.Fatalf("assign with a stale expectation: %v, holder %s, want ErrLeadMoved and no move", err, w.holder(t, id))
 	}
@@ -250,7 +254,7 @@ func TestBulkAssign_StagesAreFilteredByTheListQuery(t *testing.T) {
 	w.leadOf(t, memLeaver, "")
 	spy := w.spied()
 	out, err := w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", FromAssignee: memLeaver,
-		Stages: []crmlead.Stage{crmlead.StageConverted, crmlead.StageLost}, EligibleAssignee: always})
+		Stages: []crmlead.Stage{crmlead.StageConverted, crmlead.StageLost}, Scope: scopeAll})
 	if err != nil || out.Assigned != 2 {
 		t.Fatalf("two stages: %+v, %v", out, err)
 	}

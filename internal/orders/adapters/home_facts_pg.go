@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -129,11 +130,21 @@ func (h *HomeFacts) Queues(ctx context.Context, tenantID tenancy.ID, r homefacts
 // Recent satisfies [homefacts.OrdersFacts].
 func (h *HomeFacts) Recent(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit int) ([]homefacts.OrderRow, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.OrderRow, error) {
-		rows, err := q.HomeRecentOrders(ctx, db.HomeRecentOrdersParams{
-			TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
-			//nolint:gosec // limit is a small constant chosen by the Home (at most a handful of rows)
-			RowLimit: int32(limit),
-		})
+		//nolint:gosec // limit is a small constant chosen by the Home (at most a handful of rows)
+		rowLimit := int32(limit)
+		var rows []db.HomeRecentOrdersRow
+		var err error
+		switch {
+		case !s.r.Restricted:
+			rows, err = q.HomeRecentOrders(ctx, db.HomeRecentOrdersParams{TenantID: s.tenant, RowLimit: rowLimit})
+		case len(s.leads) > 0:
+			// A restricted scope reads its own leads' orders (review RG1-I3).
+			var mine []db.HomeRecentOrdersOfLeadsRow
+			mine, err = q.HomeRecentOrdersOfLeads(ctx, db.HomeRecentOrdersOfLeadsParams{TenantID: s.tenant, LeadIds: s.leads, RowLimit: rowLimit})
+			for _, row := range mine {
+				rows = append(rows, db.HomeRecentOrdersRow(row))
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("orders home: recent: %w", err)
 		}
@@ -189,13 +200,15 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 }
 
 // CollectedByDay satisfies [homefacts.OrdersFacts]: the days with payments, oldest first
-// (the Home fills the quiet days in).
+// (the Home fills the quiet days in). The business day is the one conversion of the module
+// (expiry.BusinessDay / expiry.DayStart, the orders list's placed days use it too): the
+// statement counts whole days from the first instant of the business day `from` falls in.
 func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, offsetMinutes int) ([]homefacts.DayAmount, error) {
+	first := expiry.BusinessDay(from, offsetMinutes)
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayAmount, error) {
 		rows, err := q.HomeCollectedByDay(ctx, db.HomeCollectedByDayParams{
-			//nolint:gosec // a UTC offset in minutes is within +-1440
-			OffsetMinutes: int32(offsetMinutes),
-			TenantID:      s.tenant, ReceivedFrom: pgconv.PgRequiredTimestamp(from), ReceivedTo: pgconv.PgRequiredTimestamp(to),
+			DayZero:  pgconv.PgRequiredTimestamp(expiry.DayStart(first, offsetMinutes)),
+			TenantID: s.tenant, ReceivedFrom: pgconv.PgRequiredTimestamp(from), ReceivedTo: pgconv.PgRequiredTimestamp(to),
 			RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 		})
 		if err != nil {
@@ -203,7 +216,7 @@ func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r h
 		}
 		out := make([]homefacts.DayAmount, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, homefacts.DayAmount{Date: row.Day.Time.Format(time.DateOnly), Paise: row.Paise})
+			out = append(out, homefacts.DayAmount{Date: first.AddDate(0, 0, int(row.DayIndex)).Format(time.DateOnly), Paise: row.Paise})
 		}
 		return out, nil
 	})
@@ -257,13 +270,15 @@ func (h *HomeFacts) TopProducts(ctx context.Context, tenantID tenancy.ID, r home
 }
 
 // Customers satisfies [homefacts.OrdersFacts].
-func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]homefacts.OrderRow, error) {
-	return read(ctx, h, tenantID, homefacts.LeadRestriction{}, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
+func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, orderIDs []string) (map[string]homefacts.OrderRow, error) {
+	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
 		ids, err := listLeadIDs(orderIDs) // a list of uuids
 		if err != nil {
 			return nil, err
 		}
-		rows, err := q.HomeOrderCustomers(ctx, db.HomeOrderCustomersParams{TenantID: s.tenant, OrderIds: ids})
+		rows, err := q.HomeOrderCustomers(ctx, db.HomeOrderCustomersParams{
+			TenantID: s.tenant, OrderIds: ids, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("orders home: customers: %w", err)
 		}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -50,24 +49,24 @@ func handleCreatePermissionRequest(log *slog.Logger, a app.Application) http.Han
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || c.MembershipID == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 
 		var req CreatePermissionRequestRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 
 		perm, err := permission.TryFromConstant(req.Permission)
 		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePermissionUnknown, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePermissionUnknown, err.Error())
 			return
 		}
 
@@ -84,14 +83,14 @@ func handleCreatePermissionRequest(log *slog.Logger, a app.Application) http.Han
 		case writeAuthorityError(w, err):
 			return
 		case errors.Is(err, command.ErrUserNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeUserNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
 			return
 		case errors.Is(err, command.ErrPermissionRequestPendingExists):
-			writeError(w, http.StatusConflict, ErrCodePermissionRequestPendingExists,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePermissionRequestPendingExists,
 				"a pending request for this permission already exists")
 			return
 		case errors.Is(err, permissionrequest.ErrPermissionNotRequestable):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePermissionNotRequestable, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePermissionNotRequestable, err.Error())
 			return
 		case errors.Is(err, permissionrequest.ErrInvalidRequest),
 			errors.Is(err, permissionrequest.ErrInvalidDuration):
@@ -99,7 +98,7 @@ func handleCreatePermissionRequest(log *slog.Logger, a app.Application) http.Han
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "create permission request failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -110,7 +109,7 @@ func handleCreatePermissionRequest(log *slog.Logger, a app.Application) http.Han
 		if !out.ApproverMembershipID.IsZero() {
 			resp.ApproverMembershipID = out.ApproverMembershipID.String()
 		}
-		writeJSON(w, http.StatusCreated, resp)
+		httpanswer.WriteJSON(w, http.StatusCreated, resp)
 	})
 }
 
@@ -120,12 +119,12 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || c.MembershipID == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 
@@ -134,17 +133,15 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			role = "requester" // default — caller's own history.
 		}
 		if role != "requester" && role != "approver" {
-			writeError(w, http.StatusBadRequest, ErrCodePermissionRequestRoleQuery,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodePermissionRequestRoleQuery,
 				"role must be one of: requester, approver")
 			return
 		}
 
-		cursor, err := pagination.Decode(r.URL.Query().Get("cursor"))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor, err.Error())
+		cursor, pageSize, ok := parsePaginationParams(w, r)
+		if !ok {
 			return
 		}
-		pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
 
 		var page pagination.Page[query.PermissionRequestView]
 		var canApprove []bool // approver queue only, index-aligned with page.Items
@@ -182,7 +179,7 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 		}
 		if qerr != nil {
 			log.ErrorContext(r.Context(), "list permission requests failed", "err", qerr, "role", role)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -198,7 +195,7 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			}
 			out.Requests = append(out.Requests, dto)
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -208,12 +205,12 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || c.MembershipID == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parsePermissionRequestIDPath(w, r)
@@ -223,14 +220,14 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 		dto, err := readPermissionRequestDto(r.Context(), a, tenant.ID(tid), id)
 		switch {
 		case isPermissionRequestHidden(err):
-			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get permission request failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -263,12 +260,12 @@ func handleApprovePermissionRequest(log *slog.Logger, a app.Application) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || c.MembershipID == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parsePermissionRequestIDPath(w, r)
@@ -292,23 +289,23 @@ func handleApprovePermissionRequest(log *slog.Logger, a app.Application) http.Ha
 		case writeAuthorityError(w, err):
 			return
 		case errors.Is(err, command.ErrPermissionRequestNotFound):
-			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
 			return
 		case errors.Is(err, command.ErrPermissionRequestNotPending):
-			writeError(w, http.StatusConflict, ErrCodePermissionRequestNotPending, "")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePermissionRequestNotPending, "")
 			return
 		case errors.Is(err, command.ErrPermissionRequestRequesterInactive):
-			writeError(w, http.StatusConflict, ErrCodePermissionRequestRequesterInactive, "the requester can no longer receive the grant")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePermissionRequestRequesterInactive, "the requester can no longer receive the grant")
 			return
 		case errors.Is(err, permissionrequest.ErrPermissionNotRequestable):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodePermissionNotRequestable, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePermissionNotRequestable, err.Error())
 			return
 		case errors.Is(err, permissionrequest.ErrInvalidRequest):
 			writeInvalid(w, ErrCodePermissionRequestInvalid, err)
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "approve permission request failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
@@ -321,12 +318,12 @@ func handleDenyPermissionRequest(log *slog.Logger, a app.Application) http.Handl
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || c.MembershipID == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parsePermissionRequestIDPath(w, r)
@@ -335,7 +332,7 @@ func handleDenyPermissionRequest(log *slog.Logger, a app.Application) http.Handl
 		}
 		var req DenyPermissionRequestRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		err := a.Commands.DenyPermissionRequest.Handle(r.Context(),
@@ -349,17 +346,17 @@ func handleDenyPermissionRequest(log *slog.Logger, a app.Application) http.Handl
 		case writeAuthorityError(w, err):
 			return
 		case errors.Is(err, command.ErrPermissionRequestNotFound):
-			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
 			return
 		case errors.Is(err, command.ErrPermissionRequestNotPending):
-			writeError(w, http.StatusConflict, ErrCodePermissionRequestNotPending, "")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePermissionRequestNotPending, "")
 			return
 		case errors.Is(err, permissionrequest.ErrInvalidRequest):
 			writeInvalid(w, ErrCodePermissionRequestInvalid, err)
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "deny permission request failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
@@ -372,12 +369,12 @@ func handleCancelPermissionRequest(log *slog.Logger, a app.Application) http.Han
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || c.MembershipID == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		id, ok := parsePermissionRequestIDPath(w, r)
@@ -392,14 +389,14 @@ func handleCancelPermissionRequest(log *slog.Logger, a app.Application) http.Han
 			})
 		switch {
 		case errors.Is(err, command.ErrPermissionRequestNotFound):
-			writeError(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
 			return
 		case errors.Is(err, command.ErrPermissionRequestNotPending):
-			writeError(w, http.StatusConflict, ErrCodePermissionRequestNotPending, "")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePermissionRequestNotPending, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "cancel permission request failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
@@ -416,7 +413,7 @@ func writePermissionRequestResult(w http.ResponseWriter, log *slog.Logger, r *ht
 			return readPermissionRequestDto(ctx, a, tid, id)
 		},
 		Hidden:    isPermissionRequestHidden,
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -428,7 +425,7 @@ func writePermissionRequestResult(w http.ResponseWriter, log *slog.Logger, r *ht
 func parsePermissionRequestIDPath(w http.ResponseWriter, r *http.Request) (permissionrequest.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("requestId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidPermissionRequestID,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidPermissionRequestID,
 			"requestId path parameter must be a UUID")
 		return "", false
 	}

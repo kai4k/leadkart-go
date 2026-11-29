@@ -86,6 +86,42 @@ func TestE2E_PlatformAccess_PathTenantRoutesNeedAReasonAndLeaveARow(t *testing.T
 	}
 }
 
+// RG2-M10 (C5-2 end to end): a LeadKart operator holding platform.tenants.view reads a company's
+// commerce policy inside the company (X-Tenant-Id plus a reason): 200, and one platform-access row
+// naming the route. No platform permission writes the policy: the PATCH under the same scope is 403.
+func TestE2E_PlatformAccess_OperatorReadsTheCommercePolicyButCannotWriteIt(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	p := permission.IdentityPermissions.Platform
+	company := f.registerAndLogin(t, "policyread")
+	const (
+		operatorID = "0190a000-0000-7000-8000-0000000000f1"
+		auditorID  = "0190a000-0000-7000-8000-0000000000f2"
+	)
+	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView}, false)
+	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	inside := map[string]string{"X-Tenant-Id": company.TenantID, "X-Tenant-Scope-Reason": "support ticket 7301"}
+
+	if r := f.doWithHeaders(t, http.MethodGet, "/api/v1/company/commerce-settings", operator, nil, inside); r.status != http.StatusOK {
+		t.Fatalf("operator reads the policy inside the company: %d %s, want 200", r.status, r.body)
+	}
+	if r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/company/commerce-settings", operator,
+		map[string]any{"reason": "x", "changes": map[string]any{"credit.default_terms_days": 45}}, inside); r.status != http.StatusForbidden {
+		t.Fatalf("operator writes the policy inside the company: %d %s, want 403", r.status, r.body)
+	}
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/audit/access?operator="+operatorID, auditor, nil)
+	var out ports.ListPlatformAccessResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil {
+		t.Fatalf("read trail: %d %s", r.status, r.body)
+	}
+	read := slices.IndexFunc(out.Entries, func(e ports.PlatformAccessDto) bool {
+		return e.Kind == "read" && e.Route == "GET /api/v1/company/commerce-settings" && e.TenantID == company.TenantID &&
+			e.Reason == "support ticket 7301" && e.Status == http.StatusOK
+	})
+	if read < 0 {
+		t.Errorf("no platform-access row for the policy read: %+v", out.Entries)
+	}
+}
+
 // Review G4 final M-9: the by-slug read returns the same profile as GET /tenants/{id}, so it is a
 // third door into a foreign company: it needs the reason and leaves the row. The company's own
 // people and an operator reading their own company are asked for nothing.

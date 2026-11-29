@@ -10,7 +10,6 @@ const (
 	ErrCodeInvalidTenantID           = "invalid_tenant_id"
 	ErrCodeInvalidContactID          = "invalid_contact_id"
 	ErrCodeInvalidLeadID             = "invalid_lead_id"
-	ErrCodeInvalidPageSize           = "invalid_page_size"
 	ErrCodeInvalidCursor             = "invalid_cursor"
 	ErrCodeContactNotFound           = "contact_not_found"
 	ErrCodeContactAlreadyTerminal    = "contact_already_terminal"

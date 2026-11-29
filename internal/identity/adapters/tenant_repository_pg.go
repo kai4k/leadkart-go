@@ -107,23 +107,6 @@ func (r *TenantRepository) GetBySlug(ctx context.Context, s slug.Slug) (*tenant.
 	return rowToTenant(row)
 }
 
-// ListAll satisfies [tenant.Repository]. Cross-tenant — Platform-only.
-func (r *TenantRepository) ListAll(ctx context.Context) ([]*tenant.Tenant, error) {
-	rows, err := r.q.ListAllTenants(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("tenant repo: list all: %w", err)
-	}
-	out := make([]*tenant.Tenant, 0, len(rows))
-	for _, row := range rows {
-		t, err := rowToTenant(row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, nil
-}
-
 // ListPage satisfies [tenant.Repository]: the keyset page of the operator's companies list (C3-3).
 func (r *TenantRepository) ListPage(ctx context.Context, f tenant.PageFilter, beforeCreatedAt time.Time, beforeID string, limit int) ([]*tenant.Tenant, error) {
 	before, err := uuid.Parse(beforeID)
@@ -327,7 +310,7 @@ func drainTenantEvents(ctx context.Context, tx pgx.Tx, t *tenant.Tenant) error {
 }
 
 // rowToTenant projects a sqlc [db.IdentityTenant] row into the aggregate.
-// Single projector covers GetTenantByID, GetTenantBySlug, and ListAllTenants.
+// Single projector covers GetTenantByID, GetTenantBySlug, and the page reads.
 //
 //nolint:gocyclo // Mechanical projection — splitting into helpers adds no clarity.
 func rowToTenant(row db.IdentityTenant) (*tenant.Tenant, error) {

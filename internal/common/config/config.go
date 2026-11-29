@@ -205,13 +205,30 @@ type RouteLimit struct {
 // RateLimitConfig — tighter per-client limits on the anonymous credential
 // routes, on top of the global per-IP limiter (ADR 0068 D11). In-memory per
 // process: with N replicas the effective limit is N times the setting.
+//
+// The two routes whose body names an account (sign-in and the password-reset
+// request) are limited in two tiers (ADR 0068 D11 addendum, 2026-11-29): the primary
+// bucket is per (client, account) pair, the account being a keyed stand-in of the
+// email's canonical form (the trimmed, lowercased input when it is not an address), and the *Client bucket is the per-client ceiling over every account,
+// sized for an office NAT or a mobile carrier's shared address. Relax a pair and its
+// ceiling together: a ceiling below its pair limit makes the pair limit moot.
 type RateLimitConfig struct {
-	Login                RouteLimit `koanf:"login"`                  // POST /api/v1/auth/login
-	Refresh              RouteLimit `koanf:"refresh"`                // POST /api/v1/auth/refresh
-	PasswordResetRequest RouteLimit `koanf:"password_reset_request"` // POST /api/v1/auth/request-password-reset
-	PasswordReset        RouteLimit `koanf:"password_reset"`         // POST /api/v1/auth/reset-password
-	EmailChangeConfirm   RouteLimit `koanf:"email_change_confirm"`   // POST /api/v1/auth/confirm-email-change
-	TenantRegistration   RouteLimit `koanf:"tenant_registration"`    // POST /api/v1/tenants
+	// Login is the per-(client, account) bucket of POST /api/v1/auth/login. Its burst
+	// is at least [MinLoginPairBurst], so a person's wrong passwords reach the account
+	// lockout's 423 before any 429.
+	Login RouteLimit `koanf:"login"`
+	// LoginClient is the per-client ceiling of POST /api/v1/auth/login over every
+	// account; its burst is at least [MinLoginPairBurst] too.
+	LoginClient RouteLimit `koanf:"login_client"`
+	Refresh     RouteLimit `koanf:"refresh"` // POST /api/v1/auth/refresh, per client
+	// PasswordResetRequest is the per-(client, account) bucket of
+	// POST /api/v1/auth/request-password-reset; PasswordResetRequestClient its
+	// per-client ceiling over every account.
+	PasswordResetRequest       RouteLimit `koanf:"password_reset_request"`
+	PasswordResetRequestClient RouteLimit `koanf:"password_reset_request_client"`
+	PasswordReset              RouteLimit `koanf:"password_reset"`       // POST /api/v1/auth/reset-password, per client
+	EmailChangeConfirm         RouteLimit `koanf:"email_change_confirm"` // POST /api/v1/auth/confirm-email-change
+	TenantRegistration         RouteLimit `koanf:"tenant_registration"`  // POST /api/v1/tenants
 
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
@@ -261,14 +278,23 @@ func Defaults() AppConfig {
 			ServiceVersion: "dev",
 			SampleRatio:    1.0,
 		},
+		// Sizing (ADR 0068 D11 addendum): one office of ~200 reps behind one address, all
+		// signing in inside the same minute, needs 200 of LoginClient's 60 + 300 = 360. One
+		// person: 12 tries in a row reach the 10-failure lockout (423) first, and 6 a
+		// minute refill the pair in 2 minutes, well inside the 15-minute lock. The access
+		// token lives 10 minutes, so the same office refreshes ~20 times a minute and at
+		// most once each in a morning rush: Refresh's 60 + 300 covers it. The reset routes
+		// take ten people at once from one address.
 		RateLimit: RateLimitConfig{
-			Login:                RouteLimit{PerMinute: 30, Burst: 10},
-			Refresh:              RouteLimit{PerMinute: 120, Burst: 30},
-			PasswordResetRequest: RouteLimit{PerMinute: 5, Burst: 5},
-			PasswordReset:        RouteLimit{PerMinute: 10, Burst: 5},
-			EmailChangeConfirm:   RouteLimit{PerMinute: 10, Burst: 5},
-			TenantRegistration:   RouteLimit{PerMinute: 10, Burst: 5},
-			ChangePassword:       RouteLimit{PerMinute: 5, Burst: 5},
+			Login:                      RouteLimit{PerMinute: 6, Burst: MinLoginPairBurst},
+			LoginClient:                RouteLimit{PerMinute: 300, Burst: 60},
+			Refresh:                    RouteLimit{PerMinute: 300, Burst: 60},
+			PasswordResetRequest:       RouteLimit{PerMinute: 5, Burst: 5},
+			PasswordResetRequestClient: RouteLimit{PerMinute: 20, Burst: 10},
+			PasswordReset:              RouteLimit{PerMinute: 20, Burst: 10},
+			EmailChangeConfirm:         RouteLimit{PerMinute: 10, Burst: 5},
+			TenantRegistration:         RouteLimit{PerMinute: 10, Burst: 5},
+			ChangePassword:             RouteLimit{PerMinute: 5, Burst: 5},
 		},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
 		// headroom on top of it, which is why production sets GOMEMLIMIT, see
@@ -367,13 +393,15 @@ func structToMap(cfg AppConfig) map[string]any {
 		"env":  cfg.Env,
 		"http": map[string]any{"trusted_proxies": cfg.HTTP.TrustedProxies},
 		"rate_limit": map[string]any{
-			"login":                  rl(cfg.RateLimit.Login),
-			"refresh":                rl(cfg.RateLimit.Refresh),
-			"password_reset_request": rl(cfg.RateLimit.PasswordResetRequest),
-			"password_reset":         rl(cfg.RateLimit.PasswordReset),
-			"email_change_confirm":   rl(cfg.RateLimit.EmailChangeConfirm),
-			"tenant_registration":    rl(cfg.RateLimit.TenantRegistration),
-			"change_password":        rl(cfg.RateLimit.ChangePassword),
+			"login":                         rl(cfg.RateLimit.Login),
+			"login_client":                  rl(cfg.RateLimit.LoginClient),
+			"refresh":                       rl(cfg.RateLimit.Refresh),
+			"password_reset_request":        rl(cfg.RateLimit.PasswordResetRequest),
+			"password_reset_request_client": rl(cfg.RateLimit.PasswordResetRequestClient),
+			"password_reset":                rl(cfg.RateLimit.PasswordReset),
+			"email_change_confirm":          rl(cfg.RateLimit.EmailChangeConfirm),
+			"tenant_registration":           rl(cfg.RateLimit.TenantRegistration),
+			"change_password":               rl(cfg.RateLimit.ChangePassword),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,

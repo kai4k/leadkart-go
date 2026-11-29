@@ -46,6 +46,7 @@ func newE2EChainFixture(t *testing.T, mutate func(*config.AppConfig)) (e2eFixtur
 	cfg.JWT = config.JWTConfig{KeyID: "test-k1", SigningKey: "0123456789abcdef0123456789abcdef"}
 	cfg.HTTP.TrustedProxies = "127.0.0.0/8"
 	cfg.RateLimit.Login = config.RouteLimit{PerMinute: 60000, Burst: 1000}
+	cfg.RateLimit.LoginClient = config.RouteLimit{PerMinute: 60000, Burst: 1000}
 	if mutate != nil {
 		mutate(&cfg)
 	}

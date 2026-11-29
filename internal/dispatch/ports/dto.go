@@ -16,6 +16,8 @@ type ConsignmentNoteDto struct {
 	ID                    string     `json:"id"`
 	TenantID              string     `json:"tenant_id"`
 	OrderID               string     `json:"order_id"`
+	OrderNumberDisplay    string     `json:"order_number_display"` // SO-0412 (RW2-2); "" when unknown
+	CustomerName          string     `json:"customer_name"`        // the order's customer (RW2-2); "" when the lead is gone
 	Status                string     `json:"status"`
 	CarrierName           string     `json:"carrier_name"`
 	DocketNumber          string     `json:"docket_number,omitzero"`
@@ -64,15 +66,4 @@ type MarkDispatchedRequest struct {
 // MarkFailedRequest is the body for POST /{id}/failed.
 type MarkFailedRequest struct {
 	Reason string `json:"reason"`
-}
-
-// errorResponse is the wire shape for non-success responses.
-type errorResponse struct {
-	Type    string              `json:"type,omitzero"`
-	Title   string              `json:"title,omitzero"`
-	Status  int                 `json:"status,omitzero"`
-	Detail  string              `json:"detail,omitzero"`
-	Error   string              `json:"error"`
-	Message string              `json:"message,omitzero"`
-	Errors  map[string][]string `json:"errors,omitzero"`
 }

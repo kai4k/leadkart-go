@@ -186,16 +186,13 @@ func (h ListDecidablePermissionRequestsHandler) Handle(ctx context.Context, q Li
 		if !actor.MayDecideAny(q.TenantID) {
 			return nil
 		}
-		var reportsTo membership.ID // the whole tenant
-		if !actor.DecidesWholeTenant(q.TenantID) {
-			reportsTo = actor.MembershipID()
-		}
+		reportsTo := queueScope(actor, q.TenantID)
 		page, err := h.requests.ListPendingInTenant(ctx, q.TenantID, reportsTo, window, q.Cursor)
 		if err != nil {
 			return fmt.Errorf("list pending: %w", err)
 		}
 		out.HasMore, out.NextCursor = page.HasMore, page.NextCursor
-		members, err := h.requesters(ctx, q.TenantID, actor, page.Items, now)
+		members, err := h.facts.requesters(ctx, q.TenantID, actor, page.Items, now)
 		if err != nil {
 			return err
 		}
@@ -217,10 +214,42 @@ func (h ListDecidablePermissionRequestsHandler) Handle(ctx context.Context, q Li
 	return ListDecidablePermissionRequestsResult{Page: out}, nil
 }
 
+// queueScope is whose requests the SQL keeps for actor: the whole tenant (the zero id) for the
+// Admin tier, otherwise only the members who report to the actor.
+func queueScope(actor authority.Actor, tenantID tenant.ID) membership.ID {
+	if actor.DecidesWholeTenant(tenantID) {
+		return ""
+	}
+	return actor.MembershipID()
+}
+
+// decidableFilter is [authority.Actor.MayDeny] for actor's queue in tenantID, in the store's terms
+// (review FA-I4), so a count of it is the set the policy lets actor decide:
+//   - the reports-to scope of a decider below the Admin tier ([queueScope]; the store follows a
+//     manager who has left up to the next one, as [authorityFacts.withEffectiveManager] does);
+//   - never actor's own request (ErrSelfTarget);
+//   - only the members actor strictly outranks ([authority.Actor.RequesterRankFloor]; an exempt
+//     actor is not bound).
+//
+// The rest of MayDeny holds for every stored row: the requester's membership, person and roles
+// always load (the request's foreign key cascades with its membership, the membership's person and
+// the role assignment's same-tenant role are foreign keys too), the tenant is the store's own
+// predicate, and the actor-side rules (a valid, non-impersonating actor; identity.roles.approve for a
+// decider below the Admin tier) are [authority.Actor.MayDecideAny], checked on the fresh actor before
+// the store is asked. A requester who has left stays decidable (they may still be denied; approving
+// answers 409), so they stay in the count as they stay in the queue.
+func decidableFilter(actor authority.Actor, tenantID tenant.ID) permissionrequest.PendingFilter {
+	floor, bound := actor.RequesterRankFloor(tenantID)
+	return permissionrequest.PendingFilter{
+		ReportsTo: queueScope(actor, tenantID), Excluding: actor.MembershipID(),
+		RankBound: bound, RankFloor: floor.Int(),
+	}
+}
+
 // requesters projects each DISTINCT requester of reqs once (the caller's own
 // requests excluded); a requester who is gone or whose roles do not load is
 // absent from the result.
-func (h ListDecidablePermissionRequestsHandler) requesters(ctx context.Context, tenantID tenant.ID, actor authority.Actor, reqs []*permissionrequest.Request, now time.Time) (map[membership.ID]authority.Member, error) {
+func (f authorityFacts) requesters(ctx context.Context, tenantID tenant.ID, actor authority.Actor, reqs []*permissionrequest.Request, now time.Time) (map[membership.ID]authority.Member, error) {
 	var ids []membership.ID
 	seen := make(map[membership.ID]struct{}, len(reqs))
 	for _, req := range reqs {
@@ -231,11 +260,11 @@ func (h ListDecidablePermissionRequestsHandler) requesters(ctx context.Context, 
 		seen[rid] = struct{}{}
 		ids = append(ids, rid)
 	}
-	loaded, err := h.facts.memberships.GetByIDs(ctx, tenantID, ids)
+	loaded, err := f.memberships.GetByIDs(ctx, tenantID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("load requesters: %w", err)
 	}
-	results, err := h.facts.projectBatch(ctx, tenantID, loaded, now)
+	results, err := f.projectBatch(ctx, tenantID, loaded, now)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +278,7 @@ func (h ListDecidablePermissionRequestsHandler) requesters(ctx context.Context, 
 		// acting); only the others pay for the walk up. The Admin tier decides by rank, not by link.
 		if !actor.DecidesWholeTenant(tenantID) && loaded[i].ReportsTo() != actor.MembershipID() {
 			var werr error
-			if member, werr = h.facts.withEffectiveManager(ctx, tenantID, loaded[i], member, now); werr != nil {
+			if member, werr = f.withEffectiveManager(ctx, tenantID, loaded[i], member, now); werr != nil {
 				return nil, werr
 			}
 		}

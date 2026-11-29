@@ -35,6 +35,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -153,6 +154,66 @@ func TestPersonRepository_GetByEmail_ResolvesViaGeneratedColumn(t *testing.T) {
 	}
 	if got.ID() != p.ID() {
 		t.Fatalf("id round-trip: got %q want %q", got.ID(), p.ID())
+	}
+}
+
+// SQL-contract: the pending reset's request instant (password_reset_requested_at) is
+// written with the reset, read back by every load, so the resend interval holds across
+// requests and replicas, and cleared with the pending reset (review LLR-M4).
+//
+// arch-test:parallel-safe — shared pgtest container; the test owns its person (a
+// unique email) and touches no other row. No TruncateAll, no cross-tenant scan, no
+// process-global mutation.
+func TestPersonRepository_UpdateByID_PasswordResetRequestedAtRoundTrip(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
+	ctx := t.Context()
+
+	p := newPerson(t, "resend@example.test")
+	if err := repo.Add(ctx, p); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	h, err := person.NewPasswordResetTokenHash(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(at time.Time) error {
+		return repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+			if err := p2.RequestPasswordReset("", h, time.Hour, at); err != nil {
+				return false, err
+			}
+			return true, nil
+		})
+	}
+	if err := request(testNow); err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+	got, err := repo.GetByEmail(ctx, p.Email())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := got.PendingPasswordReset().RequestedAt(); !at.Equal(testNow) {
+		t.Fatalf("RequestedAt read back = %v, want %v", at, testNow)
+	}
+	if err := request(testNow.Add(time.Second)); !errors.Is(err, person.ErrPasswordResetTooSoon) {
+		t.Fatalf("a repeat one second later through the database: %v, want ErrPasswordResetTooSoon", err)
+	}
+
+	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+		return true, p2.CancelPasswordReset("operator-cleared-stuck-reset", testNow)
+	}); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if err := request(testNow.Add(time.Second)); err != nil {
+		t.Fatalf("a request after the cancellation: %v", err)
+	}
+	got, err = repo.GetByID(ctx, p.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := got.PendingPasswordReset().RequestedAt(); !at.Equal(testNow.Add(time.Second)) {
+		t.Fatalf("RequestedAt after the new request = %v, want %v", at, testNow.Add(time.Second))
 	}
 }
 

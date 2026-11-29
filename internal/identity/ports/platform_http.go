@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -50,13 +49,13 @@ func handleGetPersonByEmail(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := strings.TrimSpace(r.URL.Query().Get("email"))
 		if raw == "" {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidEmail,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidEmail,
 				"email query parameter is required")
 			return
 		}
 		addr, err := email.New(raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidEmail, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidEmail, err.Error())
 			return
 		}
 
@@ -68,14 +67,14 @@ func handleGetPersonByEmail(log *slog.Logger, a app.Application) http.Handler {
 			// the 404 here is just "no Person with that email". No
 			// enumeration concern at this layer (the gate is
 			// RequirePlatform, not slug-guessability).
-			writeError(w, http.StatusNotFound, ErrCodePersonNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePersonNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get person by email failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, projectPersonViewToDto(view))
+		httpanswer.WriteJSON(w, http.StatusOK, projectPersonViewToDto(view))
 	})
 }
 
@@ -86,14 +85,14 @@ func handleListAllTenants(log *slog.Logger, a app.Application) http.Handler {
 		q := r.URL.Query()
 		cursor, err := pagination.Decode(q.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor, "cursor failed to decode; retry without it to fetch first page")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "cursor failed to decode; retry without it to fetch first page")
 			return
 		}
 		var status *tenant.Status
 		if raw := strings.TrimSpace(q.Get("status")); raw != "" {
 			s, perr := tenant.ParseStatus(raw)
 			if perr != nil {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, suspended, pending")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, suspended, pending")
 				return
 			}
 			status = &s
@@ -101,19 +100,22 @@ func handleListAllTenants(log *slog.Logger, a app.Application) http.Handler {
 		search := strings.TrimSpace(q.Get("q"))
 		switch n := utf8.RuneCountInString(search); {
 		case search != "" && n < 2:
-			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")
 			return
 		case n > 100:
-			writeError(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong, "q must be at most 100 characters")
 			return
 		}
-		pageSize, _ := strconv.Atoi(q.Get("page_size"))
+		pageSize, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		if !ok {
+			return
+		}
 		view, err := a.Queries.ListTenantsPage.Handle(r.Context(), query.ListTenantsPageQuery{
 			Cursor: cursor, PageSize: pageSize, Status: status, Query: search,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list all tenants failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := ListAllTenantsResponse{
@@ -125,7 +127,7 @@ func handleListAllTenants(log *slog.Logger, a app.Application) http.Handler {
 		if view.Counts != nil {
 			out.StatusCounts = &TenantStatusCountsDto{Active: view.Counts.Active, Suspended: view.Counts.Suspended, Pending: view.Counts.Pending}
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -140,14 +142,14 @@ func handleGetPerson(log *slog.Logger, a app.Application) http.Handler {
 		dto, err := readPersonDto(r.Context(), a, id)
 		switch {
 		case errors.Is(err, person.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodePersonNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePersonNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get person failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, dto)
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -163,18 +165,18 @@ func handleListPersonMemberships(log *slog.Logger, a app.Application) http.Handl
 			query.ListPersonMembershipsQuery{PersonID: id})
 		switch {
 		case errors.Is(err, person.ErrNotFound):
-			writeError(w, http.StatusNotFound, ErrCodePersonNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePersonNotFound, "")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "list person memberships failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := ListPersonMembershipsResponse{Memberships: make([]UserDto, 0, len(views))}
 		for _, v := range views {
 			out.Memberships = append(out.Memberships, projectUserViewToDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -188,7 +190,7 @@ func handleGlobalSuspendPerson(log *slog.Logger, a app.Application) http.Handler
 		}
 		var req GlobalSuspendPersonRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		err := a.Commands.GlobalSuspendPerson.Handle(r.Context(),
@@ -224,7 +226,7 @@ func handleUpdatePersonProfile(log *slog.Logger, a app.Application) http.Handler
 		}
 		var req UpdatePersonProfileRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		err := a.Commands.UpdatePersonProfile.Handle(r.Context(),
@@ -242,7 +244,7 @@ func handleUpdatePersonProfile(log *slog.Logger, a app.Application) http.Handler
 func parsePersonIDPath(w http.ResponseWriter, r *http.Request) (person.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("personId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidPersonID,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidPersonID,
 			"personId path parameter must be a UUID")
 		return "", false
 	}
@@ -254,7 +256,7 @@ func parsePersonIDPath(w http.ResponseWriter, r *http.Request) (person.ID, bool)
 func parseSessionIDPath(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("sessionId"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidSessionID,
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidSessionID,
 			"sessionId path parameter must be a UUID")
 		return "", false
 	}
@@ -285,7 +287,7 @@ func writePersonResult(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 			return readPersonDto(ctx, a, id)
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, person.ErrNotFound) },
-		WriteJSON: writeJSON,
+		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
@@ -300,12 +302,12 @@ func writePersonMutationError(w http.ResponseWriter, log *slog.Logger, r *http.R
 		// ADR 0069: a person-level change that would orphan a tenant (409 last_owner_protected).
 	case errors.Is(err, person.ErrNotFound),
 		errors.Is(err, command.ErrPersonNotFound):
-		writeError(w, http.StatusNotFound, ErrCodePersonNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePersonNotFound, "")
 	case errors.Is(err, person.ErrInvalid):
 		writeInvalid(w, ErrCodePersonInvalid, err)
 	default:
 		log.ErrorContext(r.Context(), "person mutation failed", "err", err)
-		writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 	}
 }
 
@@ -333,17 +335,17 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 		// operator id.
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		var req CreateImpersonationSessionRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		targetTenantID, ok := authn.CanonicalID(req.TargetTenantID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidTenantID,
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidTenantID,
 				"target_tenant_id must be a UUID")
 			return
 		}
@@ -364,19 +366,19 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 			return
 		}
 		if errors.Is(err, command.ErrImpersonationTargetMissing) {
-			writeError(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
 			return
 		}
 		if errors.Is(err, command.ErrImpersonationTargetNotActive) {
-			writeError(w, http.StatusConflict, ErrCodeTenantNotActive, "the company is not active: its members cannot sign in and no session can be opened into it; reactivate it first")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeTenantNotActive, "the company is not active: its members cannot sign in and no session can be opened into it; reactivate it first")
 			return
 		}
 		if err != nil {
 			log.ErrorContext(r.Context(), "create impersonation session failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateImpersonationSessionResponse{
+		httpanswer.WriteJSON(w, http.StatusCreated, CreateImpersonationSessionResponse{
 			SessionID:               out.SessionID,
 			TenantDisplayName:       out.TenantDisplayName,
 			ExpiresAtUTC:            out.ExpiresAtUTC,
@@ -393,7 +395,7 @@ func handleEndImpersonationSession(log *slog.Logger, a app.Application) http.Han
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		sessionID, ok := parseSessionIDPath(w, r)
@@ -407,7 +409,7 @@ func handleEndImpersonationSession(log *slog.Logger, a app.Application) http.Han
 			})
 		if err != nil {
 			log.ErrorContext(r.Context(), "end impersonation session failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -420,14 +422,14 @@ func handleListImpersonationSessions(log *slog.Logger, a app.Application) http.H
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok || strings.TrimSpace(c.Subject) == "" {
-			writeError(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
 		views, err := a.Queries.ListImpersonationSessions.Handle(r.Context(),
 			query.ListImpersonationSessionsQuery{OperatorID: c.Subject})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list impersonation sessions failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := ListImpersonationSessionsResponse{
@@ -444,7 +446,7 @@ func handleListImpersonationSessions(log *slog.Logger, a app.Application) http.H
 				ExpiresAt:         v.ExpiresAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -473,7 +475,7 @@ func handlePlatformStats(log *slog.Logger, a app.Application) http.Handler {
 		windowRaw := strings.TrimSpace(r.URL.Query().Get("delta_window"))
 		dur, label, err := query.ParseDeltaWindow(windowRaw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidDeltaWindow, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidDeltaWindow, err.Error())
 			return
 		}
 
@@ -483,7 +485,7 @@ func handlePlatformStats(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "platform stats failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 
@@ -503,7 +505,7 @@ func handlePlatformStats(log *slog.Logger, a app.Application) http.Handler {
 				MembershipsActive: view.Deltas.MembershipsActive,
 			}
 		}
-		writeJSON(w, http.StatusOK, resp)
+		httpanswer.WriteJSON(w, http.StatusOK, resp)
 	})
 }
 

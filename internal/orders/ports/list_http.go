@@ -4,11 +4,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -24,14 +24,14 @@ type listParams struct {
 	pageSize       int
 	state          string
 	customerLeadID string
-	customer       string // partial customer-name search (LB-10)
-	placedFrom     *time.Time
-	placedTo       *time.Time
+	customer       string     // starts-with customer-name search (LB-10)
+	placedFrom     *time.Time // a business day, inclusive (RW2-3)
+	placedTo       *time.Time // a business day, inclusive
 }
 
 const dateLayout = "2006-01-02"
 
-// A customer-name search needs three characters to use the trigram index, and a name is never longer
+// A customer-name search (starts with) needs three characters to narrow a list, and a name is never longer
 // than the lead's contact_name (200); 100 is plenty for what a person types into a search box.
 const (
 	minCustomerQueryChars = 3
@@ -42,32 +42,24 @@ const (
 // and placed_to. It answers 400 (ProblemDetails with a code naming the
 // parameter) and reports false on the first bad one. validState judges the
 // status value against the aggregate's own states. placed_from / placed_to are
-// UTC dates (YYYY-MM-DD), both inclusive of their day.
+// calendar days (YYYY-MM-DD) of the company's business day, both inclusive; the
+// query handler turns them into instants with the company's UTC offset (RW2-3).
 func parseListParams(w http.ResponseWriter, r *http.Request, validState func(string) bool) (listParams, bool) {
 	q := r.URL.Query()
 	var p listParams
-	cursor, err := pagination.Decode(q.Get("cursor"))
+	cursor, err := pagination.Decode(q.Get("cursor")) // the UUID id rule lives in Decode (RG2-M6)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return p, false
 	}
-	// a cursor that decodes but whose id is not a UUID is as invalid as one that does not decode;
-	// left alone it would fail in the adapter as a 500.
-	if cursor.ID != "" {
-		if _, ok := authn.CanonicalID(cursor.ID); !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-			return p, false
-		}
-	}
 	p.cursor = cursor
-	if raw := strings.TrimSpace(q.Get("page_size")); raw != "" {
-		if n, perr := strconv.Atoi(raw); perr == nil {
-			p.pageSize = n
-		}
+	var ok bool
+	if p.pageSize, ok = httpanswer.PageSize(w, q.Get("page_size")); !ok {
+		return p, false
 	}
 	if s := strings.TrimSpace(q.Get("status")); s != "" {
 		if !validState(s) {
-			writeError(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status is not a known state")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status is not a known state")
 			return p, false
 		}
 		p.state = s
@@ -75,7 +67,7 @@ func parseListParams(w http.ResponseWriter, r *http.Request, validState func(str
 	if raw := strings.TrimSpace(q.Get("customer_lead_id")); raw != "" {
 		id, ok := authn.CanonicalID(raw)
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
 			return p, false
 		}
 		p.customerLeadID = id
@@ -83,10 +75,10 @@ func parseListParams(w http.ResponseWriter, r *http.Request, validState func(str
 	if raw := strings.TrimSpace(q.Get("customer")); raw != "" {
 		switch n := utf8.RuneCountInString(raw); {
 		case n < minCustomerQueryChars:
-			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
 			return p, false
 		case n > maxCustomerQueryChars:
-			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
 			return p, false
 		}
 		p.customer = raw
@@ -94,7 +86,7 @@ func parseListParams(w http.ResponseWriter, r *http.Request, validState func(str
 	if raw := strings.TrimSpace(q.Get("placed_from")); raw != "" {
 		d, perr := time.Parse(dateLayout, raw)
 		if perr != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPlacedFrom, "placed_from must be a date, YYYY-MM-DD")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPlacedFrom, "placed_from must be a date, YYYY-MM-DD")
 			return p, false
 		}
 		p.placedFrom = &d
@@ -102,14 +94,13 @@ func parseListParams(w http.ResponseWriter, r *http.Request, validState func(str
 	if raw := strings.TrimSpace(q.Get("placed_to")); raw != "" {
 		d, perr := time.Parse(dateLayout, raw)
 		if perr != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPlacedTo, "placed_to must be a date, YYYY-MM-DD")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPlacedTo, "placed_to must be a date, YYYY-MM-DD")
 			return p, false
 		}
-		end := d.AddDate(0, 0, 1) // the whole of that day: created_at < next midnight
-		p.placedTo = &end
+		p.placedTo = &d
 	}
-	if p.placedFrom != nil && p.placedTo != nil && !p.placedFrom.Before(*p.placedTo) {
-		writeError(w, http.StatusBadRequest, errCodeInvalidPlacedRange, "placed_from must not be after placed_to")
+	if p.placedFrom != nil && p.placedTo != nil && p.placedFrom.After(*p.placedTo) {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPlacedRange, "placed_from must not be after placed_to")
 		return p, false
 	}
 	return p, true
@@ -119,7 +110,7 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		p, ok := parseListParams(w, r, func(s string) bool { return order.State(s).IsValid() })
@@ -136,12 +127,11 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter: query.OrderListFilter{
-				State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
-			},
+			Filter:   query.OrderListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer},
+			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
-			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
 			return
 		}
 		if err != nil {
@@ -152,7 +142,7 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range page.Items {
 			out.Items = append(out.Items, orderToDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -160,7 +150,7 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		p, ok := parseListParams(w, r, func(s string) bool { return quotation.State(s).IsValid() })
@@ -177,12 +167,11 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter: query.QuotationListFilter{
-				State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, PlacedFrom: p.placedFrom, PlacedTo: p.placedTo,
-			},
+			Filter:   query.QuotationListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer},
+			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
-			writeError(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
 			return
 		}
 		if err != nil {
@@ -193,6 +182,6 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range page.Items {
 			out.Items = append(out.Items, quotationToDto(v))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }

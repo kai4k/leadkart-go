@@ -300,22 +300,8 @@ type ListMovementsResponse struct {
 	NextCursor string        `json:"next_cursor,omitzero"`
 }
 
-// ----- Error envelope --------------------------------------------------------
-
-// ErrorResponse mirrors the identity port's RFC 9457 Problem Details
-// shape with LeadKart legacy fields preserved. Keeping the shape
-// per-module decouples wire-shape iterations between bounded contexts.
-type ErrorResponse struct {
-	// RFC 9457 fields
-	Type   string `json:"type,omitzero"`
-	Title  string `json:"title,omitzero"`
-	Status int    `json:"status,omitzero"`
-	Detail string `json:"detail,omitzero"`
-	// LeadKart legacy fields
-	Error   string              `json:"error"`
-	Message string              `json:"message,omitzero"`
-	Errors  map[string][]string `json:"errors,omitzero"`
-}
+// ----- Error codes -----------------------------------------------------------
+// (the error envelope itself is httpanswer.Problem)
 
 // Error codes — snake_case enum surfaced in the legacy `error` field.
 const (

@@ -117,7 +117,6 @@ type Queries struct {
 	GetPerson             query.GetPersonHandler
 	GetPersonByEmail      query.GetPersonByEmailHandler
 	ListPersonMemberships query.ListPersonMembershipsHandler
-	ListAllTenants        query.ListAllTenantsHandler
 	// ListTenantsPage is the operator's companies list: keyset page, status and name filters, status counts (C3-3).
 	ListTenantsPage           query.ListTenantsPageHandler
 	ListImpersonationSessions query.ListImpersonationSessionsHandler

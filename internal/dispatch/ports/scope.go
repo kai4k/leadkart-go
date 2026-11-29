@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
@@ -45,10 +46,10 @@ func requireNoteInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request
 	case err == nil:
 		return true
 	case errors.Is(err, query.ErrConsignmentNoteNotFound):
-		writeError(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 	default:
 		log.ErrorContext(r.Context(), "dispatch: "+op+": scope check", "err", err)
-		writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 	return false
 }

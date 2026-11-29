@@ -12,7 +12,7 @@ import (
 )
 
 const homeCollectedByDay = `-- name: HomeCollectedByDay :many
-SELECT ((p.received_at + ($1::int * interval '1 minute'))::date)::date AS day,
+SELECT (floor(extract(epoch FROM (p.received_at - $1::timestamptz)) / 86400))::int AS day_index,
        sum(p.amount_paise)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = $2
@@ -28,7 +28,7 @@ ORDER  BY 1
 `
 
 type HomeCollectedByDayParams struct {
-	OffsetMinutes int32
+	DayZero       pgtype.Timestamptz
 	TenantID      pgtype.UUID
 	ReceivedFrom  pgtype.Timestamptz
 	ReceivedTo    pgtype.Timestamptz
@@ -37,15 +37,20 @@ type HomeCollectedByDayParams struct {
 }
 
 type HomeCollectedByDayRow struct {
-	Day   pgtype.Date
-	Paise int64
+	DayIndex int32
+	Paise    int64
 }
 
 // What came in per business day over [received_from, received_to): the payments window
 // is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
+// The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
+// the commerce policy's offset, the conversion of the orders list's placed days too):
+// day_zero is the first instant of a business day, and a payment's day is the whole days
+// since it (a fixed UTC offset has 24-hour days). No timestamptz is cast to a date, so the
+// database session's TimeZone never matters (review RG1-I5).
 func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDayParams) ([]HomeCollectedByDayRow, error) {
 	rows, err := q.db.Query(ctx, homeCollectedByDay,
-		arg.OffsetMinutes,
+		arg.DayZero,
 		arg.TenantID,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
@@ -59,7 +64,7 @@ func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDay
 	var items []HomeCollectedByDayRow
 	for rows.Next() {
 		var i HomeCollectedByDayRow
-		if err := rows.Scan(&i.Day, &i.Paise); err != nil {
+		if err := rows.Scan(&i.DayIndex, &i.Paise); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -71,17 +76,25 @@ func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDay
 }
 
 const homeOrderCustomers = `-- name: HomeOrderCustomers :many
-SELECT id, customer_lead_id, state, grand_total_paise,
-       jsonb_array_length(confirmed_items)::bigint AS item_count,
-       created_at
-FROM   orders.orders
-WHERE  tenant_id = $1
-AND    id = ANY($2::uuid[])
+SELECT o.id, o.customer_lead_id, o.state, o.grand_total_paise, o.item_count, o.created_at
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, customer_lead_id, state, grand_total_paise,
+           jsonb_array_length(confirmed_items)::bigint AS item_count,
+           created_at
+    FROM   orders.orders
+    WHERE  tenant_id = $2
+    AND    id = x.id
+    AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
+    LIMIT  1
+) o
 `
 
 type HomeOrderCustomersParams struct {
-	TenantID pgtype.UUID
-	OrderIds []pgtype.UUID
+	OrderIds      []pgtype.UUID
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
 }
 
 type HomeOrderCustomersRow struct {
@@ -94,9 +107,19 @@ type HomeOrderCustomersRow struct {
 }
 
 // The customer and size of the given orders (the few a Dispatch list names): a primary-key
-// lookup per id, never one call per row.
+// lookup per id (orders_pkey), never one call per row. Under a restricted scope an order
+// outside the caller's leads is left out (review RG1-C2, defence in depth: the Dispatch
+// rows are read inside the scope already); the lead check is a filter on the one row the
+// primary key found. Driven by the ids, one probe each (the LIMIT keeps the planner from
+// flattening the probe): as `id = ANY($ids)` the generic plan sometimes walked the
+// company's idx_orders_orders_tenant_created instead (review RG1-I4).
 func (q *Queries) HomeOrderCustomers(ctx context.Context, arg HomeOrderCustomersParams) ([]HomeOrderCustomersRow, error) {
-	rows, err := q.db.Query(ctx, homeOrderCustomers, arg.TenantID, arg.OrderIds)
+	rows, err := q.db.Query(ctx, homeOrderCustomers,
+		arg.OrderIds,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -405,16 +428,13 @@ SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
        created_at
 FROM   orders.orders
 WHERE  tenant_id = $1
-AND    (NOT $2::boolean OR customer_lead_id = ANY($3::uuid[]))
 ORDER  BY created_at DESC, id DESC
-LIMIT  $4
+LIMIT  $2
 `
 
 type HomeRecentOrdersParams struct {
-	TenantID      pgtype.UUID
-	RestrictLeads bool
-	LeadIds       []pgtype.UUID
-	RowLimit      int32
+	TenantID pgtype.UUID
+	RowLimit int32
 }
 
 type HomeRecentOrdersRow struct {
@@ -427,14 +447,10 @@ type HomeRecentOrdersRow struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
-// The newest orders placed: served by idx_orders_orders_tenant_created, newest first.
+// The newest orders placed in the whole company: idx_orders_orders_tenant_created, newest
+// first (the walk stops at the limit).
 func (q *Queries) HomeRecentOrders(ctx context.Context, arg HomeRecentOrdersParams) ([]HomeRecentOrdersRow, error) {
-	rows, err := q.db.Query(ctx, homeRecentOrders,
-		arg.TenantID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.RowLimit,
-	)
+	rows, err := q.db.Query(ctx, homeRecentOrders, arg.TenantID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +458,72 @@ func (q *Queries) HomeRecentOrders(ctx context.Context, arg HomeRecentOrdersPara
 	var items []HomeRecentOrdersRow
 	for rows.Next() {
 		var i HomeRecentOrdersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.GrandTotalPaise,
+			&i.ItemCount,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeRecentOrdersOfLeads = `-- name: HomeRecentOrdersOfLeads :many
+SELECT o.id, o.number_seq, o.customer_lead_id, o.state, o.grand_total_paise, o.item_count, o.created_at
+FROM   unnest($1::uuid[]) AS l(id)
+CROSS  JOIN LATERAL (
+    SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
+           jsonb_array_length(confirmed_items)::bigint AS item_count,
+           created_at
+    FROM   orders.orders
+    WHERE  tenant_id = $2
+    AND    customer_lead_id = l.id
+    ORDER  BY created_at DESC, id DESC
+    LIMIT  $3
+) o
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT  $3
+`
+
+type HomeRecentOrdersOfLeadsParams struct {
+	LeadIds  []pgtype.UUID
+	TenantID pgtype.UUID
+	RowLimit int32
+}
+
+type HomeRecentOrdersOfLeadsRow struct {
+	ID              pgtype.UUID
+	NumberSeq       int64
+	CustomerLeadID  pgtype.UUID
+	State           string
+	GrandTotalPaise int64
+	ItemCount       int64
+	CreatedAt       pgtype.Timestamptz
+}
+
+// The same list for a restricted scope (review RG1-I3): for each of the caller's customer
+// leads its newest row_limit orders through idx_orders_orders_tenant_lead_created (a short
+// ordered walk per lead), then the newest row_limit of those. Never a walk of the company's
+// newest orders filtered row by row: a rep with few or no recent orders would read the whole
+// history to find them. At most leads x row_limit rows are read, whatever the company's size.
+func (q *Queries) HomeRecentOrdersOfLeads(ctx context.Context, arg HomeRecentOrdersOfLeadsParams) ([]HomeRecentOrdersOfLeadsRow, error) {
+	rows, err := q.db.Query(ctx, homeRecentOrdersOfLeads, arg.LeadIds, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeRecentOrdersOfLeadsRow
+	for rows.Next() {
+		var i HomeRecentOrdersOfLeadsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,
@@ -511,19 +593,25 @@ func (q *Queries) HomeRecentPayments(ctx context.Context, arg HomeRecentPayments
 }
 
 const homeRecentPaymentsOfLeads = `-- name: HomeRecentPaymentsOfLeads :many
-SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
-FROM   orders.orders o
-JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
-WHERE  o.tenant_id = $1
-AND    o.customer_lead_id = ANY($2::uuid[])
-AND    p.kind <> 'refund'
-ORDER  BY p.received_at DESC, p.id DESC
+SELECT x.id, x.customer_lead_id, x.amount_paise, x.received_at
+FROM   unnest($1::uuid[]) AS l(id)
+CROSS  JOIN LATERAL (
+    SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+    FROM   orders.orders o
+    JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+    WHERE  o.tenant_id = $2
+    AND    o.customer_lead_id = l.id
+    AND    p.kind <> 'refund'
+    ORDER  BY p.received_at DESC, p.id DESC
+    LIMIT  $3
+) x
+ORDER  BY x.received_at DESC, x.id DESC
 LIMIT  $3
 `
 
 type HomeRecentPaymentsOfLeadsParams struct {
-	TenantID pgtype.UUID
 	LeadIds  []pgtype.UUID
+	TenantID pgtype.UUID
 	RowLimit int32
 }
 
@@ -534,10 +622,13 @@ type HomeRecentPaymentsOfLeadsRow struct {
 	ReceivedAt     pgtype.Timestamptz
 }
 
-// The same list for a restricted scope: the orders of the caller's customer leads
-// (idx_orders_orders_tenant_lead_created), then their payments (idx_orders_payments_tenant_order_received).
+// The same list for a restricted scope: for each of the caller's customer leads, its orders
+// (idx_orders_orders_tenant_lead_created) and their payments
+// (idx_orders_payments_tenant_order_received), its newest row_limit; then the newest row_limit
+// of those. Per lead, so the planner can never trade it for a walk of the company's newest
+// payments filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders.
 func (q *Queries) HomeRecentPaymentsOfLeads(ctx context.Context, arg HomeRecentPaymentsOfLeadsParams) ([]HomeRecentPaymentsOfLeadsRow, error) {
-	rows, err := q.db.Query(ctx, homeRecentPaymentsOfLeads, arg.TenantID, arg.LeadIds, arg.RowLimit)
+	rows, err := q.db.Query(ctx, homeRecentPaymentsOfLeads, arg.LeadIds, arg.TenantID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -562,7 +653,7 @@ func (q *Queries) HomeRecentPaymentsOfLeads(ctx context.Context, arg HomeRecentP
 }
 
 const homeSalesBySeller = `-- name: HomeSalesBySeller :many
-SELECT created_by_membership_id, (sum(grand_total_paise))::bigint AS sold_paise
+SELECT created_by_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    created_at >= $2::timestamptz
@@ -588,7 +679,9 @@ type HomeSalesBySellerRow struct {
 	SoldPaise             int64
 }
 
-// What each team member's orders of the month sold for, best first.
+// What each team member's orders of the month sold for, best first: the value of the lines
+// before tax (subtotal_paise = quantity x sale price summed), the measure HomeTopProducts uses,
+// so the team numbers and the top-products bars of one month compare (review RG1-M9).
 func (q *Queries) HomeSalesBySeller(ctx context.Context, arg HomeSalesBySellerParams) ([]HomeSalesBySellerRow, error) {
 	rows, err := q.db.Query(ctx, homeSalesBySeller,
 		arg.TenantID,

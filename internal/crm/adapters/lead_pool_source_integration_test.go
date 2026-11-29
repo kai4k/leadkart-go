@@ -9,6 +9,8 @@
 package adapters_test
 
 import (
+	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -89,14 +91,10 @@ func TestLeadRepository_ListPoolAndSource(t *testing.T) {
 // as a literal so the generic plan can prove the index applies.
 func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
+	owner := crmSeedOwner(t, "pt")
 	// 6 companies x 10,000 leads; 1 in 5 has no assignee (the pool: a few thousand leads, more than a
 	// page is worth sorting)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
 		SELECT gen_random_uuid(), md5('pt' || (g % 6))::uuid, 'new', 'warm', 'Pool Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
 		       CASE WHEN g % 5 = 0 THEN NULL ELSE md5('pa' || (g % 40))::uuid END,
 		       now() - (g || ' minutes')::interval
@@ -108,7 +106,7 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListUnassignedCrmLeadsPage")
-	args := st.Args([]any{tenantID}, map[string]any{"page_size": 51})
+	args := st.Args([]any{tenantID}, map[string]any{"page_size": 51, "purchased_only": false, "manual_only": false})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -129,5 +127,82 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 		// condition), never a scan of every company's leads. A generic plan cannot fold the optional
 		// filters away, so it may sort the pool; that is bounded by the pool, not the table.
 		require.NotContains(t, got, "Seq Scan", "%s plan scans the whole table:\n%s", mode, got)
+	}
+}
+
+// crmSeedOwner opens the owner connection a plan gate seeds leads through; the leads of the six
+// md5(seed || 0..5) companies are deleted when the test ends and the table re-analysed, so later gates
+// plan against their own statistics (RG2-M9).
+func crmSeedOwner(t *testing.T, seed string) *pgx.Conn {
+	t.Helper()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM crm.crm_leads WHERE tenant_id IN (SELECT md5($1 || g)::uuid FROM generate_series(0, 5) g)`, seed)
+		_, _ = owner.Exec(done, `ANALYZE crm.crm_leads`)
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	return owner
+}
+
+// RG2-M14: ?source=manual in a company of 10,000 purchased leads and 30 typed in by hand reads the 30,
+// through the manual slice's own partial index, under a custom AND a generic plan: the source is a
+// literal predicate of a statement of its own, never `(source = 'purchased') = (...)`, which no index
+// can serve (it walked the whole company to fill a page).
+func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	owner := crmSeedOwner(t, "ms")
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, assignee_membership_id, created_at)
+		SELECT gen_random_uuid(), md5('ms' || (g % 6))::uuid, 'new', 'warm', 'Lead ' || g, '+9197' || lpad(g::text, 8, '0'),
+		       CASE WHEN g % 6 = 5 OR g % 334 = 0 THEN NULL ELSE gen_random_uuid() END,
+		       md5('ma' || (g % 40))::uuid, now() - (g || ' minutes')::interval
+		FROM generate_series(1, 60000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
+	require.NoError(t, err)
+
+	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListManualCrmLeadsPage")
+	keyset, phone := []string{"idx_crm_leads_tenant_manual_created"}, []string{"uq_crm_leads_tenant_manual_phone"}
+	for _, tc := range []struct {
+		name, company string
+		want          [][]string // the plan reads exactly one of these index sets: only the manual slice
+		customSorts   bool
+	}{
+		// a company that buys its leads, 30 of 10,000 typed in: the slice through one of the two
+		// manual-only partial indexes (when the table holds few manual leads the phone one, the
+		// narrowest, may be chosen and its 30 rows sorted); bounded by the slice either way
+		{"a few manual leads", "ms0", [][]string{keyset, phone}, true},
+		// a company that types every lead in: the custom plan walks the slice's keyset index in order,
+		// no sort. A generic plan cannot know the company and prices the average one, so it may take
+		// the phone index and sort the company's manual slice: still the manual slice only, never the
+		// purchased leads (the defect fixed here), and pgx stays on custom plans while they are cheaper.
+		{"every lead manual", "ms5", [][]string{keyset, phone}, false},
+	} {
+		var tenantID uuid.UUID
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text)::uuid`, tc.company).Scan(&tenantID))
+		args := st.Args([]any{tenantID}, map[string]any{"page_size": 51, "self_unassigned": false})
+		for mode, plan := range map[string]func(pgx.Tx) (string, error){
+			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
+			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+		} {
+			tx, err := sharedPG.Pool().Begin(ctx)
+			require.NoError(t, err)
+			rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+			got, err := plan(tx)
+			require.NoError(t, tx.Rollback(ctx))
+			require.NoError(t, err)
+			read := pgtest.IndexNames(got)
+			require.True(t, slices.ContainsFunc(tc.want, func(w []string) bool { return slices.Equal(w, read) }),
+				"%s (%s) reads %v, not only the manual slice's index", tc.name, mode, read)
+			require.NotContains(t, got, "Seq Scan", "%s (%s) scans the whole table", tc.name, mode)
+			if mode == "custom" && !tc.customSorts {
+				require.Equal(t, keyset, read, "%s (custom) does not walk the slice's keyset index", tc.name)
+				require.NotContains(t, got, `"Node Type": "Sort"`, "%s (custom) sorts instead of walking the slice in order", tc.name)
+			}
+		}
 	}
 }

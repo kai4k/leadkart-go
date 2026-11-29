@@ -24,7 +24,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
@@ -64,7 +66,6 @@ const (
 	permCatalogRead   = "inventory.catalog.read"
 	permDispatchRead  = "dispatch.consignment_notes.read"
 	permLeadsRead     = "crm.leads.read"
-	permRolesApprove  = "identity.roles.approve"
 
 	fanOut = 4
 )
@@ -82,7 +83,14 @@ type Query struct {
 	Has   func(permission string) bool
 	Scope leadscope.Scope
 	Tier  string
+	// Approvals is the caller's own approver queue, bound by the port; nil decides nothing.
+	// The approvals widget and the permission-requests row of "today" follow it exactly
+	// (review RG1-I2), never a permission alone.
+	Approvals homefacts.ApprovalQueue
 }
+
+// decides reports whether the caller may decide any permission request.
+func (q Query) decides() bool { return q.Approvals != nil && q.Approvals.Decides() }
 
 // Summary is the answer.
 type Summary struct {
@@ -95,8 +103,9 @@ type Summary struct {
 
 // Deps are the facts the Home composes: each module states its own, nobody imports anyone.
 type Deps struct {
-	Orders    homefacts.OrdersFacts
-	Leads     homefacts.LeadNamer
+	Orders homefacts.OrdersFacts
+	// Leads names the customer leads of the rows: CRM's one batched contact read (RG2-M8).
+	Leads     leadcontact.ContactReader
 	Companies homefacts.CompanyNamer
 	// Assigned answers which leads the scope's members hold (the source the module lists use).
 	Assigned  leadscope.LeadSource
@@ -110,7 +119,7 @@ type Deps struct {
 // SummaryHandler composes the Home.
 type SummaryHandler struct {
 	orders    homefacts.OrdersFacts
-	leads     homefacts.LeadNamer
+	leads     leadcontact.ContactReader
 	companies homefacts.CompanyNamer
 	assigned  leadscope.LeadSource
 	dispatch  homefacts.DispatchReader
@@ -143,18 +152,27 @@ type clock struct {
 	dayStart   time.Time // start of today, business time
 	weekStart  time.Time // start of the day six days ago: the collections week
 	dayEnd     time.Time
-	policy     homefacts.BusinessPolicy
+	// cutoff is a day before the request began: what "waited over 24 h" means.
+	cutoff time.Time
+	// today is the business date as a UTC midnight (stock expiry is a printed date).
+	today  time.Time
+	policy homefacts.BusinessPolicy
 }
 
+// newClock lays the business day over started through the one conversion the orders lists'
+// placed days use too (expiry.BusinessDay / expiry.DayStart at the commerce policy's offset):
+// the Home's "today" and a list's "placed today" are the same instants.
 func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
-	loc := time.FixedZone("business", p.OffsetMinutes*60)
-	local := started.In(loc)
-	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	month := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc)
+	off := p.OffsetMinutes
+	loc := time.FixedZone("business", off*60)
+	today := expiry.BusinessDay(started, off)
+	at := func(day time.Time) time.Time { return expiry.DayStart(day, off).In(loc) }
+	month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
 	return clock{
 		started: started, loc: loc, policy: p,
-		monthStart: month, monthEnd: month.AddDate(0, 1, 0),
-		dayStart: day, dayEnd: day.AddDate(0, 0, 1), weekStart: day.AddDate(0, 0, -6),
+		monthStart: at(month), monthEnd: at(month.AddDate(0, 1, 0)),
+		dayStart: at(today), dayEnd: at(today.AddDate(0, 0, 1)), weekStart: at(today.AddDate(0, 0, -6)),
+		cutoff: started.AddDate(0, 0, -1), today: today,
 	}
 }
 
@@ -166,20 +184,26 @@ func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
 		return Summary{}, fmt.Errorf("home summary: policy: %w", err)
 	}
 	clk := newClock(started, policy)
-
-	// The caller's scope, turned into lead ids ONCE; every widget reads inside it.
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
-	if err != nil {
-		return Summary{}, fmt.Errorf("home summary: scope: %w", err)
-	}
-	r := homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
-
 	want := h.widgetsFor(q)
-	g, name, err := h.gather(ctx, q, r, clk, want)
+	n := want.needs()
+
+	// The caller's scope, turned into lead ids ONCE, and only when a wanted fact reads
+	// inside it (review RG1-M4: a stock-only Home pays no scope query). Unresolved, the
+	// restriction reaches nothing (fail closed), never the whole company.
+	r := homefacts.LeadRestriction{Restricted: true}
+	if n.leadScoped() {
+		leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
+		if err != nil {
+			return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+		}
+		r = homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
+	}
+
+	g, name, err := h.gather(ctx, q, r, clk, n)
 	if err != nil {
 		return Summary{}, err
 	}
-	names, err := h.resolve(ctx, q.TenantID, g)
+	names, err := h.resolve(ctx, q.TenantID, r, g)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -215,8 +239,7 @@ type gathered struct {
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
 // per fact, each writing its own variable; the answer is composed after Wait.
-func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, want wanted) (gathered, string, error) {
-	n := want.needs()
+func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, n needs) (gathered, string, error) {
 	var (
 		name        string
 		stateCounts []homefacts.StateCount
@@ -234,7 +257,6 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		todayCounts []homefacts.StateCount
 		members     int64
 	)
-	cutoff := clk.started.AddDate(0, 0, -1) // a day ago: what "waited over 24 h" means
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
 	group.Go(func() error {
@@ -251,7 +273,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if len(n.queueStates) > 0 {
 		group.Go(func() error {
-			v, err := h.orders.Queues(gctx, q.TenantID, r, cutoff, n.queueStates, n.queueRows)
+			v, err := h.orders.Queues(gctx, q.TenantID, r, clk.cutoff, n.queueStates, n.queueRows)
 			queues = v
 			return wrap("order queues", err)
 		})
@@ -293,15 +315,14 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.dispatchRoad > 0 || n.dispatchWaiting > 0 {
 		group.Go(func() error {
-			v, err := h.dispatch.State(gctx, q.TenantID, clk.started, cutoff, n.dispatchRoad, n.dispatchWaiting)
+			v, err := h.dispatch.State(gctx, q.TenantID, r, clk.started, clk.cutoff, n.dispatchRoad, n.dispatchWaiting)
 			dispatch = v
 			return wrap("dispatch", err)
 		})
 	}
 	if n.stockPerKind > 0 {
 		group.Go(func() error {
-			today := time.Date(clk.dayStart.Year(), clk.dayStart.Month(), clk.dayStart.Day(), 0, 0, 0, 0, time.UTC)
-			v, err := h.inventory.StockAlerts(gctx, q.TenantID, today, n.stockPerKind)
+			v, err := h.inventory.StockAlerts(gctx, q.TenantID, clk.today, n.stockPerKind)
 			stock = v
 			return wrap("stock alerts", err)
 		})
@@ -322,14 +343,14 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.agenda {
 		group.Go(func() error {
-			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), cutoff, n.agendaRows)
+			v, err := h.reminders.Agenda(gctx, q.TenantID, q.MembershipID, clk.started, clk.dayEnd.UTC(), clk.cutoff, n.agendaRows)
 			agenda = v
 			return wrap("reminders", err)
 		})
 	}
-	if n.approvalRows > 0 {
+	if n.approvalRows > 0 && q.decides() {
 		group.Go(func() error {
-			v, err := h.identity.PendingApprovals(gctx, q.TenantID, q.MembershipID, n.approvalRows)
+			v, err := q.Approvals.Decidable(gctx, q.TenantID, n.approvalRows)
 			approvals = v
 			return wrap("approvals", err)
 		})
@@ -352,23 +373,24 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 }
 
 // resolved are the display names the rows need, resolved in as few calls as the data allows:
-// every customer lead in ONE call (dispatch rows reach their customer through their order, one
-// more call), every product in one.
+// every customer lead in ONE call (a dispatch note names its own lead), every product in one.
 type resolved struct {
-	leads    map[string]homefacts.LeadName
+	leads    map[string]leadcontact.Contact
 	products map[string]string
 	members  map[string]homefacts.MemberName
-	// orders are the orders the dispatch rows are about (their customer and size).
+	// orders are the orders the waiting notes are about, read for their size.
 	orders map[string]homefacts.OrderRow
 }
 
-func (n resolved) lead(id string) homefacts.LeadName { return n.leads[id] }
+func (n resolved) lead(id string) leadcontact.Contact { return n.leads[id] }
 
-// resolve names every customer lead and product the rows need.
-func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gathered) (resolved, error) {
-	var out resolved
+// resolve names every customer lead and product the rows need, and reads the size of the orders
+// the waiting notes are about (inside the same lead restriction).
+func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, g gathered) (resolved, error) {
 	var products map[string]string
 	var members map[string]homefacts.MemberName
+	var leads map[string]leadcontact.Contact
+	var orders map[string]homefacts.OrderRow
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
 	if len(g.sellers) > 0 {
@@ -389,31 +411,26 @@ func (h SummaryHandler) resolve(ctx context.Context, tenantID tenancy.ID, g gath
 			return wrap("product names", err)
 		})
 	}
-	group.Go(func() error {
-		leadIDs := g.leadIDs()
-		var orders map[string]homefacts.OrderRow
-		if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
-			rows, err := h.orders.Customers(gctx, tenantID, orderIDs)
-			if err != nil {
-				return wrap("order customers", err)
-			}
-			orders = rows
-			for _, row := range rows {
-				leadIDs = appendUnique(leadIDs, row.CustomerLeadID)
-			}
-		}
-		if len(leadIDs) == 0 {
-			return nil
-		}
-		v, err := h.leads.Names(gctx, tenantID, leadIDs)
-		out.leads, out.orders = v, orders
-		return wrap("lead names", err)
-	})
+	// Every row names its customer lead itself (a note carries the order's), so ONE call names them
+	// all; the orders are read beside it, only for the size the dispatch peek shows.
+	if leadIDs := g.leadIDs(); len(leadIDs) > 0 {
+		group.Go(func() error {
+			v, err := h.leads.Contacts(gctx, tenantID, leadIDs)
+			leads = v
+			return wrap("lead names", err)
+		})
+	}
+	if orderIDs := g.dispatchOrderIDs(); len(orderIDs) > 0 {
+		group.Go(func() error {
+			v, err := h.orders.Customers(gctx, tenantID, r, orderIDs)
+			orders = v
+			return wrap("order sizes", err)
+		})
+	}
 	if err := group.Wait(); err != nil {
 		return resolved{}, err
 	}
-	out.products, out.members = products, members
-	return out, nil
+	return resolved{leads: leads, products: products, members: members, orders: orders}, nil
 }
 
 func appendUnique(ids []string, id string) []string {
@@ -423,9 +440,12 @@ func appendUnique(ids []string, id string) []string {
 	return append(ids, id)
 }
 
-// leadIDs are the customer leads the order, invoice and payment rows name.
+// leadIDs are the customer leads the order, invoice, payment and consignment rows name.
 func (g gathered) leadIDs() []string {
 	var ids []string
+	for _, c := range slices.Concat(g.dispatch.Road, g.dispatch.Waiting) {
+		ids = appendUnique(ids, c.CustomerLeadID)
+	}
 	for _, o := range g.recent {
 		ids = appendUnique(ids, o.CustomerLeadID)
 	}
@@ -443,10 +463,10 @@ func (g gathered) leadIDs() []string {
 	return ids
 }
 
-// dispatchOrderIDs are the orders the consignment rows are about.
+// dispatchOrderIDs are the orders the waiting notes are about (the dispatch peek shows their size).
 func (g gathered) dispatchOrderIDs() []string {
 	var ids []string
-	for _, c := range slices.Concat(g.dispatch.Road, g.dispatch.Waiting) {
+	for _, c := range g.dispatch.Waiting {
 		ids = appendUnique(ids, c.OrderID)
 	}
 	return ids

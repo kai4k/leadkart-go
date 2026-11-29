@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 )
 
 // decodeStrict reads a request body that must be exactly one JSON object whose
@@ -19,11 +21,11 @@ func decodeStrict[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON, or names a field this request does not take")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON, or names a field this request does not take")
 		return false
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body must be a single JSON object")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body must be a single JSON object")
 		return false
 	}
 	return true

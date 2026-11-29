@@ -6,11 +6,9 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test bound via tenancy.WithID(); RLS isolates
-//   rows by tenant so parallel runs cannot see each others state.
-//   Brandur "Postgres at scale" + TDL Wild Workouts canon: shared
-//   infrastructure + per-test logical isolation = safe parallelism.
+// Serial on purpose (review RG1-M5): the plan gate bulk-loads memberships and runs ANALYZE as
+// the owner. Rows are isolated by row-level security, the planner statistics are not: a gate
+// planning at the same moment in another test would read them.
 
 package adapters_test
 
@@ -40,11 +38,11 @@ import (
 // TestKeysetMembershipsPage_UsesIndexUnderRLS verifies ADR 0038: the SHIPPED keyset statement
 // ListActiveMembershipsInTenantPage plans as an Index Scan on idx_memberships_tenant_active_joined, under
 // a custom and a generic plan, with real statistics (gathered as the owner, as autovacuum does) over a
-// company of 200 among 20 others. The statement names its company itself (`tenant_id = $n`): the
-// row-level-security qual is an OR with the platform flag, which the planner prices as a coin flip, so a
-// statement that leaned on it alone was served by whichever index happened to be cheapest.
+// company of 3,200 members among 20 others of 200. The statement names its company itself
+// (`tenant_id = $n`): the row-level-security qual is an OR with the platform flag, which the planner
+// prices as a coin flip, so a statement that leaned on it alone was served by whichever index happened
+// to be cheapest.
 func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
-	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 

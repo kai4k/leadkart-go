@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -119,11 +120,13 @@ func TestE2E_OrdersList_Quotations(t *testing.T) {
 	if _, got, _ := listQuotations(t, f, tok, "?customer_lead_id="+seed.lead, nil); len(got.Items) != 1 || got.Items[0].ID != seed.quoteIDs[0] {
 		t.Fatalf("customer filter: %+v", got.Items)
 	}
-	future := time.Now().UTC().AddDate(0, 0, 2).Format("2006-01-02")
+	// The days are the company's business days (+05:30 by default, RW2-3), not UTC days.
+	businessToday := expiry.BusinessDay(time.Now(), 330)
+	future := businessToday.AddDate(0, 0, 2).Format("2006-01-02")
 	if _, got, _ := listQuotations(t, f, tok, "?placed_from="+future, nil); len(got.Items) != 0 || got.Items == nil {
 		t.Fatalf("future placed_from should be an empty non-null list: %+v", got)
 	}
-	today := time.Now().UTC().Format("2006-01-02")
+	today := businessToday.Format("2006-01-02")
 	if _, got, _ := listQuotations(t, f, tok, "?placed_from="+today+"&placed_to="+today, nil); len(got.Items) != 3 {
 		t.Fatalf("placed_to is inclusive of its day: %d items", len(got.Items))
 	}
@@ -135,6 +138,7 @@ func TestE2E_OrdersList_Quotations(t *testing.T) {
 		"?placed_from=yesterday":                       "invalid_placed_from",
 		"?placed_to=2026-13-40":                        "invalid_placed_to",
 		"?cursor=%21%21":                               "invalid_cursor",
+		"?page_size=abc":                               "invalid_page_size",
 		"?placed_from=2026-11-05&placed_to=2026-11-01": "invalid_placed_range",
 	} {
 		st, _, body := listQuotations(t, f, tok, qs, nil)

@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 // These tests drive the chain through buildPublicChain, the constructor main()
@@ -39,16 +40,31 @@ func chainClaims(tenant, person string) *jwt.Claims {
 // distinctBursts gives every credential route its own burst and a refill so slow
 // it never matters inside a test, so the number of requests a route admits is
 // exactly its configured burst.
+//
+// The two routes that name an account have a pair limit (Login, PasswordResetRequest)
+// and a per-client ceiling (the *Client twins). Every request of the routes below
+// carries the same body, so it is one account for the pair limit, which trips first.
 func distinctBursts() config.RateLimitConfig {
 	slow := func(burst int) config.RouteLimit { return config.RouteLimit{PerMinute: 0.0001, Burst: burst} }
 	return config.RateLimitConfig{
-		Login:                slow(2),
-		Refresh:              slow(3),
-		PasswordResetRequest: slow(4),
-		PasswordReset:        slow(5),
-		EmailChangeConfirm:   slow(6),
-		TenantRegistration:   slow(7),
+		Login:                      slow(2),
+		LoginClient:                slow(9),
+		Refresh:                    slow(3),
+		PasswordResetRequest:       slow(4),
+		PasswordResetRequestClient: slow(10),
+		PasswordReset:              slow(5),
+		EmailChangeConfirm:         slow(6),
+		TenantRegistration:         slow(7),
 	}
+}
+
+// chainConfig is the production configuration with a server secret, which the
+// sign-in limit's account key derives from.
+func chainConfig(trusted string) config.AppConfig {
+	cfg := config.Defaults()
+	cfg.HTTP.TrustedProxies = trusted
+	cfg.JWT = config.JWTConfig{KeyID: "test-k1", SigningKey: "0123456789abcdef0123456789abcdef"}
+	return cfg
 }
 
 type builtChain struct {
@@ -58,9 +74,13 @@ type builtChain struct {
 
 func newChain(t *testing.T, trusted string, v chainVerifier) builtChain {
 	t.Helper()
-	cfg := config.Defaults()
-	cfg.HTTP.TrustedProxies = trusted
+	cfg := chainConfig(trusted)
 	cfg.RateLimit = distinctBursts()
+	return newChainFrom(t, cfg, v)
+}
+
+func newChainFrom(t *testing.T, cfg config.AppConfig, v chainVerifier) builtChain {
+	t.Helper()
 	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), v, time.Now)
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
@@ -77,7 +97,12 @@ func newChain(t *testing.T, trusted string, v chainVerifier) builtChain {
 
 func (c builtChain) do(t *testing.T, method, path, remote, xff, bearer, commandID string) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(`{"n":1}`))
+	return c.send(t, method, path, remote, xff, bearer, commandID, `{"n":1}`)
+}
+
+func (c builtChain) send(t *testing.T, method, path, remote, xff, bearer, commandID, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	r.RemoteAddr = remote
 	if xff != "" {
 		r.Header.Set("X-Forwarded-For", xff)
@@ -133,8 +158,7 @@ func TestPublicChain_EachCredentialRouteAdmitsExactlyItsOwnBurst(t *testing.T) {
 func TestPublicChain_ResetRequestOverTheLimitAdvertisesTheResendPause(t *testing.T) {
 	t.Parallel()
 	const path = "/api/v1/auth/request-password-reset"
-	cfg := config.Defaults()
-	cfg.HTTP.TrustedProxies = "none"
+	cfg := chainConfig("none")
 	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), chainVerifier{}, time.Now)
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
@@ -254,6 +278,98 @@ func TestPublicChain_TheIdempotencyScopeIsTheVerifiedCaller(t *testing.T) {
 	}
 	if w := c.do(t, http.MethodPost, "/api/v1/leads", "203.0.113.5:4000", "", "a", key); w.Header().Get(idempotency.ReplayHeader) != "true" {
 		t.Fatalf("the same caller repeating the key must replay, got %d", w.Code)
+	}
+}
+
+func loginAs(addr string) string {
+	return `{"email":` + strconv.Quote(addr) + `,"password":"Wrong-Password-1!"}`
+}
+
+// Owner decision 2026-11-29: sign-in and the reset request are limited per (client,
+// account) under a per-client ceiling. Colleagues behind one office address each have
+// their own bucket; one account from another address has its own too.
+func TestPublicChain_AccountRoutesCountEachClientAndAccount(t *testing.T) {
+	t.Parallel()
+	for path, pair := range map[string]int{"/api/v1/auth/login": 2, "/api/v1/auth/request-password-reset": 4} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			c := newChain(t, "10.0.0.0/8", nil)
+			const office, home = "198.51.100.1", "198.51.100.2"
+			for i := 1; i <= pair; i++ {
+				if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", office, "", "", loginAs("alice@example.com")); w.Code != http.StatusOK {
+					t.Fatalf("alice try %d = %d, want 200", i, w.Code)
+				}
+			}
+			if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", office, "", "", loginAs("Alice@Example.com")); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+				t.Fatalf("alice over her pair = %d, want 429 with Retry-After", w.Code)
+			}
+			if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", office, "", "", loginAs("bob@example.com")); w.Code != http.StatusOK {
+				t.Fatalf("bob behind the same office address = %d, want 200 (own pair)", w.Code)
+			}
+			if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", home, "", "", loginAs("alice@example.com")); w.Code != http.StatusOK {
+				t.Fatalf("alice from another address = %d, want 200 (own pair)", w.Code)
+			}
+		})
+	}
+}
+
+// Many accounts from one address meet the per-client ceiling (credential stuffing); a
+// body that names no account is counted by the ceiling alone.
+func TestPublicChain_AccountRoutesHaveAPerClientCeiling(t *testing.T) {
+	t.Parallel()
+	for path, ceiling := range map[string]int{"/api/v1/auth/login": 9, "/api/v1/auth/request-password-reset": 10} {
+		for name, body := range map[string]func(i int) string{
+			"many accounts":  func(i int) string { return loginAs("user" + strconv.Itoa(i) + "@example.com") },
+			"malformed body": func(int) string { return `not json` },
+		} {
+			t.Run(path+" "+name, func(t *testing.T) {
+				t.Parallel()
+				c := newChain(t, "none", nil)
+				for i := range ceiling {
+					if w := c.send(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "", body(i)); w.Code != http.StatusOK {
+						t.Fatalf("request %d of %d = %d, want 200", i+1, ceiling, w.Code)
+					}
+				}
+				if w := c.send(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "", body(ceiling)); w.Code != http.StatusTooManyRequests {
+					t.Fatalf("request %d = %d, want 429 from the ceiling", ceiling+1, w.Code)
+				}
+				if w := c.send(t, http.MethodPost, path, "203.0.113.6:4000", "", "", "", body(ceiling)); w.Code != http.StatusOK {
+					t.Fatalf("another address = %d, want 200", w.Code)
+				}
+			})
+		}
+	}
+}
+
+// Under the production limits one person's wrong passwords from one address meet the
+// lockout before the limiter: MaxFailedLogins + 2 tries pass the chain, for a known
+// and an unknown account alike, before the first 429.
+func TestPublicChain_TheProductionSignInLimitLetsAPersonReachTheLockout(t *testing.T) {
+	t.Parallel()
+	c := newChainFrom(t, chainConfig("none"), nil)
+	if config.Defaults().RateLimit.Login.Burst != person.MaxFailedLogins+2 {
+		t.Fatalf("Login burst %d, want MaxFailedLogins + 2 = %d", config.Defaults().RateLimit.Login.Burst, person.MaxFailedLogins+2)
+	}
+	for _, addr := range []string{"known@example.com", "nobody-ever@example.com"} {
+		for i := 1; i <= person.MaxFailedLogins+2; i++ {
+			if w := c.send(t, http.MethodPost, "/api/v1/auth/login", "203.0.113.5:4000", "", "", "", loginAs(addr)); w.Code != http.StatusOK {
+				t.Fatalf("%s try %d = %d, want it through to the handler", addr, i, w.Code)
+			}
+		}
+		if w := c.send(t, http.MethodPost, "/api/v1/auth/login", "203.0.113.5:4000", "", "", "", loginAs(addr)); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("%s try %d = %d, want 429", addr, person.MaxFailedLogins+3, w.Code)
+		}
+	}
+}
+
+// The pair limit's account key derives from the server secret; with none the chain
+// does not build (no unkeyed or plain email key is ever used instead).
+func TestBuildPublicChain_RefusesToKeyAccountsWithoutAServerSecret(t *testing.T) {
+	t.Parallel()
+	cfg := config.Defaults()
+	cfg.HTTP.TrustedProxies = "none"
+	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), chainVerifier{}, time.Now); err == nil {
+		t.Fatal("want an error")
 	}
 }
 

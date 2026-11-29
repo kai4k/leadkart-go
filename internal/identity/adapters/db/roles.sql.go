@@ -49,6 +49,30 @@ func (q *Queries) CountActiveHoldersByRole(ctx context.Context, tenantID pgtype.
 	return items, nil
 }
 
+const countActiveHoldersOfRole = `-- name: CountActiveHoldersOfRole :one
+SELECT count(*) AS holders
+FROM   identity.role_assignments   ra
+JOIN   identity.tenant_memberships m ON m.id = ra.membership_id
+WHERE  ra.tenant_id = $1
+  AND  ra.role_id   = $2
+  AND  m.tenant_id  = $1
+  AND  m.status     = 'active'
+`
+
+type CountActiveHoldersOfRoleParams struct {
+	TenantID pgtype.UUID
+	RoleID   pgtype.UUID
+}
+
+// CountActiveHoldersByRole for ONE role (GET /roles/{id}, RG2-M12): the role's own assignments
+// (idx_role_assignments_role), each member by primary key, both sides bound to the tenant.
+func (q *Queries) CountActiveHoldersOfRole(ctx context.Context, arg CountActiveHoldersOfRoleParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveHoldersOfRole, arg.TenantID, arg.RoleID)
+	var holders int64
+	err := row.Scan(&holders)
+	return holders, err
+}
+
 const getRoleByID = `-- name: GetRoleByID :one
 SELECT id, tenant_id, name, is_system_default, is_super_admin,
        hierarchy_level, permissions, created_at,

@@ -175,6 +175,7 @@ type Snapshot struct {
 	GloballySuspendedAt         time.Time
 	PasswordResetTokenHash      PasswordResetTokenHash
 	PasswordResetExpiresAt      time.Time
+	PasswordResetRequestedAt    time.Time
 	PasswordResetFailedAttempts int
 	PendingEmailChangeNewEmail  email.Address
 	PendingEmailChangeHash      EmailChangeTokenHash
@@ -210,6 +211,7 @@ func UnmarshalFromDB(s Snapshot) *Person {
 		p.pendingPasswordReset = PendingPasswordReset{
 			hash:           s.PasswordResetTokenHash,
 			expiresAt:      s.PasswordResetExpiresAt,
+			requestedAt:    s.PasswordResetRequestedAt,
 			failedAttempts: s.PasswordResetFailedAttempts,
 		}
 	}
@@ -439,6 +441,10 @@ func (p *Person) UpdateProfile(firstName, lastName string, now time.Time) error 
 // Rejected on:
 //   - Globally-suspended Person (no path back via self-service reset
 //     during suspension; admin must lift first)
+//   - A repeat within [PasswordResetResendInterval] of the pending reset's
+//     request ([ErrPasswordResetTooSoon]): nothing changes and no event is
+//     recorded, so one person gets at most one reset email a minute however
+//     many clients ask; the link already sent stays valid.
 //
 // Allowed on inactive Persons (admin may need to reset before
 // reactivation per Identity workflow).
@@ -471,10 +477,14 @@ func (p *Person) RequestPasswordReset(plaintextToken string, tokenHash PasswordR
 		return fmt.Errorf("%w: cannot reset password while globally suspended", ErrInvalid)
 	}
 	now = now.UTC()
+	if pr := p.pendingPasswordReset; !pr.IsZero() && !pr.requestedAt.IsZero() && now.Before(pr.requestedAt.Add(PasswordResetResendInterval)) {
+		return ErrPasswordResetTooSoon
+	}
 	expiresAt := now.Add(ttl)
 	p.pendingPasswordReset = PendingPasswordReset{
-		hash:      tokenHash,
-		expiresAt: expiresAt,
+		hash:        tokenHash,
+		expiresAt:   expiresAt,
+		requestedAt: now,
 	}
 	p.recordEvent(PasswordResetRequestedEvent{
 		PersonID:  p.id,

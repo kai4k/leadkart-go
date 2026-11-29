@@ -10,9 +10,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -22,7 +22,7 @@ type OrderListFilter struct {
 	State string
 	// CustomerLeadID is the canonical id of the customer lead ("" = every customer).
 	CustomerLeadID string
-	// Customer is a partial, case-insensitive match on the customer's contact name ("" = every
+	// Customer is a starts-with, case-insensitive match on the customer's contact name ("" = every
 	// customer, LB-10). The handler resolves it to lead ids through the lead directory.
 	Customer string
 	// PlacedFrom / PlacedTo bound created_at (the order's placed instant):
@@ -59,19 +59,53 @@ type QuotationReader interface {
 	ListQuotations(ctx context.Context, tenantID tenant.ID, filter QuotationListFilter, cursor pagination.Cursor, limit int) ([]QuotationView, error)
 }
 
+// PlacedDays is a placed-date filter in calendar days of the company's business day (RW2-3): From and
+// To are date-only values, both inclusive; nil = unbounded. The handler turns them into the
+// Filter's PlacedFrom / PlacedTo instants with the company's UTC offset; the port never sets those.
+type PlacedDays struct {
+	From *time.Time
+	To   *time.Time
+}
+
+// placedRange resolves days into [from, to) instants of the company's business day.
+func placedRange(ctx context.Context, policy PolicyReader, tid tenant.ID, days PlacedDays) (from, to *time.Time, err error) {
+	if days.From == nil && days.To == nil {
+		return nil, nil, nil
+	}
+	if policy == nil {
+		return nil, nil, errors.New("placed-date filter needs the commerce policy wired")
+	}
+	p, err := policy.ReadPolicy(ctx, tid)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the business day: %w", err)
+	}
+	off := p.Policy.Expiry.BusinessDayUTCOffsetMinutes
+	if days.From != nil {
+		v := expiry.DayStart(*days.From, off)
+		from = &v
+	}
+	if days.To != nil {
+		v := expiry.DayStart(days.To.AddDate(0, 0, 1), off) // the whole of that day
+		to = &v
+	}
+	return from, to, nil
+}
+
 // ListOrdersPageQuery is the cursor-paginated order list under tenant scope.
 type ListOrdersPageQuery struct {
 	TenantID tenant.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   OrderListFilter
+	// Placed is the placed-date filter in business days; it sets Filter.PlacedFrom / PlacedTo.
+	Placed PlacedDays
 	// Scope is the caller's lead scope (ADR 0075); the zero Scope sees nothing.
 	Scope leadscope.Scope
 }
 
 // WithListMeasure wires the scoped-list measurement (ADR 0076 F3): two histograms on meter and a
 // Debug line on log. Either may be nil; the default records nothing.
-func WithListMeasure(meter metric.Meter, log *slog.Logger) ListOption {
+func WithListMeasure(meter metric.Meter, log *slog.Logger) Option {
 	return func(s *settings) {
 		l := &s.scopedListLog
 		if log != nil {
@@ -145,6 +179,7 @@ type ListOrdersPageHandler struct {
 	leads     leadscope.LeadSource
 	measure   scopedListLog
 	customers customerNames
+	policy    PolicyReader
 }
 
 // NewListOrdersPageHandler wires the handler. leads answers which leads belong to a scope.
@@ -156,7 +191,7 @@ func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource, op
 		panic("query: NewListOrdersPageHandler leads required")
 	}
 	st := newSettings(opts)
-	return ListOrdersPageHandler{orders: orders, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}}
+	return ListOrdersPageHandler{orders: orders, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy}
 }
 
 // Handle asks the reader for one row more than the page holds;
@@ -166,12 +201,13 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	if q.TenantID.IsZero() {
 		return pagination.Page[OrderView]{}, errors.New("orders list_orders: tenant id required")
 	}
-	started := h.measure.start()
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
-	if err != nil {
+	var err error
+	if q.Filter.PlacedFrom, q.Filter.PlacedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Placed); err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
-	if leadIDs, restricted, err = h.customers.narrow(ctx, q.TenantID, q.Filter.Customer, leadIDs, restricted); err != nil {
+	started := h.measure.start()
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads)
+	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	if restricted && len(leadIDs) == 0 {
@@ -203,6 +239,7 @@ type ListQuotationsPageQuery struct {
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   QuotationListFilter
+	Placed   PlacedDays // as [ListOrdersPageQuery.Placed]
 	Scope    leadscope.Scope
 }
 
@@ -212,6 +249,7 @@ type ListQuotationsPageHandler struct {
 	leads      leadscope.LeadSource
 	measure    scopedListLog
 	customers  customerNames
+	policy     PolicyReader
 }
 
 // NewListQuotationsPageHandler wires the handler.
@@ -223,7 +261,7 @@ func NewListQuotationsPageHandler(quotations QuotationReader, leads leadscope.Le
 		panic("query: NewListQuotationsPageHandler leads required")
 	}
 	st := newSettings(opts)
-	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}}
+	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy}
 }
 
 // Handle mirrors [ListOrdersPageHandler.Handle].
@@ -231,12 +269,13 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 	if q.TenantID.IsZero() {
 		return pagination.Page[QuotationView]{}, errors.New("orders list_quotations: tenant id required")
 	}
-	started := h.measure.start()
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
-	if err != nil {
+	var err error
+	if q.Filter.PlacedFrom, q.Filter.PlacedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Placed); err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
-	if leadIDs, restricted, err = h.customers.narrow(ctx, q.TenantID, q.Filter.Customer, leadIDs, restricted); err != nil {
+	started := h.measure.start()
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads)
+	if err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	if restricted && len(leadIDs) == 0 {

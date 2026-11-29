@@ -6,9 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -96,7 +96,7 @@ func handleCreateUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req CreateUnverifiedContactRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		form, err := leadform.New(leadform.Input{
@@ -121,13 +121,13 @@ func handleCreateUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			BuyTimeline:    leadform.BuyTimeline(req.BuyTimeline),
 		})
 		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, err.Error())
 			return
 		}
 
 		membershipID, ok := membershipIDFromCtx(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 
@@ -137,10 +137,10 @@ func handleCreateUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "create unverified contact failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateUnverifiedContactResponse{
+		httpanswer.WriteJSON(w, http.StatusCreated, CreateUnverifiedContactResponse{
 			ContactID: out.ContactID.String(),
 		})
 	})
@@ -154,18 +154,18 @@ func handleLogVerificationCall(log *slog.Logger, a app.Application) http.Handler
 		}
 		var req LogVerificationCallRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		outcome := verificationcall.OutcomeCode(req.Outcome)
 		if !outcome.IsValid() {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome,
 				"outcome must be one of: verified, rejected, busy, no_answer, wrong_number")
 			return
 		}
 		membershipID, ok := membershipIDFromCtx(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 
@@ -179,18 +179,18 @@ func handleLogVerificationCall(log *slog.Logger, a app.Application) http.Handler
 		})
 		switch {
 		case errors.Is(err, command.ErrContactNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeContactNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
 			return
 		case errors.Is(err, unverifiedcontact.ErrInvalid),
 			errors.Is(err, verificationcall.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "log verification call failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, LogVerificationCallResponse{
+		httpanswer.WriteJSON(w, http.StatusCreated, LogVerificationCallResponse{
 			CallID: out.CallID.String(),
 		})
 	})
@@ -204,7 +204,7 @@ func handleVerifyUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		}
 		membershipID, ok := membershipIDFromCtx(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 		out, err := a.Commands.VerifyUnverifiedContact.Handle(r.Context(), command.VerifyUnverifiedContactCommand{
@@ -213,23 +213,23 @@ func handleVerifyUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		})
 		switch {
 		case errors.Is(err, command.ErrContactNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeContactNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
 			return
 		case errors.Is(err, command.ErrContactAlreadyTerminal):
 			// H11 — refuse duplicate verify: avoids a second
 			// LeadVerifiedV1 and a phantom PlatformLead.
-			writeError(w, http.StatusConflict, ErrCodeContactAlreadyTerminal,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeContactAlreadyTerminal,
 				"contact is already in a terminal state")
 			return
 		case errors.Is(err, unverifiedcontact.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "verify unverified contact failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, VerifyUnverifiedContactResponse{
+		httpanswer.WriteJSON(w, http.StatusCreated, VerifyUnverifiedContactResponse{
 			PlatformLeadID: out.PlatformLeadID.String(),
 		})
 	})
@@ -243,16 +243,16 @@ func handleRejectUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		}
 		var req RejectUnverifiedContactRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, "reason required")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, "reason required")
 			return
 		}
 		membershipID, ok := membershipIDFromCtx(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 		err := a.Commands.RejectUnverifiedContact.Handle(r.Context(), command.RejectUnverifiedContactCommand{
@@ -262,14 +262,14 @@ func handleRejectUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		})
 		switch {
 		case errors.Is(err, command.ErrContactNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeContactNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
 			return
 		case errors.Is(err, unverifiedcontact.ErrInvalid):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, err.Error())
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "reject unverified contact failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -281,12 +281,11 @@ func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Hand
 		state := strings.TrimSpace(r.URL.Query().Get("status"))
 		cursor, err := pagination.Decode(r.URL.Query().Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor, "")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "")
 			return
 		}
-		pageSize, err := parsePageSize(r)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
+		pageSize, ok := parsePageSize(w, r)
+		if !ok {
 			return
 		}
 		page, err := a.Queries.ListUnverifiedContacts.Handle(r.Context(), query.ListUnverifiedContactsQuery{
@@ -296,7 +295,7 @@ func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Hand
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list unverified contacts failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := ListUnverifiedContactsResponse{
@@ -316,7 +315,7 @@ func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Hand
 				CreatedByMembershipID: v.CreatedByMembershipID,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -340,12 +339,11 @@ func handleBrowseMarketplace(log *slog.Logger, a app.Application) http.Handler {
 		}
 		cursor, err := pagination.Decode(q.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidCursor, "")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "")
 			return
 		}
-		pageSize, err := parsePageSize(r)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidPageSize, err.Error())
+		pageSize, ok := parsePageSize(w, r)
+		if !ok {
 			return
 		}
 
@@ -356,7 +354,7 @@ func handleBrowseMarketplace(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "browse marketplace failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		out := BrowseMarketplaceResponse{
@@ -385,7 +383,7 @@ func handleBrowseMarketplace(log *slog.Logger, a app.Application) http.Handler {
 				VerifiedAt:     v.VerifiedAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -398,17 +396,17 @@ func handlePurchaseLead(log *slog.Logger, a app.Application) http.Handler {
 		// Body is optional/empty — price is computed server-side (ADR 0065).
 		var req PurchaseLeadRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 		membershipID, ok := membershipIDFromCtx(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 
@@ -420,28 +418,28 @@ func handlePurchaseLead(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
-			writeError(w, http.StatusNotFound, ErrCodeLeadNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeLeadNotFound, "")
 			return
 		case errors.Is(err, command.ErrLeadSoldOut):
-			writeError(w, http.StatusConflict, ErrCodeLeadSoldOut, "lead has reached its sale limit")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadSoldOut, "lead has reached its sale limit")
 			return
 		case errors.Is(err, command.ErrLeadAlreadyPurchased):
-			writeError(w, http.StatusConflict, ErrCodeLeadAlreadyPurchased, "tenant already purchased this lead")
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadAlreadyPurchased, "tenant already purchased this lead")
 			return
 		case errors.Is(err, command.ErrInsufficientCredits):
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInsufficientCredits,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInsufficientCredits,
 				"tenant has insufficient lead credits")
 			return
 		case errors.Is(err, leadcredit.ErrConflict):
-			writeError(w, http.StatusConflict, ErrCodeCreditConflict,
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeCreditConflict,
 				"credit row update conflict; retry")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "purchase lead failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusCreated, PurchaseLeadResponse{
+		httpanswer.WriteJSON(w, http.StatusCreated, PurchaseLeadResponse{
 			PurchaseID:     out.PurchaseID,
 			PlatformLeadID: leadID,
 			AmountPaisa:    out.AmountPaisa,
@@ -453,26 +451,26 @@ func handleTopupLeadCredits(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req TopupLeadCreditsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		tenantID, ok := authn.CanonicalID(req.TenantID)
 		if !ok {
-			writeError(w, http.StatusBadRequest, ErrCodeInvalidTenantID, "tenant_id must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidTenantID, "tenant_id must be a UUID")
 			return
 		}
 		if req.Delta <= 0 {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidPurchaseAmount,
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidPurchaseAmount,
 				"delta must be positive")
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, "reason required")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, "reason required")
 			return
 		}
 		membershipID, ok := membershipIDFromCtx(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 
@@ -484,10 +482,10 @@ func handleTopupLeadCredits(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "topup lead credits failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, TopupLeadCreditsResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, TopupLeadCreditsResponse{
 			TenantID:   tenantID,
 			NewBalance: out.NewBalance,
 		})
@@ -502,7 +500,7 @@ func handleGetLeadCreditBalance(log *slog.Logger, a app.Application) http.Handle
 		// An operator scoped via X-Tenant-Id (ADR 0039) reads that tenant's row.
 		tenantID, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 		out, err := a.Queries.GetLeadCreditBalance.Handle(r.Context(), query.GetLeadCreditBalanceQuery{
@@ -511,17 +509,17 @@ func handleGetLeadCreditBalance(log *slog.Logger, a app.Application) http.Handle
 		switch {
 		case errors.Is(err, query.ErrCreditRowNotFound):
 			// No row yet → 200 + zero balance; row is INSERTed lazily on first topup.
-			writeJSON(w, http.StatusOK, LeadCreditBalanceResponse{
+			httpanswer.WriteJSON(w, http.StatusOK, LeadCreditBalanceResponse{
 				TenantID: tenantID,
 				Balance:  0,
 			})
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "get lead credit balance failed", "err", err)
-			writeError(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, LeadCreditBalanceResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, LeadCreditBalanceResponse{
 			TenantID: out.TenantID,
 			Balance:  out.Balance,
 		})
@@ -530,53 +528,22 @@ func handleGetLeadCreditBalance(log *slog.Logger, a app.Application) http.Handle
 
 // ----- Helpers --------------------------------------------------------------
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, ErrorResponse{
-		Type:    problemType(code),
-		Title:   http.StatusText(status),
-		Status:  status,
-		Detail:  message,
-		Error:   code,
-		Message: message,
-	})
-}
-
-func problemType(code string) string {
-	if code == "" {
-		return ""
-	}
-	return "https://leadkart.api/errors/" + code
-}
-
 // parsePathUUID returns the named path param if it's a valid UUID, else
 // writes a 400 and returns ok=false.
 func parsePathUUID(w http.ResponseWriter, r *http.Request, name, errCode string) (string, bool) {
 	id, ok := authn.CanonicalID(r.PathValue(name))
 	if !ok {
-		writeError(w, http.StatusBadRequest, errCode, name+" must be a UUID")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCode, name+" must be a UUID")
 		return "", false
 	}
 	return id, true
 }
 
-// parsePageSize parses and clamps ?page_size=N; default when absent,
-// error on non-numeric.
-func parsePageSize(r *http.Request) (int, error) {
-	raw := strings.TrimSpace(r.URL.Query().Get("page_size"))
-	if raw == "" {
-		return pagination.DefaultPageSize, nil
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, errors.New("page_size must be an integer")
-	}
-	return pagination.ClampPageSize(n), nil
+// parsePageSize parses ?page_size=N by the one rule of every list (httpanswer.PageSize: a
+// positive integer, or absent for the default) and clamps it; false means 400 is written.
+func parsePageSize(w http.ResponseWriter, r *http.Request) (int, bool) {
+	n, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+	return pagination.ClampPageSize(n), ok
 }
 
 // parseCSV splits a comma-separated query param, dropping empties.

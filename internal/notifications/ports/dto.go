@@ -40,16 +40,6 @@ type MarkAllReadResponse struct {
 	MarkedRead int64 `json:"marked_read"`
 }
 
-// errorResponse is the wire shape for non-success responses (RFC 7807-ish).
-type errorResponse struct {
-	Type    string `json:"type,omitzero"`
-	Title   string `json:"title,omitzero"`
-	Status  int    `json:"status,omitzero"`
-	Detail  string `json:"detail,omitzero"`
-	Error   string `json:"error"`
-	Message string `json:"message,omitzero"`
-}
-
 const (
 	errCodeUnauthenticated       = "unauthenticated"
 	errCodeInvalidCursor         = "invalid_cursor"

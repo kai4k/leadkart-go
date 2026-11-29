@@ -2,8 +2,11 @@ package bulktransfer_test
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -64,12 +67,12 @@ func TestPick_SourceMemberPagesAndCountsTheRest(t *testing.T) {
 	list := func(c pagination.Cursor) (pagination.Page[int], error) {
 		start := 0
 		if c.ID != "" {
-			start, _ = strconv.Atoi(c.ID) // test cursor: the next start index
+			start, _ = strconv.Atoi(strings.TrimLeft(c.ID[24:], "0")) // test cursor: the next start index in the uuid's last group
 		}
 		end := min(start+5, len(items))
 		page := pagination.Page[int]{Items: items[start:end], HasMore: end < len(items)}
 		if page.HasMore {
-			page.NextCursor = pagination.Encode(pagination.Cursor{ID: strconv.Itoa(end)})
+			page.NextCursor = pagination.Encode(pagination.Cursor{SortValue: time.Unix(int64(end), 0).UTC(), ID: fmt.Sprintf("00000000-0000-7000-8000-%012d", end)})
 		}
 		return page, nil
 	}

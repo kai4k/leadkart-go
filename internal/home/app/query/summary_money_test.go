@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
@@ -52,6 +53,10 @@ func TestCollections_LaysTheWeekOutOldestFirst_QuietDaysAreZero(t *testing.T) {
 	// The week is the company's: six business days back to the end of today (+05:30).
 	require.Equal(t, time.Date(2026, 11, 17, 18, 30, 0, 0, time.UTC), o.gotFrom)
 	require.Equal(t, time.Date(2026, 11, 24, 18, 30, 0, 0, time.UTC), o.gotTo)
+	// ... by the one business-day conversion the orders list's placed days use (integration todo 2).
+	today := expiry.BusinessDay(now, 330)
+	require.Equal(t, expiry.DayStart(today.AddDate(0, 0, -6), 330), o.gotFrom)
+	require.Equal(t, expiry.DayStart(today.AddDate(0, 0, 1), 330), o.gotTo)
 }
 
 func TestPaymentReminders_NameTheOverdueInvoices_DueIsIssuedPlusTerms(t *testing.T) {
@@ -60,24 +65,28 @@ func TestPaymentReminders_NameTheOverdueInvoices_DueIsIssuedPlusTerms(t *testing
 	o := &fakeOrders{offset: 330, terms: 30, recv: homefacts.Receivables{OverdueInvoices: 3, Oldest: []homefacts.ReceivableRow{
 		{InvoiceID: "i1", InvoiceNumber: "INV/2026-27/00041", CustomerLeadID: "l1", IssuedAt: issued, OutstandingPaise: 6000000},
 	}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Samarth Agencies", City: "Pune"}}}
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Samarth Agencies", City: "Pune"}}}
 	s := ask(t, o, l, query.KindAccounts, "orders.payments.read")
 	require.Equal(t, &query.PaymentReminders{Count: 3, Items: []query.PaymentReminder{
 		{ID: "i1", Ref: "INV/2026-27/00041", Name: "Samarth Agencies", Due: "2026-10-02", Days: 52, AmountPaise: 6000000},
 	}}, s.Widgets.PaymentReminders)
 }
 
-func TestRecentActivity_IsThePaymentsReceived_ForWhoMayViewUsers(t *testing.T) {
+// Review RG1-I1: the activity is the payments received, so it follows the payments
+// permission (the one GET /orders/payments asks), never identity.users.view.
+func TestRecentActivity_IsThePaymentsReceived_ForWhoMayReadPayments(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 24, 4, 0, 0, 0, time.UTC)
 	o := &fakeOrders{offset: 330, payments: []homefacts.PaymentRow{{ID: "p1", CustomerLeadID: "l1", AmountPaise: 1200000, At: at}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Mahalaxmi Medical"}}}
-	s := ask(t, o, l, query.KindOwner, "identity.users.view")
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Mahalaxmi Medical"}}}
+	s := ask(t, o, l, query.KindOwner, "orders.payments.read")
 	require.Equal(t, []query.Activity{{
 		ID: "p1", Kind: "payment_received", At: "2026-11-24T09:30:00+05:30",
 		Subject: query.Subject{Name: "Mahalaxmi Medical"}, AmountPaise: new(int64(1200000)),
 	}}, s.Widgets.RecentActivity.Items)
 	require.Nil(t, ask(t, o, l, query.KindOwner).Widgets.RecentActivity)
+	require.Nil(t, ask(t, o, l, query.KindOwner, "identity.users.view", "orders.orders.read_all").Widgets.RecentActivity,
+		"viewing users and reading orders is not reading payments")
 }
 
 func TestPackingProgress_CountsThePackedAgainstTheOrdersToPack(t *testing.T) {

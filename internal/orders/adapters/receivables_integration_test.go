@@ -2,18 +2,25 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the receivables projection and the Home reads over it, on real Postgres under RLS.
+// arch-test:raw-sql-justified — the lock test takes, as a second transaction, the KEY SHARE lock a
+//   foreign-key insert takes; no repository statement takes it explicitly.
 
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -93,4 +100,39 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 
 	addPayment(t, payments, tid, inv.OrderID().String(), payment.KindFull, total-1100, nowUTC())
 	require.Zero(t, read(t).ToCollectPaise, "a paid invoice leaves the receivables")
+}
+
+// Review RG1-M2: the projection writers' order lock serialises them against each other and
+// against nothing else: a foreign-key insert of another child row of the order (which takes a
+// KEY SHARE lock on it) does not queue behind an invoice, payment or credit-note transaction.
+func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
+	pool := ordersPool(t)
+	ctx := t.Context()
+	tid := tenant.ID(uuid.NewString())
+	o := seedOrderAt(t, adapters.NewOrderRepository(pool, pg.NewTransactor(pool)), tid, uuid.NewString(), nowUTC())
+	lock := pgtest.ShippedStatement(t, "sql/receivables.sql", "LockOrderForReceivable")
+	args := lock.Args(nil, map[string]any{"tenant_id": tid.String(), "order_id": o.ID().String()})
+	begin := func() pgx.Tx {
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
+		rlstest.SetSessionTenant(t, ctx, tx, tid.String())
+		_, err = tx.Exec(ctx, "SET LOCAL lock_timeout = '200ms'")
+		require.NoError(t, err)
+		return tx
+	}
+
+	writer := begin()
+	_, err := writer.Exec(ctx, lock.SQL, args...)
+	require.NoError(t, err)
+
+	child := begin()
+	_, err = child.Exec(ctx, `SELECT 1 FROM orders.orders WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE`, tid.String(), o.ID().String())
+	require.NoError(t, err, "a foreign-key check of a child row must not wait for the projection writer")
+
+	second := begin()
+	_, err = second.Exec(ctx, lock.SQL, args...)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr, "a second projection writer of the same order waits for the first")
+	require.Equal(t, "55P03", pgErr.Code, "lock_not_available")
 }

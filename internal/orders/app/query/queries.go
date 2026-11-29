@@ -81,8 +81,13 @@ type QuotationView struct {
 	State             string
 	RevisionNumber    int64
 	Items             []LineItemView
-	RejectionReason   string
-	CreatedAt         time.Time
+	// SubtotalPaise, TaxPaise, GrandTotalPaise are the current revision's totals by quotation.Totals,
+	// the rule the order and the invoice use (RW2-1).
+	SubtotalPaise   int64
+	TaxPaise        int64
+	GrandTotalPaise int64
+	RejectionReason string
+	CreatedAt       time.Time
 }
 
 // InvoiceView is the read projection of an Invoice aggregate.
@@ -377,7 +382,11 @@ func OrderViewOf(o *order.Order) OrderView {
 // QuotationViewOf maps a Quotation aggregate (current revision) to its read model.
 func QuotationViewOf(quo *quotation.Quotation) QuotationView {
 	rev := quo.CurrentRevision()
+	subtotal, tax, grand := quotation.Totals(rev.Items)
 	return QuotationView{
+		SubtotalPaise:   subtotal,
+		TaxPaise:        tax,
+		GrandTotalPaise: grand,
 		ID:              quo.ID().String(),
 		TenantID:        quo.TenantID().String(),
 		NumberDisplay:   documentnumber.Format(documentnumber.KindQuotation, quo.NumberSeq()),

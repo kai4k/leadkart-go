@@ -213,6 +213,8 @@ tags:
     description: Quotation / Order / Invoice / CreditNote / Payment aggregates — quote→order fulfillment lifecycle + gapless FY invoice numbering per BRD §6.4 (ADR 0063)
   - name: company
     description: Company commerce settings - the versioned policy, its history and the company own GST rate list (ADR 0070)
+  - name: home
+    description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
 
 security:
   - BearerAuth: []
@@ -247,7 +249,10 @@ paths:
             real account keeps its own counter, an address with no account a counter keyed
             by a hash of the email, and a malformed email always answers `9`), so it says
             nothing about whether an account exists. The attempt that crosses the threshold
-            is the `423`, never a `401` with `0`.
+            is the `423`, never a `401` with `0`. A person with no usable membership who
+            sends the RIGHT password gets exactly the answer of a wrong one: the attempt
+            counts, the countdown goes on, and on the tenth try it is the `423`. Only a
+            sign-in that opens a session clears the count.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -259,7 +264,8 @@ paths:
             password for the same person is the ordinary `401 invalid_credentials`, and
             counts toward the same pause as an unknown email's. The web says "Your sign-in
             at your company has been turned off. Ask your company's admin to turn it back
-            on." and never names the reason.
+            on." and never names the reason. It is also the answer when the person is
+            deactivated or suspended while the sign-in is being completed.
 
             `tenant_suspended`: the password was CORRECT but the person's company is
             suspended (an operator suspended it; reactivation restores sign-in). It is
@@ -295,7 +301,27 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '429':
+          description: |
+            `rate_limited`, with `Retry-After` in whole seconds (rounded up). Sign-in is limited
+            per client address AND account (ADR 0068 D11 addendum, owner decision 2026-11-29):
+            one email from one address may try 12 times in a row, then 6 a minute, so ten wrong
+            passwords always reach the `423` first; colleagues behind the same office or
+            carrier address each have their own budget. Over every email, one address may sign
+            in 300 times a minute (burst 60), and the API-wide limiter of every operation still
+            applies. The account is a keyed hash of the email's canonical form (the one sign-in
+            itself uses: trimmed, display name dropped, lowercased), or of the trimmed, lowercased
+            input when it is not an address, so spellings of one address share one budget. It is
+            never looked up, so an unknown, known or malformed email is limited alike and a
+            `429` says nothing about whether an account exists. A body that is not a JSON object with a string `email`
+            counts against the per-address budget only.
+          headers:
+            Retry-After:
+              description: Seconds until the request may be retried.
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /api/v1/auth/refresh:
     post:
@@ -389,8 +415,19 @@ paths:
 
         The link the person receives works for one hour (a fixed product rule, not data). Asking
         again too soon is refused with `429` and `Retry-After` in whole seconds (5 requests a
-        minute per client, so at most 12 s): that is the resend pause the "check your email"
-        screen counts down. The `204` stays empty and is never refused by a rule about the address.
+        minute per client address and email, so at most 12 s; 20 a minute per address over
+        every email, burst 10): that is the resend pause the "check your email" screen counts
+        down. The email is counted as a keyed hash of its canonical form (the one the reset
+        itself uses: trimmed, display name dropped, lowercased), or of the trimmed, lowercased
+        input when it is not an address, so spellings of one address share one budget. It is
+        never looked up, so the `429` is the same for a registered, unregistered or malformed
+        email. The `204` stays
+        empty and is never refused by a rule about the address.
+
+        One person gets at most one reset email a minute, whoever asks and from wherever: a
+        request within 60 s of the person's pending reset answers the same `204` and sends
+        nothing, and the link already sent stays the valid one. After 60 s a new request
+        sends a fresh link and the earlier one stops working.
       security: []
       requestBody:
         required: true
@@ -1118,7 +1155,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListAuditEventsResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_filter` — `actor` is not a UUID or `from` / `to` is not an RFC 3339 time; `invalid_cursor`; `invalid_tenant_id`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_filter` — `actor` is not a UUID or `from` / `to` is not an RFC 3339 time; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer; `invalid_tenant_id`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   # ===== USERS ==========================================================
   /api/v1/users:
@@ -1167,7 +1204,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListUsersResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     post:
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -2017,7 +2054,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListAllTenantsResponse' }
-        '400': { description: "`invalid_status_filter`, `invalid_cursor`, `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter`, `invalid_cursor` (also a cursor that decodes but was not issued by this API), `invalid_page_size` (not a positive integer), `search_query_too_short`, `search_query_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/v1/platform/persons/{personId}:
@@ -2195,7 +2232,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListPlatformAccessResponse' }
-        '400': { description: "`invalid_filter` (operator, tenant, from or to does not parse) or `invalid_cursor`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_filter` (operator, tenant, from or to does not parse), `invalid_cursor`, or `invalid_page_size` (`page_size` is not a positive integer)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/v1/platform/stats:
@@ -2937,7 +2974,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListProductsResponse' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_query` — a malformed cursor, or a `search`, `dosage_form` or `manufacturer` filter holding the NUL character (`%00`; it used to be a 500); or a `category`, `low_stock` or `expiring_within_days` value the server cannot read, named in `errors{<param>: [<rule>]}` (rules on each parameter)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_query` — a malformed cursor, or a `search`, `dosage_form` or `manufacturer` filter holding the NUL character (`%00`; it used to be a 500); or a `category`, `low_stock` or `expiring_within_days` value the server cannot read, named in `errors{<param>: [<rule>]}` (rules on each parameter); `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -3307,8 +3344,9 @@ paths:
       summary: Create a lead by hand (LB-3)
       description: |
         The lead starts in `new`, `source: manual`, assigned to its creator unless
-        `assignee_membership_id` names someone else; then the `assignee_not_eligible` rule of `/assign`
-        applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
+        `assignee_membership_id` names someone else; that is an assignment, so it also needs
+        `crm.leads.assign` (403 `forbidden` without it, as `/assign`), and then the
+        `assignee_not_eligible` rule of `/assign` applies (ADR 0076 W5). The first assignment writes its history row like any assignment. A phone
         already held by another lead of the company is 409 `duplicate_phone`; the body carries
         `existing_lead_id` only when the caller may read that lead (holds `crm.leads.read` and has it in
         scope), otherwise only the code. Gate `crm.leads.manage`. Retried with the same `X-Command-Id` it
@@ -4355,7 +4393,8 @@ paths:
       summary: Get the consignment note of an order, or list the notes (C-3)
       description: |
         With `order_id`: the single note of that order (404 `consignment_note_not_found` when it has
-        none, or when the order is outside the caller's orders scope).
+        none, or when the order is outside the caller's orders scope). `order_id` with any list
+        parameter (`status`, `cursor`, `page_size`, even empty) is 400 `invalid_filter`.
 
         Without `order_id`: the list of notes, newest first (keyset on `(created_at, id)` DESC,
         ADR 0038), optionally of one `status`. A note follows its order's lead scope (ADR 0076 N-9):
@@ -4372,7 +4411,7 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
-          description: "List only. Any other value is 400 `invalid_status_filter`."
+          description: "List only (with `order_id`: 400 `invalid_filter`). Any other value is 400 `invalid_status_filter`."
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -4579,9 +4618,11 @@ paths:
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (`draft`, `approved`, `rejected`; anything else is 400 `invalid_status_filter`),
         `customer_lead_id` (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to`
-        (UTC dates, `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`,
-        `invalid_placed_to`, or `invalid_placed_range` when from is after to). A bad `cursor` is
-        400 `invalid_cursor`. Each item is the same shape as `GET /orders/quotations/{quotationId}`.
+        (calendar days, `YYYY-MM-DD`, of the company's business day: its UTC offset in the commerce
+        policy, `expiry.business_day_utc_offset_minutes`, +05:30 by default; each inclusive of its
+        day; 400 `invalid_placed_from`, `invalid_placed_to`, or `invalid_placed_range` when from is
+        after to). A bad `cursor` is 400 `invalid_cursor`, a `page_size` that is not a positive
+        integer 400 `invalid_page_size`. Each item is the same shape as `GET /orders/quotations/{quotationId}`.
       x-required-permissions: [orders.quotations.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -4722,14 +4763,15 @@ paths:
 
   /api/v1/home/summary:
     get:
-      tags: [orders]
+      tags: [home]
       summary: The Home screen's widgets, one call per Home (web contract A-1)
       description: |
         One call per Home. `kind` is the Home the web renders (`owner`, `office`, `rep` or
         `accounts`); an unknown kind is `400 invalid_kind`. Go answers only that kind's widgets, and
         only the ones the caller may see: a widget the caller lacks the permission for is ABSENT from
-        `widgets` (never `null`, never a locked placeholder). The route itself needs any one of the
-        permissions a widget needs (`x-required-permissions`), else 403.
+        `widgets` (never `null`, never a locked placeholder). The Home is every member's landing
+        page: the route needs only a signed-in member, and a member who may see no widget gets a
+        `200` whose `widgets` is `{}` (never a `403`).
 
         `scope` is the widest of `own`, `team`, `all` the caller's orders permissions grant
         (`orders.orders.read_all` is `all`, `read_team` is `team`), resolved ONCE per request; every
@@ -4744,28 +4786,18 @@ paths:
         (`credit.default_terms_days`): invoices carry no due date of their own. Money owed is read from
         a projection kept in the transaction of every invoice, payment and credit note, never a scan
         of the invoices.
-
-        Widgets, in the order they were built:
-        `orders_month` (owner, `orders.orders.read_all`): the month's orders by state (`cancelled` and
-        empty states left out, in lifecycle order), `open` = everything not `complete`,
-        `waiting_over_24h_for_invoice` = packed orders waiting longer than a day.
-        `my_orders` (rep, `orders.orders.read`): the caller's four newest orders in their scope; `name`
-        is the customer's name, `state` Go's order state.
-        `invoices_to_raise` (accounts, `orders.invoices.read`): packed orders waiting for an invoice,
-        oldest first, at most four, `flag` `over_24h` when waiting longer than a day; `id` is the order id.
-      x-required-permissions: [orders.orders.read_all, orders.orders.read, orders.invoices.read, orders.payments.read, identity.users.view, inventory.stock.read, inventory.catalog.read, dispatch.consignment_notes.read, crm.leads.read, identity.roles.approve]
       parameters:
         - $ref: '#/components/parameters/XTenantId'
         - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
       responses:
         '200':
-          description: The Home's widgets
+          description: The Home's widgets (`{}` when the caller may see none)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HomeSummary' }
         '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { description: "`tenant_scope_not_supported` only: the Home is the caller's own company's; an operator's `X-Tenant-Id` scope is refused. Never for missing permissions.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders:
@@ -4782,10 +4814,12 @@ paths:
 
         Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
         `status` (an order state; anything else is 400 `invalid_status_filter`), `customer_lead_id`
-        (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (UTC dates,
-        `YYYY-MM-DD`, each inclusive of its day; 400 `invalid_placed_from`, `invalid_placed_to`, or
-        `invalid_placed_range` when from is after to). A bad `cursor` is 400 `invalid_cursor`. Each
-        item is the same shape as `GET /orders/orders/{orderId}`.
+        (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (calendar days,
+        `YYYY-MM-DD`, of the company's business day: its UTC offset in the commerce policy,
+        `expiry.business_day_utc_offset_minutes`, +05:30 by default; each inclusive of its day; 400
+        `invalid_placed_from`, `invalid_placed_to`, or `invalid_placed_range` when from is after to).
+        A bad `cursor` is 400 `invalid_cursor`, a `page_size` that is not a positive integer 400
+        `invalid_page_size`. Each item is the same shape as `GET /orders/orders/{orderId}`.
       x-required-permissions: [orders.orders.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -5160,7 +5194,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TenantNotActive' }
-        '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}/lose:
@@ -6002,7 +6036,7 @@ components:
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
     BadRequest:
-      description: Malformed request (invalid body, bad param shape)
+      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer."
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -6123,7 +6157,7 @@ components:
         member (is_platform with the platform slug anchor, not an impersonation token) can
         see it, whether or not they hold scope authority; every other caller has the header
         ignored. The same 400 also covers an invalid list filter or cursor on routes that
-        take them.
+        take them, and a `page_size` that is not a positive integer (`invalid_page_size`).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -6144,8 +6178,10 @@ components:
         the cap is full). The bucket is the client address (the end client the BFF forwards in
         `X-Forwarded-For`, never the BFF; IPv6 clients share a bucket per /64). Login, refresh,
         request-password-reset, reset-password, confirm-email-change and tenant registration also
-        carry their own tighter per-client limit. change-password is limited per PERSON (5 per
-        minute, burst 5, whichever address the requests come from).
+        carry their own tighter per-client limit; login and request-password-reset are limited
+        per client AND email under that per-client ceiling (see those operations).
+        change-password is limited per PERSON (5 per minute, burst 5, whichever address the
+        requests come from).
       headers:
         Retry-After:
           description: Seconds until the request may be retried.
@@ -6234,8 +6270,10 @@ components:
           minimum: 0
           description: |
             Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
-            tried before the account pauses (`423`). Present for every address with the same
-            countdown; absent on a refusal that is not a counted failed attempt.
+            tried before the account pauses (`423`). Present on EVERY `401 invalid_credentials`
+            of the login, for every address, with the same countdown. A right password that
+            cannot become a session (no active membership, the credential changed meanwhile)
+            counts exactly like a wrong one.
         reason:
           type: string
           description: |
@@ -6247,7 +6285,7 @@ components:
         current_version:
           type: integer
           format: int64
-          description: 'Present only on `409 settings_version_conflict`: the stored policy version to reload.'
+          description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`). Absent everywhere else.'
         errors:
           type: object
           description: 'Field-level errors (RFC 9457 §3.1 extension). Key = JSON field name; value = list of error strings.'
@@ -7608,6 +7646,8 @@ components:
     CreateLeadRequest:
       type: object
       required: [contact_name, phone_e164, pincode]
+      additionalProperties: false
+      description: An unknown field is 400 `invalid_body`. contact_name, city, district and state are stored trimmed.
       properties:
         contact_name:           { type: string, maxLength: 200 }
         phone_e164:             { type: string, description: '+91 followed by 10 digits' }
@@ -7799,7 +7839,7 @@ components:
       required: [batch_id, assigned, skipped, remaining]
       properties:
         batch_id:  { type: string, format: uuid }
-        assigned:  { type: integer, description: Tasks now with the target, including ones it already held }
+        assigned:  { type: integer, description: 'Tasks now with the target, including ones it already held' }
         skipped:
           type: array
           items:
@@ -8345,11 +8385,13 @@ components:
 
     ConsignmentNoteDto:
       type: object
-      required: [id, tenant_id, order_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
+      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
       properties:
         id:                       { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
         order_id:                 { type: string, format: uuid }
+        order_number_display:     { type: string, example: 'SO-0412', description: 'RW2-2: the order''s human number (one batched read per page); empty when the order is not found' }
+        customer_name:            { type: string, description: 'RW2-2: the order''s customer (the lead''s contact name); empty when the lead is gone, as on OrderDto' }
         status:                   { type: string, enum: [pending, dispatched, in_transit, delivered, failed] }
         carrier_name:             { type: string }
         docket_number:            { type: string }
@@ -8460,8 +8502,11 @@ components:
 
     QuotationDto:
       type: object
-      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, created_at]
+      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
       properties:
+        subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (ADR 0061: GST per line, floored)' }
+        tax_paise:         { type: integer, format: int64 }
+        grand_total_paise: { type: integer, format: int64 }
         id:               { type: string, format: uuid }
         tenant_id:        { type: string, format: uuid }
         number_display:   { type: string, example: 'QT-0935', description: 'LB-8: the company''s quotation number, gap-free, never reset' }
@@ -8482,12 +8527,13 @@ components:
         kind: { type: string, enum: [owner, office, rep, accounts] }
         as_of: { type: string, format: date-time, description: 'When the request began, with the company''s own offset.' }
         company_name: { type: string }
-        scope: { type: string, enum: [own, team, all], description: 'The widest scope the caller''s orders permissions grant; every widget is computed inside it.' }
+        scope: { type: string, enum: [own, team, all], description: 'The widest scope the caller''s orders permissions grant. Every orders- and dispatch-fed widget is computed inside it; the stock alerts (company-wide), the agenda (the caller''s own reminders), the approvals (the caller''s approver queue) and the member count are not lead-scoped.' }
         widgets:
           type: object
           properties:
             orders_month:
               type: object
+              description: 'Owner, `orders.orders.read_all`. The month''s orders by state (`cancelled` and empty states left out, in lifecycle order); `open` is everything not `complete`; `waiting_over_24h_for_invoice` is the packed orders waiting longer than a day.'
               required: [period, total, by_state, open, waiting_over_24h_for_invoice]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8504,11 +8550,12 @@ components:
                 waiting_over_24h_for_invoice: { type: integer, format: int64 }
             my_orders:
               type: object
+              description: 'Rep, `orders.orders.read`. The two newest orders in the caller''s scope; `name` is the customer''s name, `state` Go''s order state.'
               required: [items]
               properties:
                 items:
                   type: array
-                  maxItems: 4
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, ref, name, total_paise, state]
@@ -8520,12 +8567,13 @@ components:
                       state: { type: string }
             invoices_to_raise:
               type: object
+              description: 'Accounts, `orders.invoices.read`. Packed orders waiting for an invoice, oldest first, at most two; `id` is the order id.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
                 items:
                   type: array
-                  maxItems: 4
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, ref, name, place, items, flag, amount_paise]
@@ -8535,11 +8583,15 @@ components:
                       name: { type: string }
                       place: { type: string }
                       items: { type: integer, format: int64 }
-                      flag: { type: [string, 'null'], enum: [over_24h, null] }
+                      flag:
+                        description: '`over_24h` when the order has waited more than a day for its invoice; null otherwise.'
+                        anyOf:
+                          - { type: string, enum: [over_24h] }
+                          - { type: 'null' }
                       amount_paise: { type: integer, format: int64 }
             campus:
               type: object
-              description: 'Owner and office Homes. One station per app the caller may open; `vans` only with the dispatch permission; `orders_in_today` with the orders permission; a peek card per station that has one (`payments`, `dispatch`).'
+              description: 'Owner and office Homes. One station per app the caller may open; `vans` only with the dispatch permission; `orders_in_today` with the orders permission; a peek card per station that has one (`payments`, `dispatch`). The dispatch station, `vans` and the dispatch peek follow the caller''s orders lead scope (the dispatch list''s scope), like the orders-fed ones.'
               required: [stations]
               properties:
                 stations:
@@ -8599,7 +8651,7 @@ components:
                           items: { $ref: '#/components/schemas/HomePeekRow' }
             today:
               type: object
-              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `cheques_to_deposit` is never sent (Go has no deposit state).'
+              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` is never sent (Go has no deposit state).'
               required: [items, count]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
@@ -8622,14 +8674,17 @@ components:
                 customers_over_30: { type: integer, format: int64 }
             approvals:
               type: object
-              description: 'Owner, `identity.roles.approve`. Permission requests waiting for a decision, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `oldest_at` is absent when none waits.'
+              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting two (the Home''s list rows, one number for every list card), oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `count` is the number of requests the caller may decide, by the same rule as `items` and the queue (never a request of a member the caller does not outrank, never their own; a member who has left still counts, since their request can still be denied), so it is never more than zero while `items` is empty. The Home reads one bounded set, so its cost does not grow with the queue: `count` is exact up to 100, and when more wait than that `count_capped` is true and `count` is "at least" (show it as `100+`). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
+                count_capped:
+                  type: boolean
+                  description: 'Present and true only when more requests wait than the Home reads (100); `count` is then a floor.'
                 oldest_at: { type: string, format: date-time }
                 items:
                   type: array
-                  maxItems: 5
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, kind, requester_name]
@@ -8639,7 +8694,7 @@ components:
                       requester_name: { type: string }
             top_products:
               type: object
-              description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers by quantity times sale price, at most five, best first; `of_paise` is null.'
+              description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers, at most five, best first; `value_paise` is what was sold, measured as the value of the lines before tax (quantity times sale price), the same measure as `team_performance.sold_paise`; `of_paise` is null.'
               required: [period, items]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8656,7 +8711,7 @@ components:
                       of_paise: { type: [integer, 'null'] }
             team_performance:
               type: object
-              description: 'Owner, `identity.users.view`. What each member''s orders sold this month, at most five. There is NO `target_paise`: Go stores no sales targets.'
+              description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member''s orders sold this month, at most five; `sold_paise` is the value of the lines before tax (the orders'' subtotal), the same measure as `top_products.value_paise`, so the two compare. There is NO `target_paise`: Go stores no sales targets.'
               required: [period, items]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8672,12 +8727,12 @@ components:
                       sold_paise: { type: integer, format: int64 }
             recent_activity:
               type: object
-              description: 'Owner, `identity.users.view`. The six newest payments received (`kind` `payment_received`); other kinds are not produced yet.'
+              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope; other kinds are not produced yet.'
               required: [items]
               properties:
                 items:
                   type: array
-                  maxItems: 6
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, kind, at, subject, amount_paise]
@@ -8694,21 +8749,32 @@ components:
               properties:
                 packed: { type: integer, format: int64 }
                 total: { type: integer, format: int64 }
-                items: { type: array, maxItems: 0, items: { type: object } }
+                items:
+                  type: array
+                  maxItems: 0
+                  description: 'Always empty today; the shape of a row is the contract''s (A-1), kept for the day orders are packed in parts.'
+                  items:
+                    type: object
+                    required: [id, name, packed, of]
+                    properties:
+                      id: { type: string }
+                      name: { type: string }
+                      packed: { type: integer, format: int64 }
+                      of: { type: integer, format: int64 }
             stock_alerts:
               type: object
-              description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most three of each; `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
+              description: 'Office, `inventory.stock.read`. Rows of kind `batch_expiring`, `batch_expired`, `low_stock`, `batch_held`, at most two in all (the most urgent first: expired and expiring, then held, then low); `flag` is `expiring`, `expired`, `low` or `held`; `id` is the batch (the product for `low_stock`); `subject.days` is days left to the printed expiry (days past for an expired batch).'
               required: [items]
               properties:
-                items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
+                items: { type: array, maxItems: 2, items: { $ref: '#/components/schemas/HomeRow' } }
             on_the_road:
               type: object
-              description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most eight.'
+              description: 'Office, `dispatch.consignment_notes.read`. Notes dispatched and not delivered, the earliest expected first, at most two, inside the caller''s orders lead scope (the dispatch list''s scope).'
               required: [items]
               properties:
                 items:
                   type: array
-                  maxItems: 8
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, name, city, late_days]
@@ -8733,13 +8799,13 @@ components:
                 lead_id: { type: string, format: uuid }
             follow_ups:
               type: object
-              description: 'Rep, `crm.leads.read`. The caller''s own pending reminders due by the end of today (overdue ones included), the earliest three.'
+              description: 'Rep, `crm.leads.read`. The caller''s own pending reminders due by the end of today (overdue ones included), the earliest two.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
                 items:
                   type: array
-                  maxItems: 3
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, name, at, stage, temperature]
@@ -8768,13 +8834,13 @@ components:
                       paise: { type: integer, format: int64 }
             payment_reminders:
               type: object
-              description: 'Accounts, `orders.payments.read`. Invoices past the company''s default credit terms, oldest first, at most four; `due` is issued plus the terms, `days` whole days past it.'
+              description: 'Accounts, `orders.payments.read`. Invoices past the company''s default credit terms, oldest first, at most two; `due` is issued plus the terms, `days` whole days past it.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
                 items:
                   type: array
-                  maxItems: 4
+                  maxItems: 2
                   items:
                     type: object
                     required: [id, ref, name, due, days, amount_paise]
@@ -8809,7 +8875,11 @@ components:
       properties:
         id: { type: string }
         kind: { type: string }
-        flag: { type: [string, 'null'], enum: [overdue, expiring, expired, late, over_24h, held, low, null] }
+        flag:
+          description: 'What makes the row stand out; null when nothing does.'
+          anyOf:
+            - { type: string, enum: [overdue, expiring, expired, late, over_24h, held, low] }
+            - { type: 'null' }
         subject: { $ref: '#/components/schemas/HomeSubject' }
         amount_paise: { type: [integer, 'null'], format: int64 }
 

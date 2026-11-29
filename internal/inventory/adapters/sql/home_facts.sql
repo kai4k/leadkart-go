@@ -66,8 +66,16 @@ ORDER BY stock_on_hand, product_id
 LIMIT sqlc.arg('per_kind');
 
 -- name: HomeProductNames :many
--- The names of the given products: a primary-key lookup per id, one call per Home.
-SELECT id, name
-FROM   inventory.products
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    id = ANY(sqlc.arg('ids')::uuid[]);
+-- The names of the given products: a primary-key lookup per id, one call per Home. Driven by
+-- the ids, one probe each (the LIMIT keeps the planner from flattening the probe into a join
+-- that reads the company's catalogue): as `tenant_id = $1 AND id = ANY($2)` both plans walked
+-- the company's whole range of idx_products_tenant_created_keyset with the ids as an index
+-- filter, and as a plain join the generic plan hashed the company's products (review RG1-I4,
+-- both found by planning it on a realistic company).
+SELECT p.id, p.name
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, name FROM inventory.products
+    WHERE  tenant_id = sqlc.arg('tenant_id') AND id = x.id
+    LIMIT  1
+) p;

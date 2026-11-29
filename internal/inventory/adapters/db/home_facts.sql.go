@@ -12,15 +12,18 @@ import (
 )
 
 const homeProductNames = `-- name: HomeProductNames :many
-SELECT id, name
-FROM   inventory.products
-WHERE  tenant_id = $1
-AND    id = ANY($2::uuid[])
+SELECT p.id, p.name
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, name FROM inventory.products
+    WHERE  tenant_id = $2 AND id = x.id
+    LIMIT  1
+) p
 `
 
 type HomeProductNamesParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type HomeProductNamesRow struct {
@@ -28,9 +31,14 @@ type HomeProductNamesRow struct {
 	Name string
 }
 
-// The names of the given products: a primary-key lookup per id, one call per Home.
+// The names of the given products: a primary-key lookup per id, one call per Home. Driven by
+// the ids, one probe each (the LIMIT keeps the planner from flattening the probe into a join
+// that reads the company's catalogue): as `tenant_id = $1 AND id = ANY($2)` both plans walked
+// the company's whole range of idx_products_tenant_created_keyset with the ids as an index
+// filter, and as a plain join the generic plan hashed the company's products (review RG1-I4,
+// both found by planning it on a realistic company).
 func (q *Queries) HomeProductNames(ctx context.Context, arg HomeProductNamesParams) ([]HomeProductNamesRow, error) {
-	rows, err := q.db.Query(ctx, homeProductNames, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, homeProductNames, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}

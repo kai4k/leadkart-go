@@ -41,6 +41,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -66,6 +67,11 @@ type FakeRepository struct {
 	// managerOf answers "who does this requester report to" for the
 	// reportsTo filter of ListPendingInTenant; nil means nobody does.
 	managerOf func(membership.ID) membership.ID
+	// rankOf answers "what is this requester's rank" for the rank half of a PendingFilter; nil
+	// means every requester holds no live role.
+	rankOf func(membership.ID) int
+	// lastOldestLimit is the rows of the last ListOldestPending call.
+	lastOldestLimit int
 	// listPendingCalls counts ListPendingInTenant calls (the queue short-circuit test).
 	listPendingCalls int
 }
@@ -205,6 +211,43 @@ func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenant.
 	}), nil
 }
 
+// ListOldestPending keeps the tenant's Pending requests that filter keeps (the reportsTo half as
+// [FakeRepository.ListPendingInTenant], the rank half through [FakeRepository.RankLookup]), counts
+// them up to window and returns the rows oldest of them: one set, as the SQL reads it.
+func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenant.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error) {
+	f.listPendingCalls++
+	f.lastOldestLimit = rows
+	var items []*permissionrequest.Request
+	for _, x := range f.requests {
+		rid := x.RequesterMembershipID()
+		if x.TenantID() != tenantID || x.State() != permissionrequest.StatePending || (!filter.Excluding.IsZero() && rid == filter.Excluding) {
+			continue
+		}
+		if !filter.ReportsTo.IsZero() && (f.managerOf == nil || f.managerOf(rid) != filter.ReportsTo) {
+			continue
+		}
+		if filter.RankBound && f.rank(rid) <= filter.RankFloor {
+			continue
+		}
+		items = append(items, x)
+	}
+	slices.SortFunc(items, func(a, b *permissionrequest.Request) int {
+		return cmp.Or(a.CreatedAt().Compare(b.CreatedAt()), cmp.Compare(a.ID().String(), b.ID().String()))
+	})
+	items = items[:min(window, len(items))]
+	return permissionrequest.OldestPending{Waiting: len(items), Requests: items[:min(max(rows, 0), len(items))]}, nil
+}
+
+func (f *FakeRepository) rank(id membership.ID) int {
+	if f.rankOf == nil {
+		return role.HierarchyLevelNoRole
+	}
+	return f.rankOf(id)
+}
+
+// LastOldestLimit is the rows of the last ListOldestPending call.
+func (f *FakeRepository) LastOldestLimit() int { return f.lastOldestLimit }
+
 // ListByRequester returns the keyset-paginated history of every state
 // for the supplied Requester Membership (scoped to tenantID). Used by
 // the requester's "my requests" UI.
@@ -234,6 +277,11 @@ func pendingKey(m membership.ID, perm string) string {
 // ManagerLookup installs the requester -> manager lookup the reportsTo filter of
 // ListPendingInTenant uses (the fake keeps no memberships).
 func (f *FakeRepository) ManagerLookup(fn func(membership.ID) membership.ID) { f.managerOf = fn }
+
+// RankLookup installs the requester -> rank lookup the rank half of a [permissionrequest.PendingFilter]
+// uses (the fake keeps no roles). Without one every requester has the rank of a member with no
+// live role, as the SQL reads a member with no role assignment.
+func (f *FakeRepository) RankLookup(fn func(membership.ID) int) { f.rankOf = fn }
 
 // ListPendingCalls is how many times ListPendingInTenant was called.
 func (f *FakeRepository) ListPendingCalls() int { return f.listPendingCalls }

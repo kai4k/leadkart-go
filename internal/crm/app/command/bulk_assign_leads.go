@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -41,8 +42,9 @@ type BulkAssignLeadsCommand struct {
 	// OnlyAssignedTo is the caller's lead scope as for a single assignment (nil = the company). A lead
 	// outside it is skipped as SkipCodeLeadNotFound.
 	OnlyAssignedTo []string
-	// EligibleAssignee is the W5 check on the target, run once for the whole call.
-	EligibleAssignee AssigneeEligibility
+	// Scope is the caller's lead scope: the target must pass [assigneeRule] inside it (W5), checked
+	// once for the whole call and never skipped; the zero Scope assigns to nobody.
+	Scope leadscope.Scope
 }
 
 // SkipCodeLeadMoved marks a lead that left the source member between the selection and its turn
@@ -87,15 +89,14 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 		return BulkAssignLeadsResult{}, err
 	}
 	limit := bulktransfer.Limit(cmd.Limit)
-	if cmd.EligibleAssignee != nil {
-		ok, err := cmd.EligibleAssignee(ctx, cmd.ToAssignee)
-		if err != nil {
-			return BulkAssignLeadsResult{}, fmt.Errorf("crm bulk assign: assignee eligibility: %w", err)
-		}
-		if !ok {
-			return BulkAssignLeadsResult{}, ErrAssigneeNotEligible
-		}
+	ok, err := assigneeRule(h.assign.members, cmd.Scope, cmd.TenantID)(ctx, cmd.ToAssignee)
+	if err != nil {
+		return BulkAssignLeadsResult{}, fmt.Errorf("crm bulk assign: assignee eligibility: %w", err)
 	}
+	if !ok {
+		return BulkAssignLeadsResult{}, ErrAssigneeNotEligible
+	}
+	checked := func(context.Context, string) (bool, error) { return true, nil } // the one check above
 
 	ids, remaining, err := h.selectLeads(ctx, cmd, limit)
 	if err != nil {
@@ -112,7 +113,7 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 				TenantID: cmd.TenantID, LeadID: id, AssigneeMembershipID: cmd.ToAssignee,
 				AssignedByMembershipID: cmd.ActedBy, Reason: cmd.Reason,
 				OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: out.BatchID, ExpectedAssignee: cmd.FromAssignee,
-			}, now)
+			}, checked, now)
 			switch {
 			case err == nil:
 				out.Assigned++

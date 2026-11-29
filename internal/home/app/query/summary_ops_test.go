@@ -18,12 +18,14 @@ type fakeDispatch struct {
 	mu    sync.Mutex
 	state homefacts.DispatchState
 	calls int
+	gotR  []homefacts.LeadRestriction
 }
 
-func (f *fakeDispatch) State(_ context.Context, _ tenancy.ID, _, _ time.Time, _, _ int) (homefacts.DispatchState, error) {
+func (f *fakeDispatch) State(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _, _ int) (homefacts.DispatchState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	f.gotR = append(f.gotR, r)
 	return f.state, nil
 }
 
@@ -57,6 +59,7 @@ type deps struct {
 	i  *fakeInventory
 	r  *fakeReminders
 	id *fakeIdentity
+	q  *fakeQueue // the caller's approver queue; nil binds none
 }
 
 // handlerFull builds the handler over the given fakes; a fake left nil is an empty one.
@@ -79,22 +82,23 @@ func askWith(t *testing.T, f deps, kind query.Kind, perms ...string) query.Summa
 	return s
 }
 
-func TestOnTheRoad_NamesTheCustomerOfEachNote_ThroughItsOrder_InOneCall(t *testing.T) {
+// Review FG-M1: a note carries its customer lead, so the rows are named in the one names call,
+// and the orders are not read at all by a Home that needs no order size.
+func TestOnTheRoad_NamesTheCustomerOfEachNote_FromTheNoteItself_InOneCall(t *testing.T) {
 	t.Parallel()
 	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 2, Late: 1, Road: []homefacts.Consignment{
-		{ID: "c1", OrderID: "o1", ExpectedAt: now.AddDate(0, 0, -2)},
-		{ID: "c2", OrderID: "o2", ExpectedAt: now.AddDate(0, 0, 1)},
-		{ID: "c3", OrderID: "o2"},
+		{ID: "c1", OrderID: "o1", CustomerLeadID: "l1", ExpectedAt: now.AddDate(0, 0, -2)},
+		{ID: "c2", OrderID: "o2", CustomerLeadID: "l2", ExpectedAt: now.AddDate(0, 0, 1)},
 	}}}
-	o := &fakeOrders{offset: 330, customers: map[string]homefacts.OrderRow{"o1": {CustomerLeadID: "l1"}, "o2": {CustomerLeadID: "l2"}}}
-	l := &fakeLeads{names: map[string]homefacts.LeadName{"l1": {Name: "Sanjivani Medicals", City: "Latur"}, "l2": {Name: "Mahalaxmi", City: "Sangli"}}}
+	o := &fakeOrders{offset: 330}
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Sanjivani Medicals", City: "Latur"}, "l2": {Name: "Mahalaxmi", City: "Sangli"}}}
 	s := askWith(t, deps{o: o, l: l, d: d}, query.KindOffice, "dispatch.consignment_notes.read")
 	require.Equal(t, []query.RoadItem{
 		{ID: "c1", Name: "Sanjivani Medicals", City: "Latur", LateDays: 2, ETA: "2026-11-22"},
 		{ID: "c2", Name: "Mahalaxmi", City: "Sangli", ETA: "2026-11-25"},
-		{ID: "c3", Name: "Mahalaxmi", City: "Sangli"},
 	}, s.Widgets.OnTheRoad.Items)
 	require.EqualValues(t, 1, l.calls.Load(), "one names call for the whole answer")
+	require.Empty(t, o.gotR, "no order is read to name a note")
 
 	d2 := &fakeDispatch{}
 	s = askWith(t, deps{d: d2}, query.KindOffice)
@@ -102,21 +106,62 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_ThroughItsOrder_InOneCall(t *testi
 	require.Zero(t, d2.calls, "no permission, no read")
 }
 
+// Review RG1-C2: the dispatch widgets read inside the caller's lead scope, exactly like the
+// dispatch list (a note follows its order's scope).
+func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
+	t.Parallel()
+	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
+	require.NoError(t, err)
+	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 1, Road: []homefacts.Consignment{{ID: "c1", OrderID: "o1", CustomerLeadID: "l1"}}}}
+	o := &fakeOrders{offset: 330}
+	a := &fakeAssigned{ids: []string{"l1"}}
+	_, err = query.NewSummaryHandler(query.Deps{
+		Orders: o, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: &fakeInventory{},
+		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
+	}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindOffice, Has: has("dispatch.consignment_notes.read"), Scope: own, Tier: "own",
+	})
+	require.NoError(t, err)
+	scoped := homefacts.LeadRestriction{Restricted: true, LeadIDs: []string{"l1"}}
+	require.Equal(t, []homefacts.LeadRestriction{scoped}, d.gotR, "the notes are read inside the scope")
+	require.Empty(t, o.gotR, "a note names its own lead: no order read")
+}
+
+// Review RG1-M4: the scope is turned into lead ids only when a wanted fact reads inside it.
+func TestTheScopeIsNotResolved_WhenNoWantedFactReadsInsideIt(t *testing.T) {
+	t.Parallel()
+	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
+	require.NoError(t, err)
+	a := &fakeAssigned{ids: []string{"l1"}}
+	_, err = query.NewSummaryHandler(query.Deps{
+		Orders: &fakeOrders{offset: 330}, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: &fakeDispatch{},
+		Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
+	}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindOffice, Has: has("inventory.stock.read"), Scope: own, Tier: "own",
+	})
+	require.NoError(t, err)
+	require.Zero(t, a.calls.Load(), "a stock-only Home pays no scope query")
+}
+
 func TestStockAlerts_AreRows_FlaggedByKind(t *testing.T) {
 	t.Parallel()
 	i := &fakeInventory{alerts: homefacts.StockAlerts{Items: []homefacts.StockAlert{
 		{Kind: "batch_expiring", ProductName: "Azee 250", BatchNumber: "B7", Expiry: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), BatchID: "b1"},
 		{Kind: "batch_expired", ProductName: "Cefix", BatchNumber: "B2", Expiry: time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC), BatchID: "b2"},
-		{Kind: "low_stock", ProductName: "Dolo", ProductID: "p3"},
-		{Kind: "batch_held", ProductName: "Zinc", BatchNumber: "B9", BatchID: "b4"},
 	}}}
 	s := askWith(t, deps{i: i}, query.KindOffice, "inventory.stock.read")
 	rows := s.Widgets.StockAlerts.Items
-	require.Len(t, rows, 4)
+	require.Len(t, rows, 2)
 	require.Equal(t, query.Row{ID: "b1", Kind: "batch_expiring", Flag: new("expiring"), Subject: query.Subject{Product: "Azee 250", Batch: "B7", Days: new(int64(37))}}, rows[0])
 	require.Equal(t, query.Row{ID: "b2", Kind: "batch_expired", Flag: new("expired"), Subject: query.Subject{Product: "Cefix", Batch: "B2", Days: new(int64(10))}}, rows[1])
-	require.Equal(t, query.Row{ID: "p3", Kind: "low_stock", Flag: new("low"), Subject: query.Subject{Product: "Dolo"}}, rows[2])
-	require.Equal(t, query.Row{ID: "b4", Kind: "batch_held", Flag: new("held"), Subject: query.Subject{Product: "Zinc", Batch: "B9"}}, rows[3])
+	other := &fakeInventory{alerts: homefacts.StockAlerts{Items: []homefacts.StockAlert{
+		{Kind: "low_stock", ProductName: "Dolo", ProductID: "p3"},
+		{Kind: "batch_held", ProductName: "Zinc", BatchNumber: "B9", BatchID: "b4"},
+	}}}
+	require.Equal(t, []query.Row{
+		{ID: "p3", Kind: "low_stock", Flag: new("low"), Subject: query.Subject{Product: "Dolo"}},
+		{ID: "b4", Kind: "batch_held", Flag: new("held"), Subject: query.Subject{Product: "Zinc", Batch: "B9"}},
+	}, askWith(t, deps{i: other}, query.KindOffice, "inventory.stock.read").Widgets.StockAlerts.Items)
 	require.Nil(t, askWith(t, deps{i: i}, query.KindOffice).Widgets.StockAlerts)
 }
 

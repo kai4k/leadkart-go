@@ -227,6 +227,77 @@ func (r *PermissionRequestRepository) ListPendingInTenant(
 	}), nil
 }
 
+// ListOldestPending satisfies [permissionrequest.Repository]: ONE statement reads the set filter
+// keeps, cut at window, and answers its size with its oldest rows (reviews FG-I1, FA-I4), so the
+// count and the rows are one set. GUC bound from tenantID.
+func (r *PermissionRequestRepository) ListOldestPending(ctx context.Context, tenantID tenant.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return permissionrequest.OldestPending{}, fmt.Errorf("permreq repo: parse tenant id %q: %w", tenantID, err)
+	}
+	manager, err := optionalMembership(filter.ReportsTo, "manager")
+	if err != nil {
+		return permissionrequest.OldestPending{}, err
+	}
+	skip, err := optionalMembership(filter.Excluding, "excluded")
+	if err != nil {
+		return permissionrequest.OldestPending{}, err
+	}
+	var floor *int32 // NULL: rank does not bind the caller
+	if filter.RankBound {
+		f := int32(filter.RankFloor) //nolint:gosec // a rank, 0..99
+		floor = &f
+	}
+	var got []db.ListOldestDecidablePermissionRequestsInTenantRow
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		res, qerr := r.q.WithTx(tx).ListOldestDecidablePermissionRequestsInTenant(ctx, db.ListOldestDecidablePermissionRequestsInTenantParams{
+			TenantID: pgconv.PgUUID(tid), ReportsTo: manager, Excluding: skip, RankFloor: floor,
+			WindowSize: int32(window), //nolint:gosec // the caller's window (101)
+			// At least one row, so the window count arrives even when no row is wanted.
+			RowLimit: int32(max(rows, 1)), //nolint:gosec // the widget's rows (5)
+		})
+		if qerr != nil {
+			return fmt.Errorf("permreq repo: list oldest decidable: %w", qerr)
+		}
+		got = res
+		return nil
+	})
+	if err != nil {
+		return permissionrequest.OldestPending{}, err
+	}
+	var out permissionrequest.OldestPending
+	for i, row := range got {
+		out.Waiting = int(row.Waiting)
+		if i >= rows {
+			break
+		}
+		req, perr := rowToPermissionRequest(db.IdentityPermissionRequest{
+			ID: row.ID, TenantID: row.TenantID, RequesterMembershipID: row.RequesterMembershipID,
+			PermissionConstant: row.PermissionConstant, DurationDays: row.DurationDays, Reason: row.Reason,
+			State: row.State, ApproverMembershipID: row.ApproverMembershipID, DecidedAt: row.DecidedAt,
+			DecisionReason: row.DecisionReason, GrantedOverrideID: row.GrantedOverrideID,
+			ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		})
+		if perr != nil {
+			return permissionrequest.OldestPending{}, perr
+		}
+		out.Requests = append(out.Requests, req)
+	}
+	return out, nil
+}
+
+// optionalMembership is a nullable membership parameter: NULL for the zero id.
+func optionalMembership(id membership.ID, what string) (pgtype.UUID, error) {
+	if id.IsZero() {
+		return pgtype.UUID{}, nil
+	}
+	u, err := uuid.Parse(id.String())
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("permreq repo: parse %s id %q: %w", what, id, err)
+	}
+	return pgconv.PgUUID(u), nil
+}
+
 // ListByRequester satisfies [permissionrequest.Repository]. Returns
 // keyset-paginated request history (all states). GUC bound from tenantID
 // (ADR 0062).

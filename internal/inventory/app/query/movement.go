@@ -30,9 +30,10 @@ type MovementView struct {
 	OccurredAt          time.Time
 }
 
-// projectMovement maps the write aggregate to the flat read View — the
-// single source of truth for movement read projection.
-func projectMovement(m *stockmovement.Movement) MovementView {
+// NewMovementView maps the write aggregate to the flat read View — the single source of truth for
+// movement read projection; the product-ledger reader uses it too, so the per-batch and per-product
+// ledgers can never disagree on a field.
+func NewMovementView(m *stockmovement.Movement) MovementView {
 	return MovementView{
 		ID:                  m.ID().String(),
 		BatchID:             m.BatchID().String(),
@@ -49,10 +50,6 @@ func projectMovement(m *stockmovement.Movement) MovementView {
 		OccurredAt:      m.OccurredAt(),
 	}
 }
-
-// NewMovementView projects a movement aggregate into its read model; the product-ledger reader
-// uses it too, so the per-batch and per-product ledgers can never disagree on a field.
-func NewMovementView(m *stockmovement.Movement) MovementView { return projectMovement(m) }
 
 // ListBatchMovementsPageQuery — cursor-paginated per-batch ledger read.
 // Optionally filtered by movement Type per the route's ?type=&cursor=
@@ -95,7 +92,7 @@ func (h ListBatchMovementsPageHandler) Handle(ctx context.Context, q ListBatchMo
 	}
 	views := make([]MovementView, 0, len(page.Items))
 	for _, m := range page.Items {
-		views = append(views, projectMovement(m))
+		views = append(views, NewMovementView(m))
 	}
 	return pagination.Page[MovementView]{
 		Items:      views,

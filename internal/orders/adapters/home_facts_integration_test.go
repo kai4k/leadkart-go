@@ -10,6 +10,7 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
 
 // seedPackedOrderAt persists an order that was confirmed and packed at the given instant.
@@ -102,6 +104,89 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 	require.True(t, recent[0].At.After(recent[1].At), "newest first")
 	require.Equal(t, mine, recent[0].CustomerLeadID)
 	require.Regexp(t, `^SO-\d{4,}$`, recent[0].Number, "the recent list names the order by its human number")
+
+	// Review RG1-I3: the whole company's newest, and the restricted read by the scope's own leads.
+	everyone, err := facts.Recent(t.Context(), tenancy.ID(tid), all, 10)
+	require.NoError(t, err)
+	require.Len(t, everyone, 6, "this company's orders only")
+	nothing, err := facts.Recent(t.Context(), tenancy.ID(tid), none, 4)
+	require.NoError(t, err)
+	require.Empty(t, nothing, "a restricted scope with no leads reaches nothing")
+
+	// Review RG1-C2: the orders behind the Dispatch rows are named inside the scope too.
+	ids := []string{recent[0].ID, oldPacked}
+	for _, o := range everyone {
+		if o.CustomerLeadID == theirs {
+			ids = append(ids, o.ID)
+		}
+	}
+	named, err := facts.Customers(t.Context(), tenancy.ID(tid), own, ids)
+	require.NoError(t, err)
+	require.Len(t, named, 2, "an order outside the scope is left out")
+	for _, o := range named {
+		require.Equal(t, mine, o.CustomerLeadID)
+	}
+	named, err = facts.Customers(t.Context(), tenancy.ID(tid), all, ids)
+	require.NoError(t, err)
+	require.Len(t, named, len(ids))
+}
+
+// Review RG1-M9: the owner Home's two "sold" numbers are one measure, the value of the lines
+// before tax, so the top-products bars and the team numbers of a month add up to the same.
+func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewOrderRepository(pool, tx)
+	facts := adapters.NewHomeFacts(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	a := seedOrderAt(t, repo, tid, uuid.NewString(), time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC))
+	b := seedOrderAt(t, repo, tid, uuid.NewString(), time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC))
+	require.Greater(t, a.GrandTotalPaise(), a.SubtotalPaise(), "setup: the lines carry GST")
+	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	top, err := facts.TopProducts(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	require.NoError(t, err)
+	sellers, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	require.NoError(t, err)
+	var byProduct, bySeller int64
+	for _, p := range top {
+		byProduct += p.SoldPaise
+	}
+	for _, s := range sellers {
+		bySeller += s.SoldPaise
+	}
+	want := a.SubtotalPaise() + b.SubtotalPaise()
+	require.Equal(t, want, byProduct, "top products: the lines' value before tax")
+	require.Equal(t, want, bySeller, "sales by seller: the same measure, never the tax-included grand total")
+}
+
+// Review RG1-I5: a payment's business day is its instant at the company's offset, whatever the
+// database session's TimeZone (a managed Postgres in India often defaults to Asia/Kolkata).
+func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTimeZone(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	facts := adapters.NewHomeFacts(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	o := seedOrderAt(t, adapters.NewOrderRepository(pool, tx), tid, uuid.NewString(), time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
+	// 20:00 UTC on the 23rd is 01:30 on the 24th in the company's day (+05:30); 14:30 UTC on the
+	// 23rd is 20:00 there, still the 23rd.
+	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 100, time.Date(2026, 11, 23, 20, 0, 0, 0, time.UTC))
+	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 7, time.Date(2026, 11, 23, 14, 30, 0, 0, time.UTC))
+	want := []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7}, {Date: "2026-11-24", Paise: 100}}
+	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
+	for _, zone := range []string{"UTC", "Asia/Kolkata", "America/New_York"} {
+		require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+			ambient, ok := pg.TxFromContext(ctx)
+			require.True(t, ok)
+			_, err := ambient.Exec(ctx, "SET LOCAL TimeZone = '"+zone+"'")
+			require.NoError(t, err)
+			got, err := facts.CollectedByDay(ctx, tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 330)
+			require.NoError(t, err)
+			require.Equal(t, want, got, "session TimeZone %s", zone)
+			return nil
+		}))
+	}
 }
 
 func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {
@@ -186,6 +271,17 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	}
 }
 
+// planIndexes lists the indexes a JSON plan reads (for a failure message).
+func planIndexes(plan string) []string {
+	var out []string
+	for _, line := range strings.Split(plan, "\n") {
+		if _, after, ok := strings.Cut(line, `"Index Name": "`); ok {
+			out = append(out, strings.TrimSuffix(strings.TrimSpace(after), `",`))
+		}
+	}
+	return out
+}
+
 // The Home statements as the application runs them, under RLS: the month count and the
 // invoice queue are served by the tenant/state/created indexes, never a sequential scan.
 func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
@@ -201,49 +297,95 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	// the last week, the thirty days of credit terms and the invoice ageing from the newest of them.
 	newest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(realisticOrders * 40 * time.Minute)
 	monthFrom := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	named := map[string]any{
-		"tenant_id": tid.String(), "placed_from": monthFrom, "placed_to": monthFrom.AddDate(0, 1, 0), "cutoff": newest.AddDate(0, 0, -1),
-		"restrict_leads": false, "lead_ids": []string{}, "row_limit": int32(4),
-		"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
-		"due_cutoff": newest.AddDate(0, 0, -30), "cut_16": newest.AddDate(0, 0, -16), "cut_31": newest.AddDate(0, 0, -31), "cut_61": newest.AddDate(0, 0, -61),
-		"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "offset_minutes": int32(330),
+	// A rep's scope (review RG1-I3): 40 of the company's 1,000 customer leads, about 400 orders.
+	repLeads := make([]string, 0, 40)
+	for k := range 40 {
+		var id string
+		require.NoError(t, conn.QueryRow(t.Context(), `SELECT md5('gl' || $1::int)::uuid::text`, k).Scan(&id))
+		repLeads = append(repLeads, id)
 	}
-	// Each statement must be served by its own index, exactly: the month reads by the tenant/created
-	// range, the queues by the tenant/state/created one, the newest lists by the ordered walk of their
-	// index (no Sort node: the first rows are the answer), the money reads by the receivables and
-	// payments indexes added for them. The company is large enough that the planner has no tie to
-	// break: g5b's unique (tenant, number) index, the narrowest index of orders.orders, is never
-	// chosen here, so it needs no exception. No `enable_*` switch is set; a sequential scan fails.
-	noSort := map[string]bool{"HomeRecentOrders": true, "HomeOverdueReceivables": true, "HomeRecentPayments": true}
-	for name, indexes := range map[string][]string{
-		"HomeOrderStateCounts":      {"idx_orders_orders_tenant_created"},
-		"HomeQueues":                {"idx_orders_orders_tenant_state_created"},
-		"HomeRecentPaymentsOfLeads": {"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"},
-		"HomeRecentOrders":          {"idx_orders_orders_tenant_created"},
-		"HomeTopProducts":           {"idx_orders_orders_tenant_created"},
-		"HomeSalesBySeller":         {"idx_orders_orders_tenant_created"},
-		"HomeReceivablesTotals":     {"idx_orders_receivables_tenant_open_issued"},
-		"HomeOverdueReceivables":    {"idx_orders_receivables_tenant_open_issued"},
-		"HomeCollectedByDay":        {"idx_orders_payments_tenant_received"},
-		"HomeRecentPayments":        {"idx_orders_payments_tenant_received"},
-	} {
+	var someOrders []string
+	rows, err := conn.Query(t.Context(), `SELECT id::text FROM orders.orders WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 8`, tid.String())
+	require.NoError(t, err)
+	someOrders, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	named := func(restricted bool) map[string]any {
+		leads := []string{}
+		if restricted {
+			leads = repLeads
+		}
+		return map[string]any{
+			"tenant_id": tid.String(), "placed_from": monthFrom, "placed_to": monthFrom.AddDate(0, 1, 0), "cutoff": newest.AddDate(0, 0, -1),
+			"restrict_leads": restricted, "lead_ids": leads, "row_limit": int32(4), "order_ids": someOrders,
+			"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
+			"due_cutoff": newest.AddDate(0, 0, -30), "cut_16": newest.AddDate(0, 0, -16), "cut_31": newest.AddDate(0, 0, -31), "cut_61": newest.AddDate(0, 0, -61),
+			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": newest.AddDate(0, 0, -7),
+		}
+	}
+	// Each statement must be served by its own index, exactly, for the whole company AND for a rep's
+	// scope (every statement that takes restrict_leads is planned both ways): the month reads by the
+	// tenant/created range, the queues by the tenant/state/created one, the newest lists of the whole
+	// company by the ordered walk of their index (no Sort node: the first rows are the answer), the
+	// lists of a scope by its own leads (a top-N sort over the scope's orders, bounded by the scope),
+	// the money reads by the receivables and payments indexes added for them, the order names by the
+	// primary key. The company is large enough that the planner has no tie to break: g5b's unique
+	// (tenant, number) index, the narrowest index of orders.orders, is never chosen here, so it needs
+	// no exception. No `enable_*` switch is set; a sequential scan fails.
+	//
+	// A scope on the month reads (state counts, top products, sales by seller) is one shape per plan:
+	// the custom plan folds `NOT restrict_leads OR ...` and reads the scope's leads in the month
+	// through the lead index (bounded by the scope); the generic plan keeps the month range. Both
+	// are pinned exactly.
+	type gate struct {
+		indexes    []string
+		generic    []string // the generic plan's indexes, when they differ from the custom plan's
+		restricted bool     // planned with the rep's scope
+		noSort     bool
+	}
+	month, byLead := []string{"idx_orders_orders_tenant_created"}, []string{"idx_orders_orders_tenant_lead_created"}
+	gates := map[string][]gate{
+		"HomeOrderStateCounts":      {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
+		"HomeQueues":                {{indexes: []string{"idx_orders_orders_tenant_state_created"}}, {indexes: []string{"idx_orders_orders_tenant_state_created"}, restricted: true}},
+		"HomeRecentOrders":          {{indexes: month, noSort: true}},
+		"HomeRecentOrdersOfLeads":   {{indexes: byLead, restricted: true}},
+		"HomeRecentPayments":        {{indexes: []string{"idx_orders_payments_tenant_received"}, noSort: true}},
+		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"}, restricted: true}},
+		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
+		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
+		"HomeReceivablesTotals":     {{indexes: []string{"idx_orders_receivables_tenant_open_issued"}}, {indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true}},
+		"HomeOverdueReceivables": {
+			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true, noSort: true},
+		},
+		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true}},
+		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
+	}
+	for name, variants := range gates {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
-		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, st.Args(nil, named)...) },
-			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, st.Args(nil, named)...) },
-		} {
-			dbtx, err := conn.Begin(t.Context())
-			require.NoError(t, err)
-			got, err := plan(dbtx)
-			require.NoError(t, dbtx.Rollback(t.Context()))
-			require.NoError(t, err)
-			for _, index := range indexes {
-				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+		for _, g := range variants {
+			args := st.Args(nil, named(g.restricted))
+			for mode, plan := range map[string]func(pgx.Tx) (string, error){
+				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, args...) },
+				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, args...) },
+			} {
+				dbtx, err := conn.Begin(t.Context())
+				require.NoError(t, err)
+				got, err := plan(dbtx)
+				require.NoError(t, dbtx.Rollback(t.Context()))
+				require.NoError(t, err)
+				what := fmt.Sprintf("%s (%s, restricted=%v)", name, mode, g.restricted)
+				want := g.indexes
+				if mode == "generic" && g.generic != nil {
+					want = g.generic
+				}
+				for _, index := range want {
+					require.Contains(t, got, `"Index Name": "`+index+`"`, "%s does not use %s (it uses %v):\n%s", what, index, planIndexes(got), got)
+				}
+				if g.noSort {
+					require.NotContains(t, got, `"Node Type": "Sort"`, "%s sorts instead of walking its index in order:\n%s", what, got)
+				}
+				require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s seq-scans:\n%s", what, got)
 			}
-			if noSort[name] {
-				require.NotContains(t, got, `"Node Type": "Sort"`, "%s (%s) sorts instead of walking its index in order:\n%s", name, mode, got)
-			}
-			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}
 	}
 }

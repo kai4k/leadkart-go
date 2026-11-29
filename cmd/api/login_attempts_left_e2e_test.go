@@ -33,6 +33,32 @@ func TestE2E_Login_RefusalCountsDownTheTriesLeftForEveryAddressKind(t *testing.T
 	}
 }
 
+// Review RG1-C1 on the real chain: for a person with no membership a right password
+// counts like a wrong one, so the countdown never restarts, and the right password on
+// the tenth try is the 423 a wrong one gets.
+func TestE2E_Login_NoMembershipRightPasswordCountsLikeAWrongOne(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil)
+	var k loginKind
+	for _, c := range seedLoginKinds(t, f) {
+		if c.name == "no membership" {
+			k = c
+		}
+	}
+	for i := range person.MaxFailedLogins - 1 {
+		password := "Wrong-Password-1!"
+		if i%3 == 2 {
+			password = k.password
+		}
+		r := f.loginAs(t, k, password)
+		if got, want := decodeError(t, r.body).AttemptsLeft, person.MaxFailedLogins-1-i; r.status != http.StatusUnauthorized || got != want {
+			t.Fatalf("attempt %d: %d attempts_left %d (%s), want 401 with %d", i+1, r.status, got, r.body, want)
+		}
+	}
+	if r := f.loginAs(t, k, k.password); r.status != http.StatusLocked {
+		t.Fatalf("right password on the threshold attempt: %d %s, want 423", r.status, r.body)
+	}
+}
+
 // An address that is not an email never reaches a counter; it is told the countdown
 // of a first attempt, which is what any address shows before its first failure.
 func TestE2E_Login_MalformedEmailIsToldAFirstAttemptCountdown(t *testing.T) {

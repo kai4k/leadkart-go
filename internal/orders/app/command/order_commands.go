@@ -221,10 +221,12 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 		return fmt.Errorf("orders pack_order: %w", order.ErrStockExpired)
 	}
 	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		var customerLead string
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
 			if err := o.MarkPacked(cmd.PackedByMembership, now); err != nil {
 				return false, fmt.Errorf("pack: %w", err)
 			}
+			customerLead = o.CustomerLeadID().String()
 			return true, nil
 		}); err != nil {
 			return err
@@ -237,6 +239,7 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 		return h.enqueuer.EnqueueInTx(ctx, integrationevents.OrderPackedV1{
 			OrderID:               cmd.OrderID.String(),
 			TenantID:              cmd.TenantID.String(),
+			CustomerLeadID:        customerLead,
 			BoxCount:              cmd.BoxCount,
 			WeightGrams:           cmd.WeightGrams,
 			CarrierName:           cmd.CarrierName,

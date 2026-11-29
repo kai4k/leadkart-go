@@ -2,19 +2,27 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a few short statements.
 // arch-test:sql-contract — the Home read of dispatch (home_facts.sql), run on real Postgres under RLS.
-// arch-test:parallel-safe — every test mints a FRESH tenant_id and the table is RLS-scoped.
+// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+//   (set-based SQL) and gathers its statistics as the owner does.
+// arch-test:parallel-safe — the State tests mint FRESH tenant_ids on an RLS-scoped table and assert
+//   no plan; the plan gate is serial (it changes the shared statistics) and so runs before them.
 
 package adapters_test
 
 import (
+	"context"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -22,9 +30,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 )
 
-// seedNote writes one consignment note straight into the table (status and dates are the
-// point of the test, not the domain transitions).
-func seedNote(t *testing.T, tenantID, status string, created time.Time, expected, dispatched *time.Time) string {
+// seedNote writes one consignment note of the customer lead straight into the table (status
+// and dates are the point of the test, not the domain transitions) and returns its id.
+func seedNote(t *testing.T, tenantID, leadID, status string, created time.Time, expected, dispatched *time.Time) string {
 	t.Helper()
 	conn, err := dispatchPool(t).Acquire(t.Context())
 	require.NoError(t, err)
@@ -32,10 +40,10 @@ func seedNote(t *testing.T, tenantID, status string, created time.Time, expected
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tenantID)
 	id := uuid.NewString()
 	_, err = conn.Exec(t.Context(), `
-		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, status, carrier_name, docket_number, box_count, weight_grams,
+		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
 		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
-		VALUES ($1, $2, $3, $4, 'Speedline Cargo', 'D-1', 3, 1000, $5, $6, $7, $8)`,
-		id, tenantID, uuid.NewString(), status, expected, dispatched, created, uuid.NewString())
+		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9)`,
+		id, tenantID, uuid.NewString(), leadID, status, expected, dispatched, created, uuid.NewString())
 	require.NoError(t, err)
 	return id
 }
@@ -48,17 +56,19 @@ func TestHomeFacts_State_CountsWhatWaitsAndWhatIsOnTheRoad_AndListsTheFirstFew(t
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	ago := func(h int) time.Time { return now.Add(-time.Duration(h) * time.Hour) }
 	day := func(d int) *time.Time { v := now.AddDate(0, 0, d); return &v }
+	lead := uuid.NewString
 
-	oldWaiting := seedNote(t, tid, "pending", ago(30), nil, nil)
-	seedNote(t, tid, "pending", ago(2), nil, nil)
-	late := seedNote(t, tid, "dispatched", ago(80), day(-2), new(ago(70)))
-	seedNote(t, tid, "in_transit", ago(60), day(1), new(ago(50)))
-	seedNote(t, tid, "in_transit", ago(55), nil, new(ago(40)))
-	seedNote(t, tid, "delivered", ago(200), day(-5), new(ago(190)))
-	seedNote(t, tid, "failed", ago(200), nil, nil)
-	seedNote(t, other, "pending", ago(100), nil, nil)
+	oldLead := lead()
+	oldWaiting := seedNote(t, tid, oldLead, "pending", ago(30), nil, nil)
+	seedNote(t, tid, lead(), "pending", ago(2), nil, nil)
+	late := seedNote(t, tid, lead(), "dispatched", ago(80), day(-2), new(ago(70)))
+	seedNote(t, tid, lead(), "in_transit", ago(60), day(1), new(ago(50)))
+	seedNote(t, tid, lead(), "in_transit", ago(55), nil, new(ago(40)))
+	seedNote(t, tid, lead(), "delivered", ago(200), day(-5), new(ago(190)))
+	seedNote(t, tid, lead(), "failed", ago(200), nil, nil)
+	seedNote(t, other, lead(), "pending", ago(100), nil, nil)
 
-	got, err := facts.State(t.Context(), tenancy.ID(tid), now, ago(24), 2, 1)
+	got, err := facts.State(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, now, ago(24), 2, 1)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, got.ToSend)
 	require.EqualValues(t, 1, got.ToSendOver, "one waited longer than a day")
@@ -66,44 +76,177 @@ func TestHomeFacts_State_CountsWhatWaitsAndWhatIsOnTheRoad_AndListsTheFirstFew(t
 	require.EqualValues(t, 1, got.Late, "only the dispatched note past its expected date")
 	require.Len(t, got.Waiting, 1)
 	require.Equal(t, oldWaiting, got.Waiting[0].ID, "the oldest waiting first")
+	require.Equal(t, oldLead, got.Waiting[0].CustomerLeadID, "the unrestricted rows carry their lead too")
 	require.Len(t, got.Road, 2, "capped")
 	require.Equal(t, late, got.Road[0].ID, "the late one leads")
 	require.Equal(t, "Speedline Cargo", got.Road[0].Carrier)
 	require.False(t, got.Road[0].ExpectedAt.IsZero())
 }
 
-// The statements as the application runs them, under RLS, planned custom and generic.
-func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
+// Review RG1-C2 on RG2-I2's column: a restricted scope sees only the notes of its leads (the
+// note's own customer_lead_id, the binding of the dispatch list C-3, no order lookup); a scope
+// with no lead, or whose leads hold no note, sees none.
+func TestHomeFacts_State_UnderARestrictedScope_ReadsOnlyTheNotesOfItsLeads(t *testing.T) {
+	t.Parallel()
+	pool := dispatchPool(t)
+	tid := tenancy.ID(uuid.NewString())
+	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	mine, theirs := uuid.NewString(), uuid.NewString()
+	facts := adapters.NewHomeFacts(pool, pg.NewTransactor(pool))
+	road := seedNote(t, tid.String(), mine, "in_transit", now.Add(-50*time.Hour), new(now.AddDate(0, 0, -1)), new(now.Add(-40*time.Hour)))
+	waiting := seedNote(t, tid.String(), mine, "pending", now.Add(-2*time.Hour), nil, nil)
+	seedNote(t, tid.String(), theirs, "in_transit", now.Add(-60*time.Hour), new(now.AddDate(0, 0, -2)), new(now.Add(-50*time.Hour)))
+	seedNote(t, tid.String(), theirs, "pending", now.Add(-30*time.Hour), nil, nil)
+
+	got, err := facts.State(t.Context(), tid, homefacts.LeadRestriction{Restricted: true, LeadIDs: []string{mine}}, now, now.AddDate(0, 0, -1), 8, 3)
+	require.NoError(t, err)
+	require.Equal(t, homefacts.DispatchState{ToSend: 1, OnRoad: 1, Late: 1}, homefacts.DispatchState{ToSend: got.ToSend, ToSendOver: got.ToSendOver, OnRoad: got.OnRoad, Late: got.Late},
+		"only the caller's leads' notes are counted")
+	require.Len(t, got.Road, 1)
+	require.Equal(t, road, got.Road[0].ID)
+	require.Equal(t, mine, got.Road[0].CustomerLeadID, "the row names its own customer lead (review FG-M1)")
+	require.Len(t, got.Waiting, 1)
+	require.Equal(t, waiting, got.Waiting[0].ID)
+	require.Equal(t, mine, got.Waiting[0].CustomerLeadID)
+
+	all, err := facts.State(t.Context(), tid, homefacts.LeadRestriction{}, now, now.AddDate(0, 0, -1), 8, 3)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, all.OnRoad, "the whole company sees both")
+
+	none, err := facts.State(t.Context(), tid, homefacts.LeadRestriction{Restricted: true}, now, now.AddDate(0, 0, -1), 8, 3)
+	require.NoError(t, err)
+	require.Equal(t, homefacts.DispatchState{}, none, "a scope with no lead sees no note")
+	none, err = facts.State(t.Context(), tid, homefacts.LeadRestriction{Restricted: true, LeadIDs: []string{uuid.NewString()}}, now, now.AddDate(0, 0, -1), 8, 3)
+	require.NoError(t, err)
+	require.Equal(t, homefacts.DispatchState{}, none, "a scope whose leads hold no note sees no note")
+}
+
+// realisticNotes is the size of the company the plan gate reads: 5,000 consignment notes (about
+// 1% still open, the rest delivered or failed) of realisticLeads customers (five notes each),
+// among twenty other companies of 300.
+const (
+	realisticNotes = 5000
+	realisticLeads = 1000
+)
+
+// seedRealisticNotes fills the notes of a company the way a real one looks, beside twenty others,
+// as the schema owner, and gathers the planner statistics as the owner does (the application role
+// does not own the table, and PostgreSQL then skips its ANALYZE with only a warning). The rows go
+// away with the test and the statistics are gathered again without them, so they never change the
+// statistics another test reads. lead(k) is the company's k-th customer lead.
+func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
+	t.Helper()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	_, err = owner.Exec(ctx, `
+		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
+		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
+		SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('dl' || c.id || (g % c.leads))::uuid,
+		       CASE WHEN g % 100 = 0 THEN 'pending' WHEN g % 100 = 1 THEN 'in_transit' WHEN g % 100 = 2 THEN 'dispatched'
+		            WHEN g % 100 = 3 THEN 'failed' ELSE 'delivered' END,
+		       'Speedline Cargo', 'CN-' || g, 3, 1000,
+		       timestamptz '2026-01-01' + g * interval '80 minutes' + interval '5 days',
+		       timestamptz '2026-01-01' + g * interval '80 minutes' + interval '1 day',
+		       timestamptz '2026-01-01' + g * interval '80 minutes', md5('dm')::uuid
+		FROM (SELECT $1::uuid AS id, $2::int AS n, $3::int AS leads
+		      UNION ALL SELECT md5('do' || k)::uuid, 300, 60 FROM generate_series(1, 20) k) c
+		CROSS JOIN LATERAL generate_series(1, c.n) g`, tid, realisticNotes, realisticLeads)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM dispatch.consignment_notes
+			WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('do' || k)::uuid FROM generate_series(1, 20) k)`, tid)
+		_, _ = owner.Exec(done, "ANALYZE dispatch.consignment_notes")
+	})
+	_, err = owner.Exec(ctx, "ANALYZE dispatch.consignment_notes")
+	require.NoError(t, err)
+	return func(k int) string {
+		var id string
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dl' || $1::uuid || $2::text)::uuid::text`, tid, strconv.Itoa(k)).Scan(&id))
+		return id
+	}
+}
+
+// The Home statements as the application runs them, under RLS, planned custom and generic on a
+// realistic company, for every scope (RG1-C2 on RG2-I2's column), no `enable_*` switch set, a
+// sequential scan failing. The whole company reads its open notes through
+// idx_cn_tenant_status_created exactly. A scope (a rep's own: 30 of the company's 1,000
+// customers, 150 notes; a team's: 800) counts through exactly idx_cn_tenant_lead_open, the
+// partial index of the open notes by lead (review FG-M2: bounded by the scope's open queue,
+// about 1% of its history, under a custom and a generic plan alike; without it the generic
+// counts, which cannot see the lead array's size, walked every note the scope's leads ever had
+// and fetched each one's heap row to test the status), and lists its rows through that index
+// or the company's open notes (see below). The company keyset, idx_cn_tenant_lead_created (the
+// whole history), the (tenant, order) key or a sequential scan fails. A Sort over the rows
+// read is allowed: they are bounded.
+func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := dispatchPool(t)
 	tid := uuid.NewString()
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := range 120 {
-		status := []string{"pending", "dispatched", "delivered"}[i%3]
-		seedNote(t, tid, status, base.Add(time.Duration(i)*time.Hour), new(base.AddDate(0, 0, 5)), new(base))
+	lead := seedRealisticNotes(t, tid)
+	leads := func(n int) []string {
+		out := make([]string, 0, n)
+		for k := range n {
+			out = append(out, lead(k))
+		}
+		return out
 	}
+	own, team := leads(30), leads(800)
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)
 	defer conn.Release()
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
-	_, err = conn.Exec(t.Context(), "ANALYZE dispatch.consignment_notes")
-	require.NoError(t, err)
-	_, err = conn.Exec(t.Context(), "SET enable_seqscan = off")
-	require.NoError(t, err)
 
-	named := map[string]any{"tenant_id": tid, "now": base, "send_cutoff": base, "row_limit": int32(4)}
-	for _, name := range []string{"HomeDispatchCounts", "HomeRoadRows", "HomeWaitingRows"} {
-		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
-		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(nil, named)...) },
-			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(nil, named)...) },
-		} {
-			tx, err := conn.Begin(t.Context())
-			require.NoError(t, err)
-			got, err := plan(tx)
-			require.NoError(t, tx.Rollback(t.Context()))
-			require.NoError(t, err)
-			require.Contains(t, got, `"Index Name": "idx_cn_tenant_`, "%s (%s):\n%s", name, mode, got)
-			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
+	newest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(realisticNotes * 80 * time.Minute)
+	company, scoped := []string{"idx_cn_tenant_status_created"}, []string{"idx_cn_tenant_lead_open"}
+	cases := []struct {
+		scope string
+		ofLds bool // the lead-scoped twin of each statement
+		leads []string
+		allow []string // the plan reads exactly one of these indexes, custom and generic
+	}{
+		{"whole company", false, nil, company},
+		{"own scope", true, own, scoped},
+		{"team scope", true, team, scoped},
+	}
+	for _, tc := range cases {
+		named := map[string]any{"tenant_id": tid, "now": newest, "send_cutoff": newest.AddDate(0, 0, -1), "row_limit": int32(8)}
+		if tc.ofLds {
+			named["lead_ids"] = tc.leads
+		}
+		for _, base := range []string{"HomeDispatchCounts", "HomeRoadRows", "HomeWaitingRows"} {
+			name := base
+			allow := tc.allow
+			if tc.ofLds {
+				name += "OfLeads"
+				// The row statements have two ways in, and the planner breaks the tie either way from one
+				// ANALYZE and one plan mode to the next: the scope's open notes (idx_cn_tenant_lead_open)
+				// or the company's open notes by status and age, filtered by lead (the pending keyset
+				// already walks them in the order the rows are listed, so it stops at the row limit).
+				// Both are bounded by open notes (about 1% of the history), never by a lead's whole
+				// history: idx_cn_tenant_lead_created, the company keyset and a sequential scan fail.
+				if base != "HomeDispatchCounts" {
+					allow = []string{"idx_cn_tenant_status_created", "idx_cn_tenant_lead_open"}
+				}
+			}
+			st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
+			args := st.Args(nil, named)
+			for mode, plan := range map[string]func(pgx.Tx) (string, error){
+				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, args...) },
+				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
+			} {
+				tx, err := conn.Begin(t.Context())
+				require.NoError(t, err)
+				got, err := plan(tx)
+				require.NoError(t, tx.Rollback(t.Context()))
+				require.NoError(t, err)
+				// the plan text binds 800 ids for a team: name the indexes, not the whole plan
+				read := pgtest.IndexNames(got)
+				assert.True(t, len(read) == 1 && slices.Contains(allow, read[0]),
+					"%s, %s (%s) reads %v, want exactly one of %v", name, tc.scope, mode, read, allow)
+				assert.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s, %s (%s) seq-scans", name, tc.scope, mode)
+			}
 		}
 	}
 }

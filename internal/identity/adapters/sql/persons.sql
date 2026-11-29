@@ -12,7 +12,7 @@ INSERT INTO identity.persons (
     pending_email_change_expires_at,
     created_by_person_id,
     must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    password_reset_failed_attempts
+    password_reset_failed_attempts, password_reset_requested_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11,
@@ -20,7 +20,7 @@ INSERT INTO identity.persons (
     $14, $15, $16,
     $17,
     $18, $19, $20, $21,
-    $22
+    $22, $23
 );
 
 -- name: GetPersonByID :one
@@ -32,7 +32,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = $1;
 
@@ -51,7 +51,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -74,7 +74,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE;
@@ -91,7 +91,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
@@ -104,7 +104,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  email = $1;
 
@@ -148,7 +148,8 @@ SELECT p.id                              AS person_id,
        p.locked_until,
        p.last_failed_login_at,
        p.password_reset_failed_attempts,
-       m.id                              AS membership_id,
+       p.password_reset_requested_at,
+       m.id                             AS membership_id,
        m.tenant_id,
        m.status                          AS membership_status,
        m.joined_at,
@@ -175,7 +176,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  password_reset_token_hash = $1;
 
@@ -189,7 +190,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts
+       password_reset_failed_attempts, password_reset_requested_at
 FROM   identity.persons
 WHERE  pending_email_change_token_hash = $1;
 
@@ -218,7 +219,8 @@ SET    email                            = $2,
        failed_login_count               = $17,
        locked_until                     = $18,
        last_failed_login_at             = $19,
-       password_reset_failed_attempts   = $20
+       password_reset_failed_attempts   = $20,
+       password_reset_requested_at      = $21
 WHERE  id = $1;
 
 -- name: RegisterPersonSuccessfulLogin :one

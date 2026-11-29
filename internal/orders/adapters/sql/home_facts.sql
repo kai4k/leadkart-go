@@ -80,7 +80,12 @@ LIMIT  sqlc.arg('row_limit');
 -- name: HomeCollectedByDay :many
 -- What came in per business day over [received_from, received_to): the payments window
 -- is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
-SELECT ((p.received_at + (sqlc.arg('offset_minutes')::int * interval '1 minute'))::date)::date AS day,
+-- The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
+-- the commerce policy's offset, the conversion of the orders list's placed days too):
+-- day_zero is the first instant of a business day, and a payment's day is the whole days
+-- since it (a fixed UTC offset has 24-hour days). No timestamptz is cast to a date, so the
+-- database session's TimeZone never matters (review RG1-I5).
+SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
        sum(p.amount_paise)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
@@ -106,15 +111,24 @@ ORDER  BY p.received_at DESC, p.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentPaymentsOfLeads :many
--- The same list for a restricted scope: the orders of the caller's customer leads
--- (idx_orders_orders_tenant_lead_created), then their payments (idx_orders_payments_tenant_order_received).
-SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
-FROM   orders.orders o
-JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
-WHERE  o.tenant_id = sqlc.arg('tenant_id')
-AND    o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
-AND    p.kind <> 'refund'
-ORDER  BY p.received_at DESC, p.id DESC
+-- The same list for a restricted scope: for each of the caller's customer leads, its orders
+-- (idx_orders_orders_tenant_lead_created) and their payments
+-- (idx_orders_payments_tenant_order_received), its newest row_limit; then the newest row_limit
+-- of those. Per lead, so the planner can never trade it for a walk of the company's newest
+-- payments filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders.
+SELECT x.id, x.customer_lead_id, x.amount_paise, x.received_at
+FROM   unnest(sqlc.arg('lead_ids')::uuid[]) AS l(id)
+CROSS  JOIN LATERAL (
+    SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+    FROM   orders.orders o
+    JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+    WHERE  o.tenant_id = sqlc.arg('tenant_id')
+    AND    o.customer_lead_id = l.id
+    AND    p.kind <> 'refund'
+    ORDER  BY p.received_at DESC, p.id DESC
+    LIMIT  sqlc.arg('row_limit')
+) x
+ORDER  BY x.received_at DESC, x.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeTopProducts :many
@@ -135,17 +149,30 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeOrderCustomers :many
 -- The customer and size of the given orders (the few a Dispatch list names): a primary-key
--- lookup per id, never one call per row.
-SELECT id, customer_lead_id, state, grand_total_paise,
-       jsonb_array_length(confirmed_items)::bigint AS item_count,
-       created_at
-FROM   orders.orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    id = ANY(sqlc.arg('order_ids')::uuid[]);
+-- lookup per id (orders_pkey), never one call per row. Under a restricted scope an order
+-- outside the caller's leads is left out (review RG1-C2, defence in depth: the Dispatch
+-- rows are read inside the scope already); the lead check is a filter on the one row the
+-- primary key found. Driven by the ids, one probe each (the LIMIT keeps the planner from
+-- flattening the probe): as `id = ANY($ids)` the generic plan sometimes walked the
+-- company's idx_orders_orders_tenant_created instead (review RG1-I4).
+SELECT o.id, o.customer_lead_id, o.state, o.grand_total_paise, o.item_count, o.created_at
+FROM   unnest(sqlc.arg('order_ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, customer_lead_id, state, grand_total_paise,
+           jsonb_array_length(confirmed_items)::bigint AS item_count,
+           created_at
+    FROM   orders.orders
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    id = x.id
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    LIMIT  1
+) o;
 
 -- name: HomeSalesBySeller :many
--- What each team member's orders of the month sold for, best first.
-SELECT created_by_membership_id, (sum(grand_total_paise))::bigint AS sold_paise
+-- What each team member's orders of the month sold for, best first: the value of the lines
+-- before tax (subtotal_paise = quantity x sale price summed), the measure HomeTopProducts uses,
+-- so the team numbers and the top-products bars of one month compare (review RG1-M9).
+SELECT created_by_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    created_at >= sqlc.arg('placed_from')::timestamptz
@@ -157,12 +184,33 @@ ORDER  BY sold_paise DESC, created_by_membership_id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentOrders :many
--- The newest orders placed: served by idx_orders_orders_tenant_created, newest first.
+-- The newest orders placed in the whole company: idx_orders_orders_tenant_created, newest
+-- first (the walk stops at the limit).
 SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
        jsonb_array_length(confirmed_items)::bigint AS item_count,
        created_at
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeRecentOrdersOfLeads :many
+-- The same list for a restricted scope (review RG1-I3): for each of the caller's customer
+-- leads its newest row_limit orders through idx_orders_orders_tenant_lead_created (a short
+-- ordered walk per lead), then the newest row_limit of those. Never a walk of the company's
+-- newest orders filtered row by row: a rep with few or no recent orders would read the whole
+-- history to find them. At most leads x row_limit rows are read, whatever the company's size.
+SELECT o.id, o.number_seq, o.customer_lead_id, o.state, o.grand_total_paise, o.item_count, o.created_at
+FROM   unnest(sqlc.arg('lead_ids')::uuid[]) AS l(id)
+CROSS  JOIN LATERAL (
+    SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
+           jsonb_array_length(confirmed_items)::bigint AS item_count,
+           created_at
+    FROM   orders.orders
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    customer_lead_id = l.id
+    ORDER  BY created_at DESC, id DESC
+    LIMIT  sqlc.arg('row_limit')
+) o
+ORDER  BY o.created_at DESC, o.id DESC
 LIMIT  sqlc.arg('row_limit');

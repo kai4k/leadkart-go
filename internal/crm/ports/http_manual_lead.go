@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -23,31 +24,40 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req CreateLeadRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields() // a field the route does not take is refused, never silently dropped
+		if err := dec.Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON, or names a field this route does not take")
 			return
 		}
 		assignee := ""
 		if req.AssigneeMembershipID != "" {
 			if assignee, ok = authn.CanonicalID(req.AssigneeMembershipID); !ok {
-				writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee_membership_id must be a UUID")
 				return
 			}
+		}
+		// Handing the new lead to someone else is an assignment: it needs crm.leads.assign, as
+		// POST /assign does (RG2-M5); crm.leads.manage alone creates leads for the caller only.
+		if assignee != "" && !strings.EqualFold(assignee, c.MembershipID) &&
+			!authn.Satisfies(r.Context(), permission.IdentityPermissions.Crm.Leads.Assign) {
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, "assigning the lead to someone else needs crm.leads.assign")
+			return
 		}
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		id, err := a.Commands.CreateLead.Handle(r.Context(), command.CreateLeadCommand{
@@ -59,16 +69,16 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 			},
 			CreatedByMembershipID: c.MembershipID,
 			AssigneeMembershipID:  assignee,
-			EligibleAssignee:      assigneeEligibility(a, ls, tid),
+			Scope:                 ls,
 		})
 		if err != nil {
 			if !writeLeadEditError(w, r, ls, err) {
 				log.ErrorContext(r.Context(), "crm: create lead", "err", err)
-				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			}
 			return
 		}
-		writeJSON(w, http.StatusCreated, CreateLeadResponse{ID: id.String()})
+		httpanswer.WriteJSON(w, http.StatusCreated, CreateLeadResponse{ID: id.String()})
 	})
 }
 
@@ -79,7 +89,7 @@ func handleUpdateLead(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -89,25 +99,25 @@ func handleUpdateLead(log *slog.Logger, a app.Application) http.Handler {
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req UpdateLeadRequest
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON, or names a field this route does not edit")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON, or names a field this route does not edit")
 			return
 		}
 		patch := req.patch()
 		if patch.IsEmpty() {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "send at least one field to change")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "send at least one field to change")
 			return
 		}
 		ls, err := resolveScope(r.Context(), a)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		err = a.Commands.UpdateLeadProfile.Handle(r.Context(), command.UpdateLeadProfileCommand{
@@ -152,17 +162,17 @@ func (q UpdateLeadRequest) patch() crmlead.ProfilePatch {
 func writeLeadEditError(w http.ResponseWriter, r *http.Request, ls leadscope.Scope, err error) bool {
 	switch {
 	case errors.Is(err, command.ErrLeadNotFound):
-		writeError(w, http.StatusNotFound, errCodeLeadNotFound, "")
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 	case errors.Is(err, command.ErrDuplicatePhone):
 		writeDuplicatePhone(w, r, ls, err)
 	case errors.Is(err, crmlead.ErrPhoneTaken):
-		writeError(w, http.StatusConflict, errCodeDuplicatePhone, "another lead of the company already holds this phone")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeDuplicatePhone, "another lead of the company already holds this phone")
 	case errors.Is(err, command.ErrAssigneeNotEligible):
-		writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
 	case errors.Is(err, crmlead.ErrInvalid):
-		writeError(w, http.StatusUnprocessableEntity, profileErrorCode(err), err.Error())
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, profileErrorCode(err), err.Error())
 	default:
 		return false
 	}
@@ -192,7 +202,7 @@ func profileErrorCode(err error) string {
 // that the number is taken.
 func writeDuplicatePhone(w http.ResponseWriter, r *http.Request, ls leadscope.Scope, err error) {
 	body := errorResponse{
-		Type: "https://leadkart.api/errors/" + errCodeDuplicatePhone, Title: http.StatusText(http.StatusConflict),
+		Type: httpanswer.ProblemType(errCodeDuplicatePhone), Title: http.StatusText(http.StatusConflict),
 		Status: http.StatusConflict, Detail: "another lead of the company already holds this phone",
 		Error: errCodeDuplicatePhone, Message: "another lead of the company already holds this phone",
 	}
@@ -200,5 +210,5 @@ func writeDuplicatePhone(w http.ResponseWriter, r *http.Request, ls leadscope.Sc
 		authn.Satisfies(r.Context(), permission.IdentityPermissions.Crm.Leads.Read) && ls.Allows(dup.ExistingAssigneeMembershipID) {
 		body.ExistingLeadID = dup.ExistingLeadID.String()
 	}
-	writeJSON(w, http.StatusConflict, body)
+	httpanswer.WriteJSON(w, http.StatusConflict, body)
 }

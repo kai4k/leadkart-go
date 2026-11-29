@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -41,22 +42,22 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		var req BulkReassignWorkItemsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
 		cmd, parsed, bad := bulkCommand(req, tenant.ID(effTenant), c.MembershipID)
 		if bad != nil {
-			writeError(w, bad.Status, bad.Code, bad.Message)
+			httpanswer.WriteProblem(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -64,11 +65,11 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 		if cmd.FromAssignee != "" && !scope.Allows(cmd.FromAssignee) {
-			writeError(w, http.StatusForbidden, errCodeForbidden, "from_assignee_membership_id is outside your scope")
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, "from_assignee_membership_id is outside your scope")
 			return
 		}
 		if bad := parsed.Validate(); bad != nil {
-			writeError(w, bad.Status, bad.Code, bad.Message)
+			httpanswer.WriteProblem(w, bad.Status, bad.Code, bad.Message)
 			return
 		}
 		cmd.OnlyVisibleTo = visibilityOf(scope, c.MembershipID)
@@ -78,24 +79,24 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 		switch {
 		// ADR 0076 W5: unknown, inactive and outside-the-scope targets are one answer
 		case errors.Is(err, command.ErrForbiddenReassign), errors.Is(err, command.ErrInvalidAssignee):
-			writeError(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
 			return
 		case errors.Is(err, bulktransfer.ErrSelection):
-			writeError(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "tasks: bulk reassign work items", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		resp := BulkReassignWorkItemsResponse{BatchID: out.BatchID, Assigned: out.Assigned, Skipped: make([]BulkReassignSkipped, 0, len(out.Skipped)), Remaining: out.Remaining}
 		for _, s := range out.Skipped {
 			resp.Skipped = append(resp.Skipped, BulkReassignSkipped{WorkItemID: s.ID.String(), Code: s.Code})
 		}
-		writeJSON(w, http.StatusOK, resp)
+		httpanswer.WriteJSON(w, http.StatusOK, resp)
 	})
 }
 
@@ -107,7 +108,7 @@ func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Han
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		tid := tenant.ID(effTenant)
@@ -118,28 +119,27 @@ func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Han
 		params := r.URL.Query()
 		cursor, err := pagination.Decode(params.Get("cursor"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return
 		}
-		pageSize, err := pagination.ParsePageSize(params.Get("page_size"))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, errCodeInvalidPageSize, err.Error())
+		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+		if !ok {
 			return
 		}
 		// the task's scope decides: one the caller cannot see is 404, before anything is read
 		if _, err := readWorkItemDto(r.Context(), a, tid, id); err != nil {
 			if errors.Is(err, query.ErrWorkItemNotFound) {
-				writeError(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
+				httpanswer.WriteProblem(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
 			} else {
 				log.ErrorContext(r.Context(), "tasks: work item scope check", "err", err)
-				writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			}
 			return
 		}
 		page, err := a.Queries.ListAssignments.Handle(r.Context(), query.ListAssignmentsQuery{TenantID: tid, WorkItemID: id, Cursor: cursor, PageSize: pageSize})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: list work item assignments", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
 		out := ListWorkItemAssignmentsResponse{Items: make([]WorkItemAssignmentDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
@@ -149,7 +149,7 @@ func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Han
 				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -160,12 +160,12 @@ func handleHandoverSummary(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
-			writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
 		member, ok := authn.CanonicalID(r.URL.Query().Get("assignee"))
 		if !ok {
-			writeError(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee must be a UUID")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee must be a UUID")
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
@@ -173,16 +173,16 @@ func handleHandoverSummary(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if !scope.Allows(member) {
-			writeError(w, http.StatusForbidden, errCodeForbidden, "assignee is outside your scope")
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, "assignee is outside your scope")
 			return
 		}
 		v, err := a.Queries.HandoverSummary.Handle(r.Context(), query.HandoverSummaryQuery{TenantID: tenant.ID(effTenant), Member: member})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: handover summary", "err", err)
-			writeError(w, http.StatusInternalServerError, errCodeInternalError, "")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		writeJSON(w, http.StatusOK, HandoverSummaryResponse{
+		httpanswer.WriteJSON(w, http.StatusOK, HandoverSummaryResponse{
 			AssigneeMembershipID: member,
 			Open:                 v.Pending + v.InProgress + v.Overdue,
 			OpenByState:          map[string]int{"pending": v.Pending, "in_progress": v.InProgress, "overdue": v.Overdue},

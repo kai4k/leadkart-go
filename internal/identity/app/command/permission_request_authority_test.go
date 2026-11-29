@@ -52,6 +52,17 @@ func newPRWorld(t *testing.T) *prWorld {
 		}
 		return m.ReportsTo()
 	})
+	w.reqs.RankLookup(func(id membership.ID) int {
+		m, err := w.members.GetByID(t.Context(), awTenant, id)
+		if err != nil {
+			return authority.RankNone.Int()
+		}
+		roles, err := w.roles.GetByIDsIncludingInactive(t.Context(), awTenant, m.RoleAssignments())
+		if err != nil {
+			return authority.RankNone.Int()
+		}
+		return authority.RankOf(roles).Int()
+	})
 	w.queue = command.NewListDecidablePermissionRequestsHandler(fakeUoW{}, w.reqs, w.members, w.roles, p, awClock)
 	return w
 }

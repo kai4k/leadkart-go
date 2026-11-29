@@ -33,7 +33,7 @@ type StateCount struct {
 }
 
 // OrderRow is one order as a Home row shows it. Customer names are not here: the
-// order knows its customer lead, CRM knows the name ([LeadNamer]).
+// order knows its customer lead, CRM knows the name (leadcontact.ContactReader).
 type OrderRow struct {
 	ID string
 	// Number is the order's human number as people say it (SO-0412).
@@ -143,20 +143,24 @@ type OrdersFacts interface {
 	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
 	// Customers answers, for each order id, the order's customer lead and size (the
 	// company's own orders, for the Dispatch rows): a primary-key lookup per id, one call.
-	Customers(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]OrderRow, error)
+	// An order outside the lead restriction is left out (defence in depth: the Dispatch
+	// rows are already read inside it).
+	Customers(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, orderIDs []string) (map[string]OrderRow, error)
 }
 
-// Consignment is one consignment note as a Home row shows it. The customer is not here:
-// the note knows its order, Orders knows the customer ([OrdersFacts.Customers]).
+// Consignment is one consignment note as a Home row shows it. The note carries its own
+// customer lead (the order's, fixed when the note is made), so a row is named without a
+// read of the order; the order is read only for its size ([OrdersFacts.Customers]).
 type Consignment struct {
-	ID           string
-	OrderID      string
-	Carrier      string
-	Docket       string
-	Boxes        int64
-	ExpectedAt   time.Time // zero when no delivery date was given
-	DispatchedAt time.Time // zero while it has not left
-	CreatedAt    time.Time
+	ID             string
+	OrderID        string
+	CustomerLeadID string
+	Carrier        string
+	Docket         string
+	Boxes          int64
+	ExpectedAt     time.Time // zero when no delivery date was given
+	DispatchedAt   time.Time // zero while it has not left
+	CreatedAt      time.Time
 }
 
 // DispatchState is the open work of Dispatch: what waits to be sent and what is on the road.
@@ -174,9 +178,11 @@ type DispatchState struct {
 
 // DispatchReader is what Dispatch states about its own consignment notes for the Home.
 type DispatchReader interface {
-	// State reads the open consignment notes as of now; sendCutoff is the instant before
-	// which a waiting note has waited too long. At most roadRows and waitingRows rows.
-	State(ctx context.Context, tenantID tenancy.ID, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
+	// State reads the open consignment notes as of now, inside the lead restriction (the
+	// notes of the orders of those leads, the scope of the dispatch list, ADR 0076 N-9);
+	// sendCutoff is the instant before which a waiting note has waited too long. At most
+	// roadRows and waitingRows rows.
+	State(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, now, sendCutoff time.Time, roadRows, waitingRows int) (DispatchState, error)
 }
 
 // Stock alert kinds.
@@ -258,8 +264,11 @@ type PendingRequest struct {
 
 // Approvals are the permission requests waiting for a decision.
 type Approvals struct {
-	Count int64
-	// Oldest are the longest-waiting few, oldest first.
+	// Count is how many requests the caller may decide (the queue's own rule, review FA-I4),
+	// counted up to the queue's window: exact up to it, a floor when CountCapped.
+	Count       int64
+	CountCapped bool
+	// Oldest are the longest-waiting few of the counted requests, oldest first.
 	Oldest []PendingRequest
 }
 
@@ -269,29 +278,29 @@ type MemberName struct {
 	Name     string
 }
 
+// ApprovalQueue is the caller's own approver queue, bound to them by the port (review
+// RG1-I2): the pending permission requests the caller may decide under exactly the rules of
+// the queue GET /permission-requests?role=approver opens (a decider below the Admin tier
+// sees only the requests of members who report to them; a request they may not deny is
+// left out; never their own). The Home's count is that queue's length.
+type ApprovalQueue interface {
+	// Decides reports whether the caller may decide any request at all (the queue's own
+	// pre-check: false for an impersonation session or a member with no deciding authority).
+	Decides() bool
+	// Decidable counts the requests the caller may decide and returns the longest-waiting few
+	// of them, oldest first: one bounded read of one set, so the count and the rows agree
+	// (review FA-I4) and its cost does not grow with the queue (review FG-I1): beyond the cap
+	// the count is a floor.
+	Decidable(ctx context.Context, tenantID tenancy.ID, rows int) (Approvals, error)
+}
+
 // IdentityReader is what Identity states about the company's people for the Home.
 type IdentityReader interface {
-	// PendingApprovals reads the permission requests waiting for a decision, leaving out the
-	// caller's own (nobody decides their own), at most rows of them.
-	PendingApprovals(ctx context.Context, tenantID tenancy.ID, callerMembershipID string, rows int) (Approvals, error)
 	// MemberNames answers the name and person of each membership id of the company, any
 	// status (a leaver's name still resolves). One call per Home.
 	MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]MemberName, error)
 	// ActiveMembers counts the company's active members.
 	ActiveMembers(ctx context.Context, tenantID tenancy.ID) (int64, error)
-}
-
-// LeadName is how a lead is named on a Home row.
-type LeadName struct {
-	Name string
-	City string
-}
-
-// LeadNamer is what CRM states about its own leads for the Home: their names.
-type LeadNamer interface {
-	// Names answers the name and city of each lead id that exists in the tenant. One
-	// call per Home, with every id its rows need: never one per row.
-	Names(ctx context.Context, tenantID tenancy.ID, leadIDs []string) (map[string]LeadName, error)
 }
 
 // CompanyNamer is what Identity states about the company for the Home: its name.
