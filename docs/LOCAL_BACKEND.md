@@ -28,6 +28,8 @@ LEADKART_HTTP__TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16,127.0.0.1/32,::1/128
 # Relaxed limits so Playwright runs from one address do not throttle themselves (section 6).
 LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE=600
 LEADKART_RATE_LIMIT__LOGIN__BURST=200
+LEADKART_RATE_LIMIT__LOGIN_CLIENT__PER_MINUTE=600
+LEADKART_RATE_LIMIT__LOGIN_CLIENT__BURST=200
 LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE=1200
 LEADKART_RATE_LIMIT__REFRESH__BURST=200
 LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE=60
@@ -234,14 +236,19 @@ The `.env` block in section 1 relaxes what can be relaxed, with values that pass
 
 | Setting | Default | Local value | Why |
 |---|---|---|---|
-| `LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE` / `BURST` | 30 / 10 | 600 / 200 | every test signs in |
-| `LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE` / `BURST` | 120 / 30 | 1200 / 200 | silent refresh |
+| `LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE` / `BURST` | 6 / 12 (per address and account) | 600 / 200 | a test signs one persona in many times |
+| `LEADKART_RATE_LIMIT__LOGIN_CLIENT__PER_MINUTE` / `BURST` | 300 / 60 (per address, every account) | 600 / 200 | every test signs in, from one address |
+| `LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE` / `BURST` | 300 / 60 | 1200 / 200 | silent refresh |
 | `LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE` / `BURST` | 5 / 5 (per person) | 60 / 30 | the persona set-up rotates passwords |
 | `LEADKART_ARGON2__MAX_PER_CLIENT` | 2 slots (+ up to 8 waiting) | 8 | parallel workers sign in at once |
 | `LEADKART_ARGON2__QUEUE_TIMEOUT` | 2s | 10s | a waiting sign-in is served instead of `503 service_busy` |
 
-Effect observed with these values: 40 consecutive logins from the host all answered `200`
-(the defaults throttle after a burst of 10). Other per-route limits (password reset request,
+Effect observed with these values: 40 consecutive logins from the host all answered `200`.
+Sign-in counts per (address, account) under a per-address ceiling (ADR 0068 D11 addendum),
+so relax `LOGIN` and `LOGIN_CLIENT` together: a `docker/.env` that relaxes only `LOGIN` still
+boots, but every sign-in from the host then meets the default ceiling (300 a minute, burst 60).
+With the defaults, ten wrong passwords for one persona reach the `423` lock before any `429`.
+Other per-route limits (password reset request,
 reset, email-change confirm, tenant registration) keep their defaults; the same
 `LEADKART_RATE_LIMIT__<ROUTE>__PER_MINUTE` / `__BURST` variables are passed through for
 them. **The global per-client limiter (10 requests/s, burst 60) is fixed in `cmd/api` and

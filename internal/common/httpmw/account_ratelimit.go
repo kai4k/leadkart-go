@@ -1,0 +1,117 @@
+package httpmw
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/email"
+)
+
+// AccountKeyer names the account a credential request is about, as an opaque key that
+// is never the account name itself. "" means the request names none the route can read
+// (a malformed body): the pair limit then does not apply and the route's per-client
+// ceiling alone counts the request.
+type AccountKeyer func(r *http.Request) string
+
+// AccountRateLimits maps exact "METHOD /path" keys to the per-(client, account) bucket
+// of a credential route whose body names an account (sign-in, password-reset request).
+// The same route's [RouteRateLimits] entry is then its per-client ceiling over every
+// account together. This is the Auth0 / Okta brute-force shape: an office or a mobile
+// carrier's shared address (CGNAT) is not one bucket for everyone behind it, one
+// account from one source still meets a limit sized to reach the account lockout, and
+// many accounts from one source (credential stuffing) meet the ceiling.
+type AccountRateLimits map[string]LimiterConfig
+
+// JSONEmailAccount is the [AccountKeyer] of a route whose JSON body names the account in
+// its "email" field (POST /auth/login, POST /auth/request-password-reset). The key is
+// the hex of the address's [email.Pseudonymizer] stand-in, taken over what was typed
+// whether or not it parses as an address, so the pair limit treats unknown accounts,
+// known accounts and non-addresses alike and its 429 reveals none of them. The body is
+// read through the chain's cap and put back, so the handler reads exactly the bytes the
+// client sent; a body that is not a JSON object with a string "email" (one the handler
+// refuses as malformed) names no account.
+func JSONEmailAccount(p email.Pseudonymizer) AccountKeyer {
+	return func(r *http.Request) string {
+		body, ok := peekBody(r, DefaultMaxBodyBytes)
+		if !ok {
+			return ""
+		}
+		var named struct {
+			Email string `json:"email"`
+		}
+		// A Decoder reads the first JSON value exactly as the handlers do (trailing
+		// bytes ignored, field names matched the same way), so the account read here is
+		// the one the handler acts on.
+		if err := json.NewDecoder(bytes.NewReader(body)).Decode(&named); err != nil {
+			return ""
+		}
+		return hex.EncodeToString(p.OfInput(named.Email))
+	}
+}
+
+// replayBody is a request body that yields the bytes already read, then the rest.
+type replayBody struct {
+	io.Reader
+	io.Closer
+}
+
+// peekBody reads at most limit bytes of the body and puts them back in front of
+// whatever was not read, so the next reader sees the body unchanged (and, past the
+// chain's [BodyLimit], the same error). ok is false when the body is longer than limit
+// or a read failed.
+func peekBody(r *http.Request, limit int64) ([]byte, bool) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil, true
+	}
+	buf, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	r.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(buf), r.Body), Closer: r.Body}
+	if err != nil || int64(len(buf)) > limit {
+		return nil, false
+	}
+	return buf, true
+}
+
+// accountRateLimit applies the per-(client, account) buckets. The pair key is the
+// client key and the account key together; a request with neither is passed on (the
+// ceiling has already counted it).
+//
+// Unlike the other limiters, a full pair map does not refuse a new pair: one source can
+// make up accounts far faster than it can make up addresses, so failing closed here
+// would let a single address lock every office out of sign-in. A new pair at the cap is
+// passed on to the handler, still counted by the per-client ceiling, the /48 block
+// bucket and the account lockout.
+func accountRateLimit(routes AccountRateLimits, client LimiterKeyer, account AccountKeyer, now func() time.Time) Middleware {
+	limiters := make(map[string]*KeyedLimiter, len(routes))
+	for route, cfg := range routes {
+		limiters[route] = newKeyedLimiter(cfg, now)
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			l, ok := limiters[r.Method+" "+r.URL.Path]
+			if !ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			c := client(r)
+			if c == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			a := account(r)
+			if a == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			allowed, wait, capped := l.allowAt(LimiterKey(string(c)+" "+a), l.now())
+			if !allowed && !capped {
+				writeRateLimited(w, retryAfterSeconds(wait))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}

@@ -2,10 +2,7 @@ package adapters
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,15 +27,16 @@ const phantomKeyLabel = "leadkart/identity/login-phantom-failures/v1"
 // replica, and concurrent attempts are serialised by the row lock exactly as for
 // a real account.
 //
-// The key is HMAC-SHA-256(derived key, canonical email). The derived key is
-// HMAC-SHA-256(serverSecret, label): an attacker who can read the table learns no
+// The key is the address's [email.Pseudonymizer] stand-in under phantomKeyLabel:
+// HMAC-SHA-256(derived key, canonical email), the derived key being
+// HMAC-SHA-256(serverSecret, label). An attacker who can read the table learns no
 // address and cannot test a guess without the server secret, and no plain or
 // unsalted hash of a non-user's email is ever stored.
 type PhantomLockoutRepository struct {
-	pool *pgxpool.Pool
-	tx   *pg.Transactor
-	q    *db.Queries
-	key  []byte
+	pool  *pgxpool.Pool
+	tx    *pg.Transactor
+	q     *db.Queries
+	pseud email.Pseudonymizer
 }
 
 // NewPhantomLockoutRepository wires the repository. serverSecret must be a
@@ -48,17 +46,11 @@ func NewPhantomLockoutRepository(pool *pgxpool.Pool, tx *pg.Transactor, serverSe
 	if len(serverSecret) == 0 {
 		panic("adapters: NewPhantomLockoutRepository serverSecret required")
 	}
-	mac := hmac.New(sha256.New, serverSecret)
-	mac.Write([]byte(phantomKeyLabel))
-	return &PhantomLockoutRepository{pool: pool, tx: tx, q: db.New(pool), key: mac.Sum(nil)}
+	return &PhantomLockoutRepository{pool: pool, tx: tx, q: db.New(pool), pseud: email.NewPseudonymizer(serverSecret, phantomKeyLabel)}
 }
 
-// rowKey is the table key of an address: the HMAC of its canonical form.
-func (r *PhantomLockoutRepository) rowKey(e email.Address) []byte {
-	mac := hmac.New(sha256.New, r.key)
-	mac.Write([]byte(strings.ToLower(strings.TrimSpace(e.String()))))
-	return mac.Sum(nil)
-}
+// rowKey is the table key of an address: its stand-in.
+func (r *PhantomLockoutRepository) rowKey(e email.Address) []byte { return r.pseud.Of(e) }
 
 // RegisterFailure implements command.PhantomFailureCounter: one atomic upsert counts the
 // attempt and applies the lock policy, and the answer is read from the row it

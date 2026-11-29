@@ -521,6 +521,17 @@ The 4x cap was in the descriptions only; the `maxItems` of each list still said 
 |---|---|---|---|
 | `GET /home/summary` `widgets.approvals`, `recent_activity`, `stock_alerts`, `on_the_road`, `follow_ups`, `my_orders`, `invoices_to_raise`, `payment_reminders` | Spec only: `items` `maxItems: 2` (was 5, 6, none, 8, 3, 4, 4, 4). Nothing on the wire changes. | `200` | Regenerate the types and take the row count from the spec (a contract test binds the web's constant to it), so a Go change of the cap fails a web test. |
 
+## 4z. Sign-in limited per address and account (branch `fix/login-limit-per-account`, after 4y; owner decision 2026-11-29)
+
+Sign-in was limited per client address (30 a minute, burst 10), so an office or a mobile carrier's shared address met `429` at sign-in, and from one address ten wrong passwords could not reach the lockout (the live test "too many wrong passwords lock the member" got `429` where it waited for `423`). The limit is now per (address, account) under a per-address ceiling, the Auth0 / Okta shape (ADR 0068 D11 addendum). No answer changes shape: the `429` is the same `rate_limited` body with `Retry-After`; only when it comes changes. The account is a keyed hash of the email as typed and is never looked up, so the `429` is identical for an unknown, known or malformed email. The BFF needs no change; it already forwards the end client in `X-Forwarded-For`.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/login` | Per address and email: 12 tries in a row, then 6 a minute (ten wrong passwords always reach `423` first). Per address over every email: 300 a minute, burst 60. A body that is not a JSON object with a string `email` counts against the per-address budget only. | `429` later than before; `423` reachable | Nothing. A live test that expects `423` after ten wrong passwords now gets it. A test suite that signs in many people from one address (Playwright behind the BFF) may need `LEADKART_RATE_LIMIT__LOGIN_CLIENT__*` relaxed next to `LOGIN__*` (`docs/LOCAL_BACKEND.md`). |
+| `POST /auth/request-password-reset` | Per address and email: 5 a minute, burst 5 (the numbers of the old per-address limit, so the resend pause is still at most 12 s). Per address over every email: 20 a minute, burst 10. | `204`, `429` | Nothing; the check-your-email countdown still reads `Retry-After`. |
+| `POST /auth/refresh` | Per address: 300 a minute, burst 60 (was 120 / 30), sized for a 200-rep office's morning. | `429` later | Nothing. |
+| `POST /auth/reset-password` | Per address: 20 a minute, burst 10 (was 10 / 5), matching the reset-request ceiling. | `429` later | Nothing. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
