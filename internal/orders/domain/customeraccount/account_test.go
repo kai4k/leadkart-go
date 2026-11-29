@@ -1,7 +1,6 @@
 package customeraccount_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -65,7 +64,7 @@ func TestChange(t *testing.T) {
 			a := newAccount(t)
 			err := a.Change(tc.in)
 			if tc.wantErr {
-				require.True(t, errors.Is(err, customeraccount.ErrInvalid), "got %v", err)
+				require.ErrorIs(t, err, customeraccount.ErrInvalid)
 				require.Zero(t, a.Version(), "a refused change leaves the account untouched")
 				return
 			}

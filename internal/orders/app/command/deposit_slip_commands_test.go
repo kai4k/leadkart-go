@@ -45,7 +45,7 @@ func newSlipRig(t *testing.T) *slipRig {
 	r.create = command.NewCreateDepositSlipHandler(fakeUoW{}, r.slips, r.cheques, banks, documentnumbertest.NewFakeAllocator(), clock, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
 	r.set = command.NewSetDepositSlipChequesHandler(fakeUoW{}, r.slips, r.cheques, clock)
 	r.depositAll = command.NewDepositSlipHandler(fakeUoW{}, r.slips, r.cheques, terms30(), clock)
-	r.clearAll = command.NewClearDepositSlipHandler(fakeUoW{}, r.slips, r.chequeRig.clear)
+	r.clearAll = command.NewClearDepositSlipHandler(fakeUoW{}, r.slips, r.clear)
 	return r
 }
 

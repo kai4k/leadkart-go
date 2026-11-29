@@ -2,9 +2,7 @@ package command_test
 
 import (
 	"context"
-	"errors"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -164,7 +162,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 				require.Equal(t, order.StateTokenPaid, o.State())
 			case tc.wantHold != nil:
 				var hold *command.CreditHoldError
-				require.True(t, errors.As(err, &hold), "got %v", err)
+				require.ErrorAs(t, err, &hold)
 				require.Equal(t, tc.wantHold, hold.Reasons)
 				require.Equal(t, order.StateTokenPaid, o.State(), "a held confirm changes nothing")
 				require.Empty(t, enq.events, "and publishes nothing")
@@ -200,7 +198,7 @@ func TestSetCustomerAccount(t *testing.T) {
 	lead := uuid.NewString()
 	actor := membership.ID(uuid.NewString())
 	accounts := customeraccounttest.NewFakeRepository()
-	h := command.NewSetCustomerAccountHandler(fakeUoW{}, accounts, func() time.Time { return now() })
+	h := command.NewSetCustomerAccountHandler(fakeUoW{}, accounts, now)
 	set := func(expected int64, mut func(*command.SetCustomerAccountCommand)) error {
 		cmd := command.SetCustomerAccountCommand{
 			TenantID: tid, CustomerLeadID: lead, TermsDays: ptr(45), LimitPaise: ptr(int64(500_000)), Hold: customeraccount.HoldAuto,

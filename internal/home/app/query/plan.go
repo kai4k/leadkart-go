@@ -136,7 +136,7 @@ func (w wanted) needs() needs {
 	if w.paymentsAge {
 		n.receivable(0)
 	}
-	n.cheques = w.cheques
+	w.chequeNeeds(&n)
 	if w.reminders {
 		n.receivable(HomeListRows)
 	}
@@ -153,8 +153,6 @@ func (w wanted) needs() needs {
 			n.dispatchWaiting = max(n.dispatchWaiting, 1)
 		case todayOverdueCollect, todayRemindersToSend:
 			n.receivable(1)
-		case todayChequesToDeposit, todayChequeNotices:
-			n.cheques = true
 		case todayBatchExpiring, todayBatchesHeld:
 			n.stockPerKind = max(n.stockPerKind, 1)
 		case todayPermissions:
@@ -166,6 +164,11 @@ func (w wanted) needs() needs {
 		}
 	}
 	return n
+}
+
+// chequeNeeds is whether the register's counters are read: by the widget, or by either cheque kind of "today".
+func (w wanted) chequeNeeds(n *needs) {
+	n.cheques = w.cheques || slices.Contains(w.today, todayChequesToDeposit) || slices.Contains(w.today, todayChequeNotices)
 }
 
 // campusNeeds adds what the stations and peeks the caller may open read.
