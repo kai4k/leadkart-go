@@ -1,0 +1,190 @@
+package adapters
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
+)
+
+// TargetPlanRepository is the pgx/sqlc-backed [targetplan.Repository].
+type TargetPlanRepository struct {
+	pool *pgxpool.Pool
+	tx   *pg.Transactor
+	q    *db.Queries
+}
+
+var _ targetplan.Repository = (*TargetPlanRepository)(nil)
+
+// NewTargetPlanRepository wires the repository.
+func NewTargetPlanRepository(pool *pgxpool.Pool, tx *pg.Transactor) *TargetPlanRepository {
+	return &TargetPlanRepository{pool: pool, tx: tx, q: db.New(pool)}
+}
+
+// UpdateMonth satisfies [targetplan.Repository]. It joins the surrounding transaction or opens
+// a tenant-scoped one (WithinTxPgxTenant binds the GUC: pg.TxScopeTenant).
+func (r *TargetPlanRepository) UpdateMonth(
+	ctx context.Context, tenantID tenant.ID, period targetplan.Period, members []membership.ID,
+	fn func(map[membership.ID]*targetplan.Plan) (bool, error),
+) error {
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		return r.updateOnTx(ctx, tx, tenantID, period, members, fn)
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+func (r *TargetPlanRepository) updateOnTx(
+	ctx context.Context, tx pgx.Tx, tenantID tenant.ID, period targetplan.Period, members []membership.ID,
+	fn func(map[membership.ID]*targetplan.Plan) (bool, error),
+) error {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return fmt.Errorf("orders targets: parse tenant id: %w", err)
+	}
+	pgTenant := pgconv.PgUUID(tid)
+	asked := make([]pgtype.UUID, 0, len(members))
+	for _, m := range members {
+		u, perr := uuid.Parse(m.String())
+		if perr != nil {
+			return fmt.Errorf("orders targets: parse member id %q: %w", m, perr)
+		}
+		asked = append(asked, pgconv.PgUUID(u))
+	}
+	q := r.q.WithTx(tx)
+	rows, err := q.LockTargetPlansOfMonth(ctx, db.LockTargetPlansOfMonthParams{TenantID: pgTenant, Period: period.String(), MemberIds: asked})
+	if err != nil {
+		return fmt.Errorf("orders targets: lock plans: %w", err)
+	}
+	planIDs := make([]pgtype.UUID, 0, len(rows))
+	for _, row := range rows {
+		planIDs = append(planIDs, row.ID)
+	}
+	lineRows, err := q.ListLinesOfPlans(ctx, db.ListLinesOfPlansParams{TenantID: pgTenant, PlanIds: planIDs})
+	if err != nil {
+		return fmt.Errorf("orders targets: plan lines: %w", err)
+	}
+	linesOf := map[string][]targetplan.Line{}
+	for _, l := range lineRows {
+		linesOf[id(l.PlanID)] = append(linesOf[id(l.PlanID)], targetplan.Line{ProductID: id(l.ProductID), Quantity: l.Quantity})
+	}
+	plans := make(map[membership.ID]*targetplan.Plan, len(members))
+	stored := map[membership.ID]bool{}
+	for _, row := range rows {
+		m := membership.ID(id(row.MembershipID))
+		plans[m] = targetplan.UnmarshalFromDB(targetplan.Snapshot{
+			TenantID: tenantID, ID: id(row.ID), MembershipID: m, Period: period, ValuePaise: row.ValuePaise,
+			Lines: linesOf[id(row.ID)], Version: int(row.Version), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+		})
+		stored[m] = true
+	}
+	for _, m := range members {
+		if plans[m] != nil {
+			continue
+		}
+		p, nerr := targetplan.New(tenantID, ids.NewV7().String(), m, period)
+		if nerr != nil {
+			return fmt.Errorf("orders targets: new plan: %w", nerr)
+		}
+		plans[m] = p
+	}
+	persist, err := fn(plans)
+	if err != nil || !persist {
+		return err
+	}
+	for _, m := range members {
+		p := plans[m]
+		change := p.TakeChange()
+		if change == nil {
+			continue
+		}
+		if err := r.write(ctx, q, pgTenant, p, change, stored[m]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *TargetPlanRepository) write(ctx context.Context, q *db.Queries, tid pgtype.UUID, p *targetplan.Plan, c *targetplan.Change, exists bool) error {
+	planID, err := uuid.Parse(p.ID())
+	if err != nil {
+		return fmt.Errorf("orders targets: parse plan id: %w", err)
+	}
+	memberID, err := uuid.Parse(p.MembershipID().String())
+	if err != nil {
+		return fmt.Errorf("orders targets: parse member id: %w", err)
+	}
+	updatedBy := pgtype.UUID{}
+	changedBy := pgtype.UUID{}
+	if c.Actor != "" {
+		a, aerr := uuid.Parse(c.Actor.String())
+		if aerr != nil {
+			return fmt.Errorf("orders targets: parse actor id: %w", aerr)
+		}
+		updatedBy, changedBy = pgconv.PgUUID(a), pgconv.PgUUID(a)
+	}
+	if exists {
+		err = q.UpdateTargetPlan(ctx, db.UpdateTargetPlanParams{
+			TenantID: tid, ID: pgconv.PgUUID(planID), ValuePaise: p.ValuePaise(), Version: int32(p.Version()), //nolint:gosec // a plan's version is a small counter
+			UpdatedBy: updatedBy, UpdatedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
+		})
+	} else {
+		err = q.InsertTargetPlan(ctx, db.InsertTargetPlanParams{
+			TenantID: tid, ID: pgconv.PgUUID(planID), MembershipID: pgconv.PgUUID(memberID), Period: p.Period().String(),
+			ValuePaise: p.ValuePaise(), Version: int32(p.Version()), //nolint:gosec // a plan's version is a small counter
+			UpdatedBy: updatedBy, UpdatedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("orders targets: write plan: %w", err)
+	}
+	if err := q.DeleteTargetPlanLines(ctx, db.DeleteTargetPlanLinesParams{TenantID: tid, PlanID: pgconv.PgUUID(planID)}); err != nil {
+		return fmt.Errorf("orders targets: clear lines: %w", err)
+	}
+	type histLine struct {
+		ProductID string `json:"product_id"`
+		Quantity  int64  `json:"quantity"`
+	}
+	hist := make([]histLine, 0, len(p.Lines()))
+	for _, l := range p.Lines() {
+		pid, perr := uuid.Parse(l.ProductID)
+		if perr != nil {
+			return fmt.Errorf("orders targets: parse product id %q: %w", l.ProductID, perr)
+		}
+		if err := q.InsertTargetPlanLine(ctx, db.InsertTargetPlanLineParams{TenantID: tid, PlanID: pgconv.PgUUID(planID), ProductID: pgconv.PgUUID(pid), Quantity: l.Quantity}); err != nil {
+			return fmt.Errorf("orders targets: insert line: %w", err)
+		}
+		hist = append(hist, histLine{ProductID: l.ProductID, Quantity: l.Quantity})
+	}
+	lines, err := json.Marshal(hist)
+	if err != nil {
+		return fmt.Errorf("orders targets: encode lines: %w", err)
+	}
+	hid, err := uuid.Parse(ids.NewV7().String())
+	if err != nil {
+		return fmt.Errorf("orders targets: history id: %w", err)
+	}
+	if err := q.InsertTargetPlanHistory(ctx, db.InsertTargetPlanHistoryParams{
+		TenantID: tid, ID: pgconv.PgUUID(hid), PlanID: pgconv.PgUUID(planID), MembershipID: pgconv.PgUUID(memberID),
+		Period: p.Period().String(), Version: int32(p.Version()), //nolint:gosec // a plan's version is a small counter
+		ValuePaise: p.ValuePaise(), Lines: lines, ChangedByMembershipID: changedBy, ActSub: c.ActSub, Reason: c.Reason,
+		ChangedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
+	}); err != nil {
+		return fmt.Errorf("orders targets: history: %w", err)
+	}
+	return nil
+}

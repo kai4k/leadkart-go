@@ -629,6 +629,10 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"companysettings.policy_history":   "append-only version ledger (carries actor_membership_id) per ADR 0070",
 		"orders.invoice_number_sequences":  "gapless counter infra — no human author; (tenant, fy, kind) PK (ADR 0063 §3)",
 		"orders.document_number_sequences": "gap-free QT-/SO- counter infra — no human author; (tenant, kind) PK (LB-8)",
+		// Sales targets: orders.target_plans carries created_by_membership_id directly and is NOT exempt.
+		"orders.target_plan_lines":   "child rows of a target plan, replaced with it; the plan and its history name the actor",
+		"orders.target_plan_history": "append-only version ledger (carries changed_by_membership_id, or act_sub for platform staff)",
+		"orders.sales_ledger":        "projection of the invoices and credit notes that issued it (their issued_by_membership_id is the author); no row of its own is ever authored",
 	}
 
 	// Match CREATE TABLE <schema>.<name> ( ... ); for any schema.

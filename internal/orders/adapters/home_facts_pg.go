@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -251,7 +252,27 @@ func (h *HomeFacts) RecentPayments(ctx context.Context, tenantID tenancy.ID, r h
 
 // TopProducts satisfies [homefacts.OrdersFacts].
 func (h *HomeFacts) TopProducts(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, limit int) ([]homefacts.ProductSale, error) {
+	billed, err := h.billed(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.ProductSale, error) {
+		if billed {
+			rows, err := q.HomeTopProductsBilled(ctx, db.HomeTopProductsBilledParams{
+				TenantID: s.tenant, FromAt: pgconv.PgRequiredTimestamp(from), ToAt: pgconv.PgRequiredTimestamp(to),
+				RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+				//nolint:gosec // limit is a small constant chosen by the Home
+				RowLimit: int32(limit),
+			})
+			if err != nil {
+				return nil, fmt.Errorf("orders home: top products: %w", err)
+			}
+			out := make([]homefacts.ProductSale, 0, len(rows))
+			for _, row := range rows {
+				out = append(out, homefacts.ProductSale{ProductID: row.ProductID, SoldPaise: row.SoldPaise})
+			}
+			return out, nil
+		}
 		rows, err := q.HomeTopProducts(ctx, db.HomeTopProductsParams{
 			TenantID: s.tenant, PlacedFrom: pgconv.PgRequiredTimestamp(from), PlacedTo: pgconv.PgRequiredTimestamp(to),
 			RestrictLeads: s.r.Restricted, LeadIds: s.leads,
@@ -295,7 +316,27 @@ func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, r homefa
 
 // SalesBySeller satisfies [homefacts.OrdersFacts].
 func (h *HomeFacts) SalesBySeller(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, limit int) ([]homefacts.SellerSale, error) {
+	billed, err := h.billed(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.SellerSale, error) {
+		out := make([]homefacts.SellerSale, 0, limit)
+		if billed {
+			rows, err := q.HomeSalesBySellerBilled(ctx, db.HomeSalesBySellerBilledParams{
+				TenantID: s.tenant, FromAt: pgconv.PgRequiredTimestamp(from), ToAt: pgconv.PgRequiredTimestamp(to),
+				RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+				//nolint:gosec // limit is a small constant chosen by the Home
+				RowLimit: int32(limit),
+			})
+			if err != nil {
+				return nil, fmt.Errorf("orders home: sales by seller: %w", err)
+			}
+			for _, row := range rows {
+				out = append(out, homefacts.SellerSale{MembershipID: id(row.SellerMembershipID), SoldPaise: row.SoldPaise})
+			}
+			return out, nil
+		}
 		rows, err := q.HomeSalesBySeller(ctx, db.HomeSalesBySellerParams{
 			TenantID: s.tenant, PlacedFrom: pgconv.PgRequiredTimestamp(from), PlacedTo: pgconv.PgRequiredTimestamp(to),
 			RestrictLeads: s.r.Restricted, LeadIds: s.leads,
@@ -305,9 +346,108 @@ func (h *HomeFacts) SalesBySeller(ctx context.Context, tenantID tenancy.ID, r ho
 		if err != nil {
 			return nil, fmt.Errorf("orders home: sales by seller: %w", err)
 		}
-		out := make([]homefacts.SellerSale, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, homefacts.SellerSale{MembershipID: id(row.CreatedByMembershipID), SoldPaise: row.SoldPaise})
+			out = append(out, homefacts.SellerSale{MembershipID: id(row.SellerMembershipID), SoldPaise: row.SoldPaise})
+		}
+		return out, nil
+	})
+}
+
+// billed reports whether the company measures sales as billed (the default) rather than
+// booked: its commerce policy's targets.basis, read from the replica.
+func (h *HomeFacts) billed(ctx context.Context, tenantID tenancy.ID) (bool, error) {
+	v, err := h.policies.ReadPolicy(ctx, tenant.ID(string(tenantID)))
+	if err != nil {
+		return false, fmt.Errorf("orders home: policy: %w", err)
+	}
+	return v.Policy.Targets.Basis != commercepolicy.TargetsBooked, nil
+}
+
+// Goals satisfies [homefacts.OrdersFacts].
+func (h *HomeFacts) Goals(ctx context.Context, tenantID tenancy.ID, period string, m homefacts.MemberRestriction) (map[string]int64, error) {
+	members, err := listLeadIDs(m.Members) // a list of uuids
+	if err != nil {
+		return nil, err
+	}
+	return read(ctx, h, tenantID, homefacts.LeadRestriction{}, func(ctx context.Context, q *db.Queries, s scoped) (map[string]int64, error) {
+		rows, err := q.ListTargetPlans(ctx, db.ListTargetPlansParams{
+			TenantID: s.tenant, PeriodFrom: period, PeriodTo: period, RestrictMembers: !m.All, MemberIds: members,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("orders home: goals: %w", err)
+		}
+		out := make(map[string]int64, len(rows))
+		for _, row := range rows {
+			if row.ValuePaise != nil {
+				out[id(row.MembershipID)] = *row.ValuePaise
+			}
+		}
+		return out, nil
+	})
+}
+
+// MemberSales satisfies [homefacts.OrdersFacts].
+func (h *HomeFacts) MemberSales(ctx context.Context, tenantID tenancy.ID, m homefacts.MemberRestriction, from, to time.Time) (map[string]int64, error) {
+	billed, err := h.billed(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := listLeadIDs(m.Members)
+	if err != nil {
+		return nil, err
+	}
+	return read(ctx, h, tenantID, homefacts.LeadRestriction{}, func(ctx context.Context, q *db.Queries, s scoped) (map[string]int64, error) {
+		out := map[string]int64{}
+		if billed {
+			rows, err := q.BilledByMember(ctx, db.BilledByMemberParams{
+				TenantID: s.tenant, FromAt: pgconv.PgRequiredTimestamp(from), ToAt: pgconv.PgRequiredTimestamp(to), RestrictMembers: !m.All, MemberIds: members,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("orders home: member sales: %w", err)
+			}
+			for _, row := range rows {
+				out[id(row.SellerMembershipID)] = row.Paise
+			}
+			return out, nil
+		}
+		rows, err := q.BookedByMember(ctx, db.BookedByMemberParams{
+			TenantID: s.tenant, FromAt: pgconv.PgRequiredTimestamp(from), ToAt: pgconv.PgRequiredTimestamp(to), RestrictMembers: !m.All, MemberIds: members,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("orders home: member sales: %w", err)
+		}
+		for _, row := range rows {
+			out[id(row.SellerMembershipID)] = row.Paise
+		}
+		return out, nil
+	})
+}
+
+// SalesByDay satisfies [homefacts.OrdersFacts].
+func (h *HomeFacts) SalesByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time) ([]homefacts.DayIndexAmount, error) {
+	billed, err := h.billed(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayIndexAmount, error) {
+		f, t := pgconv.PgRequiredTimestamp(from), pgconv.PgRequiredTimestamp(to)
+		var out []homefacts.DayIndexAmount
+		if billed {
+			rows, err := q.HomeSalesByDayBilled(ctx, db.HomeSalesByDayBilledParams{TenantID: s.tenant, DayZero: f, FromAt: f, ToAt: t, RestrictLeads: s.r.Restricted, LeadIds: s.leads})
+			if err != nil {
+				return nil, fmt.Errorf("orders home: sales by day: %w", err)
+			}
+			for _, row := range rows {
+				out = append(out, homefacts.DayIndexAmount{Day: int(row.DayIndex), Paise: row.Paise})
+			}
+			return out, nil
+		}
+		rows, err := q.HomeSalesByDayBooked(ctx, db.HomeSalesByDayBookedParams{TenantID: s.tenant, DayZero: f, FromAt: f, ToAt: t, RestrictLeads: s.r.Restricted, LeadIds: s.leads})
+		if err != nil {
+			return nil, fmt.Errorf("orders home: sales by day: %w", err)
+		}
+		for _, row := range rows {
+			out = append(out, homefacts.DayIndexAmount{Day: int(row.DayIndex), Paise: row.Paise})
 		}
 		return out, nil
 	})

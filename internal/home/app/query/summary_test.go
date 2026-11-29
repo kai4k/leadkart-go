@@ -33,6 +33,10 @@ type fakeOrders struct {
 	customers   map[string]homefacts.OrderRow
 	topProducts []homefacts.ProductSale
 	sellers     []homefacts.SellerSale
+	goals       map[string]int64
+	memberSales map[string]int64
+	byDay       []homefacts.DayIndexAmount
+	gotMembers  []homefacts.MemberRestriction
 	err         error
 	gotR        []homefacts.LeadRestriction
 	gotFrom     time.Time
@@ -93,6 +97,22 @@ func (f *fakeOrders) Customers(_ context.Context, _ tenancy.ID, r homefacts.Lead
 func (f *fakeOrders) SalesBySeller(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time, _ int) ([]homefacts.SellerSale, error) {
 	defer f.touch(r)()
 	return f.sellers, f.err
+}
+
+func (f *fakeOrders) Goals(_ context.Context, _ tenancy.ID, _ string, m homefacts.MemberRestriction) (map[string]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls.Add(1)
+	f.gotMembers = append(f.gotMembers, m)
+	return f.goals, f.err
+}
+func (f *fakeOrders) MemberSales(context.Context, tenancy.ID, homefacts.MemberRestriction, time.Time, time.Time) (map[string]int64, error) {
+	f.calls.Add(1)
+	return f.memberSales, f.err
+}
+func (f *fakeOrders) SalesByDay(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ time.Time) ([]homefacts.DayIndexAmount, error) {
+	defer f.touch(r)()
+	return f.byDay, f.err
 }
 
 // leadNames is the contact a test Home names its rows with.

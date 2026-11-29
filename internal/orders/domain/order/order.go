@@ -89,6 +89,9 @@ type Order struct {
 
 	createdAt             time.Time
 	createdByMembershipID membership.ID
+	// sellerMembershipID gets the sales credit for the order (sales targets): the customer
+	// lead's assignee when the order was created. Stored, never recomputed.
+	sellerMembershipID membership.ID
 
 	// numberSeq is the order's place in the company's sales-order sequence (LB-8): SO-1042 is seq 1042.
 	numberSeq int64
@@ -106,7 +109,9 @@ type NewInput struct {
 	CustomerLeadID        quotation.CustomerLeadID
 	ConfirmedItems        []quotation.LineItem
 	CreatedByMembershipID membership.ID
-	Now                   time.Time
+	// SellerMembershipID is who gets the sales credit; empty means the creator.
+	SellerMembershipID membership.ID
+	Now                time.Time
 	// NumberSeq is the allocated sales-order number (documentnumber.Allocator), positive.
 	NumberSeq int64
 }
@@ -147,6 +152,10 @@ func New(in NewInput) (*Order, error) {
 	itemsCopy := make([]quotation.LineItem, len(in.ConfirmedItems))
 	copy(itemsCopy, in.ConfirmedItems)
 	subtotal, tax, grand := quotation.Totals(itemsCopy)
+	seller := in.SellerMembershipID
+	if seller == "" {
+		seller = in.CreatedByMembershipID
+	}
 
 	o := &Order{
 		id:                    in.ID,
@@ -160,6 +169,7 @@ func New(in NewInput) (*Order, error) {
 		grandTotalPaise:       grand,
 		createdAt:             in.Now,
 		createdByMembershipID: in.CreatedByMembershipID,
+		sellerMembershipID:    seller,
 		numberSeq:             in.NumberSeq,
 	}
 	o.recordEvent(CreatedEvent{
@@ -197,6 +207,7 @@ type Snapshot struct {
 	CancellationReason    string
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
+	SellerMembershipID    membership.ID
 	NumberSeq             int64
 }
 
@@ -226,6 +237,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		cancellationReason:    s.CancellationReason,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
+		sellerMembershipID:    s.SellerMembershipID,
 		numberSeq:             s.NumberSeq,
 	}
 }
@@ -279,6 +291,9 @@ func (o *Order) CreatedAt() time.Time { return o.createdAt }
 
 // CreatedByMembershipID returns the actor who created the order.
 func (o *Order) CreatedByMembershipID() membership.ID { return o.createdByMembershipID }
+
+// SellerMembershipID returns who gets the sales credit for the order.
+func (o *Order) SellerMembershipID() membership.ID { return o.sellerMembershipID }
 
 // ConfirmedAt returns the confirmation timestamp.
 func (o *Order) ConfirmedAt() *time.Time { return o.confirmedAt }

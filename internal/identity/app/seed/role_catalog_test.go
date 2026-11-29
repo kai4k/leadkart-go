@@ -124,6 +124,8 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	// Which orders and quotations a role sees is its permissions (ADR 0075/0076): none of these =
 	// the records on the caller's own leads; team = plus the reporting tree; all = everything.
 	ordersTeamScope := []string{p.Orders.Quotations.ReadTeam, p.Orders.Orders.ReadTeam}
+	// the team-scope roles also set their reports' monthly sales targets
+	targetsSet := []string{p.Orders.Targets.Manage}
 	accountsRead := []string{
 		p.Orders.Orders.Read, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record, p.Orders.Invoices.Read,
@@ -132,9 +134,9 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope),
+			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet),
 		role.SystemRoles.Tenant.OfficeExecutive:   tasksMember,
-		role.SystemRoles.Tenant.SalesManager:      slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope),
+		role.SystemRoles.Tenant.SalesManager:      slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet),
 		role.SystemRoles.Tenant.SalesExecutive:    slices.Concat(tasksMember, ordersExec, crmExec),
 		role.SystemRoles.Tenant.AccountsManager:   slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}),
 		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead),
@@ -149,7 +151,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       slices.Concat(tasksMember, directory),
-		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope),
+		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet),
 	}
 	// Every tenant role additionally carries the self-service notification
 	// inbox bundle, and every non-owner role may request elevation. The

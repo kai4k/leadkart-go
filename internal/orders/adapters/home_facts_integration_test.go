@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -144,6 +145,17 @@ func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) 
 	require.Greater(t, a.GrandTotalPaise(), a.SubtotalPaise(), "setup: the lines carry GST")
 	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
+	// Nothing is billed yet (the default basis counts invoices), and the orders placed are the
+	// "booked" measure: the company chooses which one its Home counts.
+	billed, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
+	require.NoError(t, err)
+	require.Empty(t, billed, "billed basis: no invoice, no sale")
+	booked := commercepolicy.Initial()
+	booked.Version = 1
+	booked.Policy.Targets.Basis = commercepolicy.TargetsBooked
+	_, err = adapters.NewPolicyReplicaRepository(pool, tx).StoreIfNewer(t.Context(), tid, booked)
+	require.NoError(t, err)
+
 	top, err := facts.TopProducts(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
 	require.NoError(t, err)
 	sellers, err := facts.SalesBySeller(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 10)
@@ -216,14 +228,14 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
-		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id)
+		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id)
 		 SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, s.state,
 		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 1200)),
 		        (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000), g,
 		        CASE WHEN s.rank >= 3 THEN a.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN a.at + interval '2 hours' END,
 		        CASE WHEN s.rank >= 5 THEN a.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN a.at + interval '1 day' END,
 		        CASE WHEN s.rank >= 7 THEN a.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN a.at + interval '3 days' END,
-		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid
+		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid
 		 FROM (SELECT $1::uuid AS id, $2::int AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
 		 CROSS JOIN LATERAL generate_series(1, c.n) g
 		 CROSS JOIN LATERAL (SELECT timestamptz '2026-01-01' + g * interval '40 minutes' AS at) a
@@ -237,6 +249,10 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state IN ('complete', 'invoiced', 'dispatched')`,
+		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity)
+		 SELECT i.tenant_id, i.id, 0, 'invoice', o.seller_membership_id, o.customer_lead_id, md5('gp' || (o.number_seq % 300))::uuid, i.issued_at, o.subtotal_paise, 10
+		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
 		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
 		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
@@ -261,11 +277,11 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
 		_, _ = owner.Exec(done, `SET session_replication_role = replica`)
-		for _, table := range []string{"orders.receivables", "orders.payments", "orders.invoices", "orders.orders"} {
+		for _, table := range []string{"orders.receivables", "orders.sales_ledger", "orders.payments", "orders.invoices", "orders.orders"} {
 			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`, tid.String())
 		}
 	})
-	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables"} {
+	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables", "orders.sales_ledger"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
 	}
@@ -319,7 +335,10 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			"restrict_leads": restricted, "lead_ids": leads, "row_limit": int32(4), "order_ids": someOrders,
 			"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
 			"due_cutoff": newest.AddDate(0, 0, -30), "cut_16": newest.AddDate(0, 0, -16), "cut_31": newest.AddDate(0, 0, -31), "cut_61": newest.AddDate(0, 0, -61),
-			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": newest.AddDate(0, 0, -7),
+			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": monthFrom,
+			// the sales targets' statements: the same month, a rep's own members, the plans of a few months
+			"from_at": monthFrom, "to_at": monthFrom.AddDate(0, 1, 0), "restrict_members": restricted, "member_ids": repLeads,
+			"product_ids": repLeads, "period_from": "2026-07", "period_to": "2026-09",
 		}
 	}
 	// Each statement must be served by its own index, exactly, for the whole company AND for a rep's
@@ -359,6 +378,30 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		},
 		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true}},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
+	}
+	// The ledger and sales-target statements: by the ledger's or the orders' own indexes, never a
+	// sequential scan, whether the read is the whole company's or a scope's members.
+	for _, file := range []struct{ path, name string }{
+		{"sql/home_facts.sql", "HomeSalesBySellerBilled"}, {"sql/home_facts.sql", "HomeTopProductsBilled"},
+		{"sql/home_facts.sql", "HomeSalesByDayBilled"}, {"sql/home_facts.sql", "HomeSalesByDayBooked"},
+		{"sql/targets.sql", "BilledByMember"}, {"sql/targets.sql", "BookedByMember"}, {"sql/targets.sql", "ListTargetPlans"},
+	} {
+		st := pgtest.ShippedStatement(t, file.path, file.name)
+		for _, restricted := range []bool{false, true} {
+			args := st.Args(nil, named(restricted))
+			for mode, plan := range map[string]func(pgx.Tx) (string, error){
+				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, args...) },
+				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, args...) },
+			} {
+				dbtx, err := conn.Begin(t.Context())
+				require.NoError(t, err)
+				got, err := plan(dbtx)
+				require.NoError(t, dbtx.Rollback(t.Context()))
+				require.NoError(t, err)
+				what := fmt.Sprintf("%s (%s, restricted=%v)", file.name, mode, restricted)
+				require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s seq-scans:\n%s", what, got)
+			}
+		}
 	}
 	for name, variants := range gates {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)

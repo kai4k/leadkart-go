@@ -149,9 +149,14 @@ type clock struct {
 	loc        *time.Location
 	monthStart time.Time // start of this month, business time
 	monthEnd   time.Time
-	dayStart   time.Time // start of today, business time
-	weekStart  time.Time // start of the day six days ago: the collections week
-	dayEnd     time.Time
+	// prevMonthStart is the start of last month; the day counts of both months (the sales
+	// pace compares the same number of days of each).
+	prevMonthStart time.Time
+	monthDays      int
+	prevMonthDays  int
+	dayStart       time.Time // start of today, business time
+	weekStart      time.Time // start of the day six days ago: the collections week
+	dayEnd         time.Time
 	// cutoff is a day before the request began: what "waited over 24 h" means.
 	cutoff time.Time
 	// today is the business date as a UTC midnight (stock expiry is a printed date).
@@ -171,6 +176,8 @@ func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
 	return clock{
 		started: started, loc: loc, policy: p,
 		monthStart: at(month), monthEnd: at(month.AddDate(0, 1, 0)),
+		prevMonthStart: at(month.AddDate(0, -1, 0)),
+		monthDays:      month.AddDate(0, 1, -1).Day(), prevMonthDays: month.AddDate(0, 0, -1).Day(),
 		dayStart: at(today), dayEnd: at(today.AddDate(0, 0, 1)), weekStart: at(today.AddDate(0, 0, -6)),
 		cutoff: started.AddDate(0, 0, -1), today: today,
 	}
@@ -235,6 +242,66 @@ type gathered struct {
 	sellers     []homefacts.SellerSale
 	todayCounts []homefacts.StateCount
 	members     int64
+	targetFacts
+}
+
+// targetFacts are the sales-target facts of an answer.
+type targetFacts struct {
+	// goals are the targets of the members in scope for this month (a member with none is absent).
+	goals map[string]int64
+	// byDay is what was sold per business day from the start of last month to now.
+	byDay []homefacts.DayIndexAmount
+	// ownGoal and ownSold are the caller's own target and sales this month.
+	ownGoal *int64
+	ownSold int64
+}
+
+// memberScope is the caller's orders scope as a restriction on members (whose targets and
+// sales count): the whole company, or the members the scope holds.
+func (q Query) memberScope() homefacts.MemberRestriction {
+	return homefacts.MemberRestriction{All: q.Scope.Unrestricted(), Members: q.Scope.Members()}
+}
+
+// gatherTargets starts the target facts the wanted widgets need, each goroutine writing its own
+// variable; the returned function composes them and is called after the group has waited.
+func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group, q Query, r homefacts.LeadRestriction, clk clock, n needs) func() targetFacts {
+	var (
+		goals   map[string]int64
+		byDay   []homefacts.DayIndexAmount
+		ownGoal *int64
+		ownSold int64
+	)
+	period := clk.monthStart.Format(periodLayout)
+	if n.goals {
+		group.Go(func() error {
+			v, err := h.orders.Goals(ctx, q.TenantID, period, q.memberScope())
+			goals = v
+			return wrap("targets", err)
+		})
+	}
+	if n.salesByDay {
+		group.Go(func() error {
+			v, err := h.orders.SalesByDay(ctx, q.TenantID, r, clk.prevMonthStart.UTC(), clk.monthEnd.UTC())
+			byDay = v
+			return wrap("sales by day", err)
+		})
+	}
+	if n.ownTarget {
+		own := homefacts.MemberRestriction{Members: []string{q.MembershipID}}
+		group.Go(func() error {
+			v, err := h.orders.Goals(ctx, q.TenantID, period, own)
+			if g, ok := v[q.MembershipID]; ok {
+				ownGoal = &g
+			}
+			return wrap("own target", err)
+		})
+		group.Go(func() error {
+			v, err := h.orders.MemberSales(ctx, q.TenantID, own, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			ownSold = v[q.MembershipID]
+			return wrap("own sales", err)
+		})
+	}
+	return func() targetFacts { return targetFacts{goals: goals, byDay: byDay, ownGoal: ownGoal, ownSold: ownSold} }
 }
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
@@ -362,10 +429,12 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 			return wrap("sales by seller", err)
 		})
 	}
+	targets := h.gatherTargets(gctx, group, q, r, clk, n)
 	if err := group.Wait(); err != nil {
 		return gathered{}, "", err
 	}
 	return gathered{
+		targetFacts: targets(),
 		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
 		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: sellers,
 		todayCounts: todayCounts, members: members,

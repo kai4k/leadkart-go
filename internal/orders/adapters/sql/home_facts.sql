@@ -172,15 +172,15 @@ CROSS  JOIN LATERAL (
 -- What each team member's orders of the month sold for, best first: the value of the lines
 -- before tax (subtotal_paise = quantity x sale price summed), the measure HomeTopProducts uses,
 -- so the team numbers and the top-products bars of one month compare (review RG1-M9).
-SELECT created_by_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
+SELECT seller_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    created_at >= sqlc.arg('placed_from')::timestamptz
 AND    created_at <  sqlc.arg('placed_to')::timestamptz
 AND    state <> 'cancelled'
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-GROUP  BY created_by_membership_id
-ORDER  BY sold_paise DESC, created_by_membership_id
+GROUP  BY seller_membership_id
+ORDER  BY sold_paise DESC, seller_membership_id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentOrders :many
@@ -214,3 +214,57 @@ CROSS  JOIN LATERAL (
 ) o
 ORDER  BY o.created_at DESC, o.id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeSalesBySellerBilled :many
+-- The "billed" twin of HomeSalesBySeller: what each member billed in the window (invoice lines
+-- less credit notes, pre-tax) from the sales ledger, inside the lead restriction.
+SELECT seller_membership_id, (sum(paise))::bigint AS sold_paise
+FROM   orders.sales_ledger
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    occurred_at >= sqlc.arg('from_at')::timestamptz
+AND    occurred_at <  sqlc.arg('to_at')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+GROUP  BY seller_membership_id
+HAVING sum(paise) > 0
+ORDER  BY sold_paise DESC, seller_membership_id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeTopProductsBilled :many
+-- The "billed" twin of HomeTopProducts: boxes' value per product from the sales ledger.
+SELECT (product_id)::text AS product_id, (sum(paise))::bigint AS sold_paise
+FROM   orders.sales_ledger
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    product_id IS NOT NULL
+AND    occurred_at >= sqlc.arg('from_at')::timestamptz
+AND    occurred_at <  sqlc.arg('to_at')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+GROUP  BY product_id
+ORDER  BY sold_paise DESC, product_id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeSalesByDayBilled :many
+-- What was billed per business day over [from_at, to_at): the whole days since day_zero (the
+-- first instant of a business day; a fixed UTC offset has 24-hour days), the same conversion
+-- HomeCollectedByDay uses.
+SELECT (floor(extract(epoch FROM (occurred_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
+       (sum(paise))::bigint AS paise
+FROM   orders.sales_ledger
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    occurred_at >= sqlc.arg('from_at')::timestamptz
+AND    occurred_at <  sqlc.arg('to_at')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+GROUP  BY 1
+ORDER  BY 1;
+
+-- name: HomeSalesByDayBooked :many
+-- The "booked" twin: the orders placed per business day, cancelled ones left out.
+SELECT (floor(extract(epoch FROM (created_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
+       (sum(subtotal_paise))::bigint AS paise
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    created_at >= sqlc.arg('from_at')::timestamptz
+AND    created_at <  sqlc.arg('to_at')::timestamptz
+AND    state <> 'cancelled'
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+GROUP  BY 1
+ORDER  BY 1;

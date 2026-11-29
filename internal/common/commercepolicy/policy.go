@@ -32,6 +32,14 @@ type Policy struct {
 	Payment      Payment      `json:"payment"`
 	Credit       Credit       `json:"credit"`
 	DrugSchedule DrugSchedule `json:"drug_schedule"`
+	Targets      Targets      `json:"targets"`
+}
+
+// Targets is how a sales target is measured. Basis billed counts the invoices issued in the
+// month, less credit notes, before tax; booked counts the orders placed, cancelled ones left
+// out. Credit goes to the order's seller (the customer lead's assignee when it was created).
+type Targets struct {
+	Basis string `json:"basis"`
 }
 
 // Expiry rules. StopMonthsBefore is how many months before the printed expiry
@@ -181,6 +189,9 @@ const (
 	DrugScheduleOff      = "off"
 	DrugScheduleOptional = "optional"
 	DrugScheduleRequired = "required"
+
+	TargetsBilled = "billed"
+	TargetsBooked = "booked"
 )
 
 // Default is THE defaults of the policy. It is the only place a default value
@@ -217,6 +228,7 @@ func Default() Policy {
 			DefaultTermsDays: 30, BlockOnOverdue: true, OverdueGraceDays: 0,
 		},
 		DrugSchedule: DrugSchedule{Mode: DrugScheduleOptional, Classes: defaultData().scheduleClasses()},
+		Targets:      Targets{Basis: TargetsBilled},
 	}
 }
 

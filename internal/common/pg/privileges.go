@@ -54,6 +54,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// Every reassignment of a task and of a reminder is kept, never edited (ADR 0076 A1, W7).
 		"tasks.work_item_assignment_history": {"SELECT", "INSERT"},
 		"crm.reminder_assignment_history":    {"SELECT", "INSERT"},
+		// Every version of every sales target plan is kept, never edited.
+		"orders.target_plan_history": {"SELECT", "INSERT"},
 	}
 }
 

@@ -155,6 +155,10 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 	if err != nil {
 		return db.InsertOrderParams{}, fmt.Errorf("orders repo: parse created_by: %w", err)
 	}
+	seller, err := uuid.Parse(o.SellerMembershipID().String())
+	if err != nil {
+		return db.InsertOrderParams{}, fmt.Errorf("orders repo: parse seller: %w", err)
+	}
 	return db.InsertOrderParams{
 		ID:                    pgconv.PgUUID(oid),
 		TenantID:              pgconv.PgUUID(tid),
@@ -178,6 +182,7 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 		CreatedAt:             pgconv.PgRequiredTimestamp(o.CreatedAt()),
 		CreatedByMembershipID: pgconv.PgUUID(createdBy),
 		NumberSeq:             o.NumberSeq(),
+		SellerMembershipID:    pgconv.PgUUID(seller),
 	}, nil
 }
 
@@ -229,6 +234,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CancellationReason:    row.CancellationReason,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		SellerMembershipID:    membership.ID(pgconv.UUIDFromPg(row.SellerMembershipID).String()),
 		NumberSeq:             row.NumberSeq,
 	}), nil
 }

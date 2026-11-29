@@ -104,6 +104,8 @@ var registry = []Setting{
 	{Key: "credit.overdue_grace_days", Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.OverdueGraceDays }},
 
 	{Key: "drug_schedule.mode", TaxManage: true, Kind: KindEnum, Options: []string{DrugScheduleOff, DrugScheduleOptional, DrugScheduleRequired}, ptr: func(p *Policy) any { return &p.DrugSchedule.Mode }},
+
+	{Key: "targets.basis", Kind: KindEnum, Options: []string{TargetsBilled, TargetsBooked}, ptr: func(p *Policy) any { return &p.Targets.Basis }},
 }
 
 // ManagedElsewhereKey is the policy key of the GST rate list, which a patch may

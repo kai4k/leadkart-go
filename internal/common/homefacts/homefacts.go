@@ -139,13 +139,37 @@ type OrdersFacts interface {
 	RecentPayments(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]PaymentRow, error)
 	// TopProducts is the best-selling products of the orders placed in [from, to).
 	TopProducts(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]ProductSale, error)
-	// SalesBySeller is what each team member's orders placed in [from, to) sold for.
+	// SalesBySeller is what each team member sold in [from, to) (on the company's target
+	// basis: billed, or orders placed), credited to the order's seller.
 	SalesBySeller(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, limit int) ([]SellerSale, error)
 	// Customers answers, for each order id, the order's customer lead and size (the
 	// company's own orders, for the Dispatch rows): a primary-key lookup per id, one call.
 	// An order outside the lead restriction is left out (defence in depth: the Dispatch
 	// rows are already read inside it).
 	Customers(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, orderIDs []string) (map[string]OrderRow, error)
+	// Goals is the money target of each member in scope for one month (YYYY-MM); a member
+	// with none is absent. With nothing set the map is empty.
+	Goals(ctx context.Context, tenantID tenancy.ID, period string, m MemberRestriction) (map[string]int64, error)
+	// MemberSales is what each member in scope sold in [from, to), credited to the order's
+	// seller, on the company's target basis; a member with no sale is absent.
+	MemberSales(ctx context.Context, tenantID tenancy.ID, m MemberRestriction, from, to time.Time) (map[string]int64, error)
+	// SalesByDay is what was sold per business day in [from, to) inside the lead restriction,
+	// on the company's target basis; Day counts whole days since from. Days with nothing are
+	// left out.
+	SalesByDay(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time) ([]DayIndexAmount, error)
+}
+
+// MemberRestriction limits a read to a set of members (the caller's scope). All is the whole
+// company and Members is ignored; All false with no members reaches nobody.
+type MemberRestriction struct {
+	All     bool
+	Members []string
+}
+
+// DayIndexAmount is what was sold on one business day, counted in days from the window start.
+type DayIndexAmount struct {
+	Day   int
+	Paise int64
 }
 
 // Consignment is one consignment note as a Home row shows it. The note carries its own

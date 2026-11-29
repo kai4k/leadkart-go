@@ -50,6 +50,7 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 		"invoice":           "append-only tax invoice (ADR 0063 §3 — cancellation produces CreditNote, never mutates Invoice)",
 		"creditnote":        "append-only reversal document (ADR 0063 §3 — once issued, immutable)",
 		"payment":           "append-only payment receipt (ADR 0063 §3 — each receipt is a new row; refunds are new rows, not mutations)",
+		"targetplan":        "a month's plans are saved together, all or nothing, each under its own optimistic version (UpdateMonth, sales-targets design); a plan is never saved alone",
 	}
 
 	type violation struct {

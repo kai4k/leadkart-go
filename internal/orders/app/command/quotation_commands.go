@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -188,6 +189,20 @@ type ApproveQuotationHandler struct {
 	numbers    documentnumber.Allocator
 	now        func() time.Time
 	newOrderID func() order.ID
+	sellers    SellerResolver
+}
+
+// SellerResolver answers which member a customer lead is assigned to: the member who gets the
+// sales credit for the lead's orders (sales targets). leadscope.LeadSource satisfies it.
+type SellerResolver interface {
+	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
+}
+
+// WithSellers returns the handler crediting each new order to its customer lead's assignee at
+// that moment. Without it (or for an unassigned lead) the order is credited to its creator.
+func (h ApproveQuotationHandler) WithSellers(s SellerResolver) ApproveQuotationHandler {
+	h.sellers = s
+	return h
 }
 
 // NewApproveQuotationHandler wires the handler. The order's human number is allocated in the same
@@ -230,7 +245,16 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 		if err != nil {
 			return fmt.Errorf("allocate number: %w", err)
 		}
+		var seller membership.ID
+		if h.sellers != nil {
+			assignee, _, aerr := h.sellers.AssigneeOf(ctx, tenancy.ID(string(cmd.TenantID)), leadID.String())
+			if aerr != nil {
+				return fmt.Errorf("resolve seller: %w", aerr)
+			}
+			seller = membership.ID(assignee)
+		}
 		o, err := order.New(order.NewInput{
+			SellerMembershipID:    seller,
 			NumberSeq:             seq,
 			ID:                    h.newOrderID(),
 			TenantID:              cmd.TenantID,

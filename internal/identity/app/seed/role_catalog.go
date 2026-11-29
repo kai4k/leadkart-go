@@ -130,6 +130,9 @@ func DefaultRoleCatalog() []RoleSpec {
 	// read_all on orders is functional (dispatch and accounts, V2). Owner and the administrators
 	// carry tenant.admin, which implies every scope key.
 	ordersTeamScope := []string{p.Orders.Quotations.ReadTeam, p.Orders.Orders.ReadTeam}
+	// Team Lead, Sales Manager and Senior Manager set the monthly sales targets of the members
+	// under them (never their own); Owner and the administrators hold it through tenant.admin.
+	targetsSet := []string{p.Orders.Targets.Manage}
 	// accountsRead: the accounts function sees every order, payment and invoice (V2).
 	accountsRead := []string{
 		p.Orders.Orders.Read, p.Orders.Orders.ReadAll,
@@ -173,12 +176,12 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.SeniorManager,
 			HierarchyLevel: role.HierarchyLevelSeniorManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope),
+				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.SalesManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,
@@ -213,7 +216,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			// a team lead also sells, and manages at least what its reports can (ADR 0076 section 3.2)
 			Name:           role.SystemRoles.Tenant.TeamLead,
 			HierarchyLevel: role.HierarchyLevelTeamLead,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.OfficeExecutive,

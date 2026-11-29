@@ -86,6 +86,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments", paymentRecord(handleRecordPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/credit-notes", orderManage(handleMintCreditNote(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
+
+	// the sales targets live beside the orders (api/v1/sales-targets)
+	AddTargetRoutes(mux, log, a, verifier, stampValidator)
 }
 
 // handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the

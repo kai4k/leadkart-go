@@ -57,9 +57,9 @@ func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 		_, _ = owner.Exec(done, `DELETE FROM orders.orders WHERE tenant_id IN (SELECT md5('on' || g)::uuid FROM generate_series(0, 4) g)`)
 		_, _ = owner.Exec(done, `ANALYZE orders.orders`)
 	})
-	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at, created_by_membership_id, number_seq)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at, created_by_membership_id, number_seq, seller_membership_id)
 		SELECT gen_random_uuid(), CASE WHEN g <= 30000 THEN md5('on0')::uuid ELSE md5('on' || (1 + g % 4))::uuid END,
-		       gen_random_uuid(), gen_random_uuid(), 'confirmed', now() - (g || ' minutes')::interval, gen_random_uuid(), g
+		       gen_random_uuid(), gen_random_uuid(), 'confirmed', now() - (g || ' minutes')::interval, gen_random_uuid(), g, gen_random_uuid()
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.orders`)

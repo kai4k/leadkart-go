@@ -75,7 +75,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		          timestamptz '2025-05-01', timestamptz '2025-05-01'
 		   FROM perf_products p CROSS JOIN generate_series(1, 5) k`,
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
-		                                confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id)
+		                                confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id)
 		     SELECT gen_random_uuid(), $1::uuid, gen_random_uuid(), l.id, s.state,
 		            (SELECT jsonb_agg(jsonb_build_object('product_id', pr.id, 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 1200))
 		               FROM generate_series(1, 5) k JOIN perf_products pr ON pr.rn = 1 + ((g * k) % 300)),
@@ -83,7 +83,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		            CASE WHEN s.rank >= 3 THEN c.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN c.at + interval '2 hours' END,
 		            CASE WHEN s.rank >= 5 THEN c.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN c.at + interval '1 day' END,
 		            CASE WHEN s.rank >= 7 THEN c.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN c.at + interval '3 days' END,
-		            CASE WHEN s.state = 'cancelled' THEN c.at + interval '1 hour' END, c.at, $2::uuid
+		            CASE WHEN s.state = 'cancelled' THEN c.at + interval '1 hour' END, c.at, $2::uuid, $2::uuid
 		     FROM generate_series(1, 20000) g
 		     CROSS JOIN LATERAL (SELECT now() - (20000 - g) * interval '21 minutes' AS at) c
 		     CROSS JOIN LATERAL (SELECT CASE
@@ -98,6 +98,11 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid
 		   FROM orders.orders x
 		   WHERE x.tenant_id = $1::uuid AND x.state IN ('complete', 'invoiced', 'dispatched')`,
+		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity)
+		   SELECT i.tenant_id, i.id, 0, 'invoice', x.seller_membership_id, x.customer_lead_id, pr.id, i.issued_at, x.subtotal_paise, 10
+		   FROM orders.invoices i JOIN orders.orders x ON x.tenant_id = i.tenant_id AND x.id = i.order_id
+		   JOIN perf_products pr ON pr.rn = 1 + (x.number_seq % 300)
+		   WHERE i.tenant_id = $1::uuid`,
 		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
 		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'upi', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid
 		   FROM orders.orders x WHERE x.tenant_id = $1::uuid AND x.state = 'complete' AND x.completed_at IS NOT NULL
@@ -135,7 +140,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		return nil
 	})
 	require.NoError(t, err)
-	analyzeAsOwner(t, f, "orders.orders", "orders.invoices", "orders.payments", "orders.receivables", "dispatch.consignment_notes",
+	analyzeAsOwner(t, f, "orders.orders", "orders.invoices", "orders.payments", "orders.receivables", "orders.sales_ledger", "dispatch.consignment_notes",
 		"inventory.batches", "inventory.products", "crm.reminders", "crm.crm_leads")
 }
 

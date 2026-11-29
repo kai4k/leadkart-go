@@ -61,6 +61,9 @@ func (r *InvoiceRepository) addOnTx(ctx context.Context, tx pgx.Tx, inv *invoice
 		}
 		return fmt.Errorf("orders repo: insert invoice: %w", err)
 	}
+	if err := q.InsertSalesLedgerForInvoice(ctx, db.InsertSalesLedgerForInvoiceParams{TenantID: params.TenantID, InvoiceID: params.ID}); err != nil {
+		return fmt.Errorf("orders repo: sales ledger of invoice: %w", err)
+	}
 	return refreshReceivable(ctx, q, params.TenantID, params.OrderID)
 }
 
