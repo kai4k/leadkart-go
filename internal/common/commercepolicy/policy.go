@@ -105,6 +105,11 @@ type Payment struct {
 	Overpayment    string `json:"overpayment"`
 	DispatchGate   string `json:"dispatch_gate"`
 	CompletionRule string `json:"completion_rule"`
+	// ChequeBounceChargePaise is the fixed amount a customer owes per bounced cheque (0 = none).
+	ChequeBounceChargePaise int64 `json:"cheque_bounce_charge_paise"`
+	// ChequeInHandMeetsGate lets a cheque in hand count toward the dispatch gate only; money still
+	// counts at clearance.
+	ChequeInHandMeetsGate bool `json:"cheque_in_hand_meets_gate"`
 }
 
 // Credit rules. Money is integer paise.

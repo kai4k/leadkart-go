@@ -6866,8 +6866,10 @@ components:
             enforcement: { type: string, enum: [warn, block] }
         payment:
           type: object
-          required: [advance_mode, advance_value, part_payments, overpayment, dispatch_gate, completion_rule]
+          required: [advance_mode, advance_value, part_payments, overpayment, dispatch_gate, completion_rule, cheque_bounce_charge_paise, cheque_in_hand_meets_gate]
           properties:
+            cheque_bounce_charge_paise: { type: integer, minimum: 0, description: 'Fixed amount a customer owes per bounced cheque (0 = none).' }
+            cheque_in_hand_meets_gate: { type: boolean, description: 'A cheque in hand counts toward the dispatch gate only; money still counts at clearance.' }
             advance_mode: { type: string, enum: [none, any_amount, percent, fixed] }
             advance_value: { type: integer, minimum: 0, description: 'Basis points for `percent` (1..10000), paise for `fixed`, 0 otherwise.' }
             part_payments: { type: boolean }

@@ -125,6 +125,27 @@ func TestApply_ChangedKeysAndNoOp(t *testing.T) {
 	}
 }
 
+func TestApply_ChequeRules(t *testing.T) {
+	t.Parallel()
+	d := commercepolicy.Default()
+	if d.Payment.ChequeBounceChargePaise != 0 || d.Payment.ChequeInHandMeetsGate {
+		t.Fatal("a cheque in hand does not meet the gate and a bounce is free by default")
+	}
+	res, errs := applyAt(d, changes(t, map[string]any{
+		"payment.cheque_bounce_charge_paise": 50000,
+		"payment.cheque_in_hand_meets_gate":  true,
+	}))
+	if errs != nil {
+		t.Fatalf("errs: %v", errs)
+	}
+	if res.Policy.Payment.ChequeBounceChargePaise != 50000 || !res.Policy.Payment.ChequeInHandMeetsGate {
+		t.Fatalf("not applied: %+v", res.Policy.Payment)
+	}
+	if _, errs := applyAt(d, changes(t, map[string]any{"payment.cheque_bounce_charge_paise": -1})); errs == nil {
+		t.Fatal("a negative bounce charge must be refused")
+	}
+}
+
 func TestApply_NothingHalfApplied(t *testing.T) {
 	t.Parallel()
 	res, errs := applyAt(commercepolicy.Default(), changes(t, map[string]any{
