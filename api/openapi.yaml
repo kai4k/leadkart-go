@@ -5205,10 +5205,26 @@ paths:
         The caller's scope as a tree of members, the caller's own tree first, then by name: each
         member's own target over the range, what they achieved, and the roll-up of their subtree
         (`team_target_paise`, `team_achieved_paise`, computed by Go from today's reporting tree). The
-        scope is the caller's orders scope (ADR 0075/0076): `orders.orders.read_all` (the Owner and
-        Admin tier) is every member, `read_team` is the caller and everyone under them, otherwise
-        only the caller. `member=me` narrows it to the caller alone. A leaver stays while they have a
-        target or sales in the range, so a manager's roll-up still adds up.
+        scope is the caller's orders scope (ADR 0075/0076): `orders.orders.read_all` is every member
+        (the Owner and Administrator tier through `tenant.admin`, and also the functional dispatch and
+        accounts roles, which hold `read_all` to see every order: they see every rep's target too),
+        `read_team` is the caller and everyone under them, otherwise only the caller. `member=me`
+        narrows it to the caller alone.
+
+        The tree holds the people a target is for: the active members who sell (their roles hold
+        `crm.leads.manage`, or a lead is assigned to them now: the order's credit goes to the
+        customer's rep), anyone with a target or sales in the range (a leaver stays while they have
+        either, so a manager's roll-up still adds up), the caller, and the managers above them. A
+        dispatcher or an accountant with none of those is left out.
+
+        `can_set` marks the members the caller may set a target for (the two `PUT` saves): never
+        the caller; a holder of `orders.targets.manage` sets the members under them in the reporting
+        tree (reading every order through `read_all` widens nothing); `tenant.admin` sets every
+        member they strictly outrank (ADR 0069); platform staff any member.
+
+        No `from` and `to` is the company's current business month. `current_period` and
+        `current_day` are the company's month and day of month at `as_of` (its business-day offset),
+        the clock "this month", the quarter and the days left run on.
 
         `achieved_paise` is what the member sold, credited to the order's seller (the customer lead's
         assignee when the order was created, stored on the order), measured on the company setting
@@ -5221,8 +5237,8 @@ paths:
 
         Gate `orders.orders.read`. 400 `invalid_period`.
       parameters:
-        - { name: from, in: query, required: true, description: 'First month, YYYY-MM.', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
-        - { name: to, in: query, required: true, description: 'Last month, YYYY-MM, not before from and within twelve months.', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - { name: from, in: query, required: false, description: 'First month, YYYY-MM; given with `to` (neither is the current month).', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - { name: to, in: query, required: false, description: 'Last month, YYYY-MM, not before from and within twelve months; given with `from`.', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
         - { name: member, in: query, required: false, description: '`me` narrows the board to the caller.', schema: { type: string, enum: [me] } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -5236,6 +5252,43 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [orders]
+      summary: Save targets across months (a quarter spread over its months, all or nothing)
+      description: |
+        The save of `PUT /sales-targets/{periodId}` for plans of up to three months (each plan names
+        its `period`), in ONE transaction: every month is saved or none is. Each plan is checked
+        against its own month's version, so a month that changed since it was read is `409
+        target_version_conflict` naming the member and the month, and nothing is written. The rules
+        of the month save apply to every month (who, the past-month lock and its reason).
+
+        Answers `200` with the board of the months saved (the first to the last) exactly as
+        `GET /sales-targets?from=&to=` returns it to this caller (ADR 0074), or `204` when the caller
+        may write but not read it (`orders.orders.read`).
+      x-required-permissions: [orders.targets.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSalesTargetMonthsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The board of the months saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesTargetsResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_period`, `invalid_membership_id`, `invalid_body`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`self_modification_forbidden` — a plan for the caller's own membership; or the tenant scope is read-only", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`member_not_found` — a member the caller may not set a target for, or not in the company (the body names the `membership_id`); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`target_version_conflict` — a plan changed since it was read; the body names the `membership_id`, the `period` and its `current_version`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`too_many_periods` (more than three months), and every refusal of the month save", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/sales-targets/{periodId}:
     put:
@@ -5246,16 +5299,26 @@ paths:
         value (`value_paise`, null clears it, the plan is never deleted) and optionally product lines
         (boxes; omitted keeps the stored lines, given replaces them). A plan identical to the stored
         one changes nothing and keeps its version. `expected_version` is the plan's version when the
-        caller read it (0 for a member with none).
+        caller read it (0 for a member with none). Two first saves of the same member-month at once:
+        one wins, the other is `409 target_version_conflict`.
 
-        Who: `orders.targets.manage` (Team Lead, Sales Manager, Senior Manager) sets the members
-        strictly inside their team scope, never themselves; the Owner and Admin tier set anyone.
-        A past month is locked (`period_locked`) unless the caller is Owner or Admin, who then
-        need a `reason`. An inactive member keeps their plan but gets no new one
-        (`member_not_eligible`).
+        Who (`can_set` on the board): never the caller (`403 self_modification_forbidden`). A holder of
+        `orders.targets.manage` (seeded on Team Lead, Sales Manager, Senior Manager) sets the members
+        under them in the reporting tree, at any depth; reading every order (`read_all`) widens
+        nothing. `tenant.admin` (the Owner and Administrator tier) sets every member they strictly
+        outrank (ADR 0069); platform staff any member. Anyone else, a member above or beside the
+        caller, or a member not in the company: `404 member_not_found`, alike.
+
+        A past month is locked (`period_locked`) unless the caller holds `tenant.admin` (or is
+        platform staff), who then need a `reason` (trimmed; spaces are no reason). An inactive member
+        keeps their plan but gets no new one (`member_not_eligible`). A product line must name an
+        active product (`product_inactive` names it in `product_id`): a member whose stored lines
+        include a product deactivated since cannot have their lines sent again until that line is
+        removed.
 
         Answers `200` with the board of that month exactly as `GET /sales-targets?from=&to=` returns
-        it to this caller (ADR 0074), or `204` when the caller may write but not read it.
+        it to this caller (ADR 0074), or `204` when the caller may write but not read it
+        (`orders.orders.read`).
       x-required-permissions: [orders.targets.manage]
       parameters:
         - { name: periodId, in: path, required: true, description: 'The month, YYYY-MM.', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
@@ -5277,8 +5340,9 @@ paths:
         '400': { description: "`invalid_period`, `invalid_membership_id`, `invalid_body`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`self_modification_forbidden` — a plan for the caller's own membership; or the tenant scope is read-only", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`target_version_conflict` — a plan changed since it was read; the body names the `membership_id` and its `current_version`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`member_not_eligible` (the body names the `membership_id`: outside the caller's team, not in the company, or inactive with no plan), `period_locked`, `reason_required`, `product_inactive`, `too_many_plans`, `invalid_target_plan` (negative value, a line with no positive quantity, a product twice, more than 200 lines)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`member_not_found` — a member the caller may not set a target for, or not in the company (the body names the `membership_id`); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`target_version_conflict` — a plan changed since it was read; the body names the `membership_id`, the `period` and its `current_version`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`member_not_eligible` (the body names the `membership_id`: inactive with no plan for the month), `period_locked`, `reason_required`, `reason_too_long` (over 500 characters), `reason_invalid_characters` (U+0000), `product_inactive` (the body names the `product_id`), `too_many_plans`, `invalid_target_plan` (negative value, a line with no positive quantity, a product twice, more than 200 lines, a member twice)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/sales-targets/{membershipId}/{periodId}/history:
@@ -6396,7 +6460,9 @@ components:
           type: integer
           format: int64
           description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`) and `409 target_version_conflict` (the stored version of the sales-target plan named by `membership_id`). Absent everywhere else.'
-        membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict` and `422 member_not_eligible` of `PUT /sales-targets/{periodId}`: the member whose plan is at fault.' }
+        membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves: the member whose plan is at fault.' }
+        period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
+        product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
         errors:
           type: object
           description: 'Field-level errors (RFC 9457 §3.1 extension). Key = JSON field name; value = list of error strings.'
@@ -9075,13 +9141,13 @@ components:
 
     SalesTargetNode:
       type: object
-      required: [membership_id, person_id, name, active, depth, target_paise, achieved_paise, team_target_paise, team_achieved_paise, version, products]
+      required: [membership_id, person_id, name, active, depth, target_paise, achieved_paise, team_target_paise, team_achieved_paise, version, products, can_set]
       properties:
         membership_id: { type: string, format: uuid }
         person_id: { type: string, format: uuid }
         name: { type: string }
         active: { type: boolean }
-        reports_to: { type: string, format: uuid, description: 'The manager''s membership id; absent for a root of the tree shown.' }
+        reports_to: { type: string, format: uuid, description: 'The manager''s membership id, absent for a member with no manager. A root of the tree shown (depth 0) can still carry it: the caller''s own manager is outside their scope and not in the list.' }
         depth: { type: integer, description: '0 for a root; the list is in tree order (a member, then their reports).' }
         target_paise: { type: [integer, 'null'], format: int64, description: 'The member''s own target over the range; null when none is set.' }
         achieved_paise: { type: integer, format: int64 }
@@ -9089,15 +9155,18 @@ components:
         team_achieved_paise: { type: integer, format: int64 }
         version: { type: integer }
         products: { type: array, items: { $ref: '#/components/schemas/SalesTargetProduct' } }
+        can_set: { type: boolean, description: 'Whether the caller may set this member''s target (never their own): the members of the "Set targets" grid.' }
 
     SalesTargetsResponse:
       type: object
-      required: [basis, from, to, as_of, nodes]
+      required: [basis, from, to, as_of, current_period, current_day, nodes]
       properties:
         basis: { type: string, enum: [billed, booked] }
         from: { type: string, example: '2026-11' }
         to: { type: string, example: '2026-11' }
         as_of: { type: string, format: date-time }
+        current_period: { type: string, example: '2026-11', description: 'The company''s business month at as_of (its business-day offset).' }
+        current_day: { type: integer, minimum: 1, maximum: 31, description: 'The company''s business day of that month at as_of.' }
         nodes: { type: array, items: { $ref: '#/components/schemas/SalesTargetNode' } }
 
     SetSalesTargetLine:
@@ -9122,6 +9191,23 @@ components:
       properties:
         reason: { type: string, maxLength: 500, description: 'Required of the Owner and Admin tier for a past month.' }
         plans: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/SetSalesTargetPlan' } }
+
+    SetSalesTargetMonthPlan:
+      type: object
+      required: [period, membership_id, expected_version]
+      properties:
+        period: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', example: '2027-01' }
+        membership_id: { type: string, format: uuid }
+        value_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: 'Null (or absent) clears the money target.' }
+        lines: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/SetSalesTargetLine' }, description: 'Replaces the product lines; omitted keeps them.' }
+        expected_version: { type: integer, minimum: 0, description: 'The plan''s version for that month when it was read.' }
+
+    SetSalesTargetMonthsRequest:
+      type: object
+      required: [plans]
+      properties:
+        reason: { type: string, maxLength: 500, description: 'Required of the Owner and Admin tier when a month is past.' }
+        plans: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/SetSalesTargetMonthPlan' }, description: 'Plans of at most three months; a member once per month.' }
 
     SalesTargetVersion:
       type: object
