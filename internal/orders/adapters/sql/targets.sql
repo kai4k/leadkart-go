@@ -14,6 +14,19 @@ AND    period <= sqlc.arg('period_to')::text
 AND    (NOT sqlc.arg('restrict_members')::boolean OR membership_id = ANY(sqlc.arg('member_ids')::uuid[]))
 ORDER  BY membership_id, period;
 
+-- name: ListMembersWithTargetSet :many
+-- Which of the members have a target for one month: a plan with a value or with product lines
+-- (a cleared plan is no target). The "targets to set" row counts the others. One probe of the
+-- (tenant, member, period) key per member, one of the lines' primary key per plan found.
+SELECT p.membership_id
+FROM   orders.target_plans p
+WHERE  p.tenant_id     = sqlc.arg('tenant_id')
+AND    p.period        = sqlc.arg('period')::text
+AND    p.membership_id = ANY(sqlc.arg('member_ids')::uuid[])
+AND    (p.value_paise IS NOT NULL OR EXISTS (
+           SELECT 1 FROM orders.target_plan_lines l
+           WHERE  l.tenant_id = p.tenant_id AND l.plan_id = p.id));
+
 -- name: ListTargetPlanLines :many
 SELECT p.membership_id, p.period, l.product_id, l.quantity
 FROM   orders.target_plans p
@@ -48,10 +61,22 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    plan_id   = ANY(sqlc.arg('plan_ids')::uuid[])
 ORDER  BY plan_id, product_id;
 
--- name: InsertTargetPlan :exec
+-- name: InsertTargetPlan :execrows
+-- A member-month's first plan. Two first saves of the same member-month race on the
+-- (tenant, member, period) key: the second waits for the first, then inserts nothing (0 rows),
+-- which the repository answers as a version conflict, never a unique-violation 500.
 INSERT INTO orders.target_plans (tenant_id, id, membership_id, period, value_paise, version, updated_by, updated_at, created_by_membership_id)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('id'), sqlc.arg('membership_id'), sqlc.arg('period'),
-        sqlc.narg('value_paise'), sqlc.arg('version'), sqlc.narg('updated_by'), sqlc.arg('updated_at'), sqlc.narg('updated_by'));
+        sqlc.narg('value_paise'), sqlc.arg('version'), sqlc.narg('updated_by'), sqlc.arg('updated_at'), sqlc.narg('updated_by'))
+ON CONFLICT (tenant_id, membership_id, period) DO NOTHING;
+
+-- name: TargetPlanVersion :one
+-- The stored version of a member-month (after a lost first-save race).
+SELECT version
+FROM   orders.target_plans
+WHERE  tenant_id     = sqlc.arg('tenant_id')
+AND    membership_id = sqlc.arg('membership_id')
+AND    period        = sqlc.arg('period')::text;
 
 -- name: UpdateTargetPlan :exec
 UPDATE orders.target_plans

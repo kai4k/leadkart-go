@@ -12,6 +12,7 @@ package ids
 
 import (
 	"fmt"
+	"iter"
 
 	"github.com/google/uuid"
 
@@ -42,6 +43,22 @@ func Canonical(raw string) (string, error) {
 		return "", ErrInvalidID
 	}
 	return u.String(), nil
+}
+
+// Distinct returns the ids of seq once each, in the order they first appear: one pass over a
+// set, so an id list built from many rows (the product lines of a company's plans) costs what
+// its length costs, never length times distinct ids.
+func Distinct(seq iter.Seq[string]) []string {
+	seen := map[string]struct{}{}
+	var out []string
+	for id := range seq {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
 }
 
 // NewV7 returns a fresh UUIDv7.

@@ -231,6 +231,34 @@ func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, perms lead
 	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), in)
 }
 
+// ReachPerms names the permissions of one write about members: Company is the company-wide
+// tier (tenant.admin for the sales targets), Team the tier that reaches the caller's subtree.
+type ReachPerms struct {
+	Company string
+	Team    string
+}
+
+// ResolveReach is the ONE place a caller's permissions become whom a write about members may
+// act on (leadscope.Reach, ADR 0069/0075/0076): platform staff and super users reach any
+// member; perms.Company reaches every member the caller strictly outranks (the rank is the
+// caller's authority, an impersonation session Admin-equivalent); perms.Team the caller's
+// subtree. A read scope (read_all) widens nothing here. Without claims it reaches nobody.
+func ResolveReach(ctx context.Context, team leadscope.TeamReader, perms ReachPerms) (leadscope.Reach, error) {
+	c, ok := ClaimsFromContext(ctx)
+	if !ok {
+		return leadscope.Reach{}, nil
+	}
+	in := leadscope.ReachInput{
+		MembershipID: c.MembershipID,
+		AnyRank:      c.IsSuperUser || CanActAcrossTenants(c),
+		Company:      perms.Company != "" && Satisfies(ctx, perms.Company),
+		Rank:         AuthorityFrom(ctx).Rank().Int(),
+		Team:         perms.Team != "" && Satisfies(ctx, perms.Team),
+	}
+	tenantID, _ := EffectiveTenantID(ctx)
+	return leadscope.ResolveReach(ctx, team, tenancy.ID(tenantID), in)
+}
+
 // LeadScopeInput is what [ResolveLeadScope] resolves: the caller's own membership and which scope
 // tiers their permissions give them in the effective tenant. A handler that resolves the scope in
 // its own query handler (which owns the reporting-tree reader) hands this over instead. ok is false

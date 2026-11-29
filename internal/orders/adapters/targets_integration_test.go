@@ -6,18 +6,26 @@
 package adapters_test
 
 import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
@@ -31,6 +39,7 @@ func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
 	facts := adapters.NewHomeFacts(pool, tx)
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
 	seller, bystander := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	billed := commercepolicy.TargetsBilled
 
 	invID := seedInvoiceGraph(t, tx, tid, seller)
 	seedInvoiceGraph(t, tx, other, bystander)
@@ -40,22 +49,22 @@ func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
 
 	from, to := nowUTC().Add(-time.Hour), nowUTC().Add(time.Hour)
 	all := homefacts.MemberRestriction{All: true}
-	got, err := facts.MemberSales(t.Context(), tenancy.ID(tid), all, from, to)
+	got, err := facts.MemberSales(t.Context(), tenancy.ID(tid), all, billed, from, to)
 	require.NoError(t, err)
 	require.Equal(t, map[string]int64{seller.String(): sub}, got, "the seller of the order, this company only")
 
 	require.NoError(t, mintNote(t, tx, adapters.NewCreditNoteRepository(pool, tx), tid, invID, invoicenumber.KindCreditNote, grand/2))
-	got, err = facts.MemberSales(t.Context(), tenancy.ID(tid), all, from, to)
+	got, err = facts.MemberSales(t.Context(), tenancy.ID(tid), all, billed, from, to)
 	require.NoError(t, err)
 	// the credit's pre-tax share comes off: grand/2 of a grand total whose pre-tax part is sub
 	credited := (float64(grand/2) * float64(sub)) / float64(grand)
 	require.InDelta(t, float64(sub)-credited, float64(got[seller.String()]), 1)
 
-	mine, err := facts.MemberSales(t.Context(), tenancy.ID(tid), homefacts.MemberRestriction{Members: []string{bystander.String()}}, from, to)
+	mine, err := facts.MemberSales(t.Context(), tenancy.ID(tid), homefacts.MemberRestriction{Members: []string{bystander.String()}}, billed, from, to)
 	require.NoError(t, err)
 	require.Empty(t, mine, "a member in scope who sold nothing is absent")
 
-	byDay, err := facts.SalesByDay(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, from, to)
+	byDay, err := facts.SalesByDay(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, billed, from, to)
 	require.NoError(t, err)
 	require.Len(t, byDay, 1)
 }
@@ -67,25 +76,32 @@ func TestTargetPlans_SaveReadAndKeepHistory(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
 	reader := adapters.NewTargetReader(pool, tx)
+	facts := adapters.NewHomeFacts(pool, tx)
 	tid := tenant.ID(uuid.NewString())
-	manager, rep := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	manager, rep, linesOnly := membership.ID(uuid.NewString()), membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
 	product := uuid.NewString()
 	period := targetplan.Period("2026-06")
 	now := nowUTC()
 	ten := int64(1000000)
 
-	save := func(value *int64, expected int, lines ...targetplan.Line) error {
-		return repo.UpdateMonth(t.Context(), tid, period, []membership.ID{rep}, func(m map[membership.ID]*targetplan.Plan) (bool, error) {
-			_, err := m[rep].Set(targetplan.SetInput{ValuePaise: value, Lines: lines, ExpectedVersion: expected, Change: targetplan.Change{Actor: manager, Reason: "set"}, Now: now})
+	save := func(m membership.ID, value *int64, expected int, lines ...targetplan.Line) error {
+		return repo.UpdateMonth(t.Context(), tid, period, []membership.ID{m}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+			_, err := plans[m].Set(targetplan.SetInput{ValuePaise: value, Lines: lines, ExpectedVersion: expected, Change: targetplan.Change{Actor: manager, Reason: "set"}, Now: now})
 			return true, err
 		})
 	}
-	require.NoError(t, save(&ten, 0, targetplan.Line{ProductID: product, Quantity: 40}))
-	require.ErrorIs(t, save(&ten, 0), targetplan.ErrVersionConflict, "a stale version is refused")
-	require.NoError(t, save(nil, 1), "clearing keeps the plan")
+	require.NoError(t, save(rep, &ten, 0, targetplan.Line{ProductID: product, Quantity: 40}))
+	require.ErrorIs(t, save(rep, &ten, 0), targetplan.ErrVersionConflict, "a stale version is refused")
+	require.NoError(t, save(linesOnly, nil, 0, targetplan.Line{ProductID: product, Quantity: 5}))
+
+	set, err := reader.SetMembers(t.Context(), tenancy.ID(tid), period.String(), []string{rep.String(), linesOnly.String(), manager.String()})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{rep.String(): true, linesOnly.String(): true}, set, "a value or product lines is a target; none is none")
+
+	require.NoError(t, save(rep, nil, 1), "clearing keeps the plan")
 
 	data, err := reader.Board(t.Context(), tenancy.ID(tid), query.BoardRequest{
-		Basis: query.BasisBilled, PeriodFrom: "2026-06", PeriodTo: "2026-06",
+		Basis: commercepolicy.TargetsBilled, PeriodFrom: "2026-06", PeriodTo: "2026-06",
 		From: now.Add(-time.Hour), To: now.Add(time.Hour), Members: []string{rep.String()},
 	})
 	require.NoError(t, err)
@@ -102,7 +118,166 @@ func TestTargetPlans_SaveReadAndKeepHistory(t *testing.T) {
 	require.Equal(t, manager.String(), history[1].ChangedBy)
 	require.Len(t, history[1].Lines, 1)
 
-	goals, err := reader.Goals(t.Context(), tenancy.ID(tid), period.String(), nil, true)
+	goals, err := facts.Goals(t.Context(), tenancy.ID(tid), period.String(), homefacts.MemberRestriction{All: true})
 	require.NoError(t, err)
 	require.Empty(t, goals, "a cleared target is no goal")
+	set, err = reader.SetMembers(t.Context(), tenancy.ID(tid), period.String(), []string{rep.String()})
+	require.NoError(t, err)
+	require.Empty(t, set, "a cleared target is no longer set")
+}
+
+// Review TGR-M1: one stored plan, changed under its row lock: the new version, its history row,
+// who changed it on reload; a plan that does not exist is ErrNotFound.
+func TestTargetPlans_UpdateByID(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewTargetPlanRepository(pool, tx)
+	reader := adapters.NewTargetReader(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	manager, rep := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	period := targetplan.Period("2026-07")
+	now := nowUTC()
+	v := func(n int64) *int64 { return &n }
+
+	var planID string
+	require.NoError(t, repo.UpdateMonth(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+		planID = plans[rep].ID()
+		_, err := plans[rep].Set(targetplan.SetInput{ValuePaise: v(100), Change: targetplan.Change{Actor: manager}, Now: now})
+		return true, err
+	}))
+	require.NoError(t, repo.UpdateByID(t.Context(), tid, planID, func(p *targetplan.Plan) (bool, error) {
+		require.Equal(t, manager, p.UpdatedBy(), "who last changed it survives a reload")
+		require.Equal(t, 1, p.Version())
+		_, err := p.Set(targetplan.SetInput{ValuePaise: v(200), ExpectedVersion: 1, Change: targetplan.Change{Actor: manager, Reason: "raised"}, Now: now})
+		return true, err
+	}))
+	history, err := reader.History(t.Context(), tenancy.ID(tid), rep.String(), period.String())
+	require.NoError(t, err)
+	require.Len(t, history, 2)
+	require.Equal(t, "raised", history[0].Reason)
+	require.EqualValues(t, 200, *history[0].ValuePaise)
+
+	require.ErrorIs(t, repo.UpdateByID(t.Context(), tid, uuid.NewString(), func(*targetplan.Plan) (bool, error) { return true, nil }), targetplan.ErrNotFound)
+	require.ErrorIs(t, repo.UpdateByID(t.Context(), tenant.ID(uuid.NewString()), planID, func(*targetplan.Plan) (bool, error) { return true, nil }),
+		targetplan.ErrNotFound, "another company's plan is not found")
+}
+
+// Review TGR-I3: two first saves of the same member-month at once. One commits; the other is a
+// version conflict naming the member and the stored version, never a unique-violation 500.
+func TestTargetPlans_ConcurrentFirstSaves_OneWinsTheOtherConflicts(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewTargetPlanRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	rep := membership.ID(uuid.NewString())
+	period := targetplan.Period("2026-12")
+	now := nowUTC()
+
+	start := make(chan struct{})
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() {
+			<-start
+			value := int64(1000 * (i + 1))
+			errs[i] = repo.UpdateMonth(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+				_, err := plans[rep].Set(targetplan.SetInput{ValuePaise: &value, Now: now})
+				return true, err
+			})
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	// The loser either raced the insert (it read no row, then found the winner's: StaleError with
+	// the stored version) or started after the winner committed (it locked the row at version 1
+	// and its expected 0 is stale): a version conflict either way.
+	var won, lost int
+	for _, err := range errs {
+		var stale *targetplan.StaleError
+		switch {
+		case err == nil:
+			won++
+		case errors.Is(err, targetplan.ErrVersionConflict):
+			lost++
+			if errors.As(err, &stale) {
+				require.Equal(t, rep, stale.MembershipID)
+				require.Equal(t, 1, stale.CurrentVersion, "the version the winner stored")
+			}
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	require.Equal(t, 1, won, "errs = %v", errs)
+	require.Equal(t, 1, lost)
+}
+
+// Review TGR-I7: a quarter spread over its months is one transaction: a conflict in the last month
+// leaves the first two unsaved.
+func TestSetTargets_AcrossMonths_IsOneTransaction(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewTargetPlanRepository(pool, tx)
+	reader := adapters.NewTargetReader(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	manager, rep := uuid.NewString(), uuid.NewString()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	now := func() time.Time { return time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC) }
+	h := command.NewSetTargetsHandler(tx, repo, onePerson{id: rep}, noProducts{}, func(context.Context, tenant.ID) (int, error) { return 330, nil }, now)
+	reach, err := leadscope.ResolveReach(ctx, underMe{manager: manager, rep: rep}, tenancy.ID(tid.String()), leadscope.ReachInput{MembershipID: manager, Team: true})
+	require.NoError(t, err)
+	v := func(n int64) *int64 { return &n }
+	spread := func(marchVersion int) command.SetTargetsCommand {
+		return command.SetTargetsCommand{TenantID: tid, Actor: membership.ID(manager), Reach: reach, Plans: []command.TargetPlanInput{
+			{MembershipID: rep, Period: "2027-01", ValuePaise: v(100)},
+			{MembershipID: rep, Period: "2027-02", ValuePaise: v(100)},
+			{MembershipID: rep, Period: "2027-03", ValuePaise: v(101), ExpectedVersion: marchVersion},
+		}}
+	}
+	var vc *command.VersionConflictError
+	require.ErrorAs(t, h.Handle(ctx, spread(3)), &vc)
+	require.Equal(t, "2027-03", vc.Period)
+	set, err := reader.SetMembers(t.Context(), tenancy.ID(tid), "2027-01", []string{rep})
+	require.NoError(t, err)
+	require.Empty(t, set, "January was rolled back with March")
+
+	require.NoError(t, h.Handle(ctx, spread(0)))
+	for _, m := range []string{"2027-01", "2027-02", "2027-03"} {
+		set, err := reader.SetMembers(t.Context(), tenancy.ID(tid), m, []string{rep})
+		require.NoError(t, err)
+		require.True(t, set[rep], "%s saved with the others", m)
+	}
+}
+
+// onePerson is a company of one active rep.
+type onePerson struct{ id string }
+
+func (p onePerson) Members(_ context.Context, _ tenant.ID, ids []string, _ bool) ([]targetplan.Member, error) {
+	if slices.Contains(ids, p.id) {
+		return []targetplan.Member{{MembershipID: p.id, Name: "Rep", Active: true, Rank: 50}}, nil
+	}
+	return nil, nil
+}
+
+func (p onePerson) Sellers(context.Context, tenant.ID, []string) (map[string]bool, error) {
+	return map[string]bool{p.id: true}, nil
+}
+
+type noProducts struct{}
+
+func (noProducts) ProductNames(context.Context, tenant.ID, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+func (noProducts) ActiveProducts(context.Context, tenant.ID, []string) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
+// underMe is a tree of a manager and their rep.
+type underMe struct{ manager, rep string }
+
+func (u underMe) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
+	if id != u.manager {
+		return []hierarchy.Node{{ID: id, Active: true}}, nil
+	}
+	return []hierarchy.Node{{ID: u.manager, Active: true}, {ID: u.rep, Active: true, Depth: 1}}, nil
 }

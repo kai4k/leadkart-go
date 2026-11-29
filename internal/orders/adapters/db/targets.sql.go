@@ -236,10 +236,11 @@ func (q *Queries) DeleteTargetPlanLines(ctx context.Context, arg DeleteTargetPla
 	return err
 }
 
-const insertTargetPlan = `-- name: InsertTargetPlan :exec
+const insertTargetPlan = `-- name: InsertTargetPlan :execrows
 INSERT INTO orders.target_plans (tenant_id, id, membership_id, period, value_paise, version, updated_by, updated_at, created_by_membership_id)
 VALUES ($1, $2, $3, $4,
         $5, $6, $7, $8, $7)
+ON CONFLICT (tenant_id, membership_id, period) DO NOTHING
 `
 
 type InsertTargetPlanParams struct {
@@ -253,8 +254,11 @@ type InsertTargetPlanParams struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
-func (q *Queries) InsertTargetPlan(ctx context.Context, arg InsertTargetPlanParams) error {
-	_, err := q.db.Exec(ctx, insertTargetPlan,
+// A member-month's first plan. Two first saves of the same member-month race on the
+// (tenant, member, period) key: the second waits for the first, then inserts nothing (0 rows),
+// which the repository answers as a version conflict, never a unique-violation 500.
+func (q *Queries) InsertTargetPlan(ctx context.Context, arg InsertTargetPlanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertTargetPlan,
 		arg.TenantID,
 		arg.ID,
 		arg.MembershipID,
@@ -264,7 +268,10 @@ func (q *Queries) InsertTargetPlan(ctx context.Context, arg InsertTargetPlanPara
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertTargetPlanHistory = `-- name: InsertTargetPlanHistory :exec
@@ -367,6 +374,46 @@ func (q *Queries) ListLinesOfPlans(ctx context.Context, arg ListLinesOfPlansPara
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembersWithTargetSet = `-- name: ListMembersWithTargetSet :many
+SELECT p.membership_id
+FROM   orders.target_plans p
+WHERE  p.tenant_id     = $1
+AND    p.period        = $2::text
+AND    p.membership_id = ANY($3::uuid[])
+AND    (p.value_paise IS NOT NULL OR EXISTS (
+           SELECT 1 FROM orders.target_plan_lines l
+           WHERE  l.tenant_id = p.tenant_id AND l.plan_id = p.id))
+`
+
+type ListMembersWithTargetSetParams struct {
+	TenantID  pgtype.UUID
+	Period    string
+	MemberIds []pgtype.UUID
+}
+
+// Which of the members have a target for one month: a plan with a value or with product lines
+// (a cleared plan is no target). The "targets to set" row counts the others. One probe of the
+// (tenant, member, period) key per member, one of the lines' primary key per plan found.
+func (q *Queries) ListMembersWithTargetSet(ctx context.Context, arg ListMembersWithTargetSetParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listMembersWithTargetSet, arg.TenantID, arg.Period, arg.MemberIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var membership_id pgtype.UUID
+		if err := rows.Scan(&membership_id); err != nil {
+			return nil, err
+		}
+		items = append(items, membership_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -654,6 +701,28 @@ func (q *Queries) LockTargetPlansOfMonth(ctx context.Context, arg LockTargetPlan
 		return nil, err
 	}
 	return items, nil
+}
+
+const targetPlanVersion = `-- name: TargetPlanVersion :one
+SELECT version
+FROM   orders.target_plans
+WHERE  tenant_id     = $1
+AND    membership_id = $2
+AND    period        = $3::text
+`
+
+type TargetPlanVersionParams struct {
+	TenantID     pgtype.UUID
+	MembershipID pgtype.UUID
+	Period       string
+}
+
+// The stored version of a member-month (after a lost first-save race).
+func (q *Queries) TargetPlanVersion(ctx context.Context, arg TargetPlanVersionParams) (int32, error) {
+	row := q.db.QueryRow(ctx, targetPlanVersion, arg.TenantID, arg.MembershipID, arg.Period)
+	var version int32
+	err := row.Scan(&version)
+	return version, err
 }
 
 const updateTargetPlan = `-- name: UpdateTargetPlan :exec

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
 
@@ -72,6 +73,43 @@ func TestSet(t *testing.T) {
 				t.Errorf("version %d, change recorded: want 1 and yes", p.Version())
 			}
 		})
+	}
+}
+
+// Review TGR-M4 / M6: the event says whether the money target moved and whether the member is
+// still active (the notification reads both); a reason is trimmed and a NUL is refused.
+func TestSet_TheEventAndTheReason(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	p := newPlan(t)
+	if _, err := p.Set(targetplan.SetInput{ValuePaise: ptr(100), MemberActive: true, Now: now, Change: targetplan.Change{Reason: "  set  "}}); err != nil {
+		t.Fatal(err)
+	}
+	if c := p.TakeChange(); c == nil || c.Reason != "set" {
+		t.Errorf("reason kept trimmed: %+v", c)
+	}
+	ev := p.PullEvents()
+	if len(ev) != 1 || !ev[0].ValueChanged() || !ev[0].MemberActive || ev[0].PreviousValuePaise != nil {
+		t.Fatalf("first value: %+v", ev)
+	}
+	if _, err := p.Set(targetplan.SetInput{ValuePaise: ptr(100), ExpectedVersion: 1, Lines: []targetplan.Line{{ProductID: uuid.NewString(), Quantity: 3}}, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := p.PullEvents(); len(ev) != 1 || ev[0].ValueChanged() || ev[0].MemberActive {
+		t.Errorf("a change of the lines alone, for a leaver: %+v", ev)
+	}
+	if _, err := p.Set(targetplan.SetInput{ExpectedVersion: 2, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := p.PullEvents(); len(ev) != 1 || ev[0].ValueChanged() {
+		t.Errorf("a clearing is no new value: %+v", ev)
+	}
+	if _, err := p.Set(targetplan.SetInput{ValuePaise: ptr(5), ExpectedVersion: 3, Now: now, Change: targetplan.Change{Reason: "a\x00b"}}); !errors.Is(err, textlimit.ErrInvalidCharacters) {
+		t.Errorf("NUL reason: %v", err)
+	}
+	stale := error(&targetplan.StaleError{MembershipID: "m", Period: "2026-11", CurrentVersion: 1})
+	if !errors.Is(stale, targetplan.ErrVersionConflict) {
+		t.Error("a lost first save is a version conflict")
 	}
 }
 

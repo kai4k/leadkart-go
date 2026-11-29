@@ -1,5 +1,7 @@
 package ports
 
+import "github.com/leadkart/leadkart-go/internal/common/httpanswer"
+
 // SalesTargetProductDto is a product line of a member's target: the boxes asked and sold.
 type SalesTargetProductDto struct {
 	ProductID string `json:"product_id"`
@@ -24,15 +26,20 @@ type SalesTargetNodeDto struct {
 	TeamAchievedPaise int64                   `json:"team_achieved_paise"`
 	Version           int                     `json:"version"`
 	Products          []SalesTargetProductDto `json:"products"`
+	// CanSet is whether the caller may set this member's target (never their own).
+	CanSet bool `json:"can_set"`
 }
 
-// SalesTargetsResponse is GET /sales-targets and the answer of PUT /sales-targets/{period}.
+// SalesTargetsResponse is GET /sales-targets and the answer of both saves.
 type SalesTargetsResponse struct {
-	Basis string               `json:"basis"`
-	From  string               `json:"from"`
-	To    string               `json:"to"`
-	AsOf  string               `json:"as_of"`
-	Nodes []SalesTargetNodeDto `json:"nodes"`
+	Basis string `json:"basis"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	AsOf  string `json:"as_of"`
+	// CurrentPeriod and CurrentDay are the company's business month and day of month at as_of.
+	CurrentPeriod string               `json:"current_period"`
+	CurrentDay    int                  `json:"current_day"`
+	Nodes         []SalesTargetNodeDto `json:"nodes"`
 }
 
 // SetSalesTargetLine is a product line in a save.
@@ -56,6 +63,19 @@ type SetSalesTargetsRequest struct {
 	Plans  []SetSalesTargetPlan `json:"plans"`
 }
 
+// SetSalesTargetMonthPlan is one member's plan for one month in a save across months.
+type SetSalesTargetMonthPlan struct {
+	Period string `json:"period"`
+	SetSalesTargetPlan
+}
+
+// SetSalesTargetMonthsRequest is the body of PUT /sales-targets: plans of up to three months
+// (a quarter spread over its months), saved together or not at all.
+type SetSalesTargetMonthsRequest struct {
+	Reason string                    `json:"reason,omitzero"`
+	Plans  []SetSalesTargetMonthPlan `json:"plans"`
+}
+
 // SalesTargetVersionDto is one version of a member-month's plan.
 type SalesTargetVersionDto struct {
 	Version       int                     `json:"version"`
@@ -74,15 +94,12 @@ type SalesTargetHistoryResponse struct {
 	Versions     []SalesTargetVersionDto `json:"versions"`
 }
 
-// TargetConflictResponse is the problem body of a refusal that names the member at fault,
-// with the stored version on a version conflict.
-type TargetConflictResponse struct {
-	Type           string `json:"type"`
-	Title          string `json:"title"`
-	Status         int    `json:"status"`
-	Detail         string `json:"detail,omitzero"`
-	Error          string `json:"error"`
-	Message        string `json:"message,omitzero"`
-	MembershipID   string `json:"membership_id"`
-	CurrentVersion int    `json:"current_version,omitzero"`
+// TargetRefusalResponse is the problem body of a refusal that names what is at fault: the
+// member (and month, and the stored version on a version conflict), or the product line.
+type TargetRefusalResponse struct {
+	httpanswer.Problem
+	MembershipID   string `json:"membership_id,omitzero"`
+	Period         string `json:"period,omitzero"`
+	CurrentVersion *int   `json:"current_version,omitzero"`
+	ProductID      string `json:"product_id,omitzero"`
 }

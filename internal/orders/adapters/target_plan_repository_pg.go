@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
 
@@ -78,7 +79,8 @@ func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenant.I
 		}
 		p := targetplan.UnmarshalFromDB(targetplan.Snapshot{
 			TenantID: tenantID, ID: id(row.ID), MembershipID: membership.ID(id(row.MembershipID)), Period: targetplan.Period(row.Period),
-			ValuePaise: row.ValuePaise, Lines: lines, Version: int(row.Version), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+			ValuePaise: row.ValuePaise, Lines: lines, Version: int(row.Version), UpdatedBy: updatedByOf(row.UpdatedBy),
+			UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		})
 		persist, err := fn(p)
 		if err != nil || !persist {
@@ -135,7 +137,8 @@ func (r *TargetPlanRepository) updateOnTx(
 		m := membership.ID(id(row.MembershipID))
 		plans[m] = targetplan.UnmarshalFromDB(targetplan.Snapshot{
 			TenantID: tenantID, ID: id(row.ID), MembershipID: m, Period: period, ValuePaise: row.ValuePaise,
-			Lines: linesOf[id(row.ID)], Version: int(row.Version), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+			Lines: linesOf[id(row.ID)], Version: int(row.Version), UpdatedBy: updatedByOf(row.UpdatedBy),
+			UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		})
 		stored[m] = true
 	}
@@ -166,6 +169,36 @@ func (r *TargetPlanRepository) updateOnTx(
 	return nil
 }
 
+// updatedByOf is the member who last changed a plan; "" when platform staff did (NULL).
+func updatedByOf(u pgtype.UUID) membership.ID {
+	if !u.Valid {
+		return ""
+	}
+	return membership.ID(id(u))
+}
+
+// insert stores a member-month's first plan. A concurrent first save of the same member-month
+// that committed first leaves nothing to insert: that is the same stale read as a version
+// conflict, answered with the version now stored (the waiting insert sees the committed row).
+func (r *TargetPlanRepository) insert(ctx context.Context, q *db.Queries, tid pgtype.UUID, p *targetplan.Plan, planID, memberID, updatedBy pgtype.UUID) error {
+	n, err := q.InsertTargetPlan(ctx, db.InsertTargetPlanParams{
+		TenantID: tid, ID: planID, MembershipID: memberID, Period: p.Period().String(),
+		ValuePaise: p.ValuePaise(), Version: int32(p.Version()), //nolint:gosec // a plan's version is a small counter
+		UpdatedBy: updatedBy, UpdatedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
+	})
+	if err != nil {
+		return fmt.Errorf("orders targets: write plan: %w", err)
+	}
+	if n == 1 {
+		return nil
+	}
+	current, err := q.TargetPlanVersion(ctx, db.TargetPlanVersionParams{TenantID: tid, MembershipID: memberID, Period: p.Period().String()})
+	if err != nil {
+		return fmt.Errorf("orders targets: version after a lost first save: %w", err)
+	}
+	return &targetplan.StaleError{MembershipID: p.MembershipID(), Period: p.Period(), CurrentVersion: int(current)}
+}
+
 func (r *TargetPlanRepository) write(ctx context.Context, tx pgx.Tx, q *db.Queries, tid pgtype.UUID, p *targetplan.Plan, c *targetplan.Change, exists bool) error {
 	planID, err := uuid.Parse(p.ID())
 	if err != nil {
@@ -189,24 +222,19 @@ func (r *TargetPlanRepository) write(ctx context.Context, tx pgx.Tx, q *db.Queri
 			TenantID: tid, ID: pgconv.PgUUID(planID), ValuePaise: p.ValuePaise(), Version: int32(p.Version()), //nolint:gosec // a plan's version is a small counter
 			UpdatedBy: updatedBy, UpdatedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
 		})
+		if err != nil {
+			err = fmt.Errorf("orders targets: write plan: %w", err)
+		}
 	} else {
-		err = q.InsertTargetPlan(ctx, db.InsertTargetPlanParams{
-			TenantID: tid, ID: pgconv.PgUUID(planID), MembershipID: pgconv.PgUUID(memberID), Period: p.Period().String(),
-			ValuePaise: p.ValuePaise(), Version: int32(p.Version()), //nolint:gosec // a plan's version is a small counter
-			UpdatedBy: updatedBy, UpdatedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
-		})
+		err = r.insert(ctx, q, tid, p, pgconv.PgUUID(planID), pgconv.PgUUID(memberID), updatedBy)
 	}
 	if err != nil {
-		return fmt.Errorf("orders targets: write plan: %w", err)
+		return err
 	}
 	if err := q.DeleteTargetPlanLines(ctx, db.DeleteTargetPlanLinesParams{TenantID: tid, PlanID: pgconv.PgUUID(planID)}); err != nil {
 		return fmt.Errorf("orders targets: clear lines: %w", err)
 	}
-	type histLine struct {
-		ProductID string `json:"product_id"`
-		Quantity  int64  `json:"quantity"`
-	}
-	hist := make([]histLine, 0, len(p.Lines()))
+	hist := make([]query.HistoryLine, 0, len(p.Lines()))
 	for _, l := range p.Lines() {
 		pid, perr := uuid.Parse(l.ProductID)
 		if perr != nil {
@@ -215,7 +243,7 @@ func (r *TargetPlanRepository) write(ctx context.Context, tx pgx.Tx, q *db.Queri
 		if err := q.InsertTargetPlanLine(ctx, db.InsertTargetPlanLineParams{TenantID: tid, PlanID: pgconv.PgUUID(planID), ProductID: pgconv.PgUUID(pid), Quantity: l.Quantity, CreatedByMembershipID: changedBy}); err != nil {
 			return fmt.Errorf("orders targets: insert line: %w", err)
 		}
-		hist = append(hist, histLine{ProductID: l.ProductID, Quantity: l.Quantity})
+		hist = append(hist, query.HistoryLine{ProductID: l.ProductID, Quantity: l.Quantity})
 	}
 	lines, err := json.Marshal(hist)
 	if err != nil {

@@ -11,8 +11,10 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -34,6 +36,21 @@ var ErrInvalidPlan = errors.New("targetplan: invalid plan")
 
 // ErrVersionConflict is a plan changed since the caller read it.
 var ErrVersionConflict = errors.New("targetplan: version conflict")
+
+// StaleError is a save the store refused because the member-month changed under it: a first
+// plan that a concurrent save stored first. It matches [ErrVersionConflict].
+type StaleError struct {
+	MembershipID   membership.ID
+	Period         Period
+	CurrentVersion int
+}
+
+func (e *StaleError) Error() string {
+	return fmt.Sprintf("targetplan: plan of %s for %s is at version %d", e.MembershipID, e.Period, e.CurrentVersion)
+}
+
+// Is makes errors.Is(err, ErrVersionConflict) true.
+func (e *StaleError) Is(target error) bool { return target == ErrVersionConflict }
 
 // periodLayout is the wire form of a month.
 const periodLayout = "2006-01"
@@ -149,8 +166,12 @@ type SetInput struct {
 	ValuePaise      *int64
 	Lines           []Line
 	ExpectedVersion int
-	Change          Change
-	Now             time.Time
+	// Change.Reason is trimmed; a reason of spaces is no reason.
+	Change Change
+	// MemberActive is whether the member still works for the company (the event carries it:
+	// a leaver is not told of a change to a month they no longer work).
+	MemberActive bool
+	Now          time.Time
 }
 
 // Set replaces the plan's value and lines. It reports whether anything changed: an identical
@@ -165,8 +186,9 @@ func (p *Plan) Set(in SetInput) (bool, error) {
 	if len(in.Lines) > MaxLines {
 		return false, fmt.Errorf("%w: at most %d product lines", ErrInvalidPlan, MaxLines)
 	}
-	if len([]rune(in.Change.Reason)) > MaxReasonChars {
-		return false, fmt.Errorf("%w: reason too long", ErrInvalidPlan)
+	in.Change.Reason = strings.TrimSpace(in.Change.Reason)
+	if err := textlimit.Chars("reason", in.Change.Reason, MaxReasonChars); err != nil {
+		return false, err
 	}
 	seen := make(map[string]struct{}, len(in.Lines))
 	for _, l := range in.Lines {
@@ -178,21 +200,12 @@ func (p *Plan) Set(in SetInput) (bool, error) {
 		}
 		seen[l.ProductID] = struct{}{}
 	}
-	lines := slices.Clone(in.Lines)
-	slices.SortFunc(lines, func(a, b Line) int {
-		switch {
-		case a.ProductID < b.ProductID:
-			return -1
-		case a.ProductID > b.ProductID:
-			return 1
-		}
-		return 0
-	})
-	same := equalValue(p.valuePaise, in.ValuePaise) && slices.Equal(sortedLines(p.lines), lines)
-	if same {
+	lines := sortedLines(in.Lines)
+	if equalValue(p.valuePaise, in.ValuePaise) && slices.Equal(sortedLines(p.lines), lines) {
 		// also a member-month that never had a plan and is "set" to nothing
 		return false, nil
 	}
+	previous := copyInt(p.valuePaise)
 	p.valuePaise = copyInt(in.ValuePaise)
 	p.lines = lines
 	p.version++
@@ -202,22 +215,35 @@ func (p *Plan) Set(in SetInput) (bool, error) {
 	p.pending = &c
 	p.events = append(p.events, SetEvent{
 		TenantID: p.tenantID, PlanID: p.id, MembershipID: p.membershipID, Period: p.period,
-		ValuePaise: copyInt(p.valuePaise), Version: p.version, ChangedBy: in.Change.Actor, At: in.Now,
+		ValuePaise: copyInt(p.valuePaise), PreviousValuePaise: previous, MemberActive: in.MemberActive,
+		Version: p.version, ChangedBy: in.Change.Actor, At: in.Now,
 	})
 	return true, nil
 }
 
-// SetEvent is a plan's value or lines changing: the member whose month it is hears of it.
+// SetEvent is a plan's value or lines changing: the member whose month it is hears of it when
+// the money target changed to a value and they still work for the company.
 type SetEvent struct {
 	TenantID     tenant.ID
 	PlanID       string
 	MembershipID membership.ID
 	Period       Period
 	ValuePaise   *int64
+	// PreviousValuePaise is the value before the change (nil when there was none): equal to
+	// ValuePaise on a change of the product lines alone.
+	PreviousValuePaise *int64
+	// MemberActive is whether the member is active (a leaver's plan can still be corrected).
+	MemberActive bool
 	Version      int
 	// ChangedBy is empty when platform staff made the change.
 	ChangedBy membership.ID
 	At        time.Time
+}
+
+// ValueChanged reports whether the change set the money target to a new value (a clearing,
+// or a change of the product lines alone, is not one).
+func (e SetEvent) ValueChanged() bool {
+	return e.ValuePaise != nil && !equalValue(e.ValuePaise, e.PreviousValuePaise)
 }
 
 // PullEvents returns the events recorded since the last pull, once.
@@ -227,17 +253,11 @@ func (p *Plan) PullEvents() []SetEvent {
 	return out
 }
 
+// sortedLines is a copy of l ordered by product: the one order a plan's lines are kept and
+// compared in.
 func sortedLines(l []Line) []Line {
 	out := slices.Clone(l)
-	slices.SortFunc(out, func(a, b Line) int {
-		switch {
-		case a.ProductID < b.ProductID:
-			return -1
-		case a.ProductID > b.ProductID:
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(out, func(a, b Line) int { return strings.Compare(a.ProductID, b.ProductID) })
 	return out
 }
 
@@ -290,6 +310,9 @@ type Member struct {
 	Active       bool
 	// ReportsTo is the manager's membership id, "" for a root.
 	ReportsTo string
+	// Rank is the member's seniority (ADR 0069: the lowest level among their live roles, lower
+	// is more senior; 99 with none): who may set their target follows it.
+	Rank int
 }
 
 // MemberLister names the members of a company.
@@ -297,6 +320,11 @@ type MemberLister interface {
 	// Members returns the given members (any status), or every member of the company when
 	// all. A member that is not in the company is absent from the answer.
 	Members(ctx context.Context, tenantID tenant.ID, ids []string, all bool) ([]Member, error)
+	// Sellers answers which of the members can own customers, the people a sales target is
+	// for (the order's credit goes to the customer lead's assignee): those whose roles hold
+	// the lead-working permission (crm.leads.manage), and anyone a lead is assigned to now.
+	// One bounded read per call, whatever the number of members.
+	Sellers(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]bool, error)
 }
 
 // Products names catalogue products: Inventory's data, bound at the composition root.
