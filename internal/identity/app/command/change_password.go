@@ -191,12 +191,8 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	}
 
 	// 5. Breach check.
-	breached, err := h.breachChecker.IsBreached(ctx, cmd.NewPassword)
-	if err != nil {
-		return fmt.Errorf("change_password: breach check: %w", err)
-	}
-	if breached {
-		return ErrPasswordBreached
+	if err := refuseBreached(ctx, h.breachChecker, cmd.NewPassword); err != nil {
+		return fmt.Errorf("change_password: %w", err)
 	}
 
 	// 6. Hash.
@@ -220,7 +216,7 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 		}); err != nil {
 			return err
 		}
-		return revokeAllFamilies(ctx, h.families, cmd.PersonID, "password_changed", now)
+		return revokeFamilies(ctx, h.families, cmd.PersonID, "", "password_changed", now)
 	})
 	if err != nil {
 		if errors.Is(err, ErrIncorrectCurrentPassword) {
@@ -311,6 +307,25 @@ func (h ChangePasswordHandler) WithAttemptLimiter(l AttemptLimiter) ChangePasswo
 // [TooManyAttemptsError] carrying the wait.
 func (h ChangePasswordHandler) spendAttempt(id person.ID) error {
 	return spendAttempt(h.attempts, id.String())
+}
+
+// refuseBreached is the one breached and common password check of every password set
+// (change, reset, create user, tenant registration; NIST SP 800-63B §5.1.1.2): it
+// answers [ErrPasswordBreached] for a listed password, the checker's failure wrapped,
+// and refuses outright when no checker is wired (fail closed: a password is never set
+// unchecked).
+func refuseBreached(ctx context.Context, checker passwordpolicy.Checker, plaintext string) error {
+	if checker == nil {
+		return errors.New("breach checker not wired")
+	}
+	breached, err := checker.IsBreached(ctx, plaintext)
+	if err != nil {
+		return fmt.Errorf("breach check: %w", err)
+	}
+	if breached {
+		return ErrPasswordBreached
+	}
+	return nil
 }
 
 // spendAttempt takes one attempt of key's budget in l (nil = unlimited), or refuses

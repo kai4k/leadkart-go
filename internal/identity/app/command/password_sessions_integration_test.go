@@ -135,12 +135,17 @@ func TestPasswordChange_EndsEveryRefreshFamilyWithoutAWorker(t *testing.T) {
 
 	r.changePassword(t)
 
-	for name, plain := range map[string]string{"the other session": intruder.RefreshTokenPlain, "the caller's own session": owner.RefreshTokenPlain} {
-		if _, err := r.app.refresh.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: plain}); !errors.Is(err, command.ErrRefreshRejected) {
+	// One device at a time: the owner's sign-in already ended the intruder's session
+	// (session_replaced); the change then ends the owner's own.
+	for name, s := range map[string]struct{ plain, reason string }{
+		"the other session":        {intruder.RefreshTokenPlain, refreshtoken.RevokeReasonSessionReplaced},
+		"the caller's own session": {owner.RefreshTokenPlain, "password_changed"},
+	} {
+		if _, err := r.app.refresh.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: s.plain}); !errors.Is(err, command.ErrRefreshRejected) {
 			t.Errorf("%s refreshed after the password change: err = %v; want ErrRefreshRejected", name, err)
 		}
-		if f := r.familyOf(t, plain); !f.IsRevoked() || f.RevokeReason() != "password_changed" {
-			t.Errorf("%s: family revoked=%v reason=%q; want revoked with reason password_changed", name, f.IsRevoked(), f.RevokeReason())
+		if f := r.familyOf(t, s.plain); !f.IsRevoked() || f.RevokeReason() != s.reason {
+			t.Errorf("%s: family revoked=%v reason=%q; want revoked with reason %s", name, f.IsRevoked(), f.RevokeReason(), s.reason)
 		}
 	}
 	active, err := r.families.ListActiveForPerson(t.Context(), r.personID)

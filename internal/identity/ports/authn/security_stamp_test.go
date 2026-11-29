@@ -23,39 +23,104 @@ type fakeStampValidator struct {
 	wantPersonID string
 	wantStamp    string
 	fresh        bool
-	err          error
-	calls        atomic.Int64
+	// replaced reports the token's session as no longer the person's current one (one
+	// device at a time); false = current.
+	replaced   bool
+	err        error
+	calls      atomic.Int64
+	gotSession string
 }
 
-func (f *fakeStampValidator) IsFresh(_ context.Context, personID, claimStamp string) (bool, error) {
+func (f *fakeStampValidator) IsFresh(_ context.Context, personID, claimStamp, claimSession string) (bool, bool, error) {
 	f.calls.Add(1)
+	f.gotSession = claimSession
 	if f.err != nil {
-		return false, f.err
+		return false, false, f.err
 	}
 	if f.wantPersonID != "" && personID != f.wantPersonID {
-		return false, nil
+		return false, false, nil
 	}
 	if f.wantStamp != "" && claimStamp != f.wantStamp {
-		return false, nil
+		return false, !f.replaced, nil
 	}
-	return f.fresh, nil
+	return f.fresh, !f.replaced, nil
 }
 
 const (
 	stampPersonID = "01999999-aaaa-7000-8000-aaaaaaaaaaaa"
 	stampFresh    = "00000000-0000-7000-8000-000000000001"
 	stampStale    = "00000000-0000-7000-8000-000000000099"
+	stampSession  = "00000000-0000-7000-8000-0000000000f1"
 )
 
-// freshClaims returns a Claims with sub + security_stamp + tenant_id
+// freshClaims returns a Claims with sub + security_stamp + tenant_id + family_id
 // populated — the shape every production JWT carries.
 func freshClaims(stamp string) *jwt.Claims {
 	c := &jwt.Claims{
 		TenantID:      "tenant-test",
 		SecurityStamp: stamp,
+		FamilyID:      stampSession,
 	}
 	c.Subject = stampPersonID
 	return c
+}
+
+// One device at a time (owner decision 2026-11-29): a token whose session is no longer
+// the person's current one (they signed in on another device) answers 401
+// session_replaced, a code of its own so the web can say why, with the RFC 6750
+// challenge like every 401; never stale_token, never the next handler.
+func TestRequireFreshStamp_ReplacedSession_Returns401SessionReplaced(t *testing.T) {
+	t.Parallel()
+	for name, fresh := range map[string]bool{"fresh stamp": true, "stale stamp too": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stamp := &fakeStampValidator{fresh: fresh, replaced: true}
+			rec, s := serveWith(t, freshClaims(stampFresh), stamp)
+			body, _ := io.ReadAll(rec.Body)
+			if rec.Code != http.StatusUnauthorized || s.called {
+				t.Fatalf("status %d called %v; want 401 and no next", rec.Code, s.called)
+			}
+			if !strings.Contains(string(body), `"session_replaced"`) || strings.Contains(string(body), "stale_token") {
+				t.Fatalf("body %q; want the session_replaced code", body)
+			}
+			if got := rec.Header().Get("WWW-Authenticate"); !strings.Contains(got, "Bearer") {
+				t.Fatalf("WWW-Authenticate: got %q want Bearer challenge", got)
+			}
+			if stamp.gotSession != stampSession {
+				t.Fatalf("validator asked about session %q, want the token's family_id %q", stamp.gotSession, stampSession)
+			}
+		})
+	}
+}
+
+// Every production token names its session; one that does not is a token-shape bug
+// and is refused like a missing stamp, without asking the validator.
+func TestRequireFreshStamp_NoSessionClaim_Returns401Unauthenticated(t *testing.T) {
+	t.Parallel()
+	c := freshClaims(stampFresh)
+	c.FamilyID = "  "
+	stamp := &fakeStampValidator{fresh: true}
+	rec, s := serveWith(t, c, stamp)
+	body, _ := io.ReadAll(rec.Body)
+	if rec.Code != http.StatusUnauthorized || s.called || !strings.Contains(string(body), `"unauthenticated"`) {
+		t.Fatalf("status %d called %v body %q; want 401 unauthenticated", rec.Code, s.called, body)
+	}
+	if stamp.calls.Load() != 0 {
+		t.Fatal("the validator was asked about a token that names no session")
+	}
+}
+
+// An impersonation session lives inside the operator's own device session: when the
+// operator signs in on another device the impersonation token minted from the
+// replaced session answers session_replaced too, before any impersonation lookup.
+func TestRequireFreshStamp_ImpersonationToken_EndsWithTheOperatorsDeviceSession(t *testing.T) {
+	t.Parallel()
+	v := &sessionStampValidator{fakeStampValidator: fakeStampValidator{fresh: true, replaced: true}, live: true}
+	rec, _ := serveWith(t, impersonationClaims(stampPersonID, stampPersonID, "sess-1"), v)
+	body, _ := io.ReadAll(rec.Body)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(string(body), `"session_replaced"`) || v.sessionCalls.Load() != 0 {
+		t.Fatalf("status %d body %q session calls %d; want 401 session_replaced before any session lookup", rec.Code, body, v.sessionCalls.Load())
+	}
 }
 
 func TestRequireFreshStamp_FreshStamp_CallsNext(t *testing.T) {

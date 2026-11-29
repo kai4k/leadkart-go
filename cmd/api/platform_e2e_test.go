@@ -136,6 +136,7 @@ func (f platformE2E) mintBuyerToken(t *testing.T, r registeredTenant) string {
 		TenantSlug:    r.Slug,
 		MembershipID:  r.MembershipID,
 		SecurityStamp: securityStampForPerson(t, f, r.PersonID),
+		FamilyID:      identitytest.CurrentSession(t, f.Pool, r.PersonID),
 		IsPlatform:    false,
 		Permissions: []string{
 			permission.IdentityPermissions.PlatformMarketplace.Browse,
@@ -179,6 +180,10 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
+	session := person.SessionID(ids.NewV7().String()) // one device at a time: the token names it
+	if err := op.StartSession(session, testNow); err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
 	if err := f.id.persons.Add(t.Context(), op); err != nil {
 		t.Fatalf("persons.Add: %v", err)
 	}
@@ -188,6 +193,7 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 		TenantSlug:    "platform",
 		MembershipID:  ids.NewV7().String(),
 		SecurityStamp: op.SecurityStamp().String(),
+		FamilyID:      session.String(),
 		IsPlatform:    true,
 		Permissions: []string{
 			permission.IdentityPermissions.PlatformUnverifiedContacts.Manage,

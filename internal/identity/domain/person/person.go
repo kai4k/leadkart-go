@@ -79,6 +79,7 @@ type Person struct {
 	failedLoginCount       int                  // NIST 800-63B §5.2.2 sliding-window counter
 	lockedUntil            time.Time            // zero unless locked + LockedUntil > now
 	lastFailedLoginAt      time.Time            // drives the sliding-window reset
+	currentSession         SessionID            // the one signed-in device (zero: never signed in)
 	createdAt              time.Time
 	events                 []Event
 }
@@ -184,6 +185,7 @@ type Snapshot struct {
 	FailedLoginCount            int
 	LockedUntil                 time.Time
 	LastFailedLoginAt           time.Time
+	CurrentSession              SessionID
 	CreatedAt                   time.Time
 }
 
@@ -205,6 +207,7 @@ func UnmarshalFromDB(s Snapshot) *Person {
 		failedLoginCount:       s.FailedLoginCount,
 		lockedUntil:            s.LockedUntil,
 		lastFailedLoginAt:      s.LastFailedLoginAt,
+		currentSession:         s.CurrentSession,
 		createdAt:              s.CreatedAt,
 	}
 	if !s.PasswordResetTokenHash.IsZero() {

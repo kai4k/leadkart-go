@@ -411,12 +411,18 @@ func writeRegisterInvalid(w http.ResponseWriter, err error) {
 	writeInvalid(w, ErrCodeTenantInvalid, he)
 }
 
-// writePasswordPolicyError answers 422 password_policy_violation with the failed
-// rule codes under field (RFC 9457 `errors` extension) when err is a
-// [tenant.PasswordPolicyViolation]. The detail is a fixed sentence: the answer
-// carries rule codes and never the password. It reports whether it wrote a
-// response.
+// writePasswordPolicyError answers the 422 of a password the rules refuse, at every
+// password set: password_policy_violation with the failed rule codes under field (RFC
+// 9457 `errors` extension) when err is a [tenant.PasswordPolicyViolation], or
+// password_breached when the password is a breached or common one
+// ([command.ErrPasswordBreached]). The detail is a fixed sentence: the answer carries
+// rule codes and never the password. It reports whether it wrote a response.
 func writePasswordPolicyError(w http.ResponseWriter, field string, err error) bool {
+	if errors.Is(err, command.ErrPasswordBreached) {
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
+			"this password appears in known breach databases; choose another")
+		return true
+	}
 	var v *tenant.PasswordPolicyViolation
 	if !errors.As(err, &v) {
 		return false
@@ -615,31 +621,16 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 			// The session's own refresh budget is spent: 429 + Retry-After.
 			return
 		case errors.Is(err, command.ErrSessionExpired):
-			httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
-				Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
-				Title:  http.StatusText(http.StatusUnauthorized),
-				Status: http.StatusUnauthorized,
-				Error:  ErrCodeRefreshRejected,
-				Reason: RefreshReasonSessionExpired,
-			})
+			writeRefreshRejected(w, RefreshReasonSessionExpired)
+			return
+		case errors.Is(err, command.ErrSessionReplaced):
+			writeRefreshRejected(w, RefreshReasonSessionReplaced)
 			return
 		case errors.Is(err, command.ErrTenantSuspended):
-			httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
-				Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
-				Title:  http.StatusText(http.StatusUnauthorized),
-				Status: http.StatusUnauthorized,
-				Error:  ErrCodeRefreshRejected,
-				Reason: RefreshReasonTenantSuspended,
-			})
+			writeRefreshRejected(w, RefreshReasonTenantSuspended)
 			return
 		case errors.Is(err, command.ErrTenantNotActive):
-			httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
-				Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
-				Title:  http.StatusText(http.StatusUnauthorized),
-				Status: http.StatusUnauthorized,
-				Error:  ErrCodeRefreshRejected,
-				Reason: RefreshReasonTenantNotActive,
-			})
+			writeRefreshRejected(w, RefreshReasonTenantNotActive)
 			return
 		case errors.Is(err, command.ErrRefreshRejected):
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeRefreshRejected, "")
@@ -657,6 +648,18 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 			TokenType:            "Bearer",
 			MustChangePassword:   out.MustChangePassword,
 		})
+	})
+}
+
+// writeRefreshRejected is the 401 refresh_rejected that names why the session ended
+// (one of the RefreshReason* values); a refusal without a reason is the plain problem.
+func writeRefreshRejected(w http.ResponseWriter, reason string) {
+	httpanswer.WriteJSON(w, http.StatusUnauthorized, ErrorResponse{
+		Type:   httpanswer.ProblemType(ErrCodeRefreshRejected),
+		Title:  http.StatusText(http.StatusUnauthorized),
+		Status: http.StatusUnauthorized,
+		Error:  ErrCodeRefreshRejected,
+		Reason: reason,
 	})
 }
 
@@ -717,10 +720,6 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 			// "wrong current password" from "user disabled" via timing
 			// or response code.
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeIncorrectCurrentPassword, "")
-			return
-		case errors.Is(err, command.ErrPasswordBreached):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
-				"this password appears in known breach databases; choose another")
 			return
 		case errors.Is(err, command.ErrPasswordSameAsCurrent):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,
@@ -931,10 +930,6 @@ func handleResetPassword(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case errors.Is(err, command.ErrResetTokenInvalid):
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeResetTokenInvalid, "")
-			return
-		case errors.Is(err, command.ErrPasswordBreached):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
-				"this password appears in known breach databases; choose another")
 			return
 		case errors.Is(err, command.ErrPasswordSameAsCurrent):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,

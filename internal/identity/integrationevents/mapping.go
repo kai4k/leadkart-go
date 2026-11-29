@@ -258,6 +258,18 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
+	case person.SessionStartedEvent:
+		previous := uuid.Nil
+		if !e.PreviousSessionID.IsZero() {
+			previous = mustParseUUID(e.PreviousSessionID.String())
+		}
+		return PersonSessionStartedV1{
+			PersonID:          mustParseUUID(e.PersonID.String()),
+			SessionID:         mustParseUUID(e.SessionID.String()),
+			PreviousSessionID: previous,
+			OccurredAtUTC:     e.At.UTC(),
+		}, nil
+
 	// ----- Membership -------------------------------------------------
 
 	case membership.CreatedEvent:

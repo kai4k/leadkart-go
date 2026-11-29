@@ -1,0 +1,46 @@
+package person
+
+import (
+	"fmt"
+	"time"
+)
+
+// SessionID names the person's one signed-in device: the id of the refresh-token
+// family the last sign-in opened (refreshtoken.FamilyID, carried here as its string so
+// this package does not import the family's). Every access token carries it as
+// family_id; authn refuses a token whose session is not the person's current one.
+type SessionID string
+
+// IsZero reports whether no session is named.
+func (s SessionID) IsZero() bool { return s == "" }
+
+// String returns the underlying id.
+func (s SessionID) String() string { return string(s) }
+
+// CurrentSession returns the person's one current session (owner decision
+// 2026-11-29: one person signs in on one device at a time). Zero when the person has
+// never signed in.
+func (p *Person) CurrentSession() SessionID { return p.currentSession }
+
+// StartSession makes id the person's one session: the last sign-in wins, and every
+// other session is over from this moment (the login revokes their refresh families in
+// the same transaction, and authn refuses their access tokens with session_replaced).
+// It records [SessionStartedEvent] naming the session it replaced, so the cached
+// session guard is evicted. A person who may not sign in cannot start one.
+func (p *Person) StartSession(id SessionID, now time.Time) error {
+	if id.IsZero() {
+		return fmt.Errorf("%w: session id required", ErrInvalid)
+	}
+	if !p.MaySignIn() {
+		return fmt.Errorf("%w: a person who may not sign in cannot start a session", ErrInvalid)
+	}
+	previous := p.currentSession
+	p.currentSession = id
+	p.recordEvent(SessionStartedEvent{
+		PersonID:          p.id,
+		SessionID:         id,
+		PreviousSessionID: previous,
+		At:                now.UTC(),
+	})
+	return nil
+}

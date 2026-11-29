@@ -263,6 +263,21 @@ type AccountUnlockedEvent struct {
 
 func (AccountUnlockedEvent) isPersonEvent() {}
 
+// SessionStartedEvent fires when [Person.StartSession] makes SessionID the person's
+// one session (a sign-in; one device at a time). PreviousSessionID is the session it
+// replaced (zero for the first): its access tokens are refused from now on and the
+// login revoked its refresh family in the same transaction (that revocation, reason
+// session_replaced, is the audit row of the device that was signed out). Subscribers
+// evict the cached session guard.
+type SessionStartedEvent struct {
+	PersonID          ID
+	SessionID         SessionID
+	PreviousSessionID SessionID
+	At                time.Time
+}
+
+func (SessionStartedEvent) isPersonEvent() {}
+
 // SecurityStampRotatedEvent fires when [Person.RotateSecurityStamp] ends the
 // access tokens minted before an authority change (a role, a permission
 // override or the membership status changed) WITHOUT ending the session:

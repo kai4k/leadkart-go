@@ -78,8 +78,9 @@ func TestE2E_RevokeSession_OwnIsIdempotent204_UnknownAndForeignAre404(t *testing
 }
 
 // GET /auth/sessions marks the caller's own session (is_current) so the web can label it and
-// not offer Revoke on it: the token of each of two logins sees exactly its own row marked,
-// and the id comes from the token's family_id claim, never from the request.
+// not offer Revoke on it, and the id comes from the token's family_id claim, never from the
+// request. One device at a time: after a second sign-in the list holds that one session,
+// marked current, and the first device's token cannot list at all (session_replaced).
 func TestE2E_ListSessions_MarksTheCallersOwnSession(t *testing.T) {
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "sesscur")
@@ -116,12 +117,11 @@ func TestE2E_ListSessions_MarksTheCallersOwnSession(t *testing.T) {
 		return cur
 	}
 
-	firstView, secondView := list(reg.AccessToken), list(second.AccessToken)
-	if len(firstView) != 2 || len(secondView) != 2 {
-		t.Fatalf("want 2 sessions, got %d and %d", len(firstView), len(secondView))
+	view := list(second.AccessToken)
+	if cur := currentOf(view); len(view) != 1 || len(cur) != 1 {
+		t.Fatalf("after the second sign-in: %d sessions, current %v; want the one session, marked current", len(view), cur)
 	}
-	a, b := currentOf(firstView), currentOf(secondView)
-	if len(a) != 1 || len(b) != 1 || a[0] == b[0] {
-		t.Fatalf("each token must mark exactly its own, different, session: %v vs %v", a, b)
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", reg.AccessToken, nil); r.status != http.StatusUnauthorized || errCodeOf(r) != "session_replaced" {
+		t.Fatalf("the first device's token: %d %s; want 401 session_replaced", r.status, r.body)
 	}
 }

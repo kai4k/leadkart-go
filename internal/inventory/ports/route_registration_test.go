@@ -23,8 +23,8 @@ func (stubVerifier) Verify(string) (*jwt.Claims, error) { return nil, nil }
 
 type stubStampValidator struct{}
 
-func (stubStampValidator) IsFresh(context.Context, string, string) (bool, error) {
-	return true, nil
+func (stubStampValidator) IsFresh(context.Context, string, string, string) (bool, bool, error) {
+	return true, true, nil
 }
 
 // TestArch_RouteRegistration_NoConflicts wires AddRoutes against a

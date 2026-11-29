@@ -26,6 +26,7 @@ import (
 type fakePersonReader struct {
 	id      person.ID
 	stamp   *atomic.Value // string
+	session *atomic.Value // person.SessionID
 	calls   *atomic.Int64
 	missing bool
 }
@@ -33,7 +34,9 @@ type fakePersonReader struct {
 func newFakeReader(id person.ID, initialStamp string) *fakePersonReader {
 	stamp := &atomic.Value{}
 	stamp.Store(initialStamp)
-	return &fakePersonReader{id: id, stamp: stamp, calls: &atomic.Int64{}}
+	session := &atomic.Value{}
+	session.Store(person.SessionID(testSession1))
+	return &fakePersonReader{id: id, stamp: stamp, session: session, calls: &atomic.Int64{}}
 }
 
 func (f *fakePersonReader) GetByID(_ context.Context, id person.ID) (*person.Person, error) {
@@ -49,17 +52,21 @@ func (f *fakePersonReader) GetByID(_ context.Context, id person.ID) (*person.Per
 	addr, _ := email.New("alice@flow.test")
 	pwd, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2g")
 	return person.UnmarshalFromDB(person.Snapshot{
-		ID:            id,
-		Email:         addr,
-		FirstName:     "Alice",
-		LastName:      "Test",
-		PasswordHash:  pwd,
-		SecurityStamp: stamp,
-		IsActive:      true,
+		ID:             id,
+		Email:          addr,
+		FirstName:      "Alice",
+		LastName:       "Test",
+		PasswordHash:   pwd,
+		SecurityStamp:  stamp,
+		IsActive:       true,
+		CurrentSession: f.session.Load().(person.SessionID),
 	}), nil
 }
 
 func (f *fakePersonReader) SetStamp(s string) { f.stamp.Store(s) }
+
+// SetSession simulates a sign-in on another device bypassing the cache.
+func (f *fakePersonReader) SetSession(s string) { f.session.Store(person.SessionID(s)) }
 
 // hybridFixture wires miniredis + HybridCache + fakeReader for tests.
 type hybridFixture struct {
@@ -92,9 +99,12 @@ func newHybridFixture(t *testing.T, personID person.ID, initialStamp string) *hy
 
 const testStamp1 = "00000000-0000-7000-8000-000000000001"
 const testStamp2 = "00000000-0000-7000-8000-000000000002"
+const testSession1 = "00000000-0000-7000-8000-0000000000a1"
+const testSession2 = "00000000-0000-7000-8000-0000000000a2"
 
 // TestSecurityStampCache_Get_PopulatesFromReaderOnMiss verifies miss
-// triggers exactly one reader call and returns the correct value.
+// triggers exactly one reader call and returns the correct value: the stamp and the
+// person's current session, in ONE entry (one cache read per request).
 func TestSecurityStampCache_Get_PopulatesFromReaderOnMiss(t *testing.T) {
 	t.Parallel()
 	pid := person.ID("01999999-1111-7000-8000-000000000001")
@@ -104,8 +114,8 @@ func TestSecurityStampCache_Get_PopulatesFromReaderOnMiss(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if got != testStamp1 {
-		t.Fatalf("stamp: got %q want %q", got, testStamp1)
+	if got != (adapters.SessionGuard{Stamp: testStamp1, Session: testSession1}) {
+		t.Fatalf("guard: got %+v want stamp %q session %q", got, testStamp1, testSession1)
 	}
 	if calls := fx.reader.calls.Load(); calls != 1 {
 		t.Fatalf("reader calls: got %d want 1", calls)
@@ -134,9 +144,9 @@ func TestSecurityStampCache_Get_AfterWarmup_MutatedSourceReturnsCachedValue(t *t
 	if err != nil {
 		t.Fatalf("Get post-mutation: %v", err)
 	}
-	if got != testStamp1 {
+	if got.Stamp != testStamp1 {
 		t.Fatalf("expected cached value %q, got %q (cache layer not actually caching!)",
-			testStamp1, got)
+			testStamp1, got.Stamp)
 	}
 }
 
@@ -151,6 +161,7 @@ func TestSecurityStampCache_Invalidate_BypassesCache(t *testing.T) {
 		t.Fatalf("Get warmup: %v", err)
 	}
 	fx.reader.SetStamp(testStamp2)
+	fx.reader.SetSession(testSession2)
 	if err := fx.stamps.Invalidate(t.Context(), pid); err != nil {
 		t.Fatalf("Invalidate: %v", err)
 	}
@@ -159,25 +170,26 @@ func TestSecurityStampCache_Invalidate_BypassesCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get post-invalidate: %v", err)
 	}
-	if got != testStamp2 {
-		t.Fatalf("after Invalidate: got %q want %q (cache still serving stale)",
-			got, testStamp2)
+	if got != (adapters.SessionGuard{Stamp: testStamp2, Session: testSession2}) {
+		t.Fatalf("after Invalidate: got %+v want stamp %q session %q (cache still serving stale)",
+			got, testStamp2, testSession2)
 	}
 }
 
-// TestSecurityStampValidator_IsFresh_TrueOnMatch verifies the happy path.
+// TestSecurityStampValidator_IsFresh_TrueOnMatch verifies the happy path: the stamp
+// is fresh and the token's session is the person's current one.
 func TestSecurityStampValidator_IsFresh_TrueOnMatch(t *testing.T) {
 	t.Parallel()
 	pid := person.ID("01999999-4444-7000-8000-000000000004")
 	fx := newHybridFixture(t, pid, testStamp1)
 	v := adapters.NewSecurityStampValidator(fx.stamps)
 
-	fresh, err := v.IsFresh(t.Context(), pid.String(), testStamp1)
+	fresh, current, err := v.IsFresh(t.Context(), pid.String(), testStamp1, testSession1)
 	if err != nil {
 		t.Fatalf("IsFresh: %v", err)
 	}
-	if !fresh {
-		t.Fatal("IsFresh: got false, want true")
+	if !fresh || !current {
+		t.Fatalf("IsFresh: got fresh=%v current=%v, want both true", fresh, current)
 	}
 }
 
@@ -189,12 +201,38 @@ func TestSecurityStampValidator_IsFresh_FalseOnStale(t *testing.T) {
 	fx := newHybridFixture(t, pid, testStamp1)
 	v := adapters.NewSecurityStampValidator(fx.stamps)
 
-	fresh, err := v.IsFresh(t.Context(), pid.String(), testStamp2)
+	fresh, current, err := v.IsFresh(t.Context(), pid.String(), testStamp2, testSession1)
 	if err != nil {
 		t.Fatalf("IsFresh: %v", err)
 	}
-	if fresh {
-		t.Fatal("IsFresh on stale claim: got true, want false")
+	if fresh || !current {
+		t.Fatalf("IsFresh on stale claim: got fresh=%v current=%v, want false and true", fresh, current)
+	}
+}
+
+// One device at a time: a token of any session but the person's current one is not
+// current, however fresh its stamp; and a token that names no session is never
+// current (fail closed), even for a person who never signed in.
+func TestSecurityStampValidator_IsFresh_OnlyTheCurrentSessionIsCurrent(t *testing.T) {
+	t.Parallel()
+	pid := person.ID("01999999-5555-7000-8000-000000000015")
+	fx := newHybridFixture(t, pid, testStamp1)
+	v := adapters.NewSecurityStampValidator(fx.stamps)
+	for name, claimSession := range map[string]string{"another device's session": testSession2, "no session": ""} {
+		fresh, current, err := v.IsFresh(t.Context(), pid.String(), testStamp1, claimSession)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !fresh || current {
+			t.Fatalf("%s: got fresh=%v current=%v, want true and false", name, fresh, current)
+		}
+	}
+	fx.reader.SetSession("")
+	if err := fx.stamps.Invalidate(t.Context(), pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, current, err := v.IsFresh(t.Context(), pid.String(), testStamp1, ""); err != nil || current {
+		t.Fatalf("a person with no session and a token with none: current=%v err=%v, want false", current, err)
 	}
 }
 
@@ -206,11 +244,11 @@ func TestSecurityStampValidator_IsFresh_EmptyPersonID_FalseNoLookup(t *testing.T
 	fx := newHybridFixture(t, pid, testStamp1)
 	v := adapters.NewSecurityStampValidator(fx.stamps)
 
-	fresh, err := v.IsFresh(t.Context(), "", testStamp1)
+	fresh, current, err := v.IsFresh(t.Context(), "", testStamp1, testSession1)
 	if err != nil {
 		t.Fatalf("IsFresh on empty: %v", err)
 	}
-	if fresh {
+	if fresh || current {
 		t.Fatal("IsFresh on empty PersonID: got true, want false")
 	}
 	if calls := fx.reader.calls.Load(); calls != 0 {
@@ -227,7 +265,7 @@ func TestSecurityStampValidator_IsFresh_RepoError_PropagatesAsError(t *testing.T
 	fx.reader.missing = true
 	v := adapters.NewSecurityStampValidator(fx.stamps)
 
-	_, err := v.IsFresh(t.Context(), pid.String(), testStamp1)
+	_, _, err := v.IsFresh(t.Context(), pid.String(), testStamp1, testSession1)
 	if err == nil {
 		t.Fatal("IsFresh with missing person: got nil err, want propagated error")
 	}
@@ -292,6 +330,33 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	}
 	if live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
 		t.Error("an ended session must not be live")
+	}
+}
+
+// The per-request cost of the session guard on a warm cache: one L2 read of one
+// entry that holds both the stamp and the current session (no second round trip),
+// decoded once. Against miniredis this measures the in-process part (client,
+// codec, compare); production adds one Redis round trip, the same one the stamp
+// check always paid.
+func BenchmarkSecurityStampValidator_IsFresh_Warm(b *testing.B) {
+	pid := person.ID("01999999-9999-7000-8000-000000000009")
+	store := miniredis.RunT(b)
+	cli := redis.NewClient(&redis.Options{Addr: store.Addr()})
+	b.Cleanup(func() { _ = cli.Close() })
+	hc, err := cache.New(cache.Config{L1MaxItems: 1000, L2: cli, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(hc.Close)
+	v := adapters.NewSecurityStampValidator(adapters.NewSecurityStampCache(hc, newFakeReader(pid, testStamp1)))
+	if _, _, err := v.IsFresh(b.Context(), pid.String(), testStamp1, testSession1); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if fresh, current, err := v.IsFresh(b.Context(), pid.String(), testStamp1, testSession1); err != nil || !fresh || !current {
+			b.Fatalf("fresh=%v current=%v err=%v", fresh, current, err)
+		}
 	}
 }
 

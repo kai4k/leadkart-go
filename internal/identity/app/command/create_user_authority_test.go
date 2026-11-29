@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
@@ -74,7 +75,7 @@ func (w *authzWorld) createUserHandler(t *testing.T) (command.CreateUserHandler,
 	t.Helper()
 	persons := persontest.NewFakeRepository()
 	h := command.NewCreateUserHandler(fakeUoW{}, createUserPersons{persons}, w.members, awTenantRepo(t), awClock, testNewPersonID, testNewMembershipID).
-		WithAuthority(w.lock, w.roles).WithReportingHistory(w.history)
+		WithAuthority(w.lock, w.roles).WithReportingHistory(w.history).WithBreachChecker(passwordpolicy.Noop{})
 	return h, persons
 }
 
@@ -213,5 +214,5 @@ func operatorActor(t *testing.T, perms ...string) authority.Actor {
 func newCreateUserHandlerT(uow pg.UnitOfWork, persons person.Repository, members membership.Repository, tenants tenant.Repository,
 	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID) command.CreateUserHandler {
 	return command.NewCreateUserHandler(uow, persons, members, tenants, now, newPersonID, newMembershipID).
-		WithAuthority(&fakeAuthorityLock{}, roletest.NewFakeRepository())
+		WithAuthority(&fakeAuthorityLock{}, roletest.NewFakeRepository()).WithBreachChecker(passwordpolicy.Noop{})
 }

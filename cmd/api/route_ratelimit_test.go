@@ -20,7 +20,9 @@ func (noVerifier) Verify(string) (*jwt.Claims, error) { return nil, http.ErrNoCo
 
 type noStamp struct{}
 
-func (noStamp) IsFresh(context.Context, string, string) (bool, error) { return false, nil }
+func (noStamp) IsFresh(context.Context, string, string, string) (bool, bool, error) {
+	return false, false, nil
+}
 
 // Every per-route limit must sit on a pattern the identity module really
 // registers: a path rename would otherwise drop its limit without any failure.

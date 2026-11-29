@@ -105,9 +105,11 @@ type Claims struct {
 	MustChangePassword bool `json:"must_change_password,omitzero"`
 
 	// FamilyID is the refresh-token family (the session) this token was minted for:
-	// login and refresh set it, so "sign out my OTHER devices" can keep this one.
-	// Empty on impersonation tokens (no refresh path) and on tokens minted before the
-	// claim existed; the session routes treat an empty one as "current session unknown".
+	// login and refresh set it, so "sign out my OTHER devices" can keep this one, and
+	// authn refuses the token once the session is no longer the person's one current
+	// session (one device at a time, ADR 0068 D15: 401 session_replaced). An
+	// impersonation token carries its OPERATOR's session (it has no refresh path of its
+	// own) and dies with it. A token without one is refused (401 unauthenticated).
 	FamilyID string `json:"family_id,omitzero"`
 
 	// Act carries the RFC 8693 actor claim for impersonation tokens.
@@ -167,7 +169,7 @@ type IssueArgs struct {
 	MustChangePassword bool
 
 	// FamilyID mints the family_id claim: login and refresh pass the session's
-	// refresh-token family. Impersonation tokens never set it.
+	// refresh-token family; an impersonation token passes its operator's.
 	FamilyID string
 
 	// Optional overrides for the impersonation path (ADR 0045).

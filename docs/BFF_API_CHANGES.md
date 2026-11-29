@@ -553,6 +553,32 @@ Supersedes the per-address parts of 4z. The owner: "I do not want this limit [pe
 
 `LEADKART_RATE_LIMIT__LOGIN_CLIENT__*` and `__PASSWORD_RESET_REQUEST_CLIENT__*` no longer exist (pre-launch, no shim); remove them from a local `docker/.env`.
 
+## 4ac. One device at a time (branch `feat/person-level-signin`, after 4ab; owner decision 2026-11-29)
+
+The owner: "1 person can login from 1 device at a time only. If he tries to sign in from other device sign out from other one." A successful sign-in ends every other session of that person at once (ADR 0068 D15). Tabs of one browser share the BFF's cookies, so they are one device and are unaffected.
+
+| Route / where | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/login` | A `200` also ends the person's other session: its refresh family is revoked (reason `session_replaced`) and its access tokens stop working immediately. | `200` (unchanged shape) | Nothing on the device that signed in. |
+| Any authenticated route | An access token of a session a later sign-in ended answers `401` with `error: "session_replaced"` and `WWW-Authenticate: Bearer realm="leadkart"`, on its very next request (not when it expires). Distinct from `stale_token` (refresh and carry on) and `unauthenticated`. A token without `family_id` is `401 unauthenticated`. | `401 session_replaced` (new code) | Do NOT refresh on it (the refresh is refused too): clear the session and send the person to sign-in with the message "You were signed out because you signed in on another device." Same handling in SSR loads and in the proxy. |
+| `POST /auth/refresh` | A refresh token of an ended session answers `401 refresh_rejected` with `reason: "session_replaced"`. | `401` with the new `reason` | Clear the session; same message as above. |
+| `POST /platform/impersonation/sessions` | The scoped token carries the operator's own `family_id`: when the operator signs in on another device, the impersonation token answers `401 session_replaced` too. | unchanged | Nothing new: the same `session_replaced` handling. |
+| Tests | Two browser contexts signed in as one person sign each other out. | — | A test that needs two views of one person uses two pages of ONE context (one device), or two people. |
+
+Events: `identity.person_session_started.v1` (new, platform-scoped: `person_id`, `session_id`, `previous_session_id`); each ended device also gets the existing `identity.refresh_token_family_revoked.v1` with `reason: "session_replaced"`.
+
+## 4ad. The breached and common password block at every password set (branch `feat/person-level-signin`, after 4ac; ADR 0068 D13 addendum)
+
+The compensating control for 4ab (no per-address limit means password spraying is bounded per person only). NIST SP 800-63B §5.1.1.2: every password set refuses a breached or common password, now including the administrator-chosen temporary passwords. A password is refused when it is a listed password, or a listed common word (password, welcome, admin, pharma, leadkart, india, common names and places...) behind a trailing run of digits and symbols or in leetspeak (`Welcome@123`, `Pharma@123`, `P@ssw0rd1!`), or a repeated character or an alphabet / keyboard run (`Aaaaaaa1!`, `Abcdefg1!`). No network call.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /users` (create a member) | The temporary password is checked against the list. | `422 password_breached` (new on this route) | Show the existing `password_breached` copy on the initial-password field. |
+| `POST /tenants` (operator registration) | The first admin's temporary password is checked against the list. | `422 password_breached` (new on this route) | Same. |
+| `POST /auth/change-password`, `POST /auth/reset-password` | The list is stronger (the decoration and leetspeak rules). | `422 password_breached` (unchanged code) | Nothing. Test passwords like `Password@123` are now refused. |
+
+Login never consults the list: a weak stored password still signs in and is replaced at the next set.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

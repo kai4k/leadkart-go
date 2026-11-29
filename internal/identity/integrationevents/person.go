@@ -404,3 +404,30 @@ var (
 	_ Platform = PersonSecurityStampRotatedV1{}
 	_          = register(PersonSecurityStampRotatedV1{})
 )
+
+// PersonSessionStartedV1 — the person signed in and SessionID (the refresh-token
+// family the sign-in opened) is now their one session: one device at a time (owner
+// decision 2026-11-29). PreviousSessionID is the session it replaced (the zero UUID for
+// the first sign-in); its access tokens answer 401 session_replaced from now on, and
+// its refresh family was revoked in the same transaction (reason session_replaced, its
+// own RefreshTokenFamilyRevokedV1). Subscribers evict the cached session guard (the
+// backstop of the repository's own eviction after the commit).
+type PersonSessionStartedV1 struct {
+	platformMarker
+
+	PersonID          uuid.UUID `json:"person_id"`
+	SessionID         uuid.UUID `json:"session_id"`
+	PreviousSessionID uuid.UUID `json:"previous_session_id"`
+	OccurredAtUTC     time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PersonSessionStartedV1) Topic() string { return "identity.person_session_started.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PersonSessionStartedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+var (
+	_ Platform = PersonSessionStartedV1{}
+	_          = register(PersonSessionStartedV1{})
+)

@@ -56,8 +56,8 @@ func (stubVerifier) Verify(string) (*jwt.Claims, error) { return nil, nil }
 // stubStampValidator is the no-op authn.StampValidator counterpart.
 type stubStampValidator struct{}
 
-func (stubStampValidator) IsFresh(context.Context, string, string) (bool, error) {
-	return true, nil
+func (stubStampValidator) IsFresh(context.Context, string, string, string) (bool, bool, error) {
+	return true, true, nil
 }
 
 // IsSessionLive makes every impersonation session live: the route tests decide the gate, not the store.

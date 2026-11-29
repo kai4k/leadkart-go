@@ -25,9 +25,15 @@ import (
 // claim — the scoped impersonation token reuses it so the operator
 // rotating their stamp (password change, etc.) kills the impersonation
 // session naturally (existing RequireFreshStamp middleware enforces).
+//
+// OperatorSessionID arrives from the verified JWT family_id claim: the operator's own
+// device session. An impersonation session is not a device; it lives inside the
+// session it was opened from, so the scoped token carries that family_id and dies with
+// it (the operator signing in on another device ends both, 401 session_replaced).
 type CreateImpersonationSessionCommand struct {
 	OperatorID            string
 	OperatorSecurityStamp string
+	OperatorSessionID     string
 	TargetTenantID        tenant.ID
 	Reason                string
 	Duration              time.Duration // 0 = default 30min; capped at 4h
@@ -120,6 +126,9 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	if cmd.OperatorSecurityStamp == "" {
 		return CreateImpersonationSessionResult{}, errors.New("create_impersonation_session: operator security_stamp required")
 	}
+	if cmd.OperatorSessionID == "" {
+		return CreateImpersonationSessionResult{}, errors.New("create_impersonation_session: operator session (family_id) required")
+	}
 	if cmd.TargetTenantID.IsZero() {
 		return CreateImpersonationSessionResult{}, errors.New("create_impersonation_session: target tenant id required")
 	}
@@ -168,8 +177,11 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 		TenantSlug:    target.Slug().String(),
 		MembershipID:  syntheticMembershipID,
 		SecurityStamp: cmd.OperatorSecurityStamp, // operator's stamp — rotation kills session
-		IsPlatform:    false,                     // DOWNGRADED — no platform bypass during session
-		IsSuperUser:   false,                     // DOWNGRADED
+		// The operator's device session: a sign-in elsewhere (one device at a time)
+		// kills the impersonation token with it.
+		FamilyID:    cmd.OperatorSessionID,
+		IsPlatform:  false, // DOWNGRADED — no platform bypass during session
+		IsSuperUser: false, // DOWNGRADED
 		// Per ADR 0045: operator gets the tenant-admin meta permission.
 		// This is the same permission CompanyOwner has by default; lets
 		// operator do anything a normal tenant admin could do, scoped

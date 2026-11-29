@@ -26,7 +26,7 @@ import (
 const (
 	strongPw     = "Correct-Horse-Battery-9!"
 	weakPw       = "weak"
-	lenientPw    = "abcdefgh"
+	lenientPw    = "tulipfog" // lowercase only, 8 characters, and not a sequence the breach list refuses (abcdefgh is)
 	policyDetail = "password does not satisfy the tenant password policy"
 )
 
@@ -100,7 +100,9 @@ func TestE2E_PasswordPolicy_ChangePassword(t *testing.T) {
 	if s := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", owner.AccessToken, nil); s.status != http.StatusOK {
 		t.Fatalf("a refused change must leave the session alone: %d %s", s.status, s.body)
 	}
-	f.loginPair(t, owner.Email, owner.Password)
+	// The old password still signs in; one device at a time, that sign-in is now the
+	// owner's one session, so the rest of the test uses its token.
+	owner.AccessToken = f.loginPair(t, owner.Email, owner.Password).AccessToken
 
 	// A password far over the size bound is refused the same way, by the bound alone.
 	r = f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", owner.AccessToken,
@@ -110,6 +112,22 @@ func TestE2E_PasswordPolicy_ChangePassword(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", owner.AccessToken,
 		ports.ChangePasswordRequest{CurrentPassword: owner.Password, NewPassword: strongPw + "x"}); r.status != http.StatusNoContent {
 		t.Fatalf("compliant change: %d %s", r.status, r.body)
+	}
+}
+
+// The breached and common password block runs at every password set, the
+// administrator-chosen temporary password included (ADR 0068 D13 addendum): a
+// composition-passing common password is 422 password_breached and nobody is created.
+func TestE2E_PasswordPolicy_ACommonTemporaryPasswordIsRefused(t *testing.T) {
+	f := newE2EFixture(t)
+	owner := f.registerAndLogin(t, "pwbreach")
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
+		ports.CreateUserRequest{Email: "sprayable@e2e.test", Password: "Pharma@123", FirstName: "S", LastName: "P"})
+	if r.status != http.StatusUnprocessableEntity || errCodeOf(r) != "password_breached" {
+		t.Fatalf("create with Pharma@123: %d %s; want 422 password_breached", r.status, r.body)
+	}
+	if lr := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: "sprayable@e2e.test", Password: "Pharma@123", DeviceLabel: "e2e"}); lr.status != http.StatusUnauthorized {
+		t.Fatalf("the refused member signs in: %d %s; want 401 (never created)", lr.status, lr.body)
 	}
 }
 
@@ -235,9 +253,10 @@ func TestE2E_PasswordPolicy_CapabilitiesReportsTheCallersOwnTenantsPolicy(t *tes
 		t.Fatalf("with X-Tenant-Id naming another tenant = %+v, want the caller's own (default)", got)
 	}
 	// The rules are the ones change-password enforces: a password that meets exactly
-	// the reported length-only rules is accepted for the lenient tenant.
+	// the reported length-only rules is accepted for the lenient tenant (one that is not
+	// a repeat or a sequence, which the breach list refuses whatever the policy).
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", lenient.AccessToken,
-		ports.ChangePasswordRequest{CurrentPassword: lenient.Password, NewPassword: strings.Repeat("a", wantLenient.MinLength)}); r.status >= 400 {
+		ports.ChangePasswordRequest{CurrentPassword: lenient.Password, NewPassword: lenientPw[:wantLenient.MinLength]}); r.status >= 400 {
 		t.Fatalf("change-password with a password that meets the reported rules = %d %s", r.status, r.body)
 	}
 }

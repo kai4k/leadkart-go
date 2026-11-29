@@ -12,7 +12,7 @@ INSERT INTO identity.persons (
     pending_email_change_expires_at,
     created_by_person_id,
     must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    password_reset_failed_attempts, password_reset_requested_at
+    password_reset_failed_attempts, password_reset_requested_at, current_session_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11,
@@ -20,7 +20,7 @@ INSERT INTO identity.persons (
     $14, $15, $16,
     $17,
     $18, $19, $20, $21,
-    $22, $23
+    $22, $23, $24
 );
 
 -- name: GetPersonByID :one
@@ -32,7 +32,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at
+       password_reset_failed_attempts, password_reset_requested_at, current_session_id
 FROM   identity.persons
 WHERE  id = $1;
 
@@ -51,7 +51,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at
+       password_reset_failed_attempts, password_reset_requested_at, current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -63,9 +63,10 @@ FOR NO KEY UPDATE;
 -- the read waits for a change that is committing and then sees its result; a change
 -- that starts afterwards waits for this transaction (which ends right after the
 -- family insert) and then revokes the family it finds. Two logins of one person
--- share the lock and do not serialise. Lock order: person (share) -> the NEW family
--- row; nothing in this transaction locks an existing family or takes a stronger
--- person lock (the lockout writes run in their own transactions, before and after).
+-- serialise on the success clear's lock, which the same transaction takes first.
+-- Lock order: person (no key update, share) -> the NEW family row -> (one device at
+-- a time, ADR 0068 D15) the person's current session, under the lock already held ->
+-- each OTHER active family of the person, revoked.
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
@@ -74,7 +75,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at
+       password_reset_failed_attempts, password_reset_requested_at, current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE;
@@ -91,7 +92,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at
+       password_reset_failed_attempts, password_reset_requested_at, current_session_id
 FROM   identity.persons
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
@@ -104,7 +105,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at
+       password_reset_failed_attempts, password_reset_requested_at, current_session_id
 FROM   identity.persons
 WHERE  email = $1;
 
@@ -149,6 +150,7 @@ SELECT p.id                              AS person_id,
        p.last_failed_login_at,
        p.password_reset_failed_attempts,
        p.password_reset_requested_at,
+       p.current_session_id,
        m.id                             AS membership_id,
        m.tenant_id,
        m.status                          AS membership_status,
@@ -176,7 +178,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at
+       password_reset_failed_attempts, password_reset_requested_at, current_session_id
 FROM   identity.persons
 WHERE  password_reset_token_hash = $1;
 
@@ -190,7 +192,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at
+       password_reset_failed_attempts, password_reset_requested_at, current_session_id
 FROM   identity.persons
 WHERE  pending_email_change_token_hash = $1;
 
@@ -220,7 +222,8 @@ SET    email                            = $2,
        locked_until                     = $18,
        last_failed_login_at             = $19,
        password_reset_failed_attempts   = $20,
-       password_reset_requested_at      = $21
+       password_reset_requested_at      = $21,
+       current_session_id               = $22
 WHERE  id = $1;
 
 -- name: RegisterPersonSuccessfulLogin :one

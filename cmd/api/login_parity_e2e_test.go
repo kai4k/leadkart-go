@@ -13,6 +13,7 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -452,8 +453,14 @@ func TestE2E_PasswordWork_IsFairPerClientAndSignedInWorkKeepsItsShare(t *testing
 	}
 	// A refused attempt counted nothing against the account: the password still works.
 	releaseA()
-	if r := login(admin.Email, admin.Password, "198.51.100.50"); r.status != http.StatusOK {
-		t.Fatalf("login after the client's operations finished = %d %s", r.status, r.body)
+	last := login(admin.Email, admin.Password, "198.51.100.50")
+	if last.status != http.StatusOK {
+		t.Fatalf("login after the client's operations finished = %d %s", last.status, last.body)
+	}
+	// One device at a time: that sign-in is the admin's one session now.
+	var session ports.LoginResponse
+	if err := json.Unmarshal(last.body, &session); err != nil {
+		t.Fatal(err)
 	}
 
 	// Anonymous load fills the anonymous share (6 slots - 2 reserved = 4): login is refused,
@@ -465,7 +472,7 @@ func TestE2E_PasswordWork_IsFairPerClientAndSignedInWorkKeepsItsShare(t *testing
 	if r := login(admin.Email, admin.Password, "198.51.100.52"); r.status != http.StatusServiceUnavailable {
 		t.Fatalf("login with the anonymous share full = %d %s, want 503", r.status, r.body)
 	}
-	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/auth/change-password", admin.AccessToken,
+	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/auth/change-password", session.AccessToken,
 		ports.ChangePasswordRequest{CurrentPassword: admin.Password, NewPassword: "A-Brand-New-Passphrase-77!"},
 		map[string]string{"X-Forwarded-For": "198.51.100.53"})
 	if r.status != http.StatusNoContent && r.status != http.StatusOK {

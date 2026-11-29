@@ -267,6 +267,28 @@ func TestRotate_AfterRevoke_Fails(t *testing.T) {
 	}
 }
 
+// A family ended because its person signed in on another device names that reason on
+// every later presentation, a just-consumed token's grace replay included; any other
+// revocation does not.
+func TestRotate_AfterTheSessionWasReplaced_NamesIt(t *testing.T) {
+	t.Parallel()
+	for reason, wantReplaced := range map[string]bool{refreshtoken.RevokeReasonSessionReplaced: true, "user_logout": false} {
+		f := newFamily(t)
+		current := f.CurrentToken().Hash()
+		if err := f.Revoke(reason, baseTime); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.PullEvents()
+		_, err := f.RotateWithGrace(refreshtoken.RotationParams{Presented: current, Candidate: hash("new"), TTL: time.Hour, GraceWindow: 30 * time.Second, Now: baseTime})
+		if !errors.Is(err, refreshtoken.ErrRevoked) || errors.Is(err, refreshtoken.ErrSessionReplaced) != wantReplaced {
+			t.Errorf("revoked as %q: err = %v, want ErrRevoked and ErrSessionReplaced=%v", reason, err, wantReplaced)
+		}
+		if len(f.PullEvents()) != 0 {
+			t.Errorf("revoked as %q: a refused presentation recorded an event", reason)
+		}
+	}
+}
+
 func TestRotate_AfterTokenExpiry_Fails(t *testing.T) {
 	t.Parallel()
 

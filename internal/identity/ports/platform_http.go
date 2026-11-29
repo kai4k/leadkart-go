@@ -357,6 +357,7 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 			command.CreateImpersonationSessionCommand{
 				OperatorID:            c.Subject,
 				OperatorSecurityStamp: c.SecurityStamp, // NEW (Wave 4) — pass operator's stamp into scoped token
+				OperatorSessionID:     c.FamilyID,      // the operator's device session; the scoped token dies with it
 				TargetTenantID:        tenant.ID(targetTenantID),
 				Reason:                req.Reason,
 				Duration:              dur,

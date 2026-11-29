@@ -15,12 +15,15 @@ import (
 // in-memory fakes without standing up Redis + miniredis just to assert
 // the composition shape.
 //
-// IsFresh contract:
-//   - (true, nil)   — stored stamp matches claim → continue.
-//   - (false, nil)  — stored stamp differs OR personID is empty → 401 stale.
-//   - (_, err)      — repository / cache transport failure → 401 unauthenticated.
+// IsFresh answers both per-request checks from ONE stored read (the person's stamp and
+// their one current session, cached together):
+//   - stampFresh: the stored stamp matches claimStamp (false also for an empty personID).
+//   - sessionCurrent: claimSession (the token's family_id) is the person's one current
+//     session (one device at a time, owner decision 2026-11-29); false when they signed
+//     in on another device since → 401 session_replaced.
+//   - err: repository / cache transport failure → 401 unauthenticated.
 type StampValidator interface {
-	IsFresh(ctx context.Context, personID string, claimStamp string) (bool, error)
+	IsFresh(ctx context.Context, personID, claimStamp, claimSession string) (stampFresh, sessionCurrent bool, err error)
 }
 
 // SessionValidator is the second capability RequireFreshStamp asks of the same
@@ -49,6 +52,15 @@ type SessionValidator interface {
 // window of ~30s. Stripe API "session expired" precedent — distinct
 // status from raw 401-invalid-token.
 const errCodeStaleToken = "stale_token"
+
+// errCodeSessionReplaced signals that the token's session (its family_id) is no
+// longer the person's one current session: they signed in on another device, which
+// ended this one (one device at a time, owner decision 2026-11-29). Distinct from
+// stale_token (refresh and carry on) and from unauthenticated: the BFF clears the
+// session and the sign-in page says "You were signed out because you signed in on
+// another device". The refresh token of the ended session is revoked too, so a
+// refresh answers refresh_rejected with reason session_replaced.
+const errCodeSessionReplaced = "session_replaced"
 
 // RequireFreshStamp gates a handler on a verified JWT AND a fresh
 // security stamp. Composes [RequireAuth] (signature + expiry + tenant-
@@ -113,18 +125,20 @@ func RequireFreshStamp(verifier Verifier, validator StampValidator) func(http.Ha
 			}
 			personID := strings.TrimSpace(c.Subject)
 			claimStamp := strings.TrimSpace(c.SecurityStamp)
-			if personID == "" || claimStamp == "" {
-				// A token with empty sub or security_stamp is a JWT-issuance
-				// bug: every production-issued token populates both. Treat
+			claimSession := strings.TrimSpace(c.FamilyID)
+			if personID == "" || claimStamp == "" || claimSession == "" {
+				// A token with empty sub, security_stamp or family_id is a
+				// JWT-issuance bug: login and refresh populate all three, and an
+				// impersonation token carries its operator's session. Treat
 				// as unauthenticated — defense-in-depth against an attacker
 				// who crafts/strips the stamp claim after compromising the
 				// signing key (RFC 8725 §3.1 alg-confusion mitigation lives
 				// in jwt.Verify; this is the second layer).
 				writeError(w, http.StatusUnauthorized, errCodeUnauthenticated,
-					"token missing sub or security_stamp claim")
+					"token missing sub, security_stamp or family_id claim")
 				return
 			}
-			fresh, err := validator.IsFresh(r.Context(), personID, claimStamp)
+			fresh, current, err := validator.IsFresh(r.Context(), personID, claimStamp, claimSession)
 			if err != nil {
 				// Repository / cache-transport failure. Fail closed per
 				// `security.md` "fail closed on auth" — operators read the
@@ -135,6 +149,14 @@ func RequireFreshStamp(verifier Verifier, validator StampValidator) func(http.Ha
 				// differentiation.
 				writeError(w, http.StatusUnauthorized, errCodeUnauthenticated,
 					"stamp validation failed")
+				return
+			}
+			// One device at a time: a sign-in elsewhere ended this session, whatever the
+			// stamp says. Checked before the stamp, so the answer names the reason the
+			// session is over rather than inviting a refresh that would be refused.
+			if !current {
+				writeError(w, http.StatusUnauthorized, errCodeSessionReplaced,
+					"signed in on another device")
 				return
 			}
 			if !fresh {

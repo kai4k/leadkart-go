@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/seed"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -89,6 +90,15 @@ type RegisterTenantHandler struct {
 	newPersonID     func() person.ID
 	newMembershipID func() membership.ID
 	gate            *argon2.Gate
+	breachChecker   passwordpolicy.Checker
+}
+
+// WithBreachChecker returns the handler refusing a first-admin temporary password that
+// is a breached or common one (NIST SP 800-63B §5.1.1.2; ADR 0068 D13 addendum).
+// Required: without it the handler sets no password (fail closed).
+func (h RegisterTenantHandler) WithBreachChecker(c passwordpolicy.Checker) RegisterTenantHandler {
+	h.breachChecker = c
+	return h
 }
 
 // NewRegisterTenantHandler wires the handler against domain
@@ -171,6 +181,9 @@ func (h RegisterTenantHandler) Handle(
 	// BEFORE anything is hashed.
 	if err := tenant.DefaultPasswordPolicy().Check(cmd.AdminPassword); err != nil {
 		return RegisterTenantResult{}, err
+	}
+	if err := refuseBreached(ctx, h.breachChecker, cmd.AdminPassword); err != nil {
+		return RegisterTenantResult{}, fmt.Errorf("register tenant: %w", err)
 	}
 	pwd, err := h.hashAdminPassword(ctx, cmd.AdminPassword)
 	if err != nil {

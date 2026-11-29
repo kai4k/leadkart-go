@@ -59,6 +59,52 @@ func TestOfflinePasswordList_AcceptsStrongPasswords(t *testing.T) {
 	}
 }
 
+// Password spraying tries the common passwords that pass a composition policy (an
+// upper-case letter, a digit, a symbol, 8 characters): a common word with a digits and
+// symbols tail, often with leetspeak. NIST SP 800-63B §5.1.1.2 asks for exactly these to
+// be refused at every password set (the compensating control of the per-person sign-in
+// limit, ADR 0068 D11 addendum 2).
+func TestOfflinePasswordList_FlagsCommonWordsBehindDecorations(t *testing.T) {
+	t.Parallel()
+	c := adapters.NewOfflinePasswordList()
+	for _, raw := range []string{
+		"Password@123", "Welcome@123", "Admin@2025", "P@ssw0rd", "P@ssw0rd1!", "Passw0rd#2026",
+		"India@123", "Bharat#1947", "Pharma@123", "Leadkart@2026", "Krishna@123", "Sairam@1234",
+		"Qwerty@123", "Abcd@1234", "Welc0me!", "Adm1n@123", "Medical@123", "Cricket@11",
+		"Aaaaaaa1!", "Abcdefg1!",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			breached, err := c.IsBreached(t.Context(), raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !breached {
+				t.Errorf("IsBreached(%q) = false, want true (a common word behind a decoration)", raw)
+			}
+		})
+	}
+}
+
+// The decoration rule matches the whole password: a common word inside a longer
+// passphrase, or a word that is merely not on the list, stays allowed.
+func TestOfflinePasswordList_KeepsPassphrasesThatOnlyContainACommonWord(t *testing.T) {
+	t.Parallel()
+	c := adapters.NewOfflinePasswordList()
+	for _, raw := range []string{
+		"Password-Manager-Generated-x7Q!", "Welcome-to-the-jungle-42!", "Correct-Horse-Battery-9!a1b2c3d4",
+		"Mumbai2Pune@Express7", "Zebra@1234Kite",
+	} {
+		breached, err := c.IsBreached(t.Context(), raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if breached {
+			t.Errorf("IsBreached(%q) = true, want false", raw)
+		}
+	}
+}
+
 func TestOfflinePasswordList_PreservesInternalWhitespace(t *testing.T) {
 	// Passphrase with spaces must not collapse to the spaceless form;
 	// normaliser trims outer whitespace only.

@@ -204,12 +204,11 @@ func (h ConfirmPasswordResetHandler) liveReset(ctx context.Context, rawToken str
 // breach check (a refusal counts like a policy refusal), the hash, and the write that
 // consumes the token and revokes every refresh family of the person.
 func (h ConfirmPasswordResetHandler) complete(ctx context.Context, p *person.Person, tokenHash person.PasswordResetTokenHash, newPassword string, now time.Time) error {
-	breached, err := h.breachChecker.IsBreached(ctx, newPassword)
-	if err != nil {
-		return fmt.Errorf("confirm_password_reset: breach check: %w", err)
-	}
-	if breached {
-		return h.refuse(ctx, p.ID(), tokenHash, now, ErrPasswordBreached)
+	if err := refuseBreached(ctx, h.breachChecker, newPassword); err != nil {
+		if errors.Is(err, ErrPasswordBreached) {
+			return h.refuse(ctx, p.ID(), tokenHash, now, ErrPasswordBreached)
+		}
+		return fmt.Errorf("confirm_password_reset: %w", err)
 	}
 
 	newHashStr, err := h.gate.Hash(ctx, newPassword)
@@ -230,7 +229,7 @@ func (h ConfirmPasswordResetHandler) complete(ctx context.Context, p *person.Per
 		}); err != nil {
 			return err
 		}
-		return revokeAllFamilies(ctx, h.families, p.ID(), "password_reset", now)
+		return revokeFamilies(ctx, h.families, p.ID(), "", "password_reset", now)
 	}); err != nil {
 		// Domain-layer rejections (token mismatch, expired, no pending
 		// reset) collapse to ErrResetTokenInvalid per the same

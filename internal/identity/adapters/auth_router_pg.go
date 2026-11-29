@@ -100,6 +100,7 @@ func (r *AuthRouterPG) ResolveByEmail(
 			LockedUntil:                 row.LockedUntil,
 			LastFailedLoginAt:           row.LastFailedLoginAt,
 			PasswordResetFailedAttempts: row.PasswordResetFailedAttempts,
+			CurrentSessionID:            row.CurrentSessionID,
 		}
 		hp, err := rowToPerson(personRow)
 		if err != nil {

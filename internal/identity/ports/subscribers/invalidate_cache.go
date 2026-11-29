@@ -111,6 +111,20 @@ func (h *InvalidateSecurityStampCache) HandleSecurityStampRotated(
 	return nil
 }
 
+// HandleSessionStarted handles `identity.person_session_started.v1`: the person signed
+// in and the new session is their one session (one device at a time). The person
+// repository already evicted the cached guard right after the commit; this is the
+// backstop that closes the window a concurrent read on another instance could have
+// refilled with the old session, so the replaced device's token answers 401
+// session_replaced well before the 30 s TTL. No family revocation here: the login
+// revoked the other families in its own transaction.
+func (h *InvalidateSecurityStampCache) HandleSessionStarted(
+	ctx context.Context, evt *integrationevents.PersonSessionStartedV1,
+) error {
+	h.invalidate(ctx, evt.PersonID.String(), "session_started")
+	return nil
+}
+
 // invalidate is the shared cache-eviction body. Always succeeds from the
 // caller's view — see the type docstring for the "WARN-and-continue, TTL
 // is the contract" rationale.

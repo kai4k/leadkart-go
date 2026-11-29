@@ -38,8 +38,8 @@ func (f *fakeVerifier) Verify(token string) (*jwt.Claims, error) {
 // freshness itself is covered in security_stamp_test.go.
 type alwaysFresh struct{}
 
-func (alwaysFresh) IsFresh(_ context.Context, _, _ string) (bool, error) {
-	return true, nil
+func (alwaysFresh) IsFresh(_ context.Context, _, _, _ string) (bool, bool, error) {
+	return true, true, nil
 }
 
 // IsSessionLive: these tests are about routing and authorization of an
@@ -48,14 +48,18 @@ func (alwaysFresh) IsSessionLive(_ context.Context, _, _ string, _ tenant.ID) (b
 	return true, nil
 }
 
-// withFreshness fills Subject + SecurityStamp so RequireFreshStamp's empty-claim
-// guards don't fire, letting non-freshness branch tests reach their assertion.
+// withFreshness fills Subject + SecurityStamp + FamilyID (the session) so
+// RequireFreshStamp's empty-claim guards don't fire, letting non-freshness branch
+// tests reach their assertion.
 func withFreshness(c *jwt.Claims) *jwt.Claims {
 	if c.Subject == "" {
 		c.Subject = "01999999-aaaa-7000-8000-aaaaaaaaaaaa"
 	}
 	if c.SecurityStamp == "" {
 		c.SecurityStamp = "00000000-0000-7000-8000-000000000001"
+	}
+	if c.FamilyID == "" {
+		c.FamilyID = "00000000-0000-7000-8000-0000000000f1"
 	}
 	if c.Act != nil { // a real session token names its session and its operator (the subject)
 		if c.Act.SessionID == "" {

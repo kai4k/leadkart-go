@@ -123,9 +123,14 @@ func TestRevokeAllSessions_ExceptCurrentKeepsTheTokensOwnSession(t *testing.T) {
 	t.Run("a token that cannot name its session is refused, nothing is revoked", func(t *testing.T) {
 		t.Parallel()
 		a, repo := setup(t)
-		rec := azServeApp(t, a, claims, http.MethodDelete, "/api/v1/auth/sessions", `{"except_current":true}`)
-		if rec.Code != http.StatusConflict {
-			t.Fatalf("status %d %s, want 409 current_session_unknown", rec.Code, rec.Body.String())
+		c := *claims
+		c.FamilyID = ""
+		// One device at a time: authn refuses a token that names no session before any
+		// route runs (the route's own 409 current_session_unknown stays as the second
+		// layer).
+		rec := azServeApp(t, a, &c, http.MethodDelete, "/api/v1/auth/sessions", `{"except_current":true}`)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status %d %s, want 401 unauthenticated", rec.Code, rec.Body.String())
 		}
 		if got := active(t, repo); len(got) != 3 {
 			t.Errorf("a refused call revoked sessions: %v", got)
