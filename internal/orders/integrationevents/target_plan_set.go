@@ -13,7 +13,12 @@ type TargetPlanSetV1 struct {
 	Period string `json:"period"`
 	// ValuePaise is the money target; null when it was cleared (or only product lines are set).
 	ValuePaise *int64 `json:"value_paise"`
-	Version    int    `json:"version"`
+	// PreviousValuePaise is the money target before the change (null when there was none):
+	// equal to ValuePaise when only the product lines changed.
+	PreviousValuePaise *int64 `json:"previous_value_paise"`
+	// MemberActive is whether the member still works for the company.
+	MemberActive bool `json:"member_active"`
+	Version      int  `json:"version"`
 	// ChangedByMembershipID is empty when platform staff made the change.
 	ChangedByMembershipID string    `json:"changed_by_membership_id"`
 	SetAtUTC              time.Time `json:"set_at_utc"`

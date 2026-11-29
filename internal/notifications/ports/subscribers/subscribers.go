@@ -16,10 +16,11 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
-	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/money"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -186,10 +187,13 @@ func NewTargetSetSubscriber(create command.CreateNotificationHandler, log *slog.
 	return &TargetSetSubscriber{create: create, log: log}
 }
 
-// Handle is the typed cqrs handler for orders.target_plan_set.v1. A cleared target (no value)
-// says nothing; the notification names the month and the amount.
+// Handle is the typed cqrs handler for orders.target_plan_set.v1. Only a new money target
+// says anything, and only to a member still with the company: a cleared target, a change of the
+// product lines alone (the amount is the one they were told) and a leaver's corrected month say
+// nothing. The notification names the month and the amount.
 func (h *TargetSetSubscriber) Handle(ctx context.Context, evt *ordersevents.TargetPlanSetV1) error {
-	if evt.MembershipID == "" || evt.ValuePaise == nil {
+	if evt.MembershipID == "" || !evt.MemberActive || evt.ValuePaise == nil ||
+		(evt.PreviousValuePaise != nil && *evt.PreviousValuePaise == *evt.ValuePaise) {
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
@@ -209,28 +213,22 @@ func (h *TargetSetSubscriber) Handle(ctx context.Context, evt *ordersevents.Targ
 	return nil
 }
 
-// TargetSetTitle is the line the member reads: "Your 2026-12 target: Rs 6,50,000".
+// TargetSetTitle is the line the member reads: "Your December 2026 target: ₹6,50,000.00", the
+// month by name and the amount as every invoice writes rupees (money.FormatPaiseINR). A period
+// that is not YYYY-MM is named as it came.
 func TargetSetTitle(period string, paise int64) string {
-	return fmt.Sprintf("Your %s target: Rs %s", period, indianGroup(paise/100))
+	month := period
+	if t, err := time.Parse(periodLayout, period); err == nil {
+		month = t.UTC().Format(monthNameLayout)
+	}
+	return fmt.Sprintf("Your %s target: %s", month, money.FormatPaiseINR(paise))
 }
 
-// indianGroup writes whole rupees with lakh/crore grouping (6,50,000).
-func indianGroup(n int64) string {
-	s := strconv.FormatInt(n, 10)
-	if len(s) <= 3 {
-		return s
-	}
-	head, tail := s[:len(s)-3], s[len(s)-3:]
-	var parts []string
-	for len(head) > 2 {
-		parts = append([]string{head[len(head)-2:]}, parts...)
-		head = head[:len(head)-2]
-	}
-	if head != "" {
-		parts = append([]string{head}, parts...)
-	}
-	return strings.Join(parts, ",") + "," + tail
-}
+// periodLayout is a target's month on the wire (YYYY-MM); monthNameLayout how a member reads it.
+const (
+	periodLayout    = "2006-01"
+	monthNameLayout = "January 2006"
+)
 
 // OrderConfirmedSubscriber notifies the order confirmer that the order is set.
 type OrderConfirmedSubscriber struct {
