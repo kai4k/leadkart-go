@@ -182,6 +182,26 @@ sql:
         output_db_file_name: db.go
         output_models_file_name: models.go
 
+  # Purchase bounded context — suppliers, packing material, purchase orders,
+  # goods receipts, bills, supplier payments, debit notes and job work.
+  - engine: postgresql
+    queries: internal/purchase/adapters/sql
+    schema: migrations
+    gen:
+      go:
+        package: db
+        out: internal/purchase/adapters/db
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        emit_interface: false
+        emit_exact_table_names: false
+        emit_enum_valid_method: true
+        emit_all_enum_values: false
+        output_db_file_name: db.go
+        output_models_file_name: models.go
+
   # companysettings bounded context — versioned commerce policy, history and
   # the company's GST rate list (ADR 0070).
   - engine: postgresql

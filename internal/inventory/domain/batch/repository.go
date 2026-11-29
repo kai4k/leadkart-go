@@ -56,6 +56,10 @@ type Repository interface {
 	// GetByID returns a LIVE batch in the supplied tenant or ErrNotFound.
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Batch, error)
 
+	// GetByProductAndNumber returns the batch a manufacturer's batch number names for the product,
+	// or ErrNotFound. A goods receipt uses it to add stock to a batch that exists, or to create it.
+	GetByProductAndNumber(ctx context.Context, tenantID tenant.ID, productID product.ID, batchNumber string) (*Batch, error)
+
 	// ListByProductPage returns batches for the supplied product in the
 	// supplied tenant, ordered (expiry_date ASC, id DESC) — FEFO
 	// ordering per BRD §6.5.

@@ -1,0 +1,47 @@
+-- Purchase module — goods receipt (GRN) queries.
+
+-- name: InsertGoodsReceipt :exec
+INSERT INTO purchase.goods_receipts (
+    id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+    version, created_at, created_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+
+-- name: GetGoodsReceiptByID :one
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by
+FROM   purchase.goods_receipts
+WHERE  id = $1;
+
+-- name: GetGoodsReceiptByIDForUpdate :one
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by
+FROM   purchase.goods_receipts
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: UpdateGoodsReceiptBilling :exec
+-- Only the billing progress moves; the received facts of a receipt are never rewritten.
+UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4
+WHERE id = $1;
+
+-- name: ListGoodsReceiptsPage :many
+-- The receipt list, newest first, keyset on (created_at, id) DESC. to_bill = true lists only receipts a
+-- bill has not fully taken ("receipts pending for bill", served by idx_purchase_grn_to_bill).
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at
+FROM   purchase.goods_receipts g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    (NOT sqlc.arg('to_bill')::boolean OR g.billing <> 'billed')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListGoodsReceiptsOfOrder :many
+SELECT id, number_seq, supplier_ref, received_on, billing, created_at
+FROM   purchase.goods_receipts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    purchase_order_id = sqlc.arg('purchase_order_id')
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');

@@ -166,6 +166,8 @@ CREATE TABLE purchase.bills (
 );
 CREATE INDEX idx_purchase_bills_tenant_created ON purchase.bills (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_bills_tenant_supplier_created ON purchase.bills (tenant_id, supplier_id, created_at DESC, id DESC);
+-- which bills cover a receipt (jsonb containment on the billed lines)
+CREATE INDEX idx_purchase_bills_lines_gin ON purchase.bills USING gin (lines jsonb_path_ops);
 -- the payables projection: unpaid bills by due date
 CREATE INDEX idx_purchase_bills_payables ON purchase.bills (tenant_id, due_on, id) WHERE outstanding_paise > 0;
 

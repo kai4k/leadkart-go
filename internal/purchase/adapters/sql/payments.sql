@@ -1,0 +1,66 @@
+-- Purchase module — supplier payments (append-only) and debit notes.
+
+-- name: InsertSupplierPayment :exec
+INSERT INTO purchase.supplier_payments (
+    id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
+    on_account_paise, created_at, created_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+
+-- name: GetSupplierPaymentByID :one
+SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
+       on_account_paise, created_at, created_by
+FROM   purchase.supplier_payments
+WHERE  id = $1;
+
+-- name: ListSupplierPaymentsPage :many
+-- The payment list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+SELECT p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.amount_paise, p.method, p.reference, p.paid_on,
+       p.on_account_paise, p.created_at
+FROM   purchase.supplier_payments p
+JOIN   purchase.suppliers s ON s.id = p.supplier_id
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR p.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY p.created_at DESC, p.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: CashPaidToSupplierOn :one
+-- Cash already paid to one supplier on a date (Income Tax Act s.40A(3): above 10,000 rupees a day draws a warning).
+SELECT (coalesce(sum(amount_paise), 0))::bigint AS cash_paise
+FROM   purchase.supplier_payments
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    supplier_id = sqlc.arg('supplier_id')
+AND    paid_on = sqlc.arg('paid_on')::date
+AND    method = 'cash';
+
+-- name: InsertDebitNote :exec
+INSERT INTO purchase.debit_notes (
+    id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+
+-- name: GetDebitNoteByID :one
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by
+FROM   purchase.debit_notes
+WHERE  id = $1;
+
+-- name: GetDebitNoteByIDForUpdate :one
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by
+FROM   purchase.debit_notes
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: UpdateDebitNoteCreditRef :exec
+UPDATE purchase.debit_notes SET supplier_credit_ref = $2
+WHERE id = $1;
+
+-- name: ListDebitNotesPage :many
+-- The debit-note list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.reason, d.supplier_credit_ref,
+       d.amount_paise, d.created_at
+FROM   purchase.debit_notes d
+JOIN   purchase.suppliers s ON s.id = d.supplier_id
+WHERE  d.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (d.created_at, d.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY d.created_at DESC, d.id DESC
+LIMIT  sqlc.arg('row_limit');

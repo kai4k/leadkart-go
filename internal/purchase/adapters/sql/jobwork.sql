@@ -1,0 +1,99 @@
+-- Purchase module — job-work challans, balances with the job worker, and the ITC-04 reads.
+
+-- name: InsertJobworkChallan :exec
+INSERT INTO purchase.jobwork_challans (
+    id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
+    version, created_at, updated_at, created_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
+
+-- name: GetJobworkChallanByID :one
+SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
+       version, created_at, updated_at, created_by
+FROM   purchase.jobwork_challans
+WHERE  id = $1;
+
+-- name: GetJobworkChallanByIDForUpdate :one
+SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
+       version, created_at, updated_at, created_by
+FROM   purchase.jobwork_challans
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: UpdateJobworkChallan :exec
+UPDATE purchase.jobwork_challans SET state = $2, lines = $3, receipts = $4, version = $5, updated_at = $6
+WHERE id = $1;
+
+-- name: ListJobworkChallansPage :many
+-- The challan list, newest first, keyset on (created_at, id) DESC. open_only = true lists the challans
+-- that still have material with the job worker. job_worker_id NULL = every job worker.
+SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
+FROM   purchase.jobwork_challans c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+WHERE  c.tenant_id = sqlc.arg('tenant_id')
+AND    (NOT sqlc.arg('open_only')::boolean OR c.state = 'open')
+AND    (sqlc.narg('job_worker_id')::uuid IS NULL OR c.job_worker_id = sqlc.narg('job_worker_id')::uuid)
+AND    (c.created_at, c.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY c.created_at DESC, c.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: JobworkBalances :many
+-- What is with each job worker, per material: sent, returned, consumed and the balance, over the open
+-- challans only (a closed challan has no balance). One row per (job worker, material).
+SELECT t.job_worker_id, t.job_worker_name, t.material_id, max(t.description)::text AS description,
+       max(t.uqc)::text AS uqc,
+       (sum(t.qty_sent))::bigint AS qty_sent, (sum(t.qty_returned))::bigint AS qty_returned,
+       (sum(t.qty_consumed))::bigint AS qty_consumed,
+       (sum(t.qty_sent - t.qty_returned - t.qty_consumed))::bigint AS balance,
+       (min(t.challan_date) FILTER (WHERE t.qty_sent - t.qty_returned - t.qty_consumed > 0))::date AS oldest_challan_date
+FROM (
+    SELECT c.job_worker_id, s.name AS job_worker_name, c.challan_date,
+           (l.e ->> 'material_id')::uuid AS material_id, (l.e ->> 'description')::text AS description,
+           (l.e ->> 'uqc')::text AS uqc, (l.e ->> 'qty_sent')::bigint AS qty_sent,
+           (l.e ->> 'qty_returned')::bigint AS qty_returned, (l.e ->> 'qty_consumed')::bigint AS qty_consumed
+    FROM   purchase.jobwork_challans c
+    JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+    CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(e)
+    WHERE  c.tenant_id = sqlc.arg('tenant_id')
+    AND    c.state = 'open'
+    AND    (sqlc.narg('job_worker_id')::uuid IS NULL OR c.job_worker_id = sqlc.narg('job_worker_id')::uuid)
+) AS t
+GROUP  BY t.job_worker_id, t.job_worker_name, t.material_id
+HAVING sum(t.qty_sent - t.qty_returned - t.qty_consumed) > 0
+ORDER  BY t.job_worker_name, description
+LIMIT  sqlc.arg('row_limit');
+
+-- name: Itc04Sent :many
+-- ITC-04 table 4: goods sent to a job worker in the period, one row per challan line.
+SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, s.name AS job_worker_name, s.gstin AS job_worker_gstin,
+       s.state_code AS job_worker_state,
+       (l.e ->> 'line_no')::integer AS line_no, (l.e ->> 'description')::text AS description,
+       (l.e ->> 'hsn')::text AS hsn, (l.e ->> 'uqc')::text AS uqc,
+       (l.e ->> 'qty_sent')::bigint AS qty_sent, (l.e ->> 'value_paise')::bigint AS value_paise
+FROM   purchase.jobwork_challans c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(e)
+WHERE  c.tenant_id = sqlc.arg('tenant_id')
+AND    c.challan_date BETWEEN sqlc.arg('from_date')::date AND sqlc.arg('to_date')::date
+ORDER  BY c.challan_date, c.number_seq, line_no;
+
+-- name: Itc04ReceivedRows :many
+-- ITC-04 table 5A: what came back in the period, one row per receipt line, with the original challan.
+SELECT x.id, x.number_seq, x.challan_date, x.job_worker_id, x.job_worker_name, x.job_worker_gstin, x.job_worker_state,
+       x.receipt_no, x.received_on, x.challan_ref, x.line_no, x.description, x.hsn, x.uqc, x.qty_returned, x.qty_consumed
+FROM (
+    SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, s.name AS job_worker_name, s.gstin AS job_worker_gstin,
+           s.state_code AS job_worker_state,
+           (r.e ->> 'receipt_no')::integer AS receipt_no, (r.e ->> 'received_on')::timestamptz AS received_on,
+           (r.e ->> 'challan_ref')::text AS challan_ref,
+           (rl.e ->> 'line_no')::integer AS line_no,
+           (cl.e ->> 'description')::text AS description, (cl.e ->> 'hsn')::text AS hsn, (cl.e ->> 'uqc')::text AS uqc,
+           (rl.e ->> 'qty_returned')::bigint AS qty_returned, (rl.e ->> 'qty_consumed')::bigint AS qty_consumed
+    FROM   purchase.jobwork_challans c
+    JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+    CROSS  JOIN LATERAL jsonb_array_elements(c.receipts) AS r(e)
+    CROSS  JOIN LATERAL jsonb_array_elements(r.e -> 'lines') AS rl(e)
+    JOIN   LATERAL jsonb_array_elements(c.lines) AS cl(e) ON (cl.e ->> 'line_no') = (rl.e ->> 'line_no')
+    WHERE  c.tenant_id = sqlc.arg('tenant_id')
+) AS x
+WHERE  x.received_on::date BETWEEN sqlc.arg('from_date')::date AND sqlc.arg('to_date')::date
+ORDER  BY x.received_on, x.number_seq, x.line_no;
