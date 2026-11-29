@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -130,6 +132,44 @@ func TestBulkReassign_TargetAndSelectionRules(t *testing.T) {
 	neither := w.cmd()
 	_, err = w.h.Handle(t.Context(), neither)
 	require.ErrorIs(t, err, bulktransfer.ErrSelection)
+}
+
+// movingRepo is the fake repository where someone hands one task on by hand right after the bulk
+// call selected it (the race of LVR-I10).
+type movingRepo struct {
+	*workitemtest.FakeRepository
+	move  workitem.ID
+	to    string
+	moved bool
+}
+
+func (r *movingRepo) ListPage(ctx context.Context, tid tenant.ID, f workitem.ListFilter, c pagination.Cursor, n int) (pagination.Page[*workitem.WorkItem], error) {
+	page, err := r.FakeRepository.ListPage(ctx, tid, f, c, n)
+	if err == nil && !r.moved {
+		r.moved = true
+		err = r.FakeRepository.UpdateByID(ctx, tid, r.move, func(w *workitem.WorkItem) (bool, error) {
+			return true, w.ReassignInBatchAs(r.to, r.to, "", "moved by hand", "", fixedNow)
+		})
+	}
+	return page, err
+}
+
+// LVR-I10: "everything the member holds" moves what they still hold when its turn comes: a task
+// someone handed on by hand since the selection keeps that decision (skipped as work_item_moved,
+// the CRM twin's lead_moved), so a leaver's hand-over never undoes a manual reassignment.
+func TestBulkReassign_ATaskMovedSinceTheSelectionKeepsItsNewHolder(t *testing.T) {
+	t.Parallel()
+	w := newBulkWorld(t, 2)
+	repo := &movingRepo{FakeRepository: w.repo, move: w.open[0], to: w.lead}
+	h := command.NewBulkReassignWorkItemsHandler(command.NewReassignWorkItemHandler(repo, newFakeMemberships(w.leaver, w.to, w.lead), func() time.Time { return fixedNow }), repo, uuid.NewString)
+	cmd := w.cmd()
+	cmd.FromAssignee = w.leaver
+	out, err := h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, w.lead, w.repo.ByID[w.open[0]].AssignedToMembershipID(), "the manual move stands")
+	require.Equal(t, w.to, w.repo.ByID[w.open[1]].AssignedToMembershipID())
+	require.Equal(t, 1, out.Assigned)
+	require.Equal(t, []command.BulkSkip{{ID: w.open[0], Code: command.SkipCodeWorkItemMoved}}, out.Skipped)
 }
 
 func TestBulkReassign_LimitLeavesTheRestForTheNextCall(t *testing.T) {

@@ -17,7 +17,13 @@ import (
 const (
 	SkipCodeWorkItemNotFound = "work_item_not_found"
 	SkipCodeWorkItemTerminal = "work_item_terminal"
+	// SkipCodeWorkItemMoved marks a task that left the source member between the selection and its
+	// turn (mode 2): someone else's reassignment wins, the bulk call does not pull it back.
+	SkipCodeWorkItemMoved = "work_item_moved"
 )
+
+// errTaskMoved is the closure's signal for [SkipCodeWorkItemMoved].
+var errTaskMoved = errors.New("tasks bulk reassign: the task left the source member")
 
 // BulkReassignWorkItemsCommand moves tasks to one member: the listed tasks, or every open task the
 // source member holds (ADR 0076 L6; the CRM bulk transfer's twin, sharing common/bulktransfer).
@@ -105,6 +111,11 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 				return false, err
 			}
 			old := w.AssignedToMembershipID()
+			if cmd.FromAssignee != "" && old != cmd.FromAssignee {
+				// mode 2 moves what the source member still holds: a task someone moved since the
+				// selection keeps that decision (LVR-I10, the CRM twin's lead_moved)
+				return false, errTaskMoved
+			}
 			if err := w.ReassignInBatchAs(cmd.ToAssignee, cmd.ActedBy, cmd.ActOperatorID, cmd.Reason, out.BatchID, now); err != nil {
 				return false, err
 			}
@@ -117,6 +128,8 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemNotFound})
 		case errors.Is(err, workitem.ErrConflict):
 			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemTerminal})
+		case errors.Is(err, errTaskMoved):
+			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemMoved})
 		default:
 			return BulkReassignWorkItemsResult{}, fmt.Errorf("tasks bulk reassign: move %s: %w", id, err)
 		}
