@@ -80,11 +80,15 @@ func peekBody(r *http.Request, limit int64) ([]byte, bool) {
 // client key and the account key together; a request with neither is passed on (the
 // ceiling has already counted it).
 //
-// Unlike the other limiters, a full pair map does not refuse a new pair: one source can
-// make up accounts far faster than it can make up addresses, so failing closed here
-// would let a single address lock every office out of sign-in. A new pair at the cap is
-// passed on to the handler, still counted by the per-client ceiling, the /48 block
-// bucket and the account lockout.
+// Unlike the other limiters, a full pair map does not refuse a new pair. At the cap the
+// map first drops every bucket back at its burst, and a login pair used once is back at
+// its burst after 10 s, so holding the map full takes about 50,000 pairs below their
+// burst at once: at the login ceiling (5/s) about 50 per IPv4 address, so about 1,000
+// IPv4 addresses, or about 250 IPv6 /48s (200 each at the /48 bucket's 20/s); the reset
+// request needs far more. Failing closed would then refuse every new sign-in platform
+// wide; failing open drops only the pair tier, which the account lockout already
+// undercuts. A new pair at the cap is passed on to the handler, still counted by the
+// per-client ceiling, the /48 block bucket and the account lockout.
 func accountRateLimit(routes AccountRateLimits, client LimiterKeyer, account AccountKeyer, now func() time.Time) Middleware {
 	limiters := make(map[string]*KeyedLimiter, len(routes))
 	for route, cfg := range routes {

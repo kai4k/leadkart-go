@@ -206,9 +206,9 @@ func TestAccountRateLimit_TheHandlerReadsTheWholeBody(t *testing.T) {
 }
 
 // The pair map is bounded like every limiter's. When it is full, a new pair is not
-// refused (one address could otherwise fill it with made-up accounts and lock every
-// office out): the request falls back to the ceiling, and the account lockout still
-// counts it. Tracked pairs keep their buckets.
+// refused (a botnet holding it full would otherwise refuse every new sign-in): the
+// request falls back to the ceiling, and the account lockout still counts it. Tracked
+// pairs keep their buckets.
 func TestAccountRateLimit_AFullPairMapFallsBackToTheCeiling(t *testing.T) {
 	t.Parallel()
 	pair := slowLimit(1)
