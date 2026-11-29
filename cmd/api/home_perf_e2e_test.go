@@ -196,7 +196,7 @@ func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 			_, err := orders.SalesBySeller(t.Context(), tid, all, commercepolicy.TargetsBilled, month, nextMonth, 5)
 			return err
 		},
-		"orders.RecentPayments":       func() error { _, err := orders.RecentPayments(t.Context(), tid, all, 6); return err },
+		"orders.RecentPayments": func() error { _, err := orders.RecentPayments(t.Context(), tid, all, 6); return err },
 		"dispatch.State": func() error {
 			_, err := dispatch.State(t.Context(), tid, all, now, now.AddDate(0, 0, -1), 8, 3)
 			return err
