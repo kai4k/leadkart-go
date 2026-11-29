@@ -379,11 +379,13 @@ type ChequeDayRequest struct {
 
 // BounceChequeRequest is the bank's return memo.
 type BounceChequeRequest struct {
-	On                  string `json:"on"`
-	Reason              string `json:"reason"`
-	MemoReceivedOn      string `json:"memo_received_on"`
-	BankChargePaise     int64  `json:"bank_charge_paise"`
-	CustomerChargePaise int64  `json:"customer_charge_paise"`
+	On              string `json:"on"`
+	Reason          string `json:"reason"`
+	MemoReceivedOn  string `json:"memo_received_on"`
+	BankChargePaise int64  `json:"bank_charge_paise"`
+	// CustomerChargePaise is the charge owed by the customer; omitted = the company's
+	// payment.cheque_bounce_charge_paise.
+	CustomerChargePaise *int64 `json:"customer_charge_paise,omitzero"`
 }
 
 // ReturnChequeRequest hands a cheque back to its drawer.

@@ -32,6 +32,8 @@ type chequeRig struct {
 	deposit  command.DepositChequeHandler
 	clear    command.ClearChequeHandler
 	bounce   command.BounceChequeHandler
+	// represent takes a bounced cheque back into hand
+	represent command.RepresentChequeHandler
 }
 
 func newChequeRig(t *testing.T) *chequeRig {
@@ -52,8 +54,12 @@ func newChequeRig(t *testing.T) *chequeRig {
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
 	r.record = command.NewRecordChequeHandler(r.cheques, r.orders, terms30(), clock, newID)
 	r.deposit = command.NewDepositChequeHandler(r.cheques, terms30(), clock)
-	r.clear = command.NewClearChequeHandler(fakeUoW{}, r.cheques, r.payments, terms30(), clock, func() payment.ID { return payment.ID(uuid.NewString()) })
-	r.bounce = command.NewBounceChequeHandler(r.cheques, terms30(), clock)
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+	company := terms30()
+	company.bounceCharge = 5000
+	r.clear = command.NewClearChequeHandler(fakeUoW{}, r.cheques, r.payments, r.orders, terms30(), clock, newPayID)
+	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, r.cheques, r.payments, company, clock, newPayID)
+	r.represent = command.NewRepresentChequeHandler(r.cheques, terms30(), clock)
 	return r
 }
 
@@ -98,12 +104,82 @@ func TestCheque_BounceWritesNoPayment(t *testing.T) {
 	id, err := r.record.Handle(t.Context(), r.newCmd("004522", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 100000}))
 	require.NoError(t, err)
 	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
-	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds}))
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
 	got, _ := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
 	require.Empty(t, got)
 	c, _ := r.cheques.GetByID(t.Context(), r.tid, id)
 	require.Equal(t, cheque.StateBounced, c.State())
 	require.Equal(t, r.today, c.Returns()[0].MemoReceivedOn, "the memo date defaults to the business date")
+	require.EqualValues(t, 5000, c.Returns()[0].CustomerChargePaise, "the customer charge defaults to the company's bounce charge")
+}
+
+func TestCheque_BounceChargeCanBeOverriddenIncludingToNothing(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004523"))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	zero := int64(0)
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonTechnical, CustomerChargePaise: &zero, By: r.actor}))
+	c, _ := r.cheques.GetByID(t.Context(), r.tid, id)
+	require.Zero(t, c.Returns()[0].CustomerChargePaise, "an explicit 0 waives the charge")
+}
+
+// A return memo that arrives after the cheque cleared takes the money back: one cheque_return payment per
+// allocation, for the presentation that cleared. The cheque can then be presented and cleared again, and
+// the second clearance writes its own payments.
+func TestCheque_BounceAfterClearanceReversesThePayments(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004524", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 60000}))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
+
+	got, err := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	kinds := map[payment.Kind]int64{}
+	for _, p := range got {
+		kinds[p.Kind()] += p.AmountPaise()
+		require.Equal(t, 1, p.ChequePresentation())
+	}
+	require.EqualValues(t, 60000, kinds[payment.KindToken], "the order had no token payment yet, so the cheque paid it")
+	require.EqualValues(t, 60000, kinds[payment.KindChequeReturn], "the reversal is the same amount, positive, kind cheque_return")
+
+	require.NoError(t, r.represent.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+	got, _ = r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.Len(t, got, 3, "the second clearance writes its own payment")
+	second := 0
+	for _, p := range got {
+		if p.ChequePresentation() == 2 {
+			second++
+			require.Equal(t, payment.KindFull, p.Kind(), "the order has its token by now, so the second clearance is a balance payment")
+		}
+	}
+	require.Equal(t, 1, second)
+}
+
+// An allocation to an order with no token payment yet is a TOKEN payment: clearing the cheque moves the
+// order from quotation_approved to token_paid, like the token route does.
+func TestCheque_ClearingATokenChequeAdvancesTheOrder(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004525", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 25000}))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	o, _ := r.orders.GetByID(t.Context(), r.tid, r.orderID)
+	require.Equal(t, order.StateQuotationApproved, o.State(), "a cheque in the bank does not pay the token")
+
+	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
+	o, _ = r.orders.GetByID(t.Context(), r.tid, r.orderID)
+	require.Equal(t, order.StateTokenPaid, o.State())
+	got, _ := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
+	require.Len(t, got, 1)
+	require.Equal(t, payment.KindToken, got[0].Kind())
 }
 
 func TestCheque_RecordRules(t *testing.T) {

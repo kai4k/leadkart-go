@@ -5188,11 +5188,17 @@ paths:
   /api/v1/orders/cheques/{chequeId}/bounces:
     post:
       tags: [orders]
-      summary: Record the bank's return of a deposited cheque
+      summary: Record the bank's return of a deposited or cleared cheque
       description: |
-        `deposited` to `bounced`. Stores facts only: the closed `reason` (technical returns are not
-        Section 138 eligible), the memo date (defaults to `on`), and the bank and customer charges. The
-        legal clock is derived from them. No payment is written. Gate `orders.cheques.reconcile`.
+        `deposited` or `cleared` to `bounced`. Stores facts only: the closed `reason` (technical returns are
+        not Section 138 eligible), the memo date (defaults to `on`), and the bank and customer charges (the
+        customer charge defaults to the company's `payment.cheque_bounce_charge_paise`). The legal clock is
+        derived from them. A deposited cheque wrote no payment, so none is written. A cheque that had already
+        CLEARED (a late return memo) has its money taken back in the same transaction: one payment of kind
+        `cheque_return` per allocation reverses the payment the clearance wrote (it counts negative, so the
+        receivable owes the money again). The cheque can then be re-presented and cleared a second time. The
+        event `orders.cheque_bounced.v1` carries `recorded_by_membership_id` (Tasks gives the demand-notice
+        follow-up to them) and `after_clearance`. Gate `orders.cheques.reconcile`.
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
@@ -5989,7 +5995,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, invoice_due_soon, invoice_overdue, cheque_bounced]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -9819,7 +9825,7 @@ components:
         reason:                { type: string, enum: [insufficient_funds, exceeds_arrangement, payment_stopped, account_closed, signature_mismatch, technical] }
         memo_received_on:      { type: string, format: date, description: 'Defaults to `on`.' }
         bank_charge_paise:     { type: integer, format: int64, minimum: 0 }
-        customer_charge_paise: { type: integer, format: int64, minimum: 0 }
+        customer_charge_paise: { type: integer, format: int64, minimum: 0, description: 'The charge owed by the customer; omitted = the company''s `payment.cheque_bounce_charge_paise`.' }
 
     ReturnChequeRequest:
       type: object
@@ -9871,7 +9877,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, invoice_due_soon, invoice_overdue, cheque_bounced] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }

@@ -3,6 +3,7 @@ package cheque
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -51,6 +52,9 @@ type BouncedEvent struct {
 	S138Eligible   bool
 	AmountPaise    int64
 	MemoReceivedOn time.Time
+	// By recorded the return memo; AfterClearance is true when the cheque had cleared first.
+	By             membership.ID
+	AfterClearance bool
 }
 
 // RepresentedEvent fires when a bounced cheque goes back into hand to be presented again.
@@ -70,6 +74,8 @@ type NoticeSentEvent struct {
 	base
 	SentOn   time.Time
 	ServedOn *time.Time
+	// By recorded the notice.
+	By membership.ID
 }
 
 // SettledEvent fires when the drawer paid after the bounce.

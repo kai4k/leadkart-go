@@ -1,0 +1,130 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:sql-contract — the receivable scan: candidates, the stamp-plus-outbox write and the plans, on real Postgres under RLS.
+// arch-test:raw-sql-justified — seeds 200,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
+// invoice graph, is under test) and plans the SHIPPED candidate statement.
+
+package adapters_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+)
+
+// An invoice that falls due the next day is alerted once: the stamp and the outbox event are one
+// transaction, a second scan the same day raises nothing, and another company's scan sees nothing of it.
+func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
+	seedInvoiceGraph(t, tx, other, actor)
+	repo := adapters.NewReceivableScanRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC) // the default company's business day is 2026-12-31: one day to go
+	scanner := jobs.NewScanner(repo, policy, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return at })
+
+	tenants, err := repo.ListTenants(t.Context())
+	require.NoError(t, err)
+	require.Contains(t, tenants, uuid.MustParse(tid.String()))
+
+	n, err := scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	n, err = scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+	require.NoError(t, err)
+	require.Zero(t, n, "the stamp makes a second scan of the same day a no-op")
+
+	var seen []integrationevents.InvoiceDueSoonV1
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != integrationevents.TopicInvoiceDueSoonV1 {
+			continue
+		}
+		var ev integrationevents.InvoiceDueSoonV1
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
+		if ev.TenantID == tid.String() {
+			seen = append(seen, ev)
+		}
+	}
+	require.Len(t, seen, 1, "one alert for the tier, once")
+	require.Equal(t, invID.String(), seen[0].InvoiceID)
+	require.Equal(t, 1, seen[0].DaysToDue)
+
+	// two days later it is overdue: a higher tier alerts at once
+	at = time.Date(2027, 1, 3, 10, 0, 0, 0, time.UTC)
+	n, err = scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+}
+
+// The candidate statement walks idx_orders_receivables_tenant_open_due in due-date order (no sort, no
+// scan) under a custom and a generic plan, with realistic statistics (5 companies, 40,000 receivables each).
+func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `ANALYZE orders.receivables`)
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
+		       1000, 0, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
+		FROM generate_series(1, 200000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
+	require.NoError(t, err)
+	var tid uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rs1')::uuid`).Scan(&tid))
+
+	st := pgtest.ShippedStatement(t, "sql/receivables_list.sql", "ListReceivablesToAlert")
+	for _, tc := range []struct {
+		name      string
+		hasCursor bool
+	}{{"first page", false}, {"next page", true}} {
+		args := st.Args(nil, map[string]any{
+			"tenant_id": tid.String(), "due_to": "2026-12-31", "has_cursor": tc.hasCursor,
+			"cursor_due_on": "2026-06-01", "cursor_id": uuid.NewString(), "row_limit": 500,
+		})
+		for mode, plan := range map[string]func(pgx.Tx) (string, error){
+			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+		} {
+			dbtx, err := ordersPool(t).Begin(ctx)
+			require.NoError(t, err)
+			rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+			got, err := plan(dbtx)
+			require.NoError(t, dbtx.Rollback(ctx))
+			require.NoError(t, err)
+			require.Equal(t, []string{"idx_orders_receivables_tenant_open_due"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
+			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index in order:\n%s", tc.name, mode, got)
+			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
+		}
+	}
+}

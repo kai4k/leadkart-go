@@ -87,11 +87,12 @@ func FromDomainEvent(d any) (Event, error) {
 			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
 			Reason: string(e.Reason), S138Eligible: e.S138Eligible, AmountPaise: e.AmountPaise,
 			MemoReceivedOn: e.MemoReceivedOn.UTC(), BouncedAtUTC: e.OccurredAt().UTC(),
+			RecordedByMembershipID: e.By.String(), AfterClearance: e.AfterClearance,
 		}, nil
 	case cheque.NoticeSentEvent:
 		return ChequeNoticeSentV1{
 			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
-			SentOn: e.SentOn.UTC(), ServedOn: e.ServedOn,
+			SentOn: e.SentOn.UTC(), ServedOn: e.ServedOn, RecordedByMembershipID: e.By.String(),
 		}, nil
 	case cheque.AllocatedEvent, cheque.RepresentedEvent, cheque.ReturnedToDrawerEvent, cheque.SettledEvent:
 		return nil, nil //nolint:nilnil // intentional suppression — intra-module cheque events

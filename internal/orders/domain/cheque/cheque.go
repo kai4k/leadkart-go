@@ -309,12 +309,19 @@ type BounceInput struct {
 	BankChargePaise     int64
 	CustomerChargePaise int64
 	Now                 time.Time
+	// By is the member who recorded the return memo (Tasks gives the follow-up to them).
+	By membership.ID
 }
 
-// Bounce records the bank's return of a deposited cheque.
+// Bounce records the bank's return of a deposited cheque, or of a CLEARED one whose return memo came
+// late (a bounce after clearance: the caller then reverses the payments the clearance wrote, see
+// [Cheque.WasCleared] on the event).
 func (c *Cheque) Bounce(in BounceInput) error {
-	if err := c.requireState(StateDeposited, "bounce"); err != nil {
-		return err
+	afterClearance := c.state == StateCleared
+	if !afterClearance {
+		if err := c.requireState(StateDeposited, "bounce"); err != nil {
+			return err
+		}
 	}
 	switch {
 	case !in.Reason.IsValid():
@@ -330,7 +337,10 @@ func (c *Cheque) Bounce(in BounceInput) error {
 		MemoReceivedOn: in.MemoReceivedOn, BankChargePaise: in.BankChargePaise,
 		CustomerChargePaise: in.CustomerChargePaise, RecordedAt: in.Now,
 	})
-	c.recordEvent(BouncedEvent{base: c.stamp(in.On), Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(), AmountPaise: c.amountPaise, MemoReceivedOn: in.MemoReceivedOn})
+	c.recordEvent(BouncedEvent{
+		base: c.stamp(in.On), Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(), AmountPaise: c.amountPaise,
+		MemoReceivedOn: in.MemoReceivedOn, By: in.By, AfterClearance: afterClearance,
+	})
 	return nil
 }
 
@@ -370,7 +380,7 @@ func (c *Cheque) openReturn(action string) (*Return, error) {
 
 // SendNotice records the day the Section 138 demand notice was sent, and optionally the day it
 // was served on the drawer (the 15 days run from service).
-func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time) error {
+func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership.ID) error {
 	r, err := c.openReturn("send a notice for")
 	if err != nil {
 		return err
@@ -382,7 +392,7 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time) error {
 		return invalid("the notice cannot be served before it was sent")
 	}
 	r.NoticeSentOn, r.NoticeServedOn = &sentOn, servedOn
-	c.recordEvent(NoticeSentEvent{base: c.stamp(sentOn), SentOn: sentOn, ServedOn: servedOn})
+	c.recordEvent(NoticeSentEvent{base: c.stamp(sentOn), SentOn: sentOn, ServedOn: servedOn, By: by})
 	return nil
 }
 

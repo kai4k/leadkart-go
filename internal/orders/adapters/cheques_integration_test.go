@@ -54,8 +54,9 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
 	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil, newID)
 	deposit := command.NewDepositChequeHandler(cheques, policy, nil)
-	clear := command.NewClearChequeHandler(tx, cheques, payments, policy, nil, func() payment.ID { return payment.ID(uuid.NewString()) })
-	bounce := command.NewBounceChequeHandler(cheques, policy, nil)
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, cheques, payments, policy, nil, newPayID)
 	represent := command.NewRepresentChequeHandler(cheques, policy, nil)
 
 	cmd := command.RecordChequeCommand{
@@ -139,6 +140,77 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	rows, err = cheques.ListCheques(ctx, tid, query.ChequeFilter{State: string(cheque.StateInHand)}, pagination.Cursor{}, 10)
 	require.NoError(t, err)
 	require.Empty(t, rows)
+}
+
+// A return memo that arrives after the cheque cleared takes the money back in the same transaction: the
+// receivable owes it again; clearing the re-presented cheque a second time pays it again; the unique
+// payment index (cheque, order, kind, presentation) lets both clearances and the reversal coexist.
+func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	store := adapters.NewReceivableStore(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	orders := adapters.NewOrderRepository(pool, tx)
+	o, err := orders.GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	total := inv.GrandTotalPaise()
+	today := expiry.BusinessDay(time.Now(), 330)
+
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+	record := command.NewRecordChequeHandler(cheques, orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	deposit := command.NewDepositChequeHandler(cheques, policy, nil)
+	clear := command.NewClearChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, cheques, payments, policy, nil, newPayID)
+	represent := command.NewRepresentChequeHandler(cheques, policy, nil)
+
+	id, err := record.Handle(ctx, command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "007001", DraweeBank: "ICICI Bank", DrawerName: "Verma Pharma",
+		AmountPaise: total, ChequeDate: today, Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: total}}, By: actor,
+	})
+	require.NoError(t, err)
+	require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, clear.Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+	r, err := store.Get(ctx, tid, invID.String())
+	require.NoError(t, err)
+	require.Zero(t, r.OutstandingPaise, "cleared: paid")
+
+	require.NoError(t, bounce.Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: actor}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Equal(t, total, r.OutstandingPaise, "the late return memo took the money back: owed again")
+	require.Zero(t, r.ReceivedPaise)
+	paid, err := payments.ListByOrder(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	require.Len(t, paid, 2)
+
+	require.NoError(t, represent.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, clear.Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Zero(t, r.OutstandingPaise, "cleared a second time: paid again")
+	paid, _ = payments.ListByOrder(ctx, tid, inv.OrderID())
+	require.Len(t, paid, 3)
+
+	var afterClearance bool
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != integrationevents.TopicChequeBouncedV1 {
+			continue
+		}
+		var ev integrationevents.ChequeBouncedV1
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
+		if ev.ChequeID == id.String() {
+			afterClearance = ev.AfterClearance
+			require.Equal(t, actor.String(), ev.RecordedByMembershipID)
+		}
+	}
+	require.True(t, afterClearance, "the event says the cheque had cleared")
 }
 
 // A handed-back cheque frees its (bank, number); a cheque dated in the future cannot be deposited.

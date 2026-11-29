@@ -176,15 +176,15 @@ func TestNoticeAndSettle(t *testing.T) {
 	t.Parallel()
 	c := mustNew(t, nil)
 	must(t, c.Deposit(day("2026-12-10")))
-	if err := c.SendNotice(day("2026-12-15"), nil); !errors.Is(err, cheque.ErrInvalidTransition) {
+	if err := c.SendNotice(day("2026-12-15"), nil, "m1"); !errors.Is(err, cheque.ErrInvalidTransition) {
 		t.Fatalf("notice for a deposited cheque: %v", err)
 	}
 	must(t, c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonPaymentStopped, MemoReceivedOn: day("2026-12-12")}))
 	served := day("2026-12-16")
-	if err := c.SendNotice(day("2026-12-18"), &served); !errors.Is(err, cheque.ErrInvalid) {
+	if err := c.SendNotice(day("2026-12-18"), &served, "m1"); !errors.Is(err, cheque.ErrInvalid) {
 		t.Fatalf("served before sent: %v", err)
 	}
-	if err := c.SendNotice(day("2026-12-15"), &served); err != nil {
+	if err := c.SendNotice(day("2026-12-15"), &served, "m1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Settle(day("2026-12-20")); err != nil || c.Returns()[0].SettledOn == nil {
@@ -193,8 +193,38 @@ func TestNoticeAndSettle(t *testing.T) {
 	tech := mustNew(t, nil)
 	must(t, tech.Deposit(day("2026-12-10")))
 	must(t, tech.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")}))
-	if err := tech.SendNotice(day("2026-12-15"), nil); !errors.Is(err, cheque.ErrInvalid) {
+	if err := tech.SendNotice(day("2026-12-15"), nil, "m1"); !errors.Is(err, cheque.ErrInvalid) {
 		t.Fatalf("notice for a technical return: %v", err)
+	}
+}
+
+// A return memo can arrive after the cheque cleared: it bounces from cleared, the event says so (the
+// handler then reverses the payments), and the cheque can be presented and cleared a second time.
+func TestBounceAfterClearance(t *testing.T) {
+	t.Parallel()
+	c := mustNew(t, nil)
+	must(t, c.Deposit(day("2026-12-10")))
+	must(t, c.Clear(day("2026-12-11")))
+	_ = c.PullEvents()
+	must(t, c.Bounce(cheque.BounceInput{On: day("2026-12-14"), Reason: cheque.ReasonInsufficientFunds, MemoReceivedOn: day("2026-12-14"), By: "m1"}))
+	if c.State() != cheque.StateBounced {
+		t.Fatalf("state = %s", c.State())
+	}
+	evs := c.PullEvents()
+	bounced, ok := evs[len(evs)-1].(cheque.BouncedEvent)
+	if !ok || !bounced.AfterClearance || bounced.By != "m1" {
+		t.Fatalf("event = %+v", evs)
+	}
+	must(t, c.Represent(day("2026-12-20")))
+	must(t, c.Deposit(day("2026-12-21")))
+	must(t, c.Clear(day("2026-12-22")))
+	if c.Presentations() != 2 {
+		t.Fatalf("presentations = %d", c.Presentations())
+	}
+	// only a deposited or cleared cheque can come back
+	in := mustNew(t, nil)
+	if err := in.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")}); !errors.Is(err, cheque.ErrInvalidTransition) {
+		t.Fatalf("bounce of an in-hand cheque: %v", err)
 	}
 }
 

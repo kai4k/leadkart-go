@@ -27,10 +27,18 @@ func (g *fakeStockGuard) HoldsExpiredStock(context.Context, tenant.ID, order.ID)
 }
 
 // fakeTerms is the company's credit terms and business-day offset, fixed.
-type fakeTerms struct{ days, offset int }
+type fakeTerms struct {
+	days, offset int
+	bounceCharge int64
+}
 
 func (f fakeTerms) InvoiceTerms(context.Context, tenant.ID) (int, int, error) {
 	return f.days, f.offset, nil
+}
+
+// ChequeBounceCharge is the company's payment.cheque_bounce_charge_paise, fixed.
+func (f fakeTerms) ChequeBounceCharge(context.Context, tenant.ID) (int64, error) {
+	return f.bounceCharge, nil
 }
 
 // terms30 is the default company: 30 days, a UTC business day.

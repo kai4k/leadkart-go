@@ -43,6 +43,7 @@ var (
 	_ query.PolicyReader         = (*PolicyReplicaRepository)(nil)
 	_ command.InvoiceTermsReader = (*PolicyReplicaRepository)(nil)
 	_ command.CreditRulesReader  = (*PolicyReplicaRepository)(nil)
+	_ command.ChequePolicyReader = (*PolicyReplicaRepository)(nil)
 )
 
 // runInTx joins the surrounding UoW tx when ctx carries one (a second pooled
@@ -109,6 +110,15 @@ func (r *PolicyReplicaRepository) InvoiceTerms(ctx context.Context, tenantID ten
 		return 0, 0, err
 	}
 	return v.Policy.Credit.DefaultTermsDays, v.Policy.Expiry.BusinessDayUTCOffsetMinutes, nil
+}
+
+// ChequeBounceCharge satisfies [command.ChequePolicyReader]: payment.cheque_bounce_charge_paise.
+func (r *PolicyReplicaRepository) ChequeBounceCharge(ctx context.Context, tenantID tenant.ID) (int64, error) {
+	v, err := r.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	return v.Policy.Payment.ChequeBounceChargePaise, nil
 }
 
 // CreditRules satisfies [command.CreditRulesReader]: the company's credit rules and the UTC offset

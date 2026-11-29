@@ -328,7 +328,7 @@ func handleClearCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleBounceCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "bounce cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, _ membership.ID, req BounceChequeRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "bounce cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req BounceChequeRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
@@ -339,7 +339,7 @@ func handleBounceCheque(log *slog.Logger, a app.Application) http.Handler {
 		}
 		return a.Commands.BounceCheque.Handle(ctx, command.BounceChequeCommand{
 			TenantID: tid, ChequeID: id, On: on, Reason: cheque.ReturnReason(req.Reason), MemoReceivedOn: memo,
-			BankChargePaise: req.BankChargePaise, CustomerChargePaise: req.CustomerChargePaise,
+			BankChargePaise: req.BankChargePaise, CustomerChargePaise: req.CustomerChargePaise, By: by,
 		})
 	})
 }
@@ -365,7 +365,7 @@ func handleReturnCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleChequeNotice(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "cheque notice", func(ctx context.Context, tid tenant.ID, id cheque.ID, _ membership.ID, req ChequeNoticeRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "cheque notice", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeNoticeRequest, dates func(string, string) (time.Time, bool)) error {
 		sent, ok := dates("sent_on", req.SentOn)
 		if !ok {
 			return nil
@@ -378,7 +378,7 @@ func handleChequeNotice(log *slog.Logger, a app.Application) http.Handler {
 		if !served.IsZero() {
 			servedPtr = &served
 		}
-		return a.Commands.ChequeNotice.Handle(ctx, command.ChequeNoticeCommand{TenantID: tid, ChequeID: id, SentOn: sent, ServedOn: servedPtr})
+		return a.Commands.ChequeNotice.Handle(ctx, command.ChequeNoticeCommand{TenantID: tid, ChequeID: id, SentOn: sent, ServedOn: servedPtr, By: by})
 	})
 }
 

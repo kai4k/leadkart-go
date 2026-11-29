@@ -106,6 +106,7 @@ import (
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	ordersjobs "github.com/leadkart/leadkart-go/internal/orders/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
@@ -433,6 +434,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	// resolved through an Identity read bound here (Notifications cannot read the identity schema).
 	notificationsStockAlertSub := notificationssubscribers.NewStockAlertSubscriber(notificationsCreate,
 		stockAlertRecipients{holders: adapters.NewPermissionHolderReader(pool, tx)}, logger)
+	// Receivable alerts (invoice due soon, overdue, a bounced cheque) go to accounts and to the
+	// member who owns the customer lead: an Identity read and a CRM read, both bound here.
+	notificationsReceivableAlertSub := notificationssubscribers.NewReceivableAlertSubscriber(notificationsCreate,
+		receivableAlertRecipients{holders: adapters.NewPermissionHolderReader(pool, tx), leads: bridges.LeadOwner{Tx: tx}}, logger)
 
 	router, err := messaging.NewRouter(messaging.Deps{
 		Subscriber:       pubsub,
@@ -473,6 +478,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)
@@ -511,6 +517,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	}
 	if err := river.AddWorkerSafely(workers, inventoryjobs.NewReorderScanWorker(inventoryAlertScan, inventoryWindow, logger, time.Now)); err != nil {
 		return fmt.Errorf("register inventory reorder scan worker: %w", err)
+	}
+	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
+	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {
+		return fmt.Errorf("register orders receivable scan worker: %w", err)
 	}
 	// companysettings: daily republish of every stored commerce policy (ADR 0070).
 	if err := river.AddWorkerSafely(workers, companysettingsjobs.NewRepublishWorker(companysettingsStoredTenants, companysettingsRepublish, logger)); err != nil {
@@ -558,6 +568,7 @@ func run(ctx context.Context, stdout *os.File) error {
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.
 		inventoryjobs.ExpiryPeriodicJob(),
 		inventoryjobs.ReorderPeriodicJob(),
+		ordersjobs.ReceivableScanPeriodicJob(),
 		companysettingsjobs.PeriodicJob(),
 		river.NewPeriodicJob(
 			river.PeriodicInterval(tasksjobs.OverdueScanInterval),
@@ -721,6 +732,22 @@ type stockAlertRecipients struct {
 func (r stockAlertRecipients) StockAlertRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
 	p := permission.IdentityPermissions
 	return r.holders.ActiveMembershipsHoldingAny(ctx, tenantID, []string{p.Meta.TenantAdmin, p.Inventory.Stock.Manage})
+}
+
+// receivableAlertRecipients binds the Notifications port of the receivable alert addressees to the
+// Identity read of who holds the receivables permissions and the CRM read of who owns a lead.
+type receivableAlertRecipients struct {
+	holders *adapters.PermissionHolderReader
+	leads   bridges.LeadOwner
+}
+
+func (r receivableAlertRecipients) AccountsRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+	p := permission.IdentityPermissions
+	return r.holders.ActiveMembershipsHoldingAny(ctx, tenantID, []string{p.Meta.TenantAdmin, p.Orders.Credit.Manage, p.Orders.Cheques.Reconcile})
+}
+
+func (r receivableAlertRecipients) LeadOwner(ctx context.Context, tenantID tenant.ID, leadID string) (membership.ID, bool, error) {
+	return r.leads.OwnerOf(ctx, tenantID, leadID)
 }
 
 // riverRescanEnqueuer enqueues the per-tenant expiry rescan on the River client,

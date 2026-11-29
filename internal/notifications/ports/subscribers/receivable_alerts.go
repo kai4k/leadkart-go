@@ -1,0 +1,142 @@
+package subscribers
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"slices"
+
+	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+)
+
+// arch-test:idempotency-via-dedup-window — every notification routes through
+// CreateNotification → repository.Add, whose time-windowed dedup probe suppresses a
+// re-delivered alert (ErrDuplicateInDedupWindow → success); the router
+// IdempotencyMiddleware is the primary dedup.
+
+// Handler names for the receivable alerts — CI-stable. DO NOT rename.
+const (
+	HandlerInvoiceDueSoon = "notifications.subscribers.InvoiceDueSoon"
+	HandlerInvoiceOverdue = "notifications.subscribers.InvoiceOverdue"
+	HandlerChequeBounced  = "notifications.subscribers.ChequeBounced"
+)
+
+// ReceivableAlertSubscriber turns the Orders receivable alerts and a bounced cheque into inbox
+// notifications: an invoice due soon or overdue goes to accounts and to the customer's lead owner, a
+// bounced cheque to the rep who owns the customer (design invoice-due-dates-design.md Q4 pick (a),
+// cheque-deposits-design.md section 4).
+type ReceivableAlertSubscriber struct {
+	create     command.CreateNotificationHandler
+	recipients command.ReceivableAlertRecipientResolver
+	log        *slog.Logger
+}
+
+// NewReceivableAlertSubscriber wires the subscriber. recipients and log are required.
+func NewReceivableAlertSubscriber(create command.CreateNotificationHandler, recipients command.ReceivableAlertRecipientResolver, log *slog.Logger) *ReceivableAlertSubscriber {
+	if recipients == nil || log == nil {
+		panic("subscribers: NewReceivableAlertSubscriber recipients and log required")
+	}
+	return &ReceivableAlertSubscriber{create: create, recipients: recipients, log: log}
+}
+
+// people is the distinct recipients: accounts (when wanted) plus the lead owner.
+func (h *ReceivableAlertSubscriber) people(ctx context.Context, tid tenant.ID, leadID string, withAccounts bool) ([]membership.ID, error) {
+	var out []membership.ID
+	if withAccounts {
+		accounts, err := h.recipients.AccountsRecipients(ctx, tid)
+		if err != nil {
+			return nil, fmt.Errorf("accounts recipients: %w", err)
+		}
+		out = append(out, accounts...)
+	}
+	owner, ok, err := h.recipients.LeadOwner(ctx, tid, leadID)
+	if err != nil {
+		return nil, fmt.Errorf("lead owner: %w", err)
+	}
+	if ok && !slices.Contains(out, owner) {
+		out = append(out, owner)
+	}
+	return out, nil
+}
+
+// notify creates one notification per recipient. A company with no one to tell is logged and
+// acknowledged: retrying cannot make a recipient appear.
+func (h *ReceivableAlertSubscriber) notify(ctx context.Context, tid tenant.ID, leadID string, withAccounts bool, tpl command.CreateNotificationCommand) error {
+	people, err := h.people(ctx, tid, leadID, withAccounts)
+	if err != nil {
+		return fmt.Errorf("notifications receivable alert: %w", err)
+	}
+	if len(people) == 0 {
+		h.log.WarnContext(ctx, "notifications: a receivable alert has no recipient", "tenant_id", tid.String(), "entity", tpl.SourceEntityID)
+		return nil
+	}
+	for _, m := range people {
+		cmd := tpl
+		cmd.TenantID, cmd.RecipientMembershipID = tid, m
+		if _, err := h.create.Handle(ctx, cmd); err != nil {
+			return fmt.Errorf("notifications receivable alert: %w", err)
+		}
+	}
+	return nil
+}
+
+func rupees(paise int64) string { return fmt.Sprintf("Rs %d.%02d", paise/100, paise%100) }
+
+// HandleDueSoon is the typed cqrs handler for orders.invoice_due_soon.v1.
+func (h *ReceivableAlertSubscriber) HandleDueSoon(ctx context.Context, evt *ordersevents.InvoiceDueSoonV1) error {
+	title := fmt.Sprintf("Invoice %s is due in %d days", evt.InvoiceNumber, evt.DaysToDue)
+	if evt.DaysToDue == 0 {
+		title = fmt.Sprintf("Invoice %s is due today", evt.InvoiceNumber)
+	}
+	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, true, command.CreateNotificationCommand{
+		Category: notification.CategoryInvoiceDueSoon, Title: title,
+		Body:         fmt.Sprintf("%s is outstanding, due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
+		SourceModule: "orders", SourceEntityType: "invoice_due_soon",
+		SourceEntityID: fmt.Sprintf("%s:%s", evt.InvoiceID, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
+		DeepLink:       "/payments/due/" + evt.InvoiceID,
+	})
+}
+
+// HandleOverdue is the typed cqrs handler for orders.invoice_overdue.v1.
+func (h *ReceivableAlertSubscriber) HandleOverdue(ctx context.Context, evt *ordersevents.InvoiceOverdueV1) error {
+	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, true, command.CreateNotificationCommand{
+		Category:     notification.CategoryInvoiceOverdue,
+		Title:        fmt.Sprintf("Invoice %s is %d days overdue", evt.InvoiceNumber, evt.DaysPastDue),
+		Body:         fmt.Sprintf("%s is outstanding, was due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
+		SourceModule: "orders", SourceEntityType: "invoice_overdue",
+		SourceEntityID: fmt.Sprintf("%s:%s", evt.InvoiceID, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
+		DeepLink:       "/payments/due/" + evt.InvoiceID,
+	})
+}
+
+// HandleChequeBounced is the typed cqrs handler for orders.cheque_bounced.v1: the rep who owns the customer.
+func (h *ReceivableAlertSubscriber) HandleChequeBounced(ctx context.Context, evt *ordersevents.ChequeBouncedV1) error {
+	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, false, command.CreateNotificationCommand{
+		Category:     notification.CategoryChequeBounced,
+		Title:        fmt.Sprintf("A cheque of %s bounced", rupees(evt.AmountPaise)),
+		Body:         "The bank returned a customer's cheque (" + evt.Reason + "). Follow up with the customer.",
+		SourceModule: "orders", SourceEntityType: "cheque_bounced", SourceEntityID: evt.ChequeID,
+		DeepLink: "/payments/bounced/" + evt.ChequeID,
+	})
+}
+
+// ReceivableAlertHandlers registers the three receivable alerts. The due-soon and overdue alerts are
+// claims about now (a late one for an invoice paid since would say something false; the daily scan
+// raises it again), so they are not replay-safe; a bounced cheque is a fact that does not un-happen.
+func ReceivableAlertHandlers(s *ReceivableAlertSubscriber) []cqrs.EventHandler {
+	if s == nil {
+		return nil
+	}
+	return []cqrs.EventHandler{
+		cqrs.NewEventHandler(HandlerInvoiceDueSoon, s.HandleDueSoon),
+		cqrs.NewEventHandler(HandlerInvoiceOverdue, s.HandleOverdue),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerChequeBounced, s.HandleChequeBounced)),
+	}
+}

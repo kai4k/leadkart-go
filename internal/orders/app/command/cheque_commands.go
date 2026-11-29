@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
@@ -209,17 +211,56 @@ func (h DepositChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) 
 
 // ClearChequeHandler marks a deposited cheque as money: it writes one payment per allocation in
 // the same transaction as the state change (orders.cheques.reconcile).
+//
+// An allocation to an order that has not yet had its token payment (quotation_approved) is a TOKEN
+// payment: it runs the order's token transition (quotation_approved to token_paid) like the token
+// route does. Every other allocation is a balance payment.
 type ClearChequeHandler struct {
 	uow      pg.UnitOfWork
 	cheques  cheque.Repository
 	payments payment.Repository
+	orders   order.Repository
 	clock    chequeClock
 	newPayID func() payment.ID
 }
 
 // NewClearChequeHandler wires the handler.
-func NewClearChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
-	return ClearChequeHandler{uow: uow, cheques: cheques, payments: payments, clock: newChequeClock(terms, now), newPayID: newPaymentID}
+func NewClearChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
+	return ClearChequeHandler{uow: uow, cheques: cheques, payments: payments, orders: orders, clock: newChequeClock(terms, now), newPayID: newPaymentID}
+}
+
+// writeClearance writes the payments of a cheque that just cleared, one per allocation, orders in id
+// order so two cheques over the same orders queue instead of deadlocking.
+func writeClearance(ctx context.Context, h ClearChequeHandler, tid tenant.ID, c *cheque.Cheque, by membership.ID, received, now time.Time) error {
+	allocs := c.Allocations()
+	slices.SortFunc(allocs, func(a, b cheque.Allocation) int { return strings.Compare(a.OrderID, b.OrderID) })
+	for _, a := range allocs {
+		kind := payment.KindFull
+		o, err := h.orders.GetByID(ctx, tid, order.ID(a.OrderID))
+		if err != nil {
+			return fmt.Errorf("read the order a cheque pays: %w", err)
+		}
+		if o.State() == order.StateQuotationApproved {
+			kind = payment.KindToken
+			if err := h.orders.UpdateByID(ctx, tid, o.ID(), func(o *order.Order) (bool, error) {
+				return true, o.RecordTokenPayment(by, now)
+			}); err != nil {
+				return fmt.Errorf("advance the order a token cheque pays: %w", err)
+			}
+		}
+		p, err := payment.New(payment.NewInput{
+			ID: h.newPayID(), TenantID: tid, OrderID: order.ID(a.OrderID), Kind: kind,
+			Method: payment.MethodCheque, AmountPaise: a.AmountPaise, Notes: "Cheque " + c.Number() + ", " + c.DraweeBank(),
+			ReceivedAt: received, RecordedAt: now, RecordedByMembership: by, ChequeID: c.ID().String(), ChequePresentation: c.Presentations(),
+		})
+		if err != nil {
+			return err
+		}
+		if err := h.payments.Add(ctx, p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ClearChequeCommand clears a cheque. By is the membership that reconciles it.
@@ -246,18 +287,8 @@ func (h ClearChequeHandler) Handle(ctx context.Context, cmd ClearChequeCommand) 
 			if received.After(now) {
 				received = now
 			}
-			for _, a := range c.Allocations() {
-				p, err := payment.New(payment.NewInput{
-					ID: h.newPayID(), TenantID: cmd.TenantID, OrderID: order.ID(a.OrderID), Kind: payment.KindFull,
-					Method: payment.MethodCheque, AmountPaise: a.AmountPaise, Notes: "Cheque " + c.Number() + ", " + c.DraweeBank(),
-					ReceivedAt: received, RecordedAt: now, RecordedByMembership: cmd.By, ChequeID: c.ID().String(),
-				})
-				if err != nil {
-					return false, err
-				}
-				if err := h.payments.Add(ctx, p); err != nil {
-					return false, err
-				}
+			if err := writeClearance(ctx, h, cmd.TenantID, c, cmd.By, received, now); err != nil {
+				return false, err
 			}
 			return true, nil
 		})
@@ -270,43 +301,115 @@ func (h ClearChequeHandler) Handle(ctx context.Context, cmd ClearChequeCommand) 
 
 // BounceChequeCommand records the bank's return memo (orders.cheques.reconcile).
 type BounceChequeCommand struct {
-	TenantID            tenant.ID
-	ChequeID            cheque.ID
-	On                  time.Time // zero = the business date
-	Reason              cheque.ReturnReason
-	MemoReceivedOn      time.Time // zero = On
-	BankChargePaise     int64
-	CustomerChargePaise int64
+	TenantID        tenant.ID
+	ChequeID        cheque.ID
+	On              time.Time // zero = the business date
+	Reason          cheque.ReturnReason
+	MemoReceivedOn  time.Time // zero = On
+	BankChargePaise int64
+	// CustomerChargePaise is the charge owed by the customer; nil = the company's
+	// payment.cheque_bounce_charge_paise.
+	CustomerChargePaise *int64
+	// By recorded the return memo; Tasks gives the follow-up to them.
+	By membership.ID
 }
 
-// BounceChequeHandler records a bounce.
+// ChequePolicyReader is the company rules the cheque handlers read: the business day (through
+// [InvoiceTermsReader]) and the bounce charge the company passes to a customer.
+type ChequePolicyReader interface {
+	InvoiceTermsReader
+	// ChequeBounceCharge is payment.cheque_bounce_charge_paise (0 = none).
+	ChequeBounceCharge(ctx context.Context, tenantID tenant.ID) (int64, error)
+}
+
+// BounceChequeHandler records a bounce. A cheque that had already CLEARED (a late return memo) has its
+// money taken back in the same transaction: one cheque_return payment per allocation reverses the
+// payment the clearance wrote.
 type BounceChequeHandler struct {
-	cheques cheque.Repository
-	clock   chequeClock
+	uow      pg.UnitOfWork
+	cheques  cheque.Repository
+	payments payment.Repository
+	policy   ChequePolicyReader
+	clock    chequeClock
+	newPayID func() payment.ID
 }
 
 // NewBounceChequeHandler wires the handler.
-func NewBounceChequeHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) BounceChequeHandler {
-	return BounceChequeHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+func NewBounceChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, policy ChequePolicyReader, now func() time.Time, newPaymentID func() payment.ID) BounceChequeHandler {
+	return BounceChequeHandler{uow: uow, cheques: cheques, payments: payments, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
 }
 
 // Handle records the return facts; the legal clock is derived from them on read.
 func (h BounceChequeHandler) Handle(ctx context.Context, cmd BounceChequeCommand) error {
-	on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
+		if err != nil {
+			return err
+		}
+		memo := cmd.MemoReceivedOn
+		if memo.IsZero() {
+			memo = on
+		}
+		charge, err := h.customerCharge(ctx, cmd)
+		if err != nil {
+			return err
+		}
+		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+			wasCleared := c.State() == cheque.StateCleared
+			presentation := c.Presentations()
+			allocs := c.Allocations()
+			now := h.clock.now().UTC()
+			if err := c.Bounce(cheque.BounceInput{
+				On: on, Reason: cmd.Reason, MemoReceivedOn: memo, BankChargePaise: cmd.BankChargePaise,
+				CustomerChargePaise: charge, Now: now, By: cmd.By,
+			}); err != nil {
+				return false, err
+			}
+			if wasCleared {
+				if err := h.reverseClearance(ctx, cmd, c, allocs, presentation, on, now); err != nil {
+					return false, err
+				}
+			}
+			return true, nil
+		})
+	})
 	if err != nil {
 		return fmt.Errorf("orders bounce_cheque: %w", err)
 	}
-	memo := cmd.MemoReceivedOn
-	if memo.IsZero() {
-		memo = on
+	return nil
+}
+
+func (h BounceChequeHandler) customerCharge(ctx context.Context, cmd BounceChequeCommand) (int64, error) {
+	if cmd.CustomerChargePaise != nil {
+		return *cmd.CustomerChargePaise, nil
 	}
-	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-		return true, c.Bounce(cheque.BounceInput{
-			On: on, Reason: cmd.Reason, MemoReceivedOn: memo, BankChargePaise: cmd.BankChargePaise,
-			CustomerChargePaise: cmd.CustomerChargePaise, Now: h.clock.now().UTC(),
+	charge, err := h.policy.ChequeBounceCharge(ctx, cmd.TenantID)
+	if err != nil {
+		return 0, fmt.Errorf("read the bounce charge: %w", err)
+	}
+	return charge, nil
+}
+
+// reverseClearance writes one cheque_return payment per allocation of the presentation that cleared,
+// in order id order (the clearance's own order).
+func (h BounceChequeHandler) reverseClearance(ctx context.Context, cmd BounceChequeCommand, c *cheque.Cheque, allocs []cheque.Allocation, presentation int, on, now time.Time) error {
+	slices.SortFunc(allocs, func(a, b cheque.Allocation) int { return strings.Compare(a.OrderID, b.OrderID) })
+	received := on
+	if received.After(now) {
+		received = now
+	}
+	for _, a := range allocs {
+		p, err := payment.New(payment.NewInput{
+			ID: h.newPayID(), TenantID: cmd.TenantID, OrderID: order.ID(a.OrderID), Kind: payment.KindChequeReturn,
+			Method: payment.MethodCheque, AmountPaise: a.AmountPaise, Notes: "Cheque " + c.Number() + " returned after clearance",
+			ReceivedAt: received, RecordedAt: now, RecordedByMembership: cmd.By, ChequeID: c.ID().String(), ChequePresentation: presentation,
 		})
-	}); err != nil {
-		return fmt.Errorf("orders bounce_cheque: %w", err)
+		if err != nil {
+			return err
+		}
+		if err := h.payments.Add(ctx, p); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -375,6 +478,7 @@ type ChequeNoticeCommand struct {
 	ChequeID cheque.ID
 	SentOn   time.Time  // zero = the business date
 	ServedOn *time.Time // when known; the 15 days run from it
+	By       membership.ID
 }
 
 // ChequeNoticeHandler records a notice.
@@ -395,7 +499,7 @@ func (h ChequeNoticeHandler) Handle(ctx context.Context, cmd ChequeNoticeCommand
 		return fmt.Errorf("orders cheque_notice: %w", err)
 	}
 	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-		return true, c.SendNotice(sent, cmd.ServedOn)
+		return true, c.SendNotice(sent, cmd.ServedOn, cmd.By)
 	}); err != nil {
 		return fmt.Errorf("orders cheque_notice: %w", err)
 	}

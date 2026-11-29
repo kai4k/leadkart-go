@@ -81,6 +81,10 @@ type ChequeBouncedV1 struct {
 	AmountPaise    int64     `json:"amount_paise"`
 	MemoReceivedOn time.Time `json:"memo_received_on"`
 	BouncedAtUTC   time.Time `json:"bounced_at_utc"`
+	// RecordedByMembershipID recorded the return memo: Tasks gives the follow-up to them.
+	RecordedByMembershipID string `json:"recorded_by_membership_id"`
+	// AfterClearance is true when the cheque had already cleared: its payments were reversed.
+	AfterClearance bool `json:"after_clearance"`
 }
 
 // TopicChequeBouncedV1 is the canonical wire alias.
@@ -103,6 +107,8 @@ type ChequeNoticeSentV1 struct {
 	CustomerLeadID string     `json:"customer_lead_id"`
 	SentOn         time.Time  `json:"sent_on"`
 	ServedOn       *time.Time `json:"served_on"`
+	// RecordedByMembershipID recorded the notice.
+	RecordedByMembershipID string `json:"recorded_by_membership_id"`
 }
 
 // TopicChequeNoticeSentV1 is the canonical wire alias.
