@@ -6942,6 +6942,8 @@ components:
         role_ids:
           type: array
           items: { type: string, format: uuid }
+        tenant_display_name: { type: string, description: 'RW3-1: the company''s display name. Present on `GET /platform/persons/{personId}/memberships` only; omitted when the company is unknown.' }
+        tenant_slug: { type: string, description: 'RW3-1: the company''s slug (the operator-scope entry posts it). Same route and rule as `tenant_display_name`.' }
         permission_overrides: { $ref: '#/components/schemas/UserPermissionOverridesDto' }
         overrides_version:
           type: string
@@ -7114,6 +7116,7 @@ components:
         operator_person_id: { type: string, format: uuid }
         operator_name:  { type: string, description: 'C4-2: the LeadKart staff member''s display name. Omitted when none is on file. Only this platform trail names staff.' }
         tenant_id: { type: string, format: uuid }
+        tenant_display_name: { type: string, description: 'RW3-1: the company''s display name, named once for the whole page. Omitted when the company is unknown.' }
         method: { type: string }
         route: { type: string, description: 'The matched pattern, e.g. `GET /api/v1/users/{userId}`; never the raw path' }
         path_ids: { type: object, additionalProperties: { type: string } }

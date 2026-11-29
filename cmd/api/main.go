@@ -740,6 +740,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	// next to its writer counterpart.
 	var auditReader audit.Reader = adapters.NewAuditReaderPG(pool, tx)
 	actorDirectory := adapters.NewActorDirectoryPG(pool, tx) // names the people behind audit rows (C4-2)
+	companyDirectory := adapters.NewCompanyDirectoryPG(pool) // names the companies platform rows point at (RW3-1)
 	var searchIndex query.SearchIndex = adapters.NewSearchIndexPG(pool, tx)
 	var statsReader query.PlatformStatsReader = adapters.NewPlatformStatsReaderPG(pool, tx)
 
@@ -933,7 +934,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				CountRoleHolders:          query.NewCountRoleHoldersHandler(adapters.NewRoleHoldersPG(pool, tx)),
 				GetPerson:                 query.NewGetPersonHandler(persons),
 				GetPersonByEmail:          query.NewGetPersonByEmailHandler(persons),
-				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons),
+				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons, query.WithCompanies(companyDirectory)),
 				ListTenantsPage:           query.NewListTenantsPageHandler(tenants),
 				ListImpersonationSessions: query.NewListImpersonationSessionsHandler(impersonationStore, tenants),
 				PlatformStats: query.NewCachedPlatformStatsHandler(
@@ -945,7 +946,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 					hybridCache,
 				),
 				ListAuditEventsByTenant: query.NewListAuditEventsByTenantHandler(auditReader, query.WithActors(actorDirectory)),
-				ListPlatformAccess:      query.NewListPlatformAccessHandler(auditReader, query.WithActors(actorDirectory)),
+				ListPlatformAccess:      query.NewListPlatformAccessHandler(auditReader, query.WithActors(actorDirectory), query.WithCompanies(companyDirectory)),
 				ListAuditEventsByUser:   query.NewListAuditEventsByUserHandler(auditReader, query.WithActors(actorDirectory)),
 
 				// Permission-elevation approval workflow (ADR 0055).

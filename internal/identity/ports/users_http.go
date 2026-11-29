@@ -701,6 +701,9 @@ func projectUserViewToDto(v query.UserView) UserDto {
 		LeftAt:        v.LeftAt,
 		ReportsTo:     v.ReportsTo,
 		RoleIDs:       v.RoleIDs,
+
+		TenantDisplayName: v.TenantDisplayName,
+		TenantSlug:        v.TenantSlug,
 	}
 }
 

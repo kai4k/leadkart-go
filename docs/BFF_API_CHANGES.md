@@ -540,6 +540,15 @@ The per-(address, email) reset-request limit is per address, and it lets new pai
 |---|---|---|---|
 | `POST /auth/request-password-reset` | A request within 60 s of the person's pending reset sends no email and keeps the link already sent. The per-address `429` resend pause (at most 12 s) is unchanged. | `204` (unchanged), `429` (unchanged) | Nothing in code. A "resend" pressed within a minute of the first email sends nothing: if the screen offers resend, count it down from 60 s rather than from `Retry-After` alone, or say "the link we sent still works". A live or e2e test that requests two resets for one person and waits for the second email must wait 60 s between them. |
 
+## 4ab. Platform rows name their company (branch `feat/rw3-1-tenant-names`, after 4aa; contract request RW3-1)
+
+Two platform reads named a company by id only, so the web read the whole company directory to turn a handful of ids into names. Each row now carries the name, read for the whole page in one primary-key lookup of `identity.tenants` (no per-row read; the table has no row-level security, the ids asked are the predicate). The gates are unchanged (`platform.users.view`; `platform.audit.view`).
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `GET /platform/persons/{personId}/memberships` | Each membership (`UserDto`) has `tenant_display_name` and `tenant_slug` beside `tenant_id`. Both are omitted when the company is not found (never for a real membership). On every other route returning a `UserDto` they stay absent. | `200` (unchanged) | Read the company name off the row (the "Open company" entry posts `tenant_slug`); drop the whole-directory read. |
+| `GET /platform/audit/access` | Each entry (`PlatformAccessDto`) has `tenant_display_name` beside `tenant_id`; omitted when the company is unknown. The `tenant` filter is unchanged. | `200` (unchanged) | Read the name off the row; the company filter picks a company through `GET /platform/tenants?q=`. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

@@ -33,6 +33,9 @@ type UserView struct {
 	LeftAt        time.Time
 	ReportsTo     string
 	RoleIDs       []string
+	// TenantDisplayName and TenantSlug name the company; set only by the platform's memberships read (RW3-1).
+	TenantDisplayName string
+	TenantSlug        string
 }
 
 // ----- GetUserQuery --------------------------------------------------------

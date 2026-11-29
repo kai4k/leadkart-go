@@ -296,6 +296,41 @@ func (q *Queries) InsertTenant(ctx context.Context, arg InsertTenantParams) erro
 	return err
 }
 
+const listTenantNamesByIDs = `-- name: ListTenantNamesByIDs :many
+SELECT id, slug, display_name
+FROM   identity.tenants
+WHERE  id = ANY($1::uuid[])
+`
+
+type ListTenantNamesByIDsRow struct {
+	ID          pgtype.UUID
+	Slug        string
+	DisplayName string
+}
+
+// RW3-1: names the companies a page of platform rows points at, one read for the page: a
+// primary-key probe per id. identity.tenants has no row-level security (it is the directory
+// itself), so the ids asked ARE the predicate; nothing but slug and display name is selected.
+func (q *Queries) ListTenantNamesByIDs(ctx context.Context, tenantIds []pgtype.UUID) ([]ListTenantNamesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listTenantNamesByIDs, tenantIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTenantNamesByIDsRow
+	for rows.Next() {
+		var i ListTenantNamesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Slug, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantsPage = `-- name: ListTenantsPage :many
 SELECT id, slug, legal_name, display_name, status,
        created_at, activated_at, suspended_at,
