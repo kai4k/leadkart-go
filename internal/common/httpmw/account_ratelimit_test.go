@@ -225,6 +225,29 @@ func TestAccountRateLimit_AFullPairMapFallsBackToTheCeiling(t *testing.T) {
 	}
 }
 
+// At the cap, the victim's pair already tracked from one address still meets its own
+// limit, while a new pair for the same victim from another address is bounded by that
+// address's ceiling only (review LLR-M6).
+func TestAccountRateLimit_AtTheCapATrackedVictimPairStillLimitsAndANewOneMeetsTheCeiling(t *testing.T) {
+	t.Parallel()
+	pair := slowLimit(1)
+	pair.MaxKeys = 1
+	h := accountChain(t, slowLimit(3), pair)
+	victim := loginBody("victim@example.com")
+	if got := passed(t, h, "198.51.100.1", victim, 1); got != 1 {
+		t.Fatal("the victim's first try from the first address was refused")
+	}
+	if !refusal(t, h, "198.51.100.1", victim) {
+		t.Fatal("the victim's tracked pair at the cap was not refused by its own limit")
+	}
+	if got := passed(t, h, "198.51.100.2", victim, 3); got != 3 {
+		t.Fatalf("the victim from a second address at the cap: %d of 3 passed, want the ceiling's 3", got)
+	}
+	if !refusal(t, h, "198.51.100.2", victim) {
+		t.Fatal("the victim's untracked pair from the second address passed its address's ceiling")
+	}
+}
+
 func TestPublicChain_RefusesAnAccountLimitWithoutItsKeyerOrCeiling(t *testing.T) {
 	t.Parallel()
 	base := func() httpmw.PublicChainConfig {
@@ -240,6 +263,10 @@ func TestPublicChain_RefusesAnAccountLimitWithoutItsKeyerOrCeiling(t *testing.T)
 		"no keyer": func(c *httpmw.PublicChainConfig) {
 			c.RouteRateLimits = httpmw.RouteRateLimits{signIn: slowLimit(5)}
 			c.AccountRateLimits = httpmw.AccountRateLimits{signIn: slowLimit(2)}
+		},
+		"a keyer without limits": func(c *httpmw.PublicChainConfig) {
+			c.RouteRateLimits = httpmw.RouteRateLimits{signIn: slowLimit(5)}
+			c.AccountKeyer = keyer
 		},
 		"no ceiling": func(c *httpmw.PublicChainConfig) {
 			c.AccountRateLimits = httpmw.AccountRateLimits{signIn: slowLimit(2)}
