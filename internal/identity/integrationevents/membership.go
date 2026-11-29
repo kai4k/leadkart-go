@@ -47,8 +47,11 @@ type MembershipDeactivatedV1 struct {
 // teammates auto picks the lightest-loaded from, per kind of work (those who hold the permission
 // to work it).
 type MemberHandoverPlan struct {
-	HandoverID         uuid.UUID   `json:"handover_id"`
-	RequestedBy        uuid.UUID   `json:"requested_by,omitzero"`
+	HandoverID  uuid.UUID `json:"handover_id"`
+	RequestedBy uuid.UUID `json:"requested_by,omitzero"`
+	// OperatorPersonID is the platform person who deactivated, set instead of RequestedBy when platform
+	// staff (no member of the company) made the deactivation: the moves are stamped with it.
+	OperatorPersonID   uuid.UUID   `json:"operator_person_id,omitzero"`
 	To                 string      `json:"to"`
 	TargetMembershipID uuid.UUID   `json:"target_membership_id"`
 	LeadCandidates     []uuid.UUID `json:"lead_candidates,omitzero"`

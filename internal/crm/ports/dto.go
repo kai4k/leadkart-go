@@ -169,7 +169,8 @@ type LeadAssignmentDto struct {
 	LeadID           string    `json:"lead_id"`
 	PreviousAssignee string    `json:"previous_assignee_membership_id,omitzero"` // absent on the first assignment
 	Assignee         string    `json:"assignee_membership_id"`
-	AssignedBy       string    `json:"assigned_by_membership_id"`
+	AssignedBy       string    `json:"assigned_by_membership_id,omitzero"` // absent when platform staff made the move
+	BySupport        bool      `json:"by_support,omitzero"`                // platform staff made the move; never named (ADR 0077)
 	Reason           string    `json:"reason,omitzero"`
 	BatchID          string    `json:"batch_id,omitzero"` // set when a bulk transfer wrote the row
 	AssignedAt       time.Time `json:"assigned_at"`
@@ -191,7 +192,8 @@ type LeadReminderAssignmentDto struct {
 	LeadID           string    `json:"lead_id"`
 	PreviousAssignee string    `json:"previous_assignee_membership_id"`
 	Assignee         string    `json:"assignee_membership_id"`
-	AssignedBy       string    `json:"assigned_by_membership_id"`
+	AssignedBy       string    `json:"assigned_by_membership_id,omitzero"` // absent when platform staff made the move
+	BySupport        bool      `json:"by_support,omitzero"`                // platform staff made the move; never named (ADR 0077)
 	Reason           string    `json:"reason,omitzero"`
 	BatchID          string    `json:"batch_id,omitzero"`
 	AssignedAt       time.Time `json:"assigned_at"`

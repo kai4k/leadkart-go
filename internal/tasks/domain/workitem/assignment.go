@@ -18,7 +18,8 @@ type Assignment struct {
 	WorkItemID       ID
 	PreviousAssignee string
 	Assignee         string
-	AssignedBy       string
+	AssignedBy       string // "" when platform staff made the move
+	BySupport        bool   // platform staff made the move: the row names no member, never the operator
 	Reason           string
 	BatchID          string // "" for a single reassignment
 	At               time.Time

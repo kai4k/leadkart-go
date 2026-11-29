@@ -5,14 +5,14 @@
 INSERT INTO identity.member_handovers (
     id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
     work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
+    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);
 
 -- name: GetLatestMemberHandover :many
 -- A leaver's latest handover (zero or one row); idx_member_handovers_member.
 SELECT id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
+       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
 FROM   identity.member_handovers
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
   AND  membership_id = sqlc.arg(membership_id)::uuid
@@ -26,7 +26,7 @@ LIMIT  1;
 SELECT DISTINCT ON (membership_id)
        id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
+       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
 FROM   identity.member_handovers
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  membership_id = ANY(sqlc.arg('membership_ids')::uuid[])

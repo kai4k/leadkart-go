@@ -25,7 +25,10 @@ type BulkReassignWorkItemsCommand struct {
 	TenantID   tenant.ID
 	ToAssignee string
 	ActedBy    string
-	Reason     string
+	// ActOperatorID is the platform person behind a call made by platform staff, who has no member of
+	// this company to stamp: set instead of ActedBy (ADR 0077).
+	ActOperatorID string
+	Reason        string
 
 	WorkItemIDs  []workitem.ID // mode 1: these tasks
 	FromAssignee string        // mode 2: every open task this member holds
@@ -81,7 +84,7 @@ func NewBulkReassignWorkItemsHandler(reassign ReassignWorkItemHandler, repo work
 // Handle moves the tasks. An unknown, inactive or out-of-scope target is [ErrInvalidAssignee] /
 // [ErrForbiddenReassign] for the whole call, answered before anything moves.
 func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassignWorkItemsCommand) (BulkReassignWorkItemsResult, error) {
-	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || cmd.ActedBy == "" {
+	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || (cmd.ActedBy == "" && cmd.ActOperatorID == "") {
 		return BulkReassignWorkItemsResult{}, errors.New("tasks bulk reassign: tenant, target and actor required")
 	}
 	if err := bulktransfer.CheckSelection(len(cmd.WorkItemIDs), cmd.FromAssignee); err != nil {
@@ -102,7 +105,7 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 				return false, err
 			}
 			old := w.AssignedToMembershipID()
-			if err := w.ReassignInBatch(cmd.ToAssignee, cmd.ActedBy, cmd.Reason, out.BatchID, now); err != nil {
+			if err := w.ReassignInBatchAs(cmd.ToAssignee, cmd.ActedBy, cmd.ActOperatorID, cmd.Reason, out.BatchID, now); err != nil {
 				return false, err
 			}
 			return w.AssignedToMembershipID() != old, nil // already with the target: nothing to write

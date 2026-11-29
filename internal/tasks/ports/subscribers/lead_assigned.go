@@ -42,15 +42,21 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *integrationeve
 	if evt.PreviousAssignee != uuid.Nil {
 		from = evt.PreviousAssignee.String()
 	}
-	out, err := h.move.Handle(ctx, command.MoveLeadWorkItemsCommand{
+	cmd := command.MoveLeadWorkItemsCommand{
 		TenantID: tenant.ID(evt.TenantIDClaim.String()),
 		LeadID:   evt.LeadID.String(),
 		From:     from,
 		To:       evt.AssigneeMembershipID.String(),
-		By:       evt.AssignedByMembershipID.String(),
 		Reason:   evt.Reason,
 		Version:  evt.AssignmentVersion,
-	})
+	}
+	// a move made by platform staff names the operator and no member (ADR 0077)
+	if evt.AssignedByMembershipID != uuid.Nil {
+		cmd.By = evt.AssignedByMembershipID.String()
+	} else {
+		cmd.ActOperatorID = evt.ActOperatorID.String()
+	}
+	out, err := h.move.Handle(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("tasks subscribers: move lead work items: %w", err) // retry: the move is idempotent
 	}

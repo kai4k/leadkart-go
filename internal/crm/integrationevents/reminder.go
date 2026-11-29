@@ -85,7 +85,8 @@ type CrmReminderReassignedV1 struct {
 	LeadID                   uuid.UUID `json:"lead_id"`
 	PreviousAssignee         uuid.UUID `json:"previous_assignee"`
 	NewAssigneeMembershipID  uuid.UUID `json:"new_assignee_membership_id"`
-	ReassignedByMembershipID uuid.UUID `json:"reassigned_by_membership_id"`
+	ReassignedByMembershipID uuid.UUID `json:"reassigned_by_membership_id,omitzero"` // zero when platform staff made the move
+	ActOperatorID            uuid.UUID `json:"act_operator_id,omitzero"`             // the platform person behind a move made by staff
 	Reason                   string    `json:"reason,omitzero"`
 	BatchID                  string    `json:"batch_id,omitzero"`
 	OccurredAtUTC            time.Time `json:"occurred_at_utc"`

@@ -20,7 +20,10 @@ type MoveLeadWorkItemsCommand struct {
 	From     string // the lead's previous assignee; empty on a first assignment, which moves nothing
 	To       string
 	By       string
-	Reason   string
+	// ActOperatorID is the platform person behind a lead move made by platform staff, set instead of
+	// By (ADR 0077): each moved task is stamped with the operator, not with a member.
+	ActOperatorID string
+	Reason        string
 	// Version is the lead's assignment version (CRM's fencing token carried on the event); the
 	// watermark orders a lead's assignments by it, never by a clock.
 	Version int64
@@ -64,7 +67,7 @@ func NewMoveLeadWorkItemsHandler(repo workitem.Repository, owner workitem.LeadOw
 
 // Handle moves the tasks, one transaction per task.
 func (h MoveLeadWorkItemsHandler) Handle(ctx context.Context, cmd MoveLeadWorkItemsCommand) (MoveLeadWorkItemsResult, error) {
-	if cmd.TenantID.IsZero() || cmd.LeadID == "" || cmd.To == "" || cmd.By == "" {
+	if cmd.TenantID.IsZero() || cmd.LeadID == "" || cmd.To == "" || (cmd.By == "" && cmd.ActOperatorID == "") {
 		return MoveLeadWorkItemsResult{}, errors.New("tasks move lead work items: tenant, lead, target and actor required")
 	}
 	now := h.now()
@@ -96,7 +99,7 @@ func (h MoveLeadWorkItemsHandler) Handle(ctx context.Context, cmd MoveLeadWorkIt
 					return false, nil // changed hands or finished since the list
 				}
 				var err error
-				moved, err = reassign(w, cmd.To, cmd.By, cmd.Reason, now)
+				moved, err = reassign(w, cmd.To, cmd.By, cmd.ActOperatorID, cmd.Reason, now)
 				return moved, err
 			})
 			if err != nil {

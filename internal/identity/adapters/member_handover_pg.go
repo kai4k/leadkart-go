@@ -95,6 +95,7 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 		{h.WorkTarget.String(), &p.WorkTargetMembershipID, false},
 		{h.ReportsTo.String(), &p.ReportsToMembershipID, false},
 		{h.Lead.String(), &p.LeadMembershipID, false},
+		{h.OperatorPersonID.String(), &p.ActOperatorID, false},
 	} {
 		if f.req {
 			*f.dst, err = reqUUID(f.raw)

@@ -5,11 +5,11 @@
 INSERT INTO crm.reminder_assignment_history (
     id, tenant_id, reminder_id, lead_id,
     previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-    reason, batch_id, assigned_at
+    reason, batch_id, assigned_at, act_operator_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7,
-    $8, sqlc.narg('batch_id')::uuid, $9
+    $8, sqlc.narg('batch_id')::uuid, $9, sqlc.narg('act_operator_id')::uuid
 );
 
 -- name: ListReminderAssignmentsByLead :many
@@ -17,7 +17,7 @@ INSERT INTO crm.reminder_assignment_history (
 -- page_size + 1 (peek one extra).
 SELECT id, tenant_id, reminder_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-       reason, batch_id, assigned_at
+       reason, batch_id, assigned_at, act_operator_id
 FROM   crm.reminder_assignment_history
 WHERE  tenant_id = $1
   AND  lead_id = $2

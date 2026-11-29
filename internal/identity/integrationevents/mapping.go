@@ -538,6 +538,9 @@ func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
 	if !p.RequestedBy.IsZero() {
 		out.RequestedBy = mustParseUUID(p.RequestedBy.String())
 	}
+	if p.OperatorPersonID != "" {
+		out.OperatorPersonID = mustParseUUID(p.OperatorPersonID.String())
+	}
 	return out
 }
 

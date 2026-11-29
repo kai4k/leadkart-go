@@ -26,7 +26,8 @@ type AssignmentView struct {
 	WorkItemID       string
 	PreviousAssignee string // "" when the task had no holder on record
 	Assignee         string
-	AssignedBy       string
+	AssignedBy       string // "" when platform staff made the move
+	BySupport        bool   // platform staff made the move (ADR 0077)
 	Reason           string
 	BatchID          string // set when a bulk transfer or a lead reassignment moved the task
 	AssignedAt       time.Time
@@ -59,7 +60,7 @@ func (h ListAssignmentsHandler) Handle(ctx context.Context, q ListAssignmentsQue
 	for _, a := range page.Items {
 		views = append(views, AssignmentView{
 			ID: a.ID, WorkItemID: a.WorkItemID.String(), PreviousAssignee: a.PreviousAssignee, Assignee: a.Assignee,
-			AssignedBy: a.AssignedBy, Reason: a.Reason, BatchID: a.BatchID, AssignedAt: a.At,
+			AssignedBy: a.AssignedBy, BySupport: a.BySupport, Reason: a.Reason, BatchID: a.BatchID, AssignedAt: a.At,
 		})
 	}
 	return pagination.Page[AssignmentView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil

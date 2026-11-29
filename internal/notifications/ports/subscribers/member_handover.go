@@ -30,6 +30,10 @@ const (
 	handoverDeepLinkRequest = "/permission-requests"
 )
 
+// arch-test:idempotency-via-dedup-window — every digest routes through CreateNotification → repository.Add, whose
+// time-windowed dedup probe (recipient, category, source module/type/id) suppresses a re-delivered event
+// (ErrDuplicateInDedupWindow → success); each digest has its own source type, so none is merged with another.
+
 // MemberHandoverSubscriber sends the digests of a finished handover (ADR 0077), one notice per recipient
 // and kind of digest, never one per record: the admin who deactivated the member (what moved and what is
 // left), the team lead (when work went to someone else or stayed in their custody), each report that

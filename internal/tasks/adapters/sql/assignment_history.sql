@@ -5,11 +5,11 @@
 INSERT INTO tasks.work_item_assignment_history (
     id, tenant_id, work_item_id,
     previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-    reason, batch_id, assigned_at
+    reason, batch_id, assigned_at, act_operator_id
 ) VALUES (
     $1, $2, $3,
-    sqlc.narg('previous_assignee')::uuid, $4, $5,
-    $6, sqlc.narg('batch_id')::uuid, $7
+    sqlc.narg('previous_assignee')::uuid, $4, sqlc.narg('assigned_by')::uuid,
+    $5, sqlc.narg('batch_id')::uuid, $6, sqlc.narg('act_operator_id')::uuid
 );
 
 -- name: ListWorkItemAssignments :many
@@ -17,7 +17,7 @@ INSERT INTO tasks.work_item_assignment_history (
 -- page_size + 1 (peek one extra).
 SELECT id, tenant_id, work_item_id,
        previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-       reason, batch_id, assigned_at
+       reason, batch_id, assigned_at, act_operator_id
 FROM   tasks.work_item_assignment_history
 WHERE  tenant_id = $1
   AND  work_item_id = $2

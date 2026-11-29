@@ -26,7 +26,7 @@ func (r *FakeRepository) ListByWorkItem(_ context.Context, _ tenant.ID, id worki
 		// the id sorts by time, then by emission order, so two moves at one instant keep their order
 		rows = append(rows, workitem.Assignment{
 			ID: fmt.Sprintf("%020d-%08d", ev.At.UnixNano(), i), WorkItemID: ev.WorkItemID,
-			PreviousAssignee: ev.PreviousAssignee, Assignee: ev.NewAssigneeMembershipID, AssignedBy: ev.ReassignedByMembershipID,
+			PreviousAssignee: ev.PreviousAssignee, Assignee: ev.NewAssigneeMembershipID, AssignedBy: ev.ReassignedByMembershipID, BySupport: ev.ActOperatorID != "",
 			Reason: ev.Reason, BatchID: ev.BatchID, At: ev.At,
 		})
 	}

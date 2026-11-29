@@ -25,7 +25,8 @@ type AssignmentView struct {
 	LeadID           string
 	PreviousAssignee string // "" on the first assignment
 	Assignee         string
-	AssignedBy       string
+	AssignedBy       string // "" when platform staff made the move
+	BySupport        bool   // platform staff made the move: the row names no member, never the operator (ADR 0077)
 	Reason           string
 	BatchID          string // set when a bulk transfer wrote the row
 	AssignedAt       time.Time
@@ -65,7 +66,7 @@ func (h ListAssignmentHistoryHandler) Handle(ctx context.Context, q ListAssignme
 	for _, e := range page.Items {
 		views = append(views, AssignmentView{
 			ID: e.ID().String(), LeadID: e.LeadID().String(),
-			PreviousAssignee: e.PreviousAssignee(), Assignee: e.AssigneeMembershipID(), AssignedBy: e.AssignedByMembershipID(),
+			PreviousAssignee: e.PreviousAssignee(), Assignee: e.AssigneeMembershipID(), AssignedBy: e.AssignedByMembershipID(), BySupport: e.ByStaff(),
 			Reason: e.Reason(), BatchID: e.BatchID(), AssignedAt: e.AssignedAt(),
 		})
 	}

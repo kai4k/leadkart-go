@@ -59,7 +59,8 @@ type ReassignedEvent struct {
 	LeadID                   crmlead.ID
 	PreviousAssignee         string
 	NewAssignee              string
-	ReassignedByMembershipID string
+	ReassignedByMembershipID string // empty when platform staff made the move
+	ActOperatorID            string // the platform person behind a move made by staff; empty for a member
 	Reason                   string
 	BatchID                  string // the bulk call that moved the lead; "" for a single assignment
 	At                       time.Time

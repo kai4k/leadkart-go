@@ -34,7 +34,6 @@ import (
 // A page of members: the latest handover of each that has one (the newest of two), its results
 // attached, nothing for a member who never left, nothing from another company.
 func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
-	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	persons, members := adapters.NewPersonRepository(pool, tx), adapters.NewMembershipRepository(pool, tx)

@@ -7829,14 +7829,15 @@ components:
 
     LeadReminderAssignmentDto:
       type: object
-      required: [id, reminder_id, lead_id, previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id, assigned_at]
+      required: [id, reminder_id, lead_id, previous_assignee_membership_id, assignee_membership_id, assigned_at]
       properties:
         id:                              { type: string, format: uuid }
         reminder_id:                     { type: string, format: uuid }
         lead_id:                         { type: string, format: uuid }
         previous_assignee_membership_id: { type: string, format: uuid }
         assignee_membership_id:          { type: string, format: uuid }
-        assigned_by_membership_id:       { type: string, format: uuid }
+        assigned_by_membership_id:       { type: string, format: uuid, description: The member who moved it; absent when platform staff did (by_support) }
+        by_support:                      { type: boolean, description: True when platform staff made the move (ADR 0077); the operator is never named }
         reason:                          { type: string }
         batch_id:                        { type: string, format: uuid, description: Set when a bulk transfer moved the lead }
         assigned_at:                     { type: string, format: date-time }
@@ -7867,13 +7868,14 @@ components:
 
     LeadAssignmentDto:
       type: object
-      required: [id, lead_id, assignee_membership_id, assigned_by_membership_id, assigned_at]
+      required: [id, lead_id, assignee_membership_id, assigned_at]
       properties:
         id:                              { type: string, format: uuid }
         lead_id:                         { type: string, format: uuid }
         previous_assignee_membership_id: { type: string, format: uuid, description: Absent on the first assignment }
         assignee_membership_id:          { type: string, format: uuid }
-        assigned_by_membership_id:       { type: string, format: uuid }
+        assigned_by_membership_id:       { type: string, format: uuid, description: The member who moved it; absent when platform staff did (by_support) }
+        by_support:                      { type: boolean, description: True when platform staff made the move (ADR 0077); the operator is never named }
         reason:                          { type: string }
         batch_id:                        { type: string, format: uuid, description: Set when a bulk transfer wrote the row }
         assigned_at:                     { type: string, format: date-time }
@@ -7918,13 +7920,14 @@ components:
 
     WorkItemAssignmentDto:
       type: object
-      required: [id, work_item_id, assignee_membership_id, assigned_by_membership_id, assigned_at]
+      required: [id, work_item_id, assignee_membership_id, assigned_at]
       properties:
         id:                              { type: string, format: uuid }
         work_item_id:                    { type: string, format: uuid }
         previous_assignee_membership_id: { type: string, format: uuid }
         assignee_membership_id:          { type: string, format: uuid }
-        assigned_by_membership_id:       { type: string, format: uuid }
+        assigned_by_membership_id:       { type: string, format: uuid, description: The member who moved it; absent when platform staff did (by_support) }
+        by_support:                      { type: boolean, description: True when platform staff made the move (ADR 0077); the operator is never named }
         reason:                          { type: string }
         batch_id:                        { type: string, format: uuid, description: Set when a bulk transfer or a lead reassignment moved the task }
         assigned_at:                     { type: string, format: date-time }

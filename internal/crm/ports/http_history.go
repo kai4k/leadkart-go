@@ -68,7 +68,7 @@ func handleListLeadAssignments(log *slog.Logger, a app.Application) http.Handler
 		for _, v := range page.Items {
 			out.Items = append(out.Items, LeadAssignmentDto{
 				ID: v.ID, LeadID: v.LeadID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
-				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
+				AssignedBy: v.AssignedBy, BySupport: v.BySupport, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
 			})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
@@ -95,7 +95,7 @@ func handleListLeadReminderAssignments(log *slog.Logger, a app.Application) http
 		for _, v := range page.Items {
 			out.Items = append(out.Items, LeadReminderAssignmentDto{
 				ID: v.ID, ReminderID: v.ReminderID, LeadID: v.LeadID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
-				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
+				AssignedBy: v.AssignedBy, BySupport: v.BySupport, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
 			})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)

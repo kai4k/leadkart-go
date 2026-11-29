@@ -32,7 +32,10 @@ type BulkAssignLeadsCommand struct {
 	TenantID   tenant.ID
 	ToAssignee string
 	ActedBy    string
-	Reason     string
+	// ActOperatorID is the platform person behind a call made by platform staff, who has no member
+	// of this company to stamp: set instead of ActedBy (ADR 0077).
+	ActOperatorID string
+	Reason        string
 
 	LeadIDs      []crmlead.ID    // mode 1: these leads
 	FromAssignee string          // mode 2: everything this member holds
@@ -90,7 +93,7 @@ func NewBulkAssignLeadsHandler(assign AssignLeadHandler, leads crmlead.Repositor
 
 // Handle moves the leads. An ineligible target is [ErrAssigneeNotEligible] for the whole call.
 func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsCommand) (BulkAssignLeadsResult, error) {
-	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || cmd.ActedBy == "" {
+	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || (cmd.ActedBy == "" && cmd.ActOperatorID == "") {
 		return BulkAssignLeadsResult{}, errors.New("crm bulk assign: tenant, target and actor required")
 	}
 	if cmd.FromBatch != "" {
@@ -123,7 +126,7 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 		for _, id := range ids {
 			_, err := h.assign.assignWithinTx(ctx, AssignLeadCommand{
 				TenantID: cmd.TenantID, LeadID: id, AssigneeMembershipID: cmd.ToAssignee,
-				AssignedByMembershipID: cmd.ActedBy, Reason: cmd.Reason,
+				AssignedByMembershipID: cmd.ActedBy, ActOperatorID: cmd.ActOperatorID, Reason: cmd.Reason,
 				OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: out.BatchID, ExpectedAssignee: cmd.FromAssignee,
 			}, checked, now)
 			switch {

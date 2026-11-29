@@ -84,6 +84,11 @@ type HandoverReader interface {
 	LatestOf(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]*HandoverView, error)
 }
 
+// HandoverLatestReader is the one read a handover's completion needs: the leaver's latest handover.
+type HandoverLatestReader interface {
+	Latest(ctx context.Context, tenantID tenant.ID, id membership.ID) (*HandoverView, error)
+}
+
 // GetHandoversQuery asks for the latest handover of each of several members (a page of the list).
 type GetHandoversQuery struct {
 	TenantID      tenant.ID

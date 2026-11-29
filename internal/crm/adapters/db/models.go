@@ -134,6 +134,8 @@ type CrmAssignmentHistory struct {
 	CreatedAt                    pgtype.Timestamptz
 	// Set by POST /crm/leads/bulk-assign: every history row written by one call carries the same id. NULL for a single assignment.
 	BatchID pgtype.UUID
+	// The platform person behind a move made by platform staff (assigned_by_membership_id is then NULL). Platform trail only.
+	ActOperatorID pgtype.UUID
 }
 
 // CallLog aggregate per ADR 0060. Append-only. Tenant-scoped FORCE RLS.
@@ -225,6 +227,8 @@ type CrmReminderAssignmentHistory struct {
 	BatchID                      pgtype.UUID
 	AssignedAt                   pgtype.Timestamptz
 	CreatedAt                    pgtype.Timestamptz
+	// The platform person behind a move made by platform staff (assigned_by_membership_id is then NULL). Platform trail only.
+	ActOperatorID pgtype.UUID
 }
 
 // Transport document per shipment (ADR 0063). State machine: pending → dispatched → in_transit → delivered | failed. One per order via UNIQUE(tenant_id, order_id). Tenant-scoped RLS.
@@ -282,6 +286,7 @@ type IdentityMemberHandover struct {
 	LeadMembershipID       pgtype.UUID
 	MovedReportIds         []pgtype.UUID
 	RequestsWaiting        int32
+	ActOperatorID          pgtype.UUID
 }
 
 // ADR 0077. What each module did with a handover: one row per kind of work. Written once.
@@ -908,4 +913,6 @@ type TasksWorkItemAssignmentHistory struct {
 	BatchID                      pgtype.UUID
 	AssignedAt                   pgtype.Timestamptz
 	CreatedAt                    pgtype.Timestamptz
+	// The platform person behind a move made by platform staff (assigned_by_membership_id is then NULL). Platform trail only.
+	ActOperatorID pgtype.UUID
 }

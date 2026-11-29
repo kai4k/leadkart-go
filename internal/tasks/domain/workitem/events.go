@@ -93,7 +93,8 @@ type ReassignedEvent struct {
 	TenantID                 tenant.ID
 	PreviousAssignee         string
 	NewAssigneeMembershipID  string
-	ReassignedByMembershipID string
+	ReassignedByMembershipID string // empty when platform staff made the move
+	ActOperatorID            string // the platform person behind a move made by staff; empty for a member
 	Reason                   string
 	BatchID                  string // the bulk call that moved it (ADR 0076 L6); "" for a single reassignment
 	At                       time.Time

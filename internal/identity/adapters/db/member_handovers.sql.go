@@ -14,7 +14,7 @@ import (
 const getLatestMemberHandover = `-- name: GetLatestMemberHandover :many
 SELECT id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
+       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
 FROM   identity.member_handovers
 WHERE  tenant_id = $1::uuid
   AND  membership_id = $2::uuid
@@ -53,6 +53,7 @@ func (q *Queries) GetLatestMemberHandover(ctx context.Context, arg GetLatestMemb
 			&i.LeadMembershipID,
 			&i.MovedReportIds,
 			&i.RequestsWaiting,
+			&i.ActOperatorID,
 		); err != nil {
 			return nil, err
 		}
@@ -69,8 +70,8 @@ const insertMemberHandover = `-- name: InsertMemberHandover :exec
 INSERT INTO identity.member_handovers (
     id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
     work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 `
 
 type InsertMemberHandoverParams struct {
@@ -89,6 +90,7 @@ type InsertMemberHandoverParams struct {
 	LeadMembershipID       pgtype.UUID
 	MovedReportIds         []pgtype.UUID
 	RequestsWaiting        int32
+	ActOperatorID          pgtype.UUID
 }
 
 // Leaver handovers (ADR 0077): identity.member_handovers and identity.member_handover_results.
@@ -110,6 +112,7 @@ func (q *Queries) InsertMemberHandover(ctx context.Context, arg InsertMemberHand
 		arg.LeadMembershipID,
 		arg.MovedReportIds,
 		arg.RequestsWaiting,
+		arg.ActOperatorID,
 	)
 	return err
 }
@@ -162,7 +165,7 @@ const listLatestMemberHandovers = `-- name: ListLatestMemberHandovers :many
 SELECT DISTINCT ON (membership_id)
        id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
+       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
 FROM   identity.member_handovers
 WHERE  tenant_id = $1::uuid
   AND  membership_id = ANY($2::uuid[])
@@ -202,6 +205,7 @@ func (q *Queries) ListLatestMemberHandovers(ctx context.Context, arg ListLatestM
 			&i.LeadMembershipID,
 			&i.MovedReportIds,
 			&i.RequestsWaiting,
+			&i.ActOperatorID,
 		); err != nil {
 			return nil, err
 		}

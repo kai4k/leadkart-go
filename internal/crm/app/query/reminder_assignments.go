@@ -21,7 +21,8 @@ type ReminderAssignmentView struct {
 	LeadID           string
 	PreviousAssignee string
 	Assignee         string
-	AssignedBy       string
+	AssignedBy       string // "" when platform staff made the move
+	BySupport        bool   // platform staff made the move (ADR 0077)
 	Reason           string
 	BatchID          string
 	AssignedAt       time.Time
@@ -62,7 +63,7 @@ func (h ListReminderAssignmentsHandler) Handle(ctx context.Context, q ListRemind
 	for _, a := range page.Items {
 		views = append(views, ReminderAssignmentView{
 			ID: a.ID, ReminderID: a.ReminderID.String(), LeadID: a.LeadID.String(),
-			PreviousAssignee: a.PreviousAssignee, Assignee: a.Assignee, AssignedBy: a.AssignedBy,
+			PreviousAssignee: a.PreviousAssignee, Assignee: a.Assignee, AssignedBy: a.AssignedBy, BySupport: a.BySupport,
 			Reason: a.Reason, BatchID: a.BatchID, AssignedAt: a.At,
 		})
 	}

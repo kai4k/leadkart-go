@@ -39,8 +39,12 @@ type CrmLeadAssignedV1 struct {
 	TenantIDClaim          uuid.UUID `json:"tenant_id"`
 	PreviousAssignee       uuid.UUID `json:"previous_assignee,omitzero"` // zero on first assignment
 	AssigneeMembershipID   uuid.UUID `json:"assignee_membership_id"`
-	AssignedByMembershipID uuid.UUID `json:"assigned_by_membership_id"`
-	Reason                 string    `json:"reason,omitzero"` // the actor's reason; consumers that move work with the lead record it
+	AssignedByMembershipID uuid.UUID `json:"assigned_by_membership_id,omitzero"` // zero when platform staff made the move
+	// ActOperatorID is the platform person behind a move made by platform staff (a handover started by
+	// staff, ADR 0077), who is no member of the company; zero for a member. Consumers that stamp the
+	// moves they make with the lead (the Tasks move) carry it on.
+	ActOperatorID uuid.UUID `json:"act_operator_id,omitzero"`
+	Reason        string    `json:"reason,omitzero"` // the actor's reason; consumers that move work with the lead record it
 	// AssignmentVersion is the lead's fencing token: +1 on every real assignment, under the lead's
 	// row lock. Consumers order a lead's assignments by it, never by OccurredAtUTC (two API servers'
 	// clocks can disagree by more than the gap between two reassignments).

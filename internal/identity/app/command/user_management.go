@@ -212,7 +212,7 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 			ID: plan.ID, TenantID: cmd.TenantID, MembershipID: cmd.MembershipID, RequestedBy: plan.RequestedBy,
 			Reason: reason, WorkTo: plan.To, WorkTarget: plan.Target, ReportsTo: reportsTo,
 			ReportsMoved: len(moved.Moved), ReportsSkipped: len(moved.Skipped), RequestsCancelled: len(pending),
-			Lead: plan.Lead, MovedReports: moved.Moved, RequestsWaiting: waiting, At: now,
+			Lead: plan.Lead, MovedReports: moved.Moved, RequestsWaiting: waiting, OperatorPersonID: plan.OperatorPersonID, At: now,
 		})
 	}))
 }

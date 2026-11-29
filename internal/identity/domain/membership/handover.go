@@ -1,5 +1,7 @@
 package membership
 
+import "github.com/leadkart/leadkart-go/internal/identity/domain/person"
+
 // HandoverTo is who a leaver's work goes to (ADR 0077).
 type HandoverTo string
 
@@ -24,10 +26,13 @@ func (t HandoverTo) Valid() bool {
 // per kind: identity resolves them (who holds the permission to work that kind), the module that
 // owns the records picks the lightest-loaded of them.
 type HandoverPlan struct {
-	ID          string
-	RequestedBy ID
-	To          HandoverTo
-	Target      ID
+	ID string
+	// RequestedBy is the admin who deactivated; empty when platform staff did, who are no member of
+	// the company: OperatorPersonID is then the platform person the moves are stamped with.
+	RequestedBy      ID
+	OperatorPersonID person.ID
+	To               HandoverTo
+	Target           ID
 	// Lead is the leaver's team lead (the default receiver of their reports); not on the event.
 	Lead      ID
 	LeadCands []ID

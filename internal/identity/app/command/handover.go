@@ -12,8 +12,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
 // ErrHandoverAssigneeNotEligible surfaces when the member the admin named to receive a leaver's
@@ -64,7 +66,10 @@ type HandoverRecord struct {
 	Lead            membership.ID
 	MovedReports    []membership.ID
 	RequestsWaiting int
-	At              time.Time
+	// OperatorPersonID is the platform person who deactivated when platform staff did (RequestedBy is
+	// then empty): the platform's own trail of who started the handover.
+	OperatorPersonID person.ID
+	At               time.Time
 }
 
 // HandoverResult is what one module did with one kind of work.
@@ -85,6 +90,12 @@ type HandoverStore interface {
 	// InsertResult stores one kind's result once: stored is false when the result was already there
 	// (a redelivered event) or the handover is unknown.
 	InsertResult(ctx context.Context, r HandoverResult) (stored bool, err error)
+}
+
+// HandoverEventEnqueuer writes the events no aggregate carries (identity.member_handover_completed.v1)
+// to the outbox, in the unit of work already open in ctx.
+type HandoverEventEnqueuer interface {
+	EnqueueInTx(ctx context.Context, events ...integrationevents.Event) error
 }
 
 // HandoverDeps are what a deactivation needs to carry a plan (ADR 0077).
@@ -129,8 +140,12 @@ func (h DeactivateUserHandler) resolveHandover(ctx context.Context, cmd Deactiva
 		return membership.HandoverPlan{}, err
 	}
 	plan := membership.HandoverPlan{ID: h.handover.NewID(), To: req.WorkTo, Target: lead, Lead: lead}
-	if !actor.MembershipID().IsZero() {
+	if actor.ActsAsMemberOf(cmd.TenantID) {
 		plan.RequestedBy = actor.MembershipID()
+	} else {
+		// platform staff (an operator in a foreign company, an impersonation session) are no member of
+		// the company: the moves are stamped with the operator's person, never with the leaver
+		plan.OperatorPersonID = actor.OperatorPersonID()
 	}
 	switch req.WorkTo {
 	case membership.HandoverToMember:

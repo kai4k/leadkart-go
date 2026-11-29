@@ -46,6 +46,19 @@ func validateUUIDString(name, val string) error {
 	return nil
 }
 
+// validateExactlyOneActor checks who made a move (ADR 0077): a member of the company, or platform staff
+// acting for it (the operator's person), exactly one and a UUID. Each domain keeps its own copy, as the
+// domain layer imports no shared helper beyond the pure value objects (ADR 0047).
+func validateExactlyOneActor(member, operator string) error {
+	if (member == "") == (operator == "") {
+		return fmt.Errorf("%w: assigned-by: exactly one of a membership id or an operator person id", ErrInvalid)
+	}
+	if member != "" {
+		return validateUUIDString("assigned-by membership id", member)
+	}
+	return validateUUIDString("assigned-by operator person id", operator)
+}
+
 // validateOptionalUUID is the empty-allowed variant. Returns nil if
 // val is empty; otherwise validates per validateUUIDString.
 func validateOptionalUUID(name, val string) error {
@@ -501,6 +514,13 @@ func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) 
 // leaver's handover id for a handover) rides the lead-assigned event, so a consumer can tell one
 // bulk move from a thousand single ones (one digest per batch, never one notice per lead).
 func (l *CrmLead) AssignInBatch(newAssignee, assignedBy, reason, batchID string, now time.Time) error {
+	return l.AssignInBatchAs(newAssignee, assignedBy, "", reason, batchID, now)
+}
+
+// AssignInBatchAs is [CrmLead.AssignInBatch] for a move made by a member of the company (assignedBy) or
+// by platform staff acting for it (actOperatorID, the operator's person, assignedBy empty): exactly one.
+// A handover started by staff is stamped with the operator, never with the leaver (ADR 0077).
+func (l *CrmLead) AssignInBatchAs(newAssignee, assignedBy, actOperatorID, reason, batchID string, now time.Time) error {
 	if batchID != "" {
 		if err := validateUUIDString("batch id", batchID); err != nil {
 			return err
@@ -509,7 +529,8 @@ func (l *CrmLead) AssignInBatch(newAssignee, assignedBy, reason, batchID string,
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(newAssignee)); err != nil {
 		return err
 	}
-	if err := validateUUIDString("assigned-by membership id", strings.TrimSpace(assignedBy)); err != nil {
+	assignedBy, actOperatorID = strings.TrimSpace(assignedBy), strings.TrimSpace(actOperatorID)
+	if err := validateExactlyOneActor(assignedBy, actOperatorID); err != nil {
 		return err
 	}
 	if l.assigneeMembershipID == newAssignee {
@@ -528,6 +549,7 @@ func (l *CrmLead) AssignInBatch(newAssignee, assignedBy, reason, batchID string,
 		PreviousAssignee:       previous,
 		AssigneeMembershipID:   newAssignee,
 		AssignedByMembershipID: assignedBy,
+		ActOperatorID:          actOperatorID,
 		Reason:                 reason,
 		At:                     now,
 		Version:                l.assignmentVersion,

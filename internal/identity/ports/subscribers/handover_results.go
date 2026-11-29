@@ -29,31 +29,21 @@ const (
 
 // arch-test:idempotency-via-natural-key-precheck — the result row's primary key is (handover, kind) and the insert is ON CONFLICT DO NOTHING, so a redelivered event writes nothing, and the completion event is only emitted by the call that stored a result.
 
-// HandoverReader is what the completion needs to read of the handover it completes.
-type HandoverReader interface {
-	Latest(ctx context.Context, tenantID tenant.ID, id membership.ID) (*query.HandoverView, error)
-}
-
-// HandoverEnqueuer writes the completion event in the active unit of work.
-type HandoverEnqueuer interface {
-	EnqueueInTx(ctx context.Context, events ...integrationevents.Event) error
-}
-
 // HandoverResults stores what the CRM and Tasks modules report about a leaver's work (ADR 0077):
 // one row per kind of work, shown on the leaver's page as the handover's status. The call that stores
 // the last kind also emits identity.member_handover_completed.v1, in the same transaction, which is
 // what Notifications turns into the digests.
 type HandoverResults struct {
 	store   command.HandoverStore
-	reader  HandoverReader
+	reader  query.HandoverLatestReader
 	names   query.MemberNameReader
-	enqueue HandoverEnqueuer
+	enqueue command.HandoverEventEnqueuer
 	uow     pg.UnitOfWork
 	log     *slog.Logger
 }
 
 // NewHandoverResults wires the subscriber. Every argument is required.
-func NewHandoverResults(store command.HandoverStore, reader HandoverReader, names query.MemberNameReader, enqueue HandoverEnqueuer, uow pg.UnitOfWork, log *slog.Logger) *HandoverResults {
+func NewHandoverResults(store command.HandoverStore, reader query.HandoverLatestReader, names query.MemberNameReader, enqueue command.HandoverEventEnqueuer, uow pg.UnitOfWork, log *slog.Logger) *HandoverResults {
 	if store == nil || reader == nil || names == nil || enqueue == nil || uow == nil || log == nil {
 		panic("subscribers: NewHandoverResults store, reader, names, enqueuer, unit of work and log required")
 	}
@@ -109,30 +99,50 @@ func (h *HandoverResults) completion(ctx context.Context, r command.HandoverResu
 	if err != nil {
 		return integrationevents.MemberHandoverCompletedV1{}, fmt.Errorf("name of the leaver: %w", err)
 	}
-	ev := integrationevents.MemberHandoverCompletedV1{
-		HandoverID: uuid.MustParse(v.ID), TenantIDClaim: uuid.MustParse(r.TenantID.String()), MembershipID: uuid.MustParse(leaver.String()),
-		RequestedBy: asUUID(v.RequestedBy), LeadMembershipID: asUUID(v.Lead), ReportsTo: asUUID(v.ReportsTo),
-		RequestsWaiting: v.RequestsWaiting, OccurredAtUTC: r.At.UTC(),
-	}
+	ev := integrationevents.MemberHandoverCompletedV1{RequestsWaiting: v.RequestsWaiting, OccurredAtUTC: r.At.UTC()}
 	if len(names) > 0 {
 		ev.MemberName = names[0].DisplayName
 	}
+	for _, f := range []struct {
+		raw string
+		dst *uuid.UUID
+	}{
+		{v.ID, &ev.HandoverID}, {r.TenantID.String(), &ev.TenantIDClaim}, {leaver.String(), &ev.MembershipID},
+		{v.RequestedBy.String(), &ev.RequestedBy}, {v.Lead.String(), &ev.LeadMembershipID}, {v.ReportsTo.String(), &ev.ReportsTo},
+	} {
+		if *f.dst, err = parseOptional(f.raw); err != nil {
+			return integrationevents.MemberHandoverCompletedV1{}, err
+		}
+	}
 	for _, id := range v.MovedReports {
-		ev.MovedReports = append(ev.MovedReports, asUUID(id))
+		moved, err := parseOptional(id.String())
+		if err != nil {
+			return integrationevents.MemberHandoverCompletedV1{}, err
+		}
+		ev.MovedReports = append(ev.MovedReports, moved)
 	}
 	for _, res := range slices.SortedFunc(slices.Values(v.Results), func(a, b query.HandoverResultView) int { return cmp.Compare(a.Kind, b.Kind) }) {
+		target, err := parseOptional(res.Target.String())
+		if err != nil {
+			return integrationevents.MemberHandoverCompletedV1{}, err
+		}
 		ev.Work = append(ev.Work, integrationevents.MemberHandoverWork{
-			Kind: res.Kind, TargetMembershipID: asUUID(res.Target), Chosen: res.Chosen, Assigned: res.Assigned, Remaining: res.Remaining,
+			Kind: res.Kind, TargetMembershipID: target, Chosen: res.Chosen, Assigned: res.Assigned, Remaining: res.Remaining,
 		})
 	}
 	return ev, nil
 }
 
-func asUUID(id membership.ID) uuid.UUID {
-	if id.IsZero() {
-		return uuid.Nil
+// parseOptional is the id as a UUID; the nil UUID for "" (no such member).
+func parseOptional(raw string) (uuid.UUID, error) {
+	if raw == "" {
+		return uuid.Nil, nil
 	}
-	return uuid.MustParse(id.String())
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("handover completion: id %q: %w", raw, err)
+	}
+	return id, nil
 }
 
 func orZero(id uuid.UUID) membership.ID {

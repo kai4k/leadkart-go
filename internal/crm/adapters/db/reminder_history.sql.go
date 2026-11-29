@@ -16,11 +16,11 @@ const insertReminderAssignment = `-- name: InsertReminderAssignment :exec
 INSERT INTO crm.reminder_assignment_history (
     id, tenant_id, reminder_id, lead_id,
     previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-    reason, batch_id, assigned_at
+    reason, batch_id, assigned_at, act_operator_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7,
-    $8, $10::uuid, $9
+    $8, $10::uuid, $9, $11::uuid
 )
 `
 
@@ -35,6 +35,7 @@ type InsertReminderAssignmentParams struct {
 	Reason                       string
 	AssignedAt                   pgtype.Timestamptz
 	BatchID                      pgtype.UUID
+	ActOperatorID                pgtype.UUID
 }
 
 // Trail of reminders following their lead to a new assignee (ADR 0076 W7, G4 fix wave I-3).
@@ -51,6 +52,7 @@ func (q *Queries) InsertReminderAssignment(ctx context.Context, arg InsertRemind
 		arg.Reason,
 		arg.AssignedAt,
 		arg.BatchID,
+		arg.ActOperatorID,
 	)
 	return err
 }
@@ -58,7 +60,7 @@ func (q *Queries) InsertReminderAssignment(ctx context.Context, arg InsertRemind
 const listReminderAssignmentsByLead = `-- name: ListReminderAssignmentsByLead :many
 SELECT id, tenant_id, reminder_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-       reason, batch_id, assigned_at
+       reason, batch_id, assigned_at, act_operator_id
 FROM   crm.reminder_assignment_history
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -87,6 +89,7 @@ type ListReminderAssignmentsByLeadRow struct {
 	Reason                       string
 	BatchID                      pgtype.UUID
 	AssignedAt                   pgtype.Timestamptz
+	ActOperatorID                pgtype.UUID
 }
 
 // A lead's reminder moves, newest first, keyset on (assigned_at, id) per ADR 0038. LIMIT is
@@ -117,6 +120,7 @@ func (q *Queries) ListReminderAssignmentsByLead(ctx context.Context, arg ListRem
 			&i.Reason,
 			&i.BatchID,
 			&i.AssignedAt,
+			&i.ActOperatorID,
 		); err != nil {
 			return nil, err
 		}

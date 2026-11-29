@@ -46,6 +46,9 @@ func (s *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityeven
 	if p.RequestedBy != uuid.Nil {
 		cmd.RequestedBy = p.RequestedBy.String()
 	}
+	if p.OperatorPersonID != uuid.Nil {
+		cmd.OperatorPersonID = p.OperatorPersonID.String()
+	}
 	if err := s.handler.Handle(ctx, cmd); err != nil {
 		return fmt.Errorf("crm subscribers: member handover: %w", err) // retry
 	}

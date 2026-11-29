@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest/permissionrequesttest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
@@ -105,6 +107,38 @@ func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
 	}
 	if plan.ID == "" || plan.To != membership.HandoverToManager || plan.Target != w.mgrM.ID() {
 		t.Fatalf("the event carries no plan: %+v", plan)
+	}
+}
+
+// ADR 0077: platform staff are no member of the company, so a deactivation they make carries the
+// operator's person and no member: the plan names no admin, and the moves are never stamped with
+// the leaver.
+func TestDeactivateUser_HandoverByPlatformStaffNamesTheOperatorNotAMember(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	r := authority.RankOwner.Int()
+	op := person.ID(awID(8123))
+	staff, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9999)), TenantID: "44444444-4444-4444-4444-444444444444",
+		Rank: &r, IsSuperUser: true, MayManageRoles: true, OperatorPersonID: op})
+	if err != nil {
+		t.Fatalf("NewActor: %v", err)
+	}
+	if err := w.h.Handle(t.Context(), command.DeactivateUserCommand{
+		TenantID: awTenant, MembershipID: w.leaver.ID(), Reason: "resigned", Actor: staff, Handover: &command.HandoverRequest{WorkTo: membership.HandoverToManager},
+	}); err != nil {
+		t.Fatalf("deactivate as staff: %v", err)
+	}
+	var plan membership.HandoverPlan
+	for _, e := range w.leaver.PullEvents() {
+		if d, ok := e.(membership.DeactivatedEvent); ok {
+			plan = d.Handover
+		}
+	}
+	if !plan.RequestedBy.IsZero() || plan.OperatorPersonID != op {
+		t.Fatalf("plan: requested by %q, operator %q; want no member and %q", plan.RequestedBy, plan.OperatorPersonID, op)
+	}
+	if row := w.store.rows[0]; !row.RequestedBy.IsZero() || row.OperatorPersonID != op {
+		t.Fatalf("row: %+v", row)
 	}
 }
 

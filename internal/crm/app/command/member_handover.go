@@ -41,8 +41,11 @@ type MemberHandoverCommand struct {
 	Target      string
 	Candidates  []string
 	RequestedBy string // the admin who deactivated; empty when platform staff did
-	Reason      string
-	At          time.Time
+	// OperatorPersonID is the platform person who deactivated, set when RequestedBy is empty: the moves
+	// are stamped with it, never with the leaver (ADR 0077).
+	OperatorPersonID string
+	Reason           string
+	At               time.Time
 }
 
 // MemberHandoverHandler runs the handover of a leaver's leads: it picks the receiver, moves
@@ -123,14 +126,13 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 
 // moveAll bulk-assigns until the leaver holds nothing a call can move.
 func (h MemberHandoverHandler) moveAll(ctx context.Context, cmd MemberHandoverCommand, receiver string) (int, error) {
-	by := cmd.RequestedBy
-	if by == "" {
-		by = cmd.FromMember // platform staff made the deactivation: the leaver is the only stamp this company can name
+	if cmd.RequestedBy == "" && cmd.OperatorPersonID == "" {
+		return 0, errors.New("crm member handover: the deactivating member or operator is required")
 	}
 	total := 0
 	for {
 		res, err := h.bulk.Handle(ctx, BulkAssignLeadsCommand{
-			TenantID: cmd.TenantID, ToAssignee: receiver, ActedBy: by, Reason: cmd.Reason,
+			TenantID: cmd.TenantID, ToAssignee: receiver, ActedBy: cmd.RequestedBy, ActOperatorID: cmd.OperatorPersonID, Reason: cmd.Reason,
 			FromAssignee: cmd.FromMember, Scope: leadscope.All(), BatchID: cmd.HandoverID.String(),
 		})
 		if err != nil {

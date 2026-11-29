@@ -152,8 +152,12 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
-		reassignedBy, err := parseUUID("reassigned_by_membership_id", e.ReassignedByMembershipID)
-		if err != nil {
+		var reassignedBy, operator uuid.UUID
+		if e.ReassignedByMembershipID == "" && e.ActOperatorID != "" { // platform staff made the move
+			if operator, err = parseUUID("act_operator_id", e.ActOperatorID); err != nil {
+				return nil, err
+			}
+		} else if reassignedBy, err = parseUUID("reassigned_by_membership_id", e.ReassignedByMembershipID); err != nil {
 			return nil, err
 		}
 		var prev uuid.UUID
@@ -169,6 +173,7 @@ func FromDomainEvent(d any) (Event, error) {
 			PreviousAssignee:         prev,
 			NewAssigneeMembershipID:  newAssignee,
 			ReassignedByMembershipID: reassignedBy,
+			ActOperatorID:            operator,
 			Reason:                   e.Reason,
 			BatchID:                  e.BatchID,
 			OccurredAtUTC:            e.At.UTC(),
