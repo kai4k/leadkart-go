@@ -226,8 +226,14 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 		if err != nil {
 			return err
 		}
+		// the requests still under the leaver are those of the reports that could not move (they wait on
+		// the team lead); the rest went with the moved reports to their new manager (LVR-I8)
+		kept, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, 500)
+		if err != nil {
+			return fmt.Errorf("count requests kept: %w", err)
+		}
 		return h.handover.Store.Insert(ctx, HandoverRecord{
-			ID: plan.ID, TenantID: cmd.TenantID, MembershipID: cmd.MembershipID, RequestedBy: plan.RequestedBy,
+			RequestsWaitingMoved: max(waiting-kept.Waiting, 0), ID: plan.ID, TenantID: cmd.TenantID, MembershipID: cmd.MembershipID, RequestedBy: plan.RequestedBy,
 			Reason: plan.Reason, WorkTo: plan.To, WorkTarget: plan.Target, ReportsTo: reportsTo,
 			ReportsMoved: len(moved.Moved), ReportsSkipped: len(moved.Skipped), RequestsCancelled: len(pending),
 			Lead: plan.Lead, MovedReports: moved.Moved, RequestsWaiting: waiting, OperatorPersonID: plan.OperatorPersonID, Plan: plan, At: now,

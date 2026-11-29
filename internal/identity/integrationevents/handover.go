@@ -11,22 +11,26 @@ import (
 // It is emitted by identity itself, once per handover, when the second result is stored, and carries
 // everything the digests need so Notifications reads nothing of identity: who left and who decided,
 // the team lead, the reports that moved and their new manager, how many permission requests waited on
-// the leaver (now with the team lead), and what each kind of work did.
+// the leaver (RequestsWaiting) and how many of them went with the moved reports to their new manager
+// (RequestsToNewManager; the rest now wait on the team lead, the next active manager up), and what each
+// kind of work did.
 //
 // MemberName is the leaver's display name at the time. RequestedBy is nil when platform staff made
 // the deactivation. Wire alias: `identity.member_handover_completed.v1`. Tenant-scoped.
 type MemberHandoverCompletedV1 struct {
-	HandoverID       uuid.UUID            `json:"handover_id"`
-	TenantIDClaim    uuid.UUID            `json:"tenant_id"`
-	MembershipID     uuid.UUID            `json:"membership_id"`
-	MemberName       string               `json:"member_name"`
-	RequestedBy      uuid.UUID            `json:"requested_by,omitzero"`
-	LeadMembershipID uuid.UUID            `json:"lead_membership_id,omitzero"`
-	ReportsTo        uuid.UUID            `json:"reports_to,omitzero"`
-	MovedReports     []uuid.UUID          `json:"moved_reports,omitzero"`
-	RequestsWaiting  int                  `json:"requests_waiting"`
-	Work             []MemberHandoverWork `json:"work"`
-	OccurredAtUTC    time.Time            `json:"occurred_at_utc"`
+	HandoverID       uuid.UUID   `json:"handover_id"`
+	TenantIDClaim    uuid.UUID   `json:"tenant_id"`
+	MembershipID     uuid.UUID   `json:"membership_id"`
+	MemberName       string      `json:"member_name"`
+	RequestedBy      uuid.UUID   `json:"requested_by,omitzero"`
+	LeadMembershipID uuid.UUID   `json:"lead_membership_id,omitzero"`
+	ReportsTo        uuid.UUID   `json:"reports_to,omitzero"`
+	MovedReports     []uuid.UUID `json:"moved_reports,omitzero"`
+	RequestsWaiting  int         `json:"requests_waiting"`
+	// RequestsToNewManager are those of RequestsWaiting that now wait on ReportsTo (LVR-I8).
+	RequestsToNewManager int                  `json:"requests_to_new_manager"`
+	Work                 []MemberHandoverWork `json:"work"`
+	OccurredAtUTC        time.Time            `json:"occurred_at_utc"`
 }
 
 // MemberHandoverWork is one kind of work (leads or tasks) in [MemberHandoverCompletedV1] (a field, not

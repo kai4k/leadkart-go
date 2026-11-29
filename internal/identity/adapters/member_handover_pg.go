@@ -82,10 +82,11 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 		Plan:   plan,
 		Reason: h.Reason, WorkTo: string(h.WorkTo),
 		ReportsMoved: int32(h.ReportsMoved), ReportsSkipped: int32(h.ReportsSkipped), //nolint:gosec // bounded by a company's size
-		RequestsCancelled: int32(h.RequestsCancelled), //nolint:gosec // bounded by a member's open requests
-		RequestsWaiting:   int32(h.RequestsWaiting),   //nolint:gosec // bounded by a company's open requests
-		CreatedAt:         pgconv.PgRequiredTimestamp(h.At),
-		MovedReportIds:    make([]pgtype.UUID, 0, len(h.MovedReports)),
+		RequestsCancelled:    int32(h.RequestsCancelled),    //nolint:gosec // bounded by a member's open requests
+		RequestsWaiting:      int32(h.RequestsWaiting),      //nolint:gosec // bounded by a company's open requests
+		RequestsWaitingMoved: int32(h.RequestsWaitingMoved), //nolint:gosec // at most RequestsWaiting
+		CreatedAt:            pgconv.PgRequiredTimestamp(h.At),
+		MovedReportIds:       make([]pgtype.UUID, 0, len(h.MovedReports)),
 	}
 	for _, id := range h.MovedReports {
 		moved, err := reqUUID(id.String())
@@ -158,6 +159,7 @@ type handoverRow struct {
 	id, createdBy, lead, target, reportsTo           pgtype.UUID
 	workTo                                           string
 	reportsMoved, reportsSkipped, cancelled, waiting int32
+	waitingMoved                                     int32
 	movedReports                                     []pgtype.UUID
 	createdAt, lastRetryAt                           pgtype.Timestamptz
 	plan                                             []byte
@@ -174,6 +176,7 @@ func handoverViewOf(row handoverRow) *query.HandoverView {
 		ReportsSkipped:    int(row.reportsSkipped),
 		RequestsCancelled: int(row.cancelled),
 		RequestsWaiting:   int(row.waiting),
+		RequestsMoved:     int(row.waitingMoved),
 		CreatedAt:         pgconv.TimeFromPg(row.createdAt),
 		LastRetryAt:       pgconv.TimeFromPg(row.lastRetryAt),
 		Plan:              row.plan,
@@ -268,7 +271,7 @@ func (s *MemberHandoverPG) LatestOf(ctx context.Context, tenantID tenant.ID, ids
 			v := handoverViewOf(handoverRow{
 				id: row.ID, createdBy: row.CreatedByMembershipID, lead: row.LeadMembershipID, target: row.WorkTargetMembershipID,
 				reportsTo: row.ReportsToMembershipID, workTo: row.WorkTo, reportsMoved: row.ReportsMoved, reportsSkipped: row.ReportsSkipped,
-				cancelled: row.RequestsCancelled, waiting: row.RequestsWaiting, movedReports: row.MovedReportIds,
+				cancelled: row.RequestsCancelled, waiting: row.RequestsWaiting, waitingMoved: row.RequestsWaitingMoved, movedReports: row.MovedReportIds,
 				createdAt: row.CreatedAt, lastRetryAt: row.LastRetryAt, plan: row.Plan,
 			})
 			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = v
@@ -317,7 +320,7 @@ func (s *MemberHandoverPG) Latest(ctx context.Context, tenantID tenant.ID, id me
 		v := handoverViewOf(handoverRow{
 			id: row.ID, createdBy: row.CreatedByMembershipID, lead: row.LeadMembershipID, target: row.WorkTargetMembershipID,
 			reportsTo: row.ReportsToMembershipID, workTo: row.WorkTo, reportsMoved: row.ReportsMoved, reportsSkipped: row.ReportsSkipped,
-			cancelled: row.RequestsCancelled, waiting: row.RequestsWaiting, movedReports: row.MovedReportIds,
+			cancelled: row.RequestsCancelled, waiting: row.RequestsWaiting, waitingMoved: row.RequestsWaitingMoved, movedReports: row.MovedReportIds,
 			createdAt: row.CreatedAt, lastRetryAt: row.LastRetryAt, plan: row.Plan,
 		})
 		for _, r := range res {

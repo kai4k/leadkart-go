@@ -288,7 +288,8 @@ type IdentityMemberHandover struct {
 	RequestsWaiting        int32
 	ActOperatorID          pgtype.UUID
 	// ADR 0077. The plan the deactivation decided, as the event carried it: a retry re-sends it.
-	Plan []byte
+	Plan                 []byte
+	RequestsWaitingMoved int32
 }
 
 // ADR 0077. What each module did with a handover: one row per kind of work. Written once.

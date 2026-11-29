@@ -399,6 +399,39 @@ func TestHandoverReason_IsCutByWholeCharactersToEveryColumn(t *testing.T) {
 	}
 }
 
+// LVR-I8: the requests that waited on the leaver are split by where their requester went: those of the
+// reports that moved now wait on the reports' new manager, those of a report that could not move (not
+// junior to the new manager) on the team lead. The row keeps both counts for the digests.
+func TestDeactivateUser_HandoverSplitsTheWaitingRequestsByWhereTheReportWent(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	peer := w.memberReporting(t, w.leaver.ID(), w.teamLead) // as senior as the new manager: stays
+	w.requests.ManagerLookup(func(id membership.ID) membership.ID {
+		m, err := w.members.GetByID(t.Context(), awTenant, id)
+		if err != nil {
+			return ""
+		}
+		return m.ReportsTo()
+	})
+	for i, who := range []membership.ID{w.exec1.ID(), peer.ID()} {
+		r, err := permissionrequest.New(permissionrequest.ID(awID(7100+i)), awTenant, who,
+			permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), 7, "needed for the quarterly close", awClock())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.requests.Add(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.deactivate(t, &command.HandoverRequest{ReportsToID: w.tl2.ID()}); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	row := w.store.rows[0]
+	if row.ReportsSkipped != 1 || row.RequestsWaiting != 2 || row.RequestsWaitingMoved != 1 {
+		t.Fatalf("row: skipped %d, waiting %d, moved %d; want 1, 2, 1", row.ReportsSkipped, row.RequestsWaiting, row.RequestsWaitingMoved)
+	}
+}
+
 // Without a plan the deactivation is exactly what it was: nothing else is written.
 func TestDeactivateUser_WithoutAPlanWritesNoHandover(t *testing.T) {
 	t.Parallel()

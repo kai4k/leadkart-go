@@ -67,11 +67,13 @@ type HandoverRecord struct {
 	ReportsSkipped    int
 	RequestsCancelled int
 	// Lead is the leaver's team lead; MovedReports are the direct reports that moved under the new
-	// manager; RequestsWaiting counts the permission requests that waited on the leaver. They are what
-	// the digests of the finished handover need (ADR 0077).
-	Lead            membership.ID
-	MovedReports    []membership.ID
-	RequestsWaiting int
+	// manager; RequestsWaiting counts the permission requests that waited on the leaver, and
+	// RequestsWaitingMoved those of them that went with the moved reports to their new manager (the rest
+	// wait on the team lead, LVR-I8). They are what the digests of the finished handover need (ADR 0077).
+	Lead                 membership.ID
+	MovedReports         []membership.ID
+	RequestsWaiting      int
+	RequestsWaitingMoved int
 	// OperatorPersonID is the platform person who deactivated when platform staff did (RequestedBy is
 	// then empty): the platform's own trail of who started the handover.
 	OperatorPersonID person.ID

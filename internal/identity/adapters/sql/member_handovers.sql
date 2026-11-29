@@ -6,8 +6,9 @@
 INSERT INTO identity.member_handovers (
     id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
     work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id, plan
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);
+    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id, plan,
+    requests_waiting_moved
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);
 
 -- name: GetLatestMemberHandover :many
 -- A leaver's latest handover (zero or one row), idx_member_handovers_member, with when it was last
@@ -15,6 +16,7 @@ INSERT INTO identity.member_handovers (
 SELECT h.id, h.tenant_id, h.membership_id, h.created_by_membership_id, h.reason, h.work_to,
        h.work_target_membership_id, h.reports_to_membership_id, h.reports_moved, h.reports_skipped,
        h.requests_cancelled, h.created_at, h.lead_membership_id, h.moved_report_ids, h.requests_waiting, h.act_operator_id, h.plan,
+       h.requests_waiting_moved,
        (SELECT r.created_at FROM identity.member_handover_retries r
         WHERE  r.tenant_id = h.tenant_id AND r.handover_id = h.id
         ORDER  BY r.created_at DESC LIMIT 1)::timestamptz AS last_retry_at
@@ -33,6 +35,7 @@ SELECT DISTINCT ON (h.membership_id)
        h.id, h.tenant_id, h.membership_id, h.created_by_membership_id, h.reason, h.work_to,
        h.work_target_membership_id, h.reports_to_membership_id, h.reports_moved, h.reports_skipped,
        h.requests_cancelled, h.created_at, h.lead_membership_id, h.moved_report_ids, h.requests_waiting, h.act_operator_id, h.plan,
+       h.requests_waiting_moved,
        (SELECT r.created_at FROM identity.member_handover_retries r
         WHERE  r.tenant_id = h.tenant_id AND r.handover_id = h.id
         ORDER  BY r.created_at DESC LIMIT 1)::timestamptz AS last_retry_at

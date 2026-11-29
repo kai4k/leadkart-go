@@ -109,6 +109,7 @@ func FromDomainEvent(d any) (Event, error) {
 			Reason:                 e.Reason,
 			AssignmentVersion:      e.Version,
 			BatchID:                batch,
+			Handover:               e.Handover,
 			OccurredAtUTC:          e.At.UTC(),
 		}, nil
 

@@ -43,12 +43,14 @@ type HandoverView struct {
 	Results           []HandoverResultView
 
 	// RequestedBy is the admin who deactivated (empty when platform staff did), Lead the leaver's
-	// team lead, MovedReports who moved under the new manager and RequestsWaiting how many
-	// permission requests waited on the leaver: what the digests of a finished handover tell.
+	// team lead, MovedReports who moved under the new manager, RequestsWaiting how many permission
+	// requests waited on the leaver and RequestsMoved how many of them went with the moved reports to
+	// their new manager (the rest wait on the team lead): what the digests of a finished handover tell.
 	RequestedBy     membership.ID
 	Lead            membership.ID
 	MovedReports    []membership.ID
 	RequestsWaiting int
+	RequestsMoved   int
 
 	// CreatedAt is when the deactivation wrote the hand-over, LastRetryAt when it was last retried (zero:
 	// never): the status bound runs from the later. Plan is the plan as the event carried it (JSON), which

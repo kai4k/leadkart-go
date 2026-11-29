@@ -46,6 +46,7 @@ type AssignedEvent struct {
 	At                     time.Time
 	Version                int64  // the lead's assignment fencing token after this assignment
 	BatchID                string // the bulk call that made it; empty for a single assignment
+	Handover               bool   // the bulk call was a leaver's hand-over (BatchID is its id)
 }
 
 func (AssignedEvent) isCrmLeadEvent() {}

@@ -51,7 +51,10 @@ type CrmLeadAssignedV1 struct {
 	AssignmentVersion int64 `json:"assignment_version,omitzero"`
 	// BatchID is the bulk call that made the assignment (a leaver's handover id for a handover); zero
 	// for a single assignment. Consumers that notify use it to send one notice per batch.
-	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	BatchID uuid.UUID `json:"batch_id,omitzero"`
+	// Handover says the batch was a leaver's hand-over (BatchID is its id, ADR 0077): its receiver is told
+	// by the hand-over's own digest, with counts, not by a batch notice (LVR-M9).
+	Handover      bool      `json:"handover,omitzero"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 

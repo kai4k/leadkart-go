@@ -538,6 +538,20 @@ func (l *CrmLead) AssignInBatch(newAssignee, assignedBy, reason, batchID string,
 // by platform staff acting for it (actOperatorID, the operator's person, assignedBy empty): exactly one.
 // A handover started by staff is stamped with the operator, never with the leaver (ADR 0077).
 func (l *CrmLead) AssignInBatchAs(newAssignee, assignedBy, actOperatorID, reason, batchID string, now time.Time) error {
+	return l.assign(newAssignee, assignedBy, actOperatorID, reason, batchID, false, now)
+}
+
+// HandOverAs is [CrmLead.AssignInBatchAs] for a move made by a leaver's hand-over (ADR 0077): the batch
+// is the hand-over id, and the event says so, so the receiver is told once, with counts, by the
+// hand-over's own digest instead of the plain batch notice of an ordinary bulk call (LVR-M9).
+func (l *CrmLead) HandOverAs(newAssignee, assignedBy, actOperatorID, reason, handoverID string, now time.Time) error {
+	if handoverID == "" {
+		return fmt.Errorf("%w: a hand-over needs its id", ErrInvalid)
+	}
+	return l.assign(newAssignee, assignedBy, actOperatorID, reason, handoverID, true, now)
+}
+
+func (l *CrmLead) assign(newAssignee, assignedBy, actOperatorID, reason, batchID string, handover bool, now time.Time) error {
 	if batchID != "" {
 		if err := validateUUIDString("batch id", batchID); err != nil {
 			return err
@@ -571,6 +585,7 @@ func (l *CrmLead) AssignInBatchAs(newAssignee, assignedBy, actOperatorID, reason
 		At:                     now,
 		Version:                l.assignmentVersion,
 		BatchID:                batchID,
+		Handover:               handover,
 	})
 	return nil
 }

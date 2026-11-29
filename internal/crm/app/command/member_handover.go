@@ -161,7 +161,7 @@ func (m leadMover) Batch(ctx context.Context, receivers []string) (handover.Batc
 func (m leadMover) MoveSome(ctx context.Context, receiver string) (int, int, error) {
 	res, err := m.h.bulk.Handle(ctx, BulkAssignLeadsCommand{
 		TenantID: m.tid, ToAssignee: receiver, ActedBy: m.plan.RequestedBy, ActOperatorID: m.plan.OperatorPersonID, Reason: m.plan.Reason,
-		FromAssignee: m.plan.From, Scope: m.scope, BatchID: m.plan.ID,
+		FromAssignee: m.plan.From, Scope: m.scope, BatchID: m.plan.ID, Handover: true,
 	})
 	if errors.Is(err, ErrAssigneeNotEligible) {
 		return 0, 0, handover.ErrIneligible

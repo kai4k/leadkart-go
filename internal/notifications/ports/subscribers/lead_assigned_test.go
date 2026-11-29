@@ -50,6 +50,34 @@ func TestLeadAssigned_ABatchIsOneNoticePerRecipient(t *testing.T) {
 	}
 }
 
+// hasNotice reports whether who got a notice whose title or body is text.
+func hasNotice(repo *notificationtest.FakeRepository, who uuid.UUID, text string) bool {
+	for _, n := range repo.Store {
+		if n.RecipientMembershipID().String() == who.String() && (n.Title() == text || n.Body() == text) {
+			return true
+		}
+	}
+	return false
+}
+
+// LVR-M9: an ordinary bulk call is the plain batch notice; a leaver's hand-over is none (its receiver
+// is told once, with the count, by the hand-over's own digest).
+func TestLeadAssigned_AHandoverBatchIsToldByTheHandoverDigestNotHere(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	sub := newLeadSub(repo)
+	tid, to, by := uuid.New(), uuid.New(), uuid.New()
+	for _, handover := range []bool{false, true} {
+		evt := &crmevents.CrmLeadAssignedV1{LeadID: uuid.New(), TenantIDClaim: tid, AssigneeMembershipID: to, AssignedByMembershipID: by, BatchID: uuid.New(), Handover: handover, OccurredAtUTC: alertNow}
+		if err := sub.Handle(t.Context(), evt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countFor(t, repo, tid, to); n != 1 || !hasNotice(repo, to, "Leads were assigned to you") {
+		t.Fatalf("got %d notices, want only the ordinary batch's plain notice", n)
+	}
+}
+
 // A single assignment still notifies per lead.
 func TestLeadAssigned_ASingleAssignmentStillNotifiesPerLead(t *testing.T) {
 	t.Parallel()

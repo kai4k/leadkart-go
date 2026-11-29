@@ -47,6 +47,8 @@ type BulkAssignLeadsCommand struct {
 	// BatchID, when set, is the id the call's history rows and events share, instead of a fresh one:
 	// a leaver's handover id, so every lead of the handover (over several calls) is one batch.
 	BatchID string
+	// Handover marks the call as a leaver's hand-over (BatchID is its id): see AssignLeadCommand.Handover.
+	Handover bool
 
 	// Limit caps the leads moved by this call: 0 or above MaxBulkLeads means MaxBulkLeads.
 	Limit int
@@ -127,7 +129,7 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 			_, err := h.assign.assignWithinTx(ctx, AssignLeadCommand{
 				TenantID: cmd.TenantID, LeadID: id, AssigneeMembershipID: cmd.ToAssignee,
 				AssignedByMembershipID: cmd.ActedBy, ActOperatorID: cmd.ActOperatorID, Reason: cmd.Reason,
-				OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: out.BatchID, ExpectedAssignee: cmd.FromAssignee,
+				OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: out.BatchID, Handover: cmd.Handover && cmd.BatchID != "", ExpectedAssignee: cmd.FromAssignee,
 			}, checked, now)
 			switch {
 			case err == nil:

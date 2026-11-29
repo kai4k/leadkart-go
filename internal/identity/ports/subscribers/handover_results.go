@@ -99,7 +99,7 @@ func (h *HandoverResults) completion(ctx context.Context, r command.HandoverResu
 	if err != nil {
 		return integrationevents.MemberHandoverCompletedV1{}, fmt.Errorf("name of the leaver: %w", err)
 	}
-	ev := integrationevents.MemberHandoverCompletedV1{RequestsWaiting: v.RequestsWaiting, OccurredAtUTC: r.At.UTC()}
+	ev := integrationevents.MemberHandoverCompletedV1{RequestsWaiting: v.RequestsWaiting, RequestsToNewManager: v.RequestsMoved, OccurredAtUTC: r.At.UTC()}
 	if len(names) > 0 {
 		ev.MemberName = names[0].DisplayName
 	}

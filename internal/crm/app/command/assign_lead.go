@@ -56,6 +56,9 @@ type AssignLeadCommand struct {
 	Scope leadscope.Scope
 	// BatchID, when set, stamps the history row with the bulk call that wrote it (L6).
 	BatchID string
+	// Handover marks the bulk call as a leaver's hand-over (BatchID is its id, ADR 0077): the event
+	// says so, and the receiver is told by the hand-over's own digest (LVR-M9).
+	Handover bool
 	// ExpectedAssignee, when set, is who the caller selected the lead from (the bulk call's
 	// "everything member A holds"): a lead that moved since is [ErrLeadMoved], not overridden.
 	ExpectedAssignee string
@@ -215,7 +218,11 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 				return false, ErrAssigneeNotEligible
 			}
 		}
-		if err := l.AssignInBatchAs(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.ActOperatorID, cmd.Reason, cmd.BatchID, now); err != nil {
+		move := l.AssignInBatchAs
+		if cmd.Handover {
+			move = l.HandOverAs
+		}
+		if err := move(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.ActOperatorID, cmd.Reason, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		// idempotent self-assignment: aggregate emitted no event.
