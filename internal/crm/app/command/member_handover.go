@@ -131,7 +131,7 @@ func (h MemberHandoverHandler) moveAll(ctx context.Context, cmd MemberHandoverCo
 	for {
 		res, err := h.bulk.Handle(ctx, BulkAssignLeadsCommand{
 			TenantID: cmd.TenantID, ToAssignee: receiver, ActedBy: by, Reason: cmd.Reason,
-			FromAssignee: cmd.FromMember, Scope: leadscope.All(),
+			FromAssignee: cmd.FromMember, Scope: leadscope.All(), BatchID: cmd.HandoverID.String(),
 		})
 		if err != nil {
 			return total, err

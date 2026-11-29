@@ -93,6 +93,12 @@ func FromDomainEvent(d any) (Event, error) {
 				return nil, err
 			}
 		}
+		var batch uuid.UUID
+		if e.BatchID != "" {
+			if batch, err = parseUUID("batch_id", e.BatchID); err != nil {
+				return nil, err
+			}
+		}
 		return CrmLeadAssignedV1{
 			LeadID:                 leadID,
 			TenantIDClaim:          tenantID,
@@ -101,6 +107,7 @@ func FromDomainEvent(d any) (Event, error) {
 			AssignedByMembershipID: assignedBy,
 			Reason:                 e.Reason,
 			AssignmentVersion:      e.Version,
+			BatchID:                batch,
 			OccurredAtUTC:          e.At.UTC(),
 		}, nil
 

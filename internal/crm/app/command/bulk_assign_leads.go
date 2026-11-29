@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,6 +37,10 @@ type BulkAssignLeadsCommand struct {
 	LeadIDs      []crmlead.ID    // mode 1: these leads
 	FromAssignee string          // mode 2: everything this member holds
 	Stages       []crmlead.Stage // mode 2: only these stages (empty = every stage)
+
+	// BatchID, when set, is the id the call's history rows and events share, instead of a fresh one:
+	// a leaver's handover id, so every lead of the handover (over several calls) is one batch.
+	BatchID string
 
 	// Limit caps the leads moved by this call: 0 or above MaxBulkLeads means MaxBulkLeads.
 	Limit int
@@ -105,7 +110,7 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 	// Lock order: every call takes its leads in id order, so two overlapping calls queue instead
 	// of deadlocking (40P01).
 	slices.Sort(ids)
-	out := BulkAssignLeadsResult{BatchID: h.newBatchID(), Remaining: remaining}
+	out := BulkAssignLeadsResult{BatchID: cmp.Or(cmd.BatchID, h.newBatchID()), Remaining: remaining}
 	now := h.assign.now()
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		for _, id := range ids {

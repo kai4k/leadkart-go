@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,10 @@ type BulkReassignWorkItemsCommand struct {
 
 	WorkItemIDs  []workitem.ID // mode 1: these tasks
 	FromAssignee string        // mode 2: every open task this member holds
+
+	// BatchID, when set, is the id the moved tasks' history and events share, instead of a fresh one
+	// (a leaver's handover id).
+	BatchID string
 
 	// WithoutLead (mode 2) leaves out the tasks that belong to a CRM lead: they follow the lead.
 	WithoutLead bool
@@ -89,7 +94,7 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 	if err != nil {
 		return BulkReassignWorkItemsResult{}, err
 	}
-	out := BulkReassignWorkItemsResult{BatchID: h.newBatchID(), Remaining: remaining}
+	out := BulkReassignWorkItemsResult{BatchID: cmp.Or(cmd.BatchID, h.newBatchID()), Remaining: remaining}
 	now := h.reassign.now()
 	for _, id := range ids {
 		err := h.repo.UpdateByID(ctx, cmd.TenantID, id, func(w *workitem.WorkItem) (bool, error) {

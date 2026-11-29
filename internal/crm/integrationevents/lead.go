@@ -44,8 +44,11 @@ type CrmLeadAssignedV1 struct {
 	// AssignmentVersion is the lead's fencing token: +1 on every real assignment, under the lead's
 	// row lock. Consumers order a lead's assignments by it, never by OccurredAtUTC (two API servers'
 	// clocks can disagree by more than the gap between two reassignments).
-	AssignmentVersion int64     `json:"assignment_version,omitzero"`
-	OccurredAtUTC     time.Time `json:"occurred_at_utc"`
+	AssignmentVersion int64 `json:"assignment_version,omitzero"`
+	// BatchID is the bulk call that made the assignment (a leaver's handover id for a handover); zero
+	// for a single assignment. Consumers that notify use it to send one notice per batch.
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

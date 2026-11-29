@@ -43,7 +43,8 @@ type AssignedEvent struct {
 	AssignedByMembershipID string
 	Reason                 string
 	At                     time.Time
-	Version                int64 // the lead's assignment fencing token after this assignment
+	Version                int64  // the lead's assignment fencing token after this assignment
+	BatchID                string // the bulk call that made it; empty for a single assignment
 }
 
 func (AssignedEvent) isCrmLeadEvent() {}

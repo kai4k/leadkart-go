@@ -129,7 +129,7 @@ func (h MemberHandoverHandler) moveAll(ctx context.Context, cmd MemberHandoverCo
 	for {
 		res, err := h.bulk.Handle(ctx, BulkReassignWorkItemsCommand{
 			TenantID: cmd.TenantID, ToAssignee: receiver, ActedBy: by, Reason: cmd.Reason, FromAssignee: cmd.FromMember,
-			WithoutLead: true, // a lead's tasks follow the lead (crm.lead_assigned.v1): one owner moves them, never two
+			BatchID: cmd.HandoverID.String(), WithoutLead: true, // a lead's tasks follow the lead (crm.lead_assigned.v1): one owner moves them, never two
 		})
 		if err != nil {
 			return total, err

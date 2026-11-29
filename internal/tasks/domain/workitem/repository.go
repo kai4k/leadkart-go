@@ -121,7 +121,7 @@ type ListFilter struct {
 	// (crm.lead_assigned.v1), so a leaver's handover leaves them to that event (ADR 0077).
 	WithoutLead bool
 	DueBefore   time.Time
-	DueAfter  time.Time
+	DueAfter    time.Time
 
 	// SelfFilter constrains the result set to work items assigned to one of these
 	// members: the caller's scope (ADR 0076 section 2.3: themselves, or their

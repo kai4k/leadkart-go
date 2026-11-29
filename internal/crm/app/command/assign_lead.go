@@ -211,7 +211,7 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 				return false, ErrAssigneeNotEligible
 			}
 		}
-		if err := l.Assign(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.Reason, now); err != nil {
+		if err := l.AssignInBatch(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.Reason, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		// idempotent self-assignment: aggregate emitted no event.

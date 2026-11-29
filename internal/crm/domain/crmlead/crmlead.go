@@ -494,6 +494,18 @@ func (l *CrmLead) CreatedByMembershipID() string { return l.createdByMembershipI
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) error {
+	return l.AssignInBatch(newAssignee, assignedBy, reason, "", now)
+}
+
+// AssignInBatch is [CrmLead.Assign] for a move made by a bulk call: batchID (the call's id; a
+// leaver's handover id for a handover) rides the lead-assigned event, so a consumer can tell one
+// bulk move from a thousand single ones (one digest per batch, never one notice per lead).
+func (l *CrmLead) AssignInBatch(newAssignee, assignedBy, reason, batchID string, now time.Time) error {
+	if batchID != "" {
+		if err := validateUUIDString("batch id", batchID); err != nil {
+			return err
+		}
+	}
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(newAssignee)); err != nil {
 		return err
 	}
@@ -519,6 +531,7 @@ func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) 
 		Reason:                 reason,
 		At:                     now,
 		Version:                l.assignmentVersion,
+		BatchID:                batchID,
 	})
 	return nil
 }
