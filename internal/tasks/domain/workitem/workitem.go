@@ -558,6 +558,9 @@ func (w *WorkItem) ReassignInBatchAs(newAssigneeID, reassignedByID, actOperatorI
 	if err := validateOptionalUUID("batch id", batchID); err != nil {
 		return err
 	}
+	// the CRM twin is crmlead.NewMovedBy; Tasks keeps its own at the module boundary (LVR-M7), with the
+	// same trimming
+	reassignedByID, actOperatorID = strings.TrimSpace(reassignedByID), strings.TrimSpace(actOperatorID)
 	if (reassignedByID == "") == (actOperatorID == "") {
 		return fmt.Errorf("%w: reassigned-by: exactly one of a membership id or an operator person id", ErrInvalid)
 	}

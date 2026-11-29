@@ -117,16 +117,11 @@ func NewAs(id ID, tenantID tenant.ID, leadID crmlead.ID, previousAssignee, assig
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(assignee)); err != nil {
 		return nil, err
 	}
-	assignedBy, actOperatorID = strings.TrimSpace(assignedBy), strings.TrimSpace(actOperatorID)
-	if (assignedBy == "") == (actOperatorID == "") {
-		return nil, fmt.Errorf("%w: assigned-by: exactly one of a membership id or an operator person id", ErrInvalid)
+	mover, err := crmlead.NewMovedBy(assignedBy, actOperatorID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: assigned-by: %w", ErrInvalid, err)
 	}
-	if err := validateOptionalUUID("assigned-by membership id", assignedBy); err != nil {
-		return nil, err
-	}
-	if err := validateOptionalUUID("assigned-by operator person id", actOperatorID); err != nil {
-		return nil, err
-	}
+	assignedBy, actOperatorID = mover.Member, mover.Operator
 	if err := validateOptionalUUID("previous assignee membership id", strings.TrimSpace(previousAssignee)); err != nil {
 		return nil, err
 	}

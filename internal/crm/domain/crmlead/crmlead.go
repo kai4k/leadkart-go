@@ -46,9 +46,26 @@ func validateUUIDString(name, val string) error {
 	return nil
 }
 
+// MovedBy is who moved a record (ADR 0077): a member of the company, or platform staff acting for it
+// (the operator's person, Member empty), exactly one. The CRM's three moves (a lead, a reminder, an
+// assignment-history row) take it from [NewMovedBy], the one check they share (LVR-M7); Tasks keeps its
+// own at the module boundary.
+type MovedBy struct {
+	Member   string
+	Operator string
+}
+
+// NewMovedBy trims both ids and refuses anything but exactly one UUID ([ErrInvalid]).
+func NewMovedBy(member, operator string) (MovedBy, error) {
+	member, operator = strings.TrimSpace(member), strings.TrimSpace(operator)
+	if err := validateExactlyOneActor(member, operator); err != nil {
+		return MovedBy{}, err
+	}
+	return MovedBy{Member: member, Operator: operator}, nil
+}
+
 // validateExactlyOneActor checks who made a move (ADR 0077): a member of the company, or platform staff
-// acting for it (the operator's person), exactly one and a UUID. Each domain keeps its own copy, as the
-// domain layer imports no shared helper beyond the pure value objects (ADR 0047).
+// acting for it (the operator's person), exactly one and a UUID.
 func validateExactlyOneActor(member, operator string) error {
 	if (member == "") == (operator == "") {
 		return fmt.Errorf("%w: assigned-by: exactly one of a membership id or an operator person id", ErrInvalid)
@@ -529,8 +546,8 @@ func (l *CrmLead) AssignInBatchAs(newAssignee, assignedBy, actOperatorID, reason
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(newAssignee)); err != nil {
 		return err
 	}
-	assignedBy, actOperatorID = strings.TrimSpace(assignedBy), strings.TrimSpace(actOperatorID)
-	if err := validateExactlyOneActor(assignedBy, actOperatorID); err != nil {
+	by, err := NewMovedBy(assignedBy, actOperatorID)
+	if err != nil {
 		return err
 	}
 	if l.assigneeMembershipID == newAssignee {
@@ -548,8 +565,8 @@ func (l *CrmLead) AssignInBatchAs(newAssignee, assignedBy, actOperatorID, reason
 		TenantID:               l.tenantID,
 		PreviousAssignee:       previous,
 		AssigneeMembershipID:   newAssignee,
-		AssignedByMembershipID: assignedBy,
-		ActOperatorID:          actOperatorID,
+		AssignedByMembershipID: by.Member,
+		ActOperatorID:          by.Operator,
 		Reason:                 reason,
 		At:                     now,
 		Version:                l.assignmentVersion,

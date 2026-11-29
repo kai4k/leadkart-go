@@ -428,16 +428,11 @@ func (r *Reminder) ReassignAs(to, by, actOperatorID, reason, batchID string, now
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(to)); err != nil {
 		return err
 	}
-	by, actOperatorID = strings.TrimSpace(by), strings.TrimSpace(actOperatorID)
-	if (by == "") == (actOperatorID == "") {
-		return fmt.Errorf("%w: reassigned-by: exactly one of a membership id or an operator person id", ErrInvalid)
+	mover, err := crmlead.NewMovedBy(by, actOperatorID)
+	if err != nil {
+		return fmt.Errorf("%w: reassigned-by: %w", ErrInvalid, err)
 	}
-	if err := validateOptionalUUID("reassigned-by membership id", by); err != nil {
-		return err
-	}
-	if err := validateOptionalUUID("reassigned-by operator person id", actOperatorID); err != nil {
-		return err
-	}
+	by, actOperatorID = mover.Member, mover.Operator
 	if err := validateOptionalUUID("batch id", strings.TrimSpace(batchID)); err != nil {
 		return err
 	}
