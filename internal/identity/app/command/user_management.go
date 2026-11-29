@@ -175,10 +175,17 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 			return err
 		}
 		var plan membership.HandoverPlan
+		waiting := 0
 		if leaver.IsActive() {
 			if plan, err = h.resolveHandover(ctx, cmd, actor, leaverM, now); err != nil {
 				return err
 			}
+			// counted before the reports move: the requests of the leaver's reports are the ones waiting on them
+			asked, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, 500)
+			if err != nil {
+				return fmt.Errorf("count requests waiting: %w", err)
+			}
+			waiting = asked.Waiting
 		}
 		if err := joined.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
 			return h.decide(ctx, cmd, actor, m, target, plan, now)
@@ -204,7 +211,8 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 		return h.handover.Store.Insert(ctx, HandoverRecord{
 			ID: plan.ID, TenantID: cmd.TenantID, MembershipID: cmd.MembershipID, RequestedBy: plan.RequestedBy,
 			Reason: reason, WorkTo: plan.To, WorkTarget: plan.Target, ReportsTo: reportsTo,
-			ReportsMoved: len(moved.Moved), ReportsSkipped: len(moved.Skipped), RequestsCancelled: len(pending), At: now,
+			ReportsMoved: len(moved.Moved), ReportsSkipped: len(moved.Skipped), RequestsCancelled: len(pending),
+			Lead: plan.Lead, MovedReports: moved.Moved, RequestsWaiting: waiting, At: now,
 		})
 	}))
 }

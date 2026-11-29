@@ -58,7 +58,13 @@ type HandoverRecord struct {
 	ReportsMoved      int
 	ReportsSkipped    int
 	RequestsCancelled int
-	At                time.Time
+	// Lead is the leaver's team lead; MovedReports are the direct reports that moved under the new
+	// manager; RequestsWaiting counts the permission requests that waited on the leaver. They are what
+	// the digests of the finished handover need (ADR 0077).
+	Lead            membership.ID
+	MovedReports    []membership.ID
+	RequestsWaiting int
+	At              time.Time
 }
 
 // HandoverResult is what one module did with one kind of work.
@@ -76,7 +82,9 @@ type HandoverResult struct {
 // HandoverStore writes handovers and their results. Insert joins the deactivation's transaction.
 type HandoverStore interface {
 	Insert(ctx context.Context, h HandoverRecord) error
-	InsertResult(ctx context.Context, r HandoverResult) error
+	// InsertResult stores one kind's result once: stored is false when the result was already there
+	// (a redelivered event) or the handover is unknown.
+	InsertResult(ctx context.Context, r HandoverResult) (stored bool, err error)
 }
 
 // HandoverDeps are what a deactivation needs to carry a plan (ADR 0077).

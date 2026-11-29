@@ -48,6 +48,10 @@ const (
 
 	// CategoryReminder — CRM reminder due (per BRD §4.6).
 	CategoryReminder Category = "reminder"
+
+	// CategoryMemberHandover — a leaver's work was handed on (ADR 0077): the digests the admin, the
+	// team lead, the moved reports and the new approver get once the handover finishes.
+	CategoryMemberHandover Category = "member_handover"
 )
 
 // String returns the wire form.
@@ -58,7 +62,7 @@ func (c Category) IsValid() bool {
 	switch c {
 	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
-		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder:
+		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover:
 		return true
 	}
 	return false

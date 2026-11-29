@@ -82,7 +82,7 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *crmevents.CrmL
 			SourceModule:          "crm",
 			SourceEntityType:      "lead_batch",
 			SourceEntityID:        batch,
-			DeepLink:              "/crm/leads?handover=" + batch,
+			DeepLink:              "/leads?handover=" + batch,
 			CreatedByMembershipID: membership.ID(midString(evt.AssignedByMembershipID)),
 		})
 		if err != nil {

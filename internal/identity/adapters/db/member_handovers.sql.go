@@ -14,7 +14,7 @@ import (
 const getLatestMemberHandover = `-- name: GetLatestMemberHandover :many
 SELECT id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at
+       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
 FROM   identity.member_handovers
 WHERE  tenant_id = $1::uuid
   AND  membership_id = $2::uuid
@@ -50,6 +50,9 @@ func (q *Queries) GetLatestMemberHandover(ctx context.Context, arg GetLatestMemb
 			&i.ReportsSkipped,
 			&i.RequestsCancelled,
 			&i.CreatedAt,
+			&i.LeadMembershipID,
+			&i.MovedReportIds,
+			&i.RequestsWaiting,
 		); err != nil {
 			return nil, err
 		}
@@ -66,8 +69,8 @@ const insertMemberHandover = `-- name: InsertMemberHandover :exec
 INSERT INTO identity.member_handovers (
     id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
     work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-    requests_cancelled, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 `
 
 type InsertMemberHandoverParams struct {
@@ -83,6 +86,9 @@ type InsertMemberHandoverParams struct {
 	ReportsSkipped         int32
 	RequestsCancelled      int32
 	CreatedAt              pgtype.Timestamptz
+	LeadMembershipID       pgtype.UUID
+	MovedReportIds         []pgtype.UUID
+	RequestsWaiting        int32
 }
 
 // Leaver handovers (ADR 0077): identity.member_handovers and identity.member_handover_results.
@@ -101,11 +107,14 @@ func (q *Queries) InsertMemberHandover(ctx context.Context, arg InsertMemberHand
 		arg.ReportsSkipped,
 		arg.RequestsCancelled,
 		arg.CreatedAt,
+		arg.LeadMembershipID,
+		arg.MovedReportIds,
+		arg.RequestsWaiting,
 	)
 	return err
 }
 
-const insertMemberHandoverResult = `-- name: InsertMemberHandoverResult :exec
+const insertMemberHandoverResult = `-- name: InsertMemberHandoverResult :execrows
 INSERT INTO identity.member_handover_results (
     handover_id, tenant_id, kind, target_membership_id, chosen, assigned, remaining,
     created_by_membership_id, created_at
@@ -130,9 +139,10 @@ type InsertMemberHandoverResultParams struct {
 }
 
 // One row per kind, authored as the handover it answers; a redelivered event hits the primary key
-// and is dropped, and a result for a handover that does not exist writes nothing.
-func (q *Queries) InsertMemberHandoverResult(ctx context.Context, arg InsertMemberHandoverResultParams) error {
-	_, err := q.db.Exec(ctx, insertMemberHandoverResult,
+// and is dropped, and a result for a handover that does not exist writes nothing. The rows written
+// say whether this call stored the result (1) or found it already there (0).
+func (q *Queries) InsertMemberHandoverResult(ctx context.Context, arg InsertMemberHandoverResultParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertMemberHandoverResult,
 		arg.Kind,
 		arg.TargetMembershipID,
 		arg.Chosen,
@@ -142,14 +152,17 @@ func (q *Queries) InsertMemberHandoverResult(ctx context.Context, arg InsertMemb
 		arg.HandoverID,
 		arg.TenantID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listLatestMemberHandovers = `-- name: ListLatestMemberHandovers :many
 SELECT DISTINCT ON (membership_id)
        id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
        work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at
+       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting
 FROM   identity.member_handovers
 WHERE  tenant_id = $1::uuid
   AND  membership_id = ANY($2::uuid[])
@@ -186,6 +199,9 @@ func (q *Queries) ListLatestMemberHandovers(ctx context.Context, arg ListLatestM
 			&i.ReportsSkipped,
 			&i.RequestsCancelled,
 			&i.CreatedAt,
+			&i.LeadMembershipID,
+			&i.MovedReportIds,
+			&i.RequestsWaiting,
 		); err != nil {
 			return nil, err
 		}

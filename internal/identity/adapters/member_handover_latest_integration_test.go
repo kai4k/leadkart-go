@@ -57,9 +57,15 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 	} {
 		require.NoError(t, store.Insert(ctxA, h))
 	}
-	require.NoError(t, store.InsertResult(ctxA, command.HandoverResult{HandoverID: newest, TenantID: tnA, Kind: command.HandoverKindLeads, Target: lead, Chosen: "auto", Assigned: 5, At: at}))
-	require.NoError(t, store.InsertResult(ctxA, command.HandoverResult{HandoverID: newest, TenantID: tnA, Kind: command.HandoverKindTasks, Chosen: "fallback", Remaining: 2, At: at}))
-	require.NoError(t, store.InsertResult(ctxA, command.HandoverResult{HandoverID: other, TenantID: tnA, Kind: command.HandoverKindLeads, Target: lead, Chosen: "manager", Assigned: 1, At: at}))
+	for _, r := range []command.HandoverResult{
+		{HandoverID: newest, TenantID: tnA, Kind: command.HandoverKindLeads, Target: lead, Chosen: "auto", Assigned: 5, At: at},
+		{HandoverID: newest, TenantID: tnA, Kind: command.HandoverKindTasks, Chosen: "fallback", Remaining: 2, At: at},
+		{HandoverID: other, TenantID: tnA, Kind: command.HandoverKindLeads, Target: lead, Chosen: "manager", Assigned: 1, At: at},
+	} {
+		stored, err := store.InsertResult(ctxA, r)
+		require.NoError(t, err)
+		require.True(t, stored)
+	}
 
 	got, err := store.LatestOf(ctxA, tnA, []membership.ID{first, second, stayed})
 	require.NoError(t, err)

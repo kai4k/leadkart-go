@@ -279,6 +279,9 @@ type IdentityMemberHandover struct {
 	ReportsSkipped         int32
 	RequestsCancelled      int32
 	CreatedAt              pgtype.Timestamptz
+	LeadMembershipID       pgtype.UUID
+	MovedReportIds         []pgtype.UUID
+	RequestsWaiting        int32
 }
 
 // ADR 0077. What each module did with a handover: one row per kind of work. Written once.

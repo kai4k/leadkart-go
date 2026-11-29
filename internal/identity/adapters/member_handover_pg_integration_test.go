@@ -47,7 +47,8 @@ func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
 	id := ids.NewV7().String()
 	require.NoError(t, store.Insert(ctxA, command.HandoverRecord{
 		ID: id, TenantID: tnA, MembershipID: leaver, RequestedBy: admin, Reason: "Left the company: resigned",
-		WorkTo: membership.HandoverToAuto, WorkTarget: lead, ReportsTo: lead, ReportsMoved: 2, ReportsSkipped: 1, RequestsCancelled: 3, At: at,
+		WorkTo: membership.HandoverToAuto, WorkTarget: lead, ReportsTo: lead, ReportsMoved: 2, ReportsSkipped: 1, RequestsCancelled: 3,
+		Lead: lead, MovedReports: []membership.ID{lead, admin}, RequestsWaiting: 4, At: at,
 	}))
 
 	got, err := store.Latest(ctxA, tnA, leaver)
@@ -59,19 +60,27 @@ func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
 	require.Equal(t, 2, got.ReportsMoved)
 	require.Equal(t, 1, got.ReportsSkipped)
 	require.Equal(t, 3, got.RequestsCancelled)
+	require.Equal(t, admin, got.RequestedBy)
+	require.Equal(t, lead, got.Lead)
+	require.Equal(t, []membership.ID{lead, admin}, got.MovedReports)
+	require.Equal(t, 4, got.RequestsWaiting)
 	require.Equal(t, query.HandoverRunning, got.Status(), "no module has reported")
 
 	leads := command.HandoverResult{HandoverID: id, TenantID: tnA, Kind: command.HandoverKindLeads, Target: lead, Chosen: "auto", Assigned: 40, Remaining: 0, At: at}
-	require.NoError(t, store.InsertResult(ctxA, leads))
-	require.NoError(t, store.InsertResult(ctxA, command.HandoverResult{HandoverID: id, TenantID: tnA, Kind: command.HandoverKindLeads, Chosen: "fallback", Assigned: 0, Remaining: 9, At: at}),
-		"a redelivery is dropped, not an error")
+	stored, err := store.InsertResult(ctxA, leads)
+	require.NoError(t, err)
+	require.True(t, stored)
+	stored, err = store.InsertResult(ctxA, command.HandoverResult{HandoverID: id, TenantID: tnA, Kind: command.HandoverKindLeads, Chosen: "fallback", Assigned: 0, Remaining: 9, At: at})
+	require.NoError(t, err, "a redelivery is dropped, not an error")
+	require.False(t, stored, "and says it stored nothing")
 	got, err = store.Latest(ctxA, tnA, leaver)
 	require.NoError(t, err)
 	require.Len(t, got.Results, 1)
 	require.Equal(t, 40, got.Results[0].Assigned, "the first result stands")
 	require.Equal(t, query.HandoverRunning, got.Status(), "tasks have not reported")
 
-	require.NoError(t, store.InsertResult(ctxA, command.HandoverResult{HandoverID: id, TenantID: tnA, Kind: command.HandoverKindTasks, Chosen: "fallback", Remaining: 2, At: at}))
+	_, err = store.InsertResult(ctxA, command.HandoverResult{HandoverID: id, TenantID: tnA, Kind: command.HandoverKindTasks, Chosen: "fallback", Remaining: 2, At: at})
+	require.NoError(t, err)
 	got, err = store.Latest(ctxA, tnA, leaver)
 	require.NoError(t, err)
 	require.Equal(t, query.HandoverNeedsOwner, got.Status(), "records stayed behind")

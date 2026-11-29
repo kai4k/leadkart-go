@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -20,8 +21,8 @@ func (s *recordingHandoverStore) Insert(_ context.Context, h command.HandoverRec
 	return nil
 }
 
-func (s *recordingHandoverStore) InsertResult(context.Context, command.HandoverResult) error {
-	return nil
+func (s *recordingHandoverStore) InsertResult(context.Context, command.HandoverResult) (bool, error) {
+	return true, nil
 }
 
 type handoverWorld struct {
@@ -90,6 +91,10 @@ func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
 	row := w.store.rows[0]
 	if row.WorkTo != membership.HandoverToManager || row.WorkTarget != w.mgrM.ID() || row.ReportsMoved != 2 || row.RequestsCancelled != 1 || row.ReportsTo != w.mgrM.ID() {
 		t.Fatalf("row: %+v", row)
+	}
+	// what the digests of the finished handover will tell: the team lead and who moved
+	if row.Lead != w.mgrM.ID() || len(row.MovedReports) != 2 || !slices.Contains(row.MovedReports, w.exec1.ID()) || !slices.Contains(row.MovedReports, w.exec2.ID()) {
+		t.Fatalf("digest inputs: lead %s, moved %v", row.Lead, row.MovedReports)
 	}
 	evs := w.leaver.PullEvents()
 	var plan membership.HandoverPlan

@@ -478,8 +478,9 @@ func run(ctx context.Context, stdout *os.File) error {
 	// only"). CRM consumes the Platform lead-purchased event + its own
 	// call-logged event (callback reminders); Platform consumes the
 	// Identity tenant-registered event.
+	handoverStore := adapters.NewMemberHandoverPG(pool, tx)
 	cqrsHandlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, buildEmailSender(logger), logger, time.Now)
-	cqrsHandlers = append(cqrsHandlers, subscribers.HandoverResultHandlers(subscribers.NewHandoverResults(adapters.NewMemberHandoverPG(pool, tx), logger))...)
+	cqrsHandlers = append(cqrsHandlers, subscribers.HandoverResultHandlers(subscribers.NewHandoverResults(handoverStore, handoverStore, adapters.NewMemberNamesPG(pool, tx), adapters.NewOutboxEnqueuer(), tx, logger))...)
 	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, crmMemberHandover)...)
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
@@ -487,7 +488,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
-	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger))...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)

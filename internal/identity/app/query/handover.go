@@ -35,6 +35,14 @@ type HandoverView struct {
 	ReportsSkipped    int
 	RequestsCancelled int
 	Results           []HandoverResultView
+
+	// RequestedBy is the admin who deactivated (empty when platform staff did), Lead the leaver's
+	// team lead, MovedReports who moved under the new manager and RequestsWaiting how many
+	// permission requests waited on the leaver: what the digests of a finished handover tell.
+	RequestedBy     membership.ID
+	Lead            membership.ID
+	MovedReports    []membership.ID
+	RequestsWaiting int
 }
 
 // HandoverResultView is one kind's result.

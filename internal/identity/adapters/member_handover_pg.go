@@ -73,7 +73,16 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 		Reason: h.Reason, WorkTo: string(h.WorkTo),
 		ReportsMoved: int32(h.ReportsMoved), ReportsSkipped: int32(h.ReportsSkipped), //nolint:gosec // bounded by a company's size
 		RequestsCancelled: int32(h.RequestsCancelled), //nolint:gosec // bounded by a member's open requests
+		RequestsWaiting:   int32(h.RequestsWaiting),   //nolint:gosec // bounded by a company's open requests
 		CreatedAt:         pgconv.PgRequiredTimestamp(h.At),
+		MovedReportIds:    make([]pgtype.UUID, 0, len(h.MovedReports)),
+	}
+	for _, id := range h.MovedReports {
+		moved, err := reqUUID(id.String())
+		if err != nil {
+			return err
+		}
+		p.MovedReportIds = append(p.MovedReportIds, moved)
 	}
 	var err error
 	for _, f := range []struct {
@@ -85,6 +94,7 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 		{h.RequestedBy.String(), &p.CreatedByMembershipID, false},
 		{h.WorkTarget.String(), &p.WorkTargetMembershipID, false},
 		{h.ReportsTo.String(), &p.ReportsToMembershipID, false},
+		{h.Lead.String(), &p.LeadMembershipID, false},
 	} {
 		if f.req {
 			*f.dst, err = reqUUID(f.raw)
@@ -102,7 +112,7 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 }
 
 // InsertResult satisfies [command.HandoverStore].
-func (s *MemberHandoverPG) InsertResult(ctx context.Context, r command.HandoverResult) error {
+func (s *MemberHandoverPG) InsertResult(ctx context.Context, r command.HandoverResult) (bool, error) {
 	p := db.InsertMemberHandoverResultParams{
 		Kind: r.Kind, Chosen: r.Chosen,
 		Assigned: int32(r.Assigned), Remaining: int32(r.Remaining), //nolint:gosec // bounded by one member's records
@@ -110,29 +120,40 @@ func (s *MemberHandoverPG) InsertResult(ctx context.Context, r command.HandoverR
 	}
 	var err error
 	if p.HandoverID, err = reqUUID(r.HandoverID); err != nil {
-		return err
+		return false, err
 	}
 	if p.TenantID, err = reqUUID(r.TenantID.String()); err != nil {
-		return err
+		return false, err
 	}
 	if p.TargetMembershipID, err = optUUID(r.Target.String()); err != nil {
-		return err
+		return false, err
 	}
-	if err := s.run(ctx, r.TenantID, func(q *db.Queries) error { return q.InsertMemberHandoverResult(ctx, p) }); err != nil {
-		return fmt.Errorf("member handover: insert result: %w", err)
+	var rows int64
+	if err := s.run(ctx, r.TenantID, func(q *db.Queries) (qerr error) {
+		rows, qerr = q.InsertMemberHandoverResult(ctx, p)
+		return qerr
+	}); err != nil {
+		return false, fmt.Errorf("member handover: insert result: %w", err)
 	}
-	return nil
+	return rows == 1, nil
 }
 
 func handoverViewOf(row db.IdentityMemberHandover) *query.HandoverView {
-	return &query.HandoverView{
+	v := &query.HandoverView{
 		ID: pgconv.UUIDFromPg(row.ID).String(), WorkTo: membership.HandoverTo(row.WorkTo),
+		RequestedBy:       idOrZero[membership.ID](row.CreatedByMembershipID),
+		Lead:              idOrZero[membership.ID](row.LeadMembershipID),
 		WorkTarget:        idOrZero[membership.ID](row.WorkTargetMembershipID),
 		ReportsTo:         idOrZero[membership.ID](row.ReportsToMembershipID),
 		ReportsMoved:      int(row.ReportsMoved),
 		ReportsSkipped:    int(row.ReportsSkipped),
 		RequestsCancelled: int(row.RequestsCancelled),
+		RequestsWaiting:   int(row.RequestsWaiting),
 	}
+	for _, id := range row.MovedReportIds {
+		v.MovedReports = append(v.MovedReports, idOrZero[membership.ID](id))
+	}
+	return v
 }
 
 func handoverResultView(kind string, target pgtype.UUID, chosen string, assigned, remaining int32) query.HandoverResultView {
