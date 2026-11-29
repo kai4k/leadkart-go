@@ -28,6 +28,10 @@ type AutoCreateChequeFollowUpCommand struct {
 	Title            string
 	Description      string
 	DueAt            time.Time
+	// ReplaceOnNewDue cancels an open task of the same source whose due date differs (the step was
+	// re-recorded with corrected facts, such as the notice's service date) and creates this one. A
+	// replay with the same due date is still a no-op.
+	ReplaceOnNewDue bool
 }
 
 // AutoCreateChequeFollowUpResult lets the subscriber distinguish fresh-create from idempotency-hit.
@@ -80,14 +84,30 @@ func (h AutoCreateChequeFollowUpHandler) Handle(ctx context.Context, cmd AutoCre
 		return AutoCreateChequeFollowUpResult{}, fmt.Errorf("tasks auto_create_cheque: factory: %w", err)
 	}
 	if err := h.repo.Add(ctx, w); err != nil {
-		if errors.Is(err, workitem.ErrAlreadyExistsForSource) {
-			existing, lookupErr := h.repo.GetOpenBySource(ctx, cmd.TenantID, cmd.SourceEntityType, cmd.ChequeID)
-			if lookupErr == nil && existing != nil {
-				return AutoCreateChequeFollowUpResult{WorkItemID: existing.ID(), AlreadyExisted: true}, nil
-			}
-			return AutoCreateChequeFollowUpResult{AlreadyExisted: true}, nil
+		if !errors.Is(err, workitem.ErrAlreadyExistsForSource) {
+			return AutoCreateChequeFollowUpResult{}, fmt.Errorf("tasks auto_create_cheque: persist: %w", err)
 		}
-		return AutoCreateChequeFollowUpResult{}, fmt.Errorf("tasks auto_create_cheque: persist: %w", err)
+		existing, lookupErr := h.repo.GetOpenBySource(ctx, cmd.TenantID, cmd.SourceEntityType, cmd.ChequeID)
+		if lookupErr != nil || existing == nil {
+			return AutoCreateChequeFollowUpResult{AlreadyExisted: true}, nil //nolint:nilerr // the open task closed meanwhile: nothing to do
+		}
+		if !cmd.ReplaceOnNewDue || existing.DueAt().Equal(cmd.DueAt) {
+			return AutoCreateChequeFollowUpResult{WorkItemID: existing.ID(), AlreadyExisted: true}, nil
+		}
+		return h.replace(ctx, cmd, existing.ID(), w)
+	}
+	return AutoCreateChequeFollowUpResult{WorkItemID: w.ID()}, nil
+}
+
+// replace cancels the open task whose deadline the corrected facts moved, then adds the new one.
+func (h AutoCreateChequeFollowUpHandler) replace(ctx context.Context, cmd AutoCreateChequeFollowUpCommand, old workitem.ID, w *workitem.WorkItem) (AutoCreateChequeFollowUpResult, error) {
+	if err := h.repo.UpdateByID(ctx, cmd.TenantID, old, func(wi *workitem.WorkItem) (bool, error) {
+		return true, wi.Cancel(cmd.AssignedTo, "the deadline changed: replaced by a new task", h.now())
+	}); err != nil {
+		return AutoCreateChequeFollowUpResult{}, fmt.Errorf("tasks auto_create_cheque: cancel the task with the old deadline: %w", err)
+	}
+	if err := h.repo.Add(ctx, w); err != nil {
+		return AutoCreateChequeFollowUpResult{}, fmt.Errorf("tasks auto_create_cheque: persist the new deadline: %w", err)
 	}
 	return AutoCreateChequeFollowUpResult{WorkItemID: w.ID()}, nil
 }

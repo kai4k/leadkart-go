@@ -383,7 +383,7 @@ func (c *Cheque) Bounce(in BounceInput) error {
 		CustomerChargePaise: in.CustomerChargePaise, RecordedAt: in.Now,
 	})
 	c.recordEvent(BouncedEvent{
-		base: c.stamp(in.On), Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(), AmountPaise: c.amountPaise,
+		base: c.stamp(in.On), Presentation: c.presentations, Reason: in.Reason, S138Eligible: in.Reason.S138Eligible(), AmountPaise: c.amountPaise,
 		MemoReceivedOn: in.MemoReceivedOn, By: in.By, AfterClearance: afterClearance,
 	})
 	return nil
@@ -397,7 +397,7 @@ func (c *Cheque) clearedOnIf(cleared bool) *time.Time {
 }
 
 // Represent takes a bounced cheque back into hand to present it again (if it is not stale).
-func (c *Cheque) Represent(today time.Time) error {
+func (c *Cheque) Represent(today time.Time, by membership.ID) error {
 	if err := c.requireState(StateBounced, "re-present"); err != nil {
 		return err
 	}
@@ -408,7 +408,7 @@ func (c *Cheque) Represent(today time.Time) error {
 		return ErrStale
 	}
 	c.state, c.presentations, c.bouncedOn = StateInHand, c.presentations+1, nil
-	c.recordEvent(RepresentedEvent{base: c.stamp(today), Presentation: c.presentations})
+	c.recordEvent(RepresentedEvent{base: c.stamp(today), Presentation: c.presentations, BouncedPresentation: c.presentations - 1, By: by})
 	return nil
 }
 
@@ -453,13 +453,13 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership
 		return err
 	}
 	r.NoticeSentOn, r.NoticeServedOn = &sentOn, servedOn
-	c.recordEvent(NoticeSentEvent{base: c.stamp(sentOn), SentOn: sentOn, ServedOn: servedOn, By: by})
+	c.recordEvent(NoticeSentEvent{base: c.stamp(sentOn), Presentation: r.Presentation, SentOn: sentOn, ServedOn: servedOn, By: by})
 	return nil
 }
 
 // Settle records that the drawer paid after the bounce: the legal clock stops and the cheque leaves
 // the open bounces (bounced to settled, a terminal state).
-func (c *Cheque) Settle(on time.Time) error {
+func (c *Cheque) Settle(on time.Time, by membership.ID) error {
 	r, err := c.openReturn("settle")
 	if err != nil {
 		return err
@@ -468,7 +468,7 @@ func (c *Cheque) Settle(on time.Time) error {
 		return err
 	}
 	r.SettledOn, c.state = &on, StateSettled
-	c.recordEvent(SettledEvent{base: c.stamp(on), SettledOn: on})
+	c.recordEvent(SettledEvent{base: c.stamp(on), Presentation: r.Presentation, SettledOn: on, By: by})
 	return nil
 }
 

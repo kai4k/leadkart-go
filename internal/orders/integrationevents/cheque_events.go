@@ -73,9 +73,12 @@ func (e ChequeClearedV1) TenantIDString() string { return e.TenantID }
 // ChequeBouncedV1 signals the bank returned a cheque. S138Eligible starts the legal clock: the
 // demand notice is due 30 days after MemoReceivedOn.
 type ChequeBouncedV1 struct {
-	ChequeID       string    `json:"cheque_id"`
-	TenantID       string    `json:"tenant_id"`
-	CustomerLeadID string    `json:"customer_lead_id"`
+	ChequeID       string `json:"cheque_id"`
+	TenantID       string `json:"tenant_id"`
+	CustomerLeadID string `json:"customer_lead_id"`
+	// Presentation is the presentation that came back: (cheque, presentation) names this return, so a
+	// second bounce of the same cheque has its own follow-ups.
+	Presentation   int       `json:"presentation"`
 	Reason         string    `json:"reason"`
 	S138Eligible   bool      `json:"s138_eligible"`
 	AmountPaise    int64     `json:"amount_paise"`
@@ -105,6 +108,7 @@ type ChequeNoticeSentV1 struct {
 	ChequeID       string     `json:"cheque_id"`
 	TenantID       string     `json:"tenant_id"`
 	CustomerLeadID string     `json:"customer_lead_id"`
+	Presentation   int        `json:"presentation"`
 	SentOn         time.Time  `json:"sent_on"`
 	ServedOn       *time.Time `json:"served_on"`
 	// RecordedByMembershipID recorded the notice.
@@ -123,7 +127,60 @@ func (e ChequeNoticeSentV1) OccurredAt() time.Time { return e.SentOn }
 // TenantIDString satisfies [TenantScoped].
 func (e ChequeNoticeSentV1) TenantIDString() string { return e.TenantID }
 
+// ChequeSettledV1 signals the drawer paid after the bounce of Presentation: its Section 138 clock
+// stopped, so its legal follow-ups are done.
+type ChequeSettledV1 struct {
+	ChequeID       string    `json:"cheque_id"`
+	TenantID       string    `json:"tenant_id"`
+	CustomerLeadID string    `json:"customer_lead_id"`
+	Presentation   int       `json:"presentation"`
+	SettledOn      time.Time `json:"settled_on"`
+	// RecordedByMembershipID recorded the settlement.
+	RecordedByMembershipID string `json:"recorded_by_membership_id"`
+}
+
+// TopicChequeSettledV1 is the canonical wire alias.
+const TopicChequeSettledV1 = "orders.cheque_settled.v1"
+
+// Topic returns the canonical wire alias.
+func (ChequeSettledV1) Topic() string { return TopicChequeSettledV1 }
+
+// OccurredAt returns the domain timestamp.
+func (e ChequeSettledV1) OccurredAt() time.Time { return e.SettledOn }
+
+// TenantIDString satisfies [TenantScoped].
+func (e ChequeSettledV1) TenantIDString() string { return e.TenantID }
+
+// ChequeRepresentedV1 signals a bounced cheque went back into hand to be presented again: the legal
+// follow-ups of BouncedPresentation end (a new bounce of Presentation starts its own).
+type ChequeRepresentedV1 struct {
+	ChequeID            string    `json:"cheque_id"`
+	TenantID            string    `json:"tenant_id"`
+	CustomerLeadID      string    `json:"customer_lead_id"`
+	Presentation        int       `json:"presentation"`
+	BouncedPresentation int       `json:"bounced_presentation"`
+	RepresentedAtUTC    time.Time `json:"represented_at_utc"`
+	// RecordedByMembershipID took the cheque back into hand.
+	RecordedByMembershipID string `json:"recorded_by_membership_id"`
+}
+
+// TopicChequeRepresentedV1 is the canonical wire alias.
+const TopicChequeRepresentedV1 = "orders.cheque_represented.v1"
+
+// Topic returns the canonical wire alias.
+func (ChequeRepresentedV1) Topic() string { return TopicChequeRepresentedV1 }
+
+// OccurredAt returns the domain timestamp.
+func (e ChequeRepresentedV1) OccurredAt() time.Time { return e.RepresentedAtUTC }
+
+// TenantIDString satisfies [TenantScoped].
+func (e ChequeRepresentedV1) TenantIDString() string { return e.TenantID }
+
 var (
+	_ TenantScoped = ChequeSettledV1{}
+	_              = register(ChequeSettledV1{})
+	_ TenantScoped = ChequeRepresentedV1{}
+	_              = register(ChequeRepresentedV1{})
 	_ TenantScoped = ChequeRecordedV1{}
 	_              = register(ChequeRecordedV1{})
 	_ TenantScoped = ChequeDepositedV1{}

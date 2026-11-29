@@ -153,7 +153,7 @@ func TestLifecycle(t *testing.T) {
 	if err := c.Allocate(nil); err != nil {
 		t.Fatalf("a bounced cheque's allocations stay editable: %v", err)
 	}
-	if err := c.Represent(day("2026-12-20")); err != nil {
+	if err := c.Represent(day("2026-12-20"), "m1"); err != nil {
 		t.Fatal(err)
 	}
 	if c.State() != cheque.StateInHand || c.Presentations() != 2 {
@@ -181,7 +181,7 @@ func TestRepresent_StaleAndReturnToDrawer(t *testing.T) {
 	if c.Returns()[0].S138Eligible {
 		t.Fatal("a technical return is not s.138 eligible")
 	}
-	if err := c.Represent(day("2027-03-11")); !errors.Is(err, cheque.ErrStale) {
+	if err := c.Represent(day("2027-03-11"), "m1"); !errors.Is(err, cheque.ErrStale) {
 		t.Fatalf("stale re-present: %v", err)
 	}
 
@@ -209,13 +209,13 @@ func TestNoticeAndSettle(t *testing.T) {
 	if err := c.SendNotice(day("2026-12-15"), &served, "m1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Settle(day("2026-12-20")); err != nil || c.Returns()[0].SettledOn == nil {
+	if err := c.Settle(day("2026-12-20"), "m1"); err != nil || c.Returns()[0].SettledOn == nil {
 		t.Fatalf("settle: %v", err)
 	}
 	if c.State() != cheque.StateSettled {
 		t.Fatalf("a settled bounce is no longer open: state = %s", c.State())
 	}
-	if err := c.Represent(day("2026-12-21")); !errors.Is(err, cheque.ErrInvalidTransition) {
+	if err := c.Represent(day("2026-12-21"), "m1"); !errors.Is(err, cheque.ErrInvalidTransition) {
 		t.Fatalf("re-present a settled cheque: %v", err)
 	}
 	tech := mustNew(t, nil)
@@ -243,7 +243,7 @@ func TestBounceAfterClearance(t *testing.T) {
 	if !ok || !bounced.AfterClearance || bounced.By != "m1" {
 		t.Fatalf("event = %+v", evs)
 	}
-	must(t, c.Represent(day("2026-12-20")))
+	must(t, c.Represent(day("2026-12-20"), "m1"))
 	must(t, c.Deposit(day("2026-12-21")))
 	must(t, c.Clear(day("2026-12-22")))
 	if c.Presentations() != 2 {
@@ -295,8 +295,8 @@ func TestSteps_AreDatedInOrder(t *testing.T) {
 			return c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonTechnical, MemoReceivedOn: day("2026-12-12")})
 		}},
 		"notice before the memo":         {func(t *testing.T) error { return bounced(t).SendNotice(day("2026-12-12"), nil, "m1") }},
-		"settled before the bounce":      {func(t *testing.T) error { return bounced(t).Settle(day("2026-12-13")) }},
-		"re-presented before the bounce": {func(t *testing.T) error { return bounced(t).Represent(day("2026-12-13")) }},
+		"settled before the bounce":      {func(t *testing.T) error { return bounced(t).Settle(day("2026-12-13"), "m1") }},
+		"re-presented before the bounce": {func(t *testing.T) error { return bounced(t).Represent(day("2026-12-13"), "m1") }},
 		"handed back before it was received": {func(t *testing.T) error {
 			return mustNew(t, nil).ReturnToDrawer(day("2026-11-30"), "paid by UPI")
 		}},
@@ -311,7 +311,7 @@ func TestSteps_AreDatedInOrder(t *testing.T) {
 	// the same days are fine
 	c := bounced(t)
 	must(t, c.SendNotice(day("2026-12-13"), nil, "m1"))
-	must(t, c.Settle(day("2026-12-14")))
+	must(t, c.Settle(day("2026-12-14"), "m1"))
 }
 
 func TestClockOf(t *testing.T) {

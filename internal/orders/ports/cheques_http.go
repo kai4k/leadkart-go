@@ -347,12 +347,12 @@ func handleBounceCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleRepresentCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "re-present cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, _ membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "re-present cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
 		}
-		return a.Commands.RepresentCheque.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id, On: on})
+		return a.Commands.RepresentCheque.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id, On: on, By: by})
 	})
 }
 
@@ -385,11 +385,11 @@ func handleChequeNotice(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleSettleCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "settle cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, _ membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "settle cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
 		}
-		return a.Commands.SettleCheque.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id, On: on})
+		return a.Commands.SettleCheque.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id, On: on, By: by})
 	})
 }

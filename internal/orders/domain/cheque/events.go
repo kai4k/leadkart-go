@@ -46,8 +46,11 @@ type ClearedEvent struct {
 }
 
 // BouncedEvent fires when the bank returns a cheque. S138Eligible starts the legal clock.
+// Presentation is the presentation that came back: with the cheque id it names this return's legal
+// follow-ups, so a second bounce of the same cheque gets its own.
 type BouncedEvent struct {
 	base
+	Presentation   int
 	Reason         ReturnReason
 	S138Eligible   bool
 	AmountPaise    int64
@@ -57,10 +60,13 @@ type BouncedEvent struct {
 	AfterClearance bool
 }
 
-// RepresentedEvent fires when a bounced cheque goes back into hand to be presented again.
+// RepresentedEvent fires when a bounced cheque goes back into hand to be presented again. Presentation is
+// the new presentation; BouncedPresentation is the one that came back (its legal follow-ups end here).
 type RepresentedEvent struct {
 	base
-	Presentation int
+	Presentation        int
+	BouncedPresentation int
+	By                  membership.ID
 }
 
 // ReturnedToDrawerEvent fires when an in-hand cheque is handed back.
@@ -72,16 +78,19 @@ type ReturnedToDrawerEvent struct {
 // NoticeSentEvent fires when the Section 138 demand notice is recorded.
 type NoticeSentEvent struct {
 	base
-	SentOn   time.Time
-	ServedOn *time.Time
+	Presentation int
+	SentOn       time.Time
+	ServedOn     *time.Time
 	// By recorded the notice.
 	By membership.ID
 }
 
-// SettledEvent fires when the drawer paid after the bounce.
+// SettledEvent fires when the drawer paid after the bounce of Presentation: its legal clock stops.
 type SettledEvent struct {
 	base
-	SettledOn time.Time
+	Presentation int
+	SettledOn    time.Time
+	By           membership.ID
 }
 
 // PullEvents drains and returns the recorded domain events.

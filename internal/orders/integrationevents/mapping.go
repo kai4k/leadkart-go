@@ -65,8 +65,9 @@ func FromDomainEvent(d any) (Event, error) {
 		return nil, nil //nolint:nilnil // intentional suppression — quotation lifecycle is intra-module
 
 	// ----- Cheque -----------------------------------------------------------
-	// Five cheque events cross modules (Tasks and Notifications react to a bounce and a notice); the
-	// allocation, re-presentation, hand-back and settlement events are intra-module.
+	// Seven cheque events cross modules (Tasks and Notifications react to a bounce and a notice, and a
+	// settlement or re-presentation closes the bounce's follow-ups); the allocation and hand-back events
+	// are intra-module.
 	case cheque.RecordedEvent:
 		return ChequeRecordedV1{
 			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
@@ -85,16 +86,27 @@ func FromDomainEvent(d any) (Event, error) {
 	case cheque.BouncedEvent:
 		return ChequeBouncedV1{
 			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
-			Reason: string(e.Reason), S138Eligible: e.S138Eligible, AmountPaise: e.AmountPaise,
+			Presentation: e.Presentation, Reason: string(e.Reason), S138Eligible: e.S138Eligible, AmountPaise: e.AmountPaise,
 			MemoReceivedOn: e.MemoReceivedOn.UTC(), BouncedAtUTC: e.OccurredAt().UTC(),
 			RecordedByMembershipID: e.By.String(), AfterClearance: e.AfterClearance,
 		}, nil
 	case cheque.NoticeSentEvent:
 		return ChequeNoticeSentV1{
 			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
-			SentOn: e.SentOn.UTC(), ServedOn: e.ServedOn, RecordedByMembershipID: e.By.String(),
+			Presentation: e.Presentation, SentOn: e.SentOn.UTC(), ServedOn: e.ServedOn, RecordedByMembershipID: e.By.String(),
 		}, nil
-	case cheque.AllocatedEvent, cheque.RepresentedEvent, cheque.ReturnedToDrawerEvent, cheque.SettledEvent:
+	case cheque.SettledEvent:
+		return ChequeSettledV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, SettledOn: e.SettledOn.UTC(), RecordedByMembershipID: e.By.String(),
+		}, nil
+	case cheque.RepresentedEvent:
+		return ChequeRepresentedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, BouncedPresentation: e.BouncedPresentation, RepresentedAtUTC: e.OccurredAt().UTC(),
+			RecordedByMembershipID: e.By.String(),
+		}, nil
+	case cheque.AllocatedEvent, cheque.ReturnedToDrawerEvent:
 		return nil, nil //nolint:nilnil // intentional suppression — intra-module cheque events
 
 	default:

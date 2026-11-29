@@ -204,6 +204,9 @@ type ChequeDayCommand struct {
 	TenantID tenant.ID
 	ChequeID cheque.ID
 	On       time.Time
+	// By is the member who records the step (a settlement or re-presentation closes the bounce's
+	// follow-up tasks in their name).
+	By membership.ID
 }
 
 // DepositChequeHandler puts an in-hand cheque to the bank (orders.cheques.reconcile).
@@ -482,7 +485,7 @@ func (h RepresentChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand
 		return fmt.Errorf("orders represent_cheque: %w", err)
 	}
 	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-		return true, c.Represent(on)
+		return true, c.Represent(on, cmd.By)
 	}); err != nil {
 		return fmt.Errorf("orders represent_cheque: %w", err)
 	}
@@ -577,7 +580,7 @@ func (h SettleChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) e
 		return fmt.Errorf("orders settle_cheque: %w", err)
 	}
 	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-		return true, c.Settle(on)
+		return true, c.Settle(on, cmd.By)
 	}); err != nil {
 		return fmt.Errorf("orders settle_cheque: %w", err)
 	}

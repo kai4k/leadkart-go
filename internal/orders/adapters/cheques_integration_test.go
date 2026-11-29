@@ -105,7 +105,7 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	require.Equal(t, id.String(), paid[0].ChequeID())
 
 	// every persisted step wrote its event to the outbox, in the same transaction: recorded, deposited,
-	// bounced, deposited again, cleared (the allocation and re-presentation events are intra-module)
+	// bounced, re-presented, deposited again, cleared (the allocation event is intra-module)
 	var published []string
 	var bounced integrationevents.ChequeBouncedV1
 	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
@@ -124,9 +124,10 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	}
 	require.Equal(t, []string{
 		integrationevents.TopicChequeRecordedV1, integrationevents.TopicChequeDepositedV1, integrationevents.TopicChequeBouncedV1,
-		integrationevents.TopicChequeDepositedV1, integrationevents.TopicChequeClearedV1,
+		integrationevents.TopicChequeRepresentedV1, integrationevents.TopicChequeDepositedV1, integrationevents.TopicChequeClearedV1,
 	}, published, "every persisted step wrote its event to the outbox, in order")
 	require.True(t, bounced.S138Eligible, "the bounce event carries the Section 138 flag")
+	require.Equal(t, 1, bounced.Presentation, "and the presentation that came back (it names the follow-ups)")
 	require.Equal(t, lead, bounced.CustomerLeadID)
 
 	otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.String()))
