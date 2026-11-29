@@ -134,12 +134,14 @@ type LoseLeadRequest struct {
 
 // BulkAssignLeadsRequest is the body for POST /api/v1/crm/leads/bulk-assign (ADR 0076 L6). Name
 // either lead_ids (up to 500) or from_assignee_membership_id (everything that member holds,
-// optionally only some stages); never both.
+// optionally only some stages), or from_batch_id (every lead one handover or earlier bulk call
+// moved: the book a leaver left); exactly one of the three.
 type BulkAssignLeadsRequest struct {
 	ToAssigneeMembershipID   string   `json:"to_assignee_membership_id"`
 	Reason                   string   `json:"reason"`
 	LeadIDs                  []string `json:"lead_ids,omitzero"`
 	FromAssigneeMembershipID string   `json:"from_assignee_membership_id,omitzero"`
+	FromBatchID              string   `json:"from_batch_id,omitzero"`
 	Stages                   []string `json:"stages,omitzero"`
 }
 

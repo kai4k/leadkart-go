@@ -266,6 +266,35 @@ func (r *CrmLeadRepository) ListPage(
 // ListUnassignedCrmLeadsPage, ListManualCrmLeadsPage).
 func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant pgtype.UUID, f crmlead.ListFilter, cursor pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
 	purchasedOnly, manualOnly := f.Source == crmlead.SourcePurchased, f.Source == crmlead.SourceManual
+	if f.BatchID != "" {
+		batch, err := uuid.Parse(f.BatchID)
+		if err != nil {
+			return nil, fmt.Errorf("crm lead repo: parse batch id %q: %w", f.BatchID, err)
+		}
+		return q.ListBatchCrmLeadsPage(ctx, db.ListBatchCrmLeadsPageParams{
+			TenantID:        tenant,
+			BatchID:         pgconv.PgUUID(batch),
+			PageSize:        limit,
+			ProductRanges:   nullableTextArray(f.ProductRanges),
+			DosageForms:     nullableTextArray(f.DosageForms),
+			Stage:           pgconv.ZeroToNil(f.Stage.String()),
+			Stages:          stagesParam(f.Stages),
+			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
+			City:            pgconv.ZeroToNil(f.City),
+			Pincode:         pgconv.ZeroToNil(f.Pincode),
+			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
+			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
+			NameQuery:       nameQueryPattern(f.NameQuery),
+			PurchasedOnly:   purchasedOnly,
+			ManualOnly:      manualOnly,
+			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
+			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
+			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
+			AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
+			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
+			CursorID:        uuidParamOpt(cursor.ID),
+		})
+	}
 	if manualOnly && !f.UnassignedOnly {
 		return q.ListManualCrmLeadsPage(ctx, db.ListManualCrmLeadsPageParams{
 			TenantID:        tenant,

@@ -66,6 +66,22 @@ func TestListLeads_UnassignedPool(t *testing.T) {
 	}
 }
 
+// ?handover= is the id of the handover (or bulk call) whose leads to list: a UUID, never with the pool.
+func TestListLeads_HandoverFilter(t *testing.T) {
+	t.Parallel()
+	all := poolClaims(permission.IdentityPermissions.Crm.Leads.ReadAll)
+	batch := uuid.NewString()
+	rec, repo := listLeadsWith(t, all, "handover="+batch)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Equal(t, batch, repo.last.BatchID)
+	for _, q := range []string{"handover=not-a-uuid", "handover=" + batch + "&unassigned=true"} {
+		rec, repo := listLeadsWith(t, all, q)
+		require.Equal(t, 400, rec.Code, q)
+		require.Contains(t, rec.Body.String(), `"error":"invalid_filter"`)
+		require.Zero(t, repo.calls)
+	}
+}
+
 func TestListLeads_SourceFilter(t *testing.T) {
 	t.Parallel()
 	all := poolClaims(permission.IdentityPermissions.Crm.Leads.ReadAll)

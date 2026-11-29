@@ -664,10 +664,29 @@ func parseListFilter(params url.Values) (crmlead.ListFilter, error) {
 		}
 		f.Source = src
 	}
+	if err := parseHandover(params, &f); err != nil {
+		return crmlead.ListFilter{}, err
+	}
 	if err := parseUnassigned(params, &f); err != nil {
 		return crmlead.ListFilter{}, err
 	}
 	return f, nil
+}
+
+// parseHandover reads ?handover= (ADR 0077): the id of a handover or bulk call, which narrows the list
+// to the leads it moved ("the book X left"). It names who held the lead, so it does not combine with
+// the pool.
+func parseHandover(params url.Values, f *crmlead.ListFilter) error {
+	raw := strings.TrimSpace(params.Get("handover"))
+	if raw == "" {
+		return nil
+	}
+	canon, ok := authn.CanonicalID(raw)
+	if !ok {
+		return filterError{code: errCodeInvalidFilter, msg: "handover must be a UUID"}
+	}
+	f.BatchID = canon
+	return nil
 }
 
 // filterError is a refused list filter with its own error code (the default is invalid_stage).
@@ -686,8 +705,8 @@ func parseUnassigned(params url.Values, f *crmlead.ListFilter) error {
 	if err != nil {
 		return filterError{code: errCodeInvalidFilter, msg: "unassigned must be true or false"}
 	}
-	if on && (f.AssigneeMembershipID != "" || strings.TrimSpace(params.Get("assignee_status")) != "") {
-		return filterError{code: errCodeInvalidFilter, msg: "unassigned cannot be combined with assignee or assignee_status"}
+	if on && (f.AssigneeMembershipID != "" || f.BatchID != "" || strings.TrimSpace(params.Get("assignee_status")) != "") {
+		return filterError{code: errCodeInvalidFilter, msg: "unassigned cannot be combined with assignee, assignee_status or handover"}
 	}
 	f.UnassignedOnly = on
 	return nil

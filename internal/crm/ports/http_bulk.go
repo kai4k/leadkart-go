@@ -21,12 +21,12 @@ import (
 // bulktransfer parse; the stages are CRM's own.
 func bulkCommand(req BulkAssignLeadsRequest, tid tenant.ID, actedBy string) (command.BulkAssignLeadsCommand, bulktransfer.Request, *bulktransfer.Problem) {
 	parsed, bad := bulktransfer.Parse(
-		bulktransfer.Request{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.LeadIDs, From: req.FromAssigneeMembershipID},
+		bulktransfer.Request{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.LeadIDs, From: req.FromAssigneeMembershipID, Batch: req.FromBatchID},
 		authn.CanonicalID, bulktransfer.Codes{InvalidID: errCodeInvalidLeadID, TooMany: errCodeTooManyLeads})
 	if bad != nil {
 		return command.BulkAssignLeadsCommand{}, bulktransfer.Request{}, bad
 	}
-	cmd := command.BulkAssignLeadsCommand{TenantID: tid, ToAssignee: parsed.To, ActedBy: actedBy, Reason: parsed.Reason, FromAssignee: parsed.From}
+	cmd := command.BulkAssignLeadsCommand{TenantID: tid, ToAssignee: parsed.To, ActedBy: actedBy, Reason: parsed.Reason, FromAssignee: parsed.From, FromBatch: parsed.Batch}
 	for _, id := range parsed.IDs {
 		cmd.LeadIDs = append(cmd.LeadIDs, crmlead.ID(id))
 	}

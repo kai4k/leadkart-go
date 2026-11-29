@@ -37,6 +37,9 @@ type BulkAssignLeadsCommand struct {
 	LeadIDs      []crmlead.ID    // mode 1: these leads
 	FromAssignee string          // mode 2: everything this member holds
 	Stages       []crmlead.Stage // mode 2: only these stages (empty = every stage)
+	// FromBatch is mode 3, "assign the whole book": every lead one earlier call or handover moved
+	// (the batch id its history rows share), whoever holds it now; Stages narrows it as in mode 2.
+	FromBatch string
 
 	// BatchID, when set, is the id the call's history rows and events share, instead of a fresh one:
 	// a leaver's handover id, so every lead of the handover (over several calls) is one batch.
@@ -90,7 +93,11 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || cmd.ActedBy == "" {
 		return BulkAssignLeadsResult{}, errors.New("crm bulk assign: tenant, target and actor required")
 	}
-	if err := bulktransfer.CheckSelection(len(cmd.LeadIDs), cmd.FromAssignee); err != nil {
+	if cmd.FromBatch != "" {
+		if len(cmd.LeadIDs) > 0 || cmd.FromAssignee != "" {
+			return BulkAssignLeadsResult{}, ErrBulkSelection
+		}
+	} else if err := bulktransfer.CheckSelection(len(cmd.LeadIDs), cmd.FromAssignee); err != nil {
 		return BulkAssignLeadsResult{}, err
 	}
 	limit := bulktransfer.Limit(cmd.Limit)
@@ -142,10 +149,14 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 func (h BulkAssignLeadsHandler) selectLeads(ctx context.Context, cmd BulkAssignLeadsCommand, limit int) (ids []crmlead.ID, remaining int, err error) {
 	// The stages narrow the list query itself (stage = ANY), so a member's whole book is never
 	// paged through to find a few leads.
-	filter := crmlead.ListFilter{AssigneeMembershipID: cmd.FromAssignee, SelfFilter: cmd.OnlyAssignedTo, Stages: cmd.Stages}
+	filter := crmlead.ListFilter{AssigneeMembershipID: cmd.FromAssignee, BatchID: cmd.FromBatch, SelfFilter: cmd.OnlyAssignedTo, Stages: cmd.Stages}
 	return bulktransfer.Pick(cmd.LeadIDs, limit,
 		func(cursor pagination.Cursor) (pagination.Page[*crmlead.CrmLead], error) {
 			return h.leads.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)
 		},
-		func(l *crmlead.CrmLead) (crmlead.ID, bool) { return l.ID(), true })
+		// a batch's leads stay in the batch after they move, so the ones the target already holds are
+		// not left to do: the caller repeats while remaining is above zero
+		func(l *crmlead.CrmLead) (crmlead.ID, bool) {
+			return l.ID(), cmd.FromBatch == "" || l.AssigneeMembershipID() != cmd.ToAssignee
+		})
 }

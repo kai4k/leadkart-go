@@ -3458,6 +3458,15 @@ paths:
             all-scope read) gets an empty page, never another member's leads. Cannot be combined
             with `assignee` or `assignee_status` (400 `invalid_filter`); a value that is not a
             boolean is 400 `invalid_filter`. `false` is no filter.
+        - name: handover
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+          description: |
+            The id of a handover (a leaver's `UserDto.handover.id`) or of a bulk call (its
+            `batch_id`): lists the leads that batch moved, "the book X left", wherever they sit
+            now, within the caller's scope (ADR 0077). Combines with the other filters; not with
+            `unassigned` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
         - name: source
           in: query
           required: false
@@ -3640,8 +3649,10 @@ paths:
       tags: [crm]
       summary: Transfer many leads to one member (a leaver's leads)
       description: |
-        ADR 0076 L6. Name either `lead_ids` (up to 500) or `from_assignee_membership_id`
-        (everything that member holds, optionally only some `stages`); never both. Leads in
+        ADR 0076 L6. Name exactly one of `lead_ids` (up to 500), `from_assignee_membership_id`
+        (everything that member holds, optionally only some `stages`) or `from_batch_id` (the
+        whole book one handover or earlier call moved, ADR 0077: every lead of that batch not
+        already with the target, optionally only some `stages`). Leads in
         every stage move, converted and lost included. One transaction of at most 500 leads;
         each lead gets its own assignment-history row and the rows of one call share
         `batch_id`; the previous assignee's pending reminders on a moved lead move with it.
@@ -7800,6 +7811,7 @@ components:
         reason:                      { type: string, maxLength: 1000, description: Required; at most 1000 bytes; no U+0000 }
         lead_ids:                   { type: array, maxItems: 500, items: { type: string, format: uuid } }
         from_assignee_membership_id: { type: string, format: uuid }
+        from_batch_id:               { type: string, format: uuid, description: The handover id or earlier bulk call's batch_id whose leads move (exclusive with lead_ids and from_assignee_membership_id) }
         stages:                      { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
 
     HandoverSummaryResponse:

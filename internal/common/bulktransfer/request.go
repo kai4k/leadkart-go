@@ -40,6 +40,10 @@ type Request struct {
 	Reason string
 	IDs    []string
 	From   string
+	// Batch names a third way to select: everything one earlier call (a leaver's handover) moved,
+	// by the batch id its history rows share. Exclusive with IDs and From; "" for a module that
+	// has no such selection.
+	Batch string
 }
 
 // Parse turns the body into a parsed [Request], or the 400 that names what is malformed: the target, a
@@ -69,6 +73,17 @@ func Parse(raw Request, canon func(string) (string, bool), codes Codes) (Request
 			return Request{}, &Problem{http.StatusBadRequest, CodeInvalidMembershipID, "from_assignee_membership_id must be a UUID"}
 		}
 		req.From = from
+	}
+	if raw.Batch != "" {
+		batch, ok := canon(raw.Batch)
+		if !ok {
+			return Request{}, &Problem{http.StatusBadRequest, CodeInvalidSelection, "from_batch_id must be a UUID"}
+		}
+		if len(req.IDs) > 0 || req.From != "" {
+			return Request{}, &Problem{http.StatusBadRequest, CodeInvalidSelection, "name one of record ids, from_assignee_membership_id or from_batch_id"}
+		}
+		req.Batch = batch
+		return req, nil
 	}
 	if CheckSelection(len(req.IDs), req.From) != nil {
 		return Request{}, &Problem{http.StatusBadRequest, CodeInvalidSelection, "name either record ids or from_assignee_membership_id, not both"}
