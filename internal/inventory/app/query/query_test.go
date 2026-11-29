@@ -90,6 +90,9 @@ func newFakeBatchRepo() *fakeBatchRepo {
 }
 
 func (r *fakeBatchRepo) Add(context.Context, *batch.Batch) error { return nil }
+func (r *fakeBatchRepo) GetByProductAndNumber(context.Context, tenant.ID, product.ID, string) (*batch.Batch, error) {
+	return nil, batch.ErrNotFound
+}
 func (r *fakeBatchRepo) UpdateByID(context.Context, tenant.ID, batch.ID, func(*batch.Batch) (bool, error)) error {
 	return nil
 }

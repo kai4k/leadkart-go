@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
@@ -16,19 +17,22 @@ import (
 
 // jobWorkRoutes registers material sent to the job worker:
 //
-//	POST /api/v1/purchase/job-work                      send material on a challan
-//	GET  /api/v1/purchase/job-work                      list (keyset; ?open=true&job_worker_id=)
-//	GET  /api/v1/purchase/job-work/balances             what is with each job worker, per material
-//	GET  /api/v1/purchase/job-work/itc-04               the ITC-04 return of a period (?from=&to=&format=json|csv)
-//	GET  /api/v1/purchase/job-work/{challanId}          read
-//	POST /api/v1/purchase/job-work/{challanId}/receipts book a receipt against a challan
-func (s server) jobWorkRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
-	mux.Handle("POST /api/v1/purchase/job-work", h(manage, s.sendJobWork))
-	mux.Handle("GET /api/v1/purchase/job-work", h(read, s.listChallans))
-	mux.Handle("GET /api/v1/purchase/job-work/balances", h(read, s.jobWorkBalances))
-	mux.Handle("GET /api/v1/purchase/job-work/itc-04", h(read, s.itc04))
-	mux.Handle("GET /api/v1/purchase/job-work/{challanId}", h(read, s.getChallan))
-	mux.Handle("POST /api/v1/purchase/job-work/{challanId}/receipts", h(manage, s.receiveJobWork))
+//	POST /api/v1/purchase/job-work-challans                       send material on a challan
+//	GET  /api/v1/purchase/job-work-challans                       list (keyset; ?open=true&job_worker_id=)
+//	GET  /api/v1/purchase/job-work-challans/{challanId}           read
+//	POST /api/v1/purchase/job-work-challans/{challanId}/receipts  book a receipt against a challan
+//	GET  /api/v1/purchase/job-work-balances                       what is with each job worker, per material
+//	GET  /api/v1/purchase/job-work-returns                        the ITC-04 return of a period (?from=&to=&format=json|csv)
+func (s server) jobWorkRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.JobWork
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	mux.Handle("POST /api/v1/purchase/job-work-challans", manage(http.HandlerFunc(s.sendJobWork)))
+	mux.Handle("GET /api/v1/purchase/job-work-challans", read(http.HandlerFunc(s.listChallans)))
+	mux.Handle("GET /api/v1/purchase/job-work-challans/{challanId}", read(http.HandlerFunc(s.getChallan)))
+	mux.Handle("POST /api/v1/purchase/job-work-challans/{challanId}/receipts", manage(http.HandlerFunc(s.receiveJobWork)))
+	mux.Handle("GET /api/v1/purchase/job-work-balances", read(http.HandlerFunc(s.jobWorkBalances)))
+	mux.Handle("GET /api/v1/purchase/job-work-returns", read(http.HandlerFunc(s.itc04)))
 }
 
 func (s server) readChallan(ctx context.Context, tid tenant.ID, id string) (ChallanDto, error) {

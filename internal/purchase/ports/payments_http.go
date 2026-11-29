@@ -3,7 +3,9 @@ package ports
 import (
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
@@ -15,13 +17,16 @@ import (
 //	GET  /api/v1/purchase/payments                  list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/payments/{paymentId}      read
 //	GET  /api/v1/purchase/payables                  what is owed, by due date (?bucket=not_due|1_15|16_30|31_60|over_60&supplier_id=&as_of=)
-//	GET  /api/v1/purchase/payables/ageing           the company's payables by days past due
-func (s server) paymentRoutes(mux *http.ServeMux, h routeAdder, read, record string) {
-	mux.Handle("POST /api/v1/purchase/payments", h(record, s.recordPayment))
-	mux.Handle("GET /api/v1/purchase/payments", h(read, s.listPayments))
-	mux.Handle("GET /api/v1/purchase/payments/{paymentId}", h(read, s.getPayment))
-	mux.Handle("GET /api/v1/purchase/payables", h(read, s.listPayables))
-	mux.Handle("GET /api/v1/purchase/payables/ageing", h(read, s.payablesAgeing))
+//	GET  /api/v1/purchase/payables/ageing-buckets   the company's payables by days past due
+func (s server) paymentRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Payments
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	record := authn.RequirePermission(verifier, validator, p.Record)
+	mux.Handle("POST /api/v1/purchase/payments", record(http.HandlerFunc(s.recordPayment)))
+	mux.Handle("GET /api/v1/purchase/payments", read(http.HandlerFunc(s.listPayments)))
+	mux.Handle("GET /api/v1/purchase/payments/{paymentId}", read(http.HandlerFunc(s.getPayment)))
+	mux.Handle("GET /api/v1/purchase/payables", read(http.HandlerFunc(s.listPayables)))
+	mux.Handle("GET /api/v1/purchase/payables/ageing-buckets", read(http.HandlerFunc(s.payablesAgeing)))
 }
 
 func (s server) recordPayment(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -17,12 +18,15 @@ import (
 //	POST /api/v1/purchase/bills                              enter a bill against received lines
 //	GET  /api/v1/purchase/bills                              list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/bills/{billId}                     read
-//	POST /api/v1/purchase/bills/{billId}/accept-variance     release a bill held for a rate variance
-func (s server) billRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
-	mux.Handle("POST /api/v1/purchase/bills", h(manage, s.postBill))
-	mux.Handle("GET /api/v1/purchase/bills", h(read, s.listBills))
-	mux.Handle("GET /api/v1/purchase/bills/{billId}", h(read, s.getBill))
-	mux.Handle("POST /api/v1/purchase/bills/{billId}/accept-variance", h(manage, s.acceptVariance))
+//	POST /api/v1/purchase/bills/{billId}/variance-acceptances  release a bill held for a rate variance
+func (s server) billRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Bills
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	mux.Handle("POST /api/v1/purchase/bills", manage(http.HandlerFunc(s.postBill)))
+	mux.Handle("GET /api/v1/purchase/bills", read(http.HandlerFunc(s.listBills)))
+	mux.Handle("GET /api/v1/purchase/bills/{billId}", read(http.HandlerFunc(s.getBill)))
+	mux.Handle("POST /api/v1/purchase/bills/{billId}/variance-acceptances", manage(http.HandlerFunc(s.acceptVariance)))
 }
 
 func (s server) readBill(ctx context.Context, tid tenant.ID, id string) (BillDto, error) {

@@ -25,6 +25,20 @@ UPDATE purchase.purchase_orders SET
     version = $9, updated_at = $10
 WHERE id = $1;
 
+-- name: ListAwaitingOrdersPage :many
+-- The orders awaiting goods (placed or part received), newest first, keyset on (created_at, id) DESC.
+-- The literal state predicate is the partial index's own (idx_purchase_po_awaiting_created): the list is
+-- bounded by the open orders, never by the company's order history.
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
+FROM   purchase.purchase_orders o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.state IN ('placed', 'part_received')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR o.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (o.created_at, o.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT  sqlc.arg('row_limit');
+
 -- name: ListPurchaseOrdersPage :many
 -- The order list, newest first, keyset on (created_at, id) DESC. states empty = every state; the
 -- "awaiting receipt" view passes placed + part_received. supplier_id NULL = every supplier. The two

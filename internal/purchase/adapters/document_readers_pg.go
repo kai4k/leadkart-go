@@ -31,8 +31,20 @@ func (r OrderReader) ListPage(ctx context.Context, tenantID tenant.ID, states []
 	if states == nil {
 		states = []string{}
 	}
+	awaiting := len(states) == 2 && states[0] == "placed" && states[1] == "part_received"
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.OrderRow, error) {
-		rows, qerr := q.ListPurchaseOrdersPage(ctx, db.ListPurchaseOrdersPageParams{TenantID: tid, States: states, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		var rows []db.ListPurchaseOrdersPageRow
+		var qerr error
+		if awaiting {
+			// the open orders have their own partial index: the list is bounded by them, not by the history
+			var open []db.ListAwaitingOrdersPageRow
+			open, qerr = q.ListAwaitingOrdersPage(ctx, db.ListAwaitingOrdersPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+			for _, x := range open {
+				rows = append(rows, db.ListPurchaseOrdersPageRow(x))
+			}
+		} else {
+			rows, qerr = q.ListPurchaseOrdersPage(ctx, db.ListPurchaseOrdersPageParams{TenantID: tid, States: states, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		}
 		out := make([]query.OrderRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.OrderRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
@@ -77,7 +89,18 @@ func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 		return pagination.Page[query.ReceiptRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ReceiptRow, error) {
-		rows, qerr := q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{TenantID: tid, ToBill: f.ToBill, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		var rows []db.ListGoodsReceiptsPageRow
+		var qerr error
+		if f.ToBill {
+			// the receipts pending for a bill have their own partial index: bounded by them, not by the history
+			var open []db.ListGoodsReceiptsToBillPageRow
+			open, qerr = q.ListGoodsReceiptsToBillPage(ctx, db.ListGoodsReceiptsToBillPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+			for _, x := range open {
+				rows = append(rows, db.ListGoodsReceiptsPageRow(x))
+			}
+		} else {
+			rows, qerr = q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		}
 		out := make([]query.ReceiptRow, 0, len(rows))
 		for _, x := range rows {
 			po := ""

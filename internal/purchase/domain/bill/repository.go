@@ -21,6 +21,11 @@ type Repository interface {
 	// GetByID returns the bill or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Bill, error)
 
+	// ExistsInvoice reports whether the supplier's invoice (its normalised key) was already entered
+	// in the fiscal year: a cheap early answer for the duplicate guard, before any receipt is locked.
+	// Add's unique violation stays the final guard.
+	ExistsInvoice(ctx context.Context, tenantID tenant.ID, supplierID, invoiceKey, fiscalYear string) (bool, error)
+
 	// UpdateByID row-locks the bill, runs mutator, persists and drains events when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Bill) (bool, error)) error

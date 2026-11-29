@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -16,12 +17,15 @@ import (
 //	POST /api/v1/purchase/debit-notes                          issue a note (expired and damaged goods go back through return_to_maker)
 //	GET  /api/v1/purchase/debit-notes                          list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/debit-notes/{noteId}                 read
-//	POST /api/v1/purchase/debit-notes/{noteId}/credit-note     record the supplier's GST credit-note number
-func (s server) debitNoteRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
-	mux.Handle("POST /api/v1/purchase/debit-notes", h(manage, s.issueDebitNote))
-	mux.Handle("GET /api/v1/purchase/debit-notes", h(read, s.listDebitNotes))
-	mux.Handle("GET /api/v1/purchase/debit-notes/{noteId}", h(read, s.getDebitNote))
-	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/credit-note", h(manage, s.recordCreditNote))
+//	POST /api/v1/purchase/debit-notes/{noteId}/credit-notes    record the supplier's GST credit-note number
+func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Bills
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	mux.Handle("POST /api/v1/purchase/debit-notes", manage(http.HandlerFunc(s.issueDebitNote)))
+	mux.Handle("GET /api/v1/purchase/debit-notes", read(http.HandlerFunc(s.listDebitNotes)))
+	mux.Handle("GET /api/v1/purchase/debit-notes/{noteId}", read(http.HandlerFunc(s.getDebitNote)))
+	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/credit-notes", manage(http.HandlerFunc(s.recordCreditNote)))
 }
 
 func (s server) readDebitNote(ctx context.Context, tid tenant.ID, id string) (DebitNoteDto, error) {

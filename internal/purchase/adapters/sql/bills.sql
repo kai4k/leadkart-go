@@ -20,6 +20,18 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
 FROM   purchase.bills
 WHERE  id = $1;
 
+-- name: BillInvoiceExists :one
+-- Is the supplier's invoice already entered in the fiscal year? Served by the unique key
+-- (tenant_id, supplier_id, invoice_key, fiscal_year); the insert's own unique violation is the final guard.
+SELECT EXISTS (
+    SELECT 1
+    FROM   purchase.bills
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    supplier_id = sqlc.arg('supplier_id')
+    AND    invoice_key = sqlc.arg('invoice_key')
+    AND    fiscal_year = sqlc.arg('fiscal_year')
+) AS entered;
+
 -- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,

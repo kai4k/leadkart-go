@@ -94,6 +94,25 @@ func (r *BillRepository) GetByID(ctx context.Context, tenantID tenant.ID, id bil
 	return out, err
 }
 
+// ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.
+func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenant.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
+	var entered bool
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		tid, err := parseID("tenant id", tenantID.String())
+		if err != nil {
+			return err
+		}
+		sup, err := parseID("supplier id", supplierID)
+		if err != nil {
+			return err
+		}
+		entered, err = r.q.WithTx(tx).BillInvoiceExists(ctx, db.BillInvoiceExistsParams{
+			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup), InvoiceKey: invoiceKey, FiscalYear: fiscalYear})
+		return err
+	})
+	return entered, err
+}
+
 // UpdateByID row-locks the bill, runs mutator and persists the settlement with its events.
 func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
 	uid, err := parseID("bill id", id.String())

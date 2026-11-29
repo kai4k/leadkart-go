@@ -88,6 +88,17 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		if err != nil {
 			return err
 		}
+		// the duplicate guard answers before any receipt is locked: the same invoice sent again must
+		// say "already entered", not "already billed" (the insert's unique key stays the final guard)
+		if key := bill.InvoiceKey(cmd.InvoiceNo); key != "" {
+			entered, err := h.bills.ExistsInvoice(ctx, cmd.TenantID, cmd.SupplierID, key, bill.FiscalYear(cmd.BillDate))
+			if err != nil {
+				return fmt.Errorf("post bill: %w", err)
+			}
+			if entered {
+				return bill.ErrDuplicate
+			}
+		}
 		lines, err := h.takeFromReceipts(ctx, cmd)
 		if err != nil {
 			return err

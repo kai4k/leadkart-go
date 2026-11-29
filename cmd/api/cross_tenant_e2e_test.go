@@ -160,7 +160,8 @@ func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace
 	}
 	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
 		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"))),
-		withHome(buildHomeApp(pool, time.Now)))))
+		withHome(buildHomeApp(pool, time.Now)),
+		withPurchase(buildPurchaseApp(pool, time.Now)))))
 	t.Cleanup(srv.Close)
 	return e2eFixture{
 		URL:     srv.URL,

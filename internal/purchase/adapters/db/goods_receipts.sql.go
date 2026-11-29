@@ -169,16 +169,14 @@ SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_or
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
-AND    (NOT $2::boolean OR g.billing <> 'billed')
-AND    ($3::uuid IS NULL OR g.supplier_id = $3::uuid)
-AND    (g.created_at, g.id) < ($4::timestamptz, $5::uuid)
+AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
+AND    (g.created_at, g.id) < ($3::timestamptz, $4::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $6
+LIMIT  $5
 `
 
 type ListGoodsReceiptsPageParams struct {
 	TenantID        pgtype.UUID
-	ToBill          bool
 	SupplierID      pgtype.UUID
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -197,12 +195,10 @@ type ListGoodsReceiptsPageRow struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
-// The receipt list, newest first, keyset on (created_at, id) DESC. to_bill = true lists only receipts a
-// bill has not fully taken ("receipts pending for bill", served by idx_purchase_grn_to_bill).
+// The receipt list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
 func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceiptsPageParams) ([]ListGoodsReceiptsPageRow, error) {
 	rows, err := q.db.Query(ctx, listGoodsReceiptsPage,
 		arg.TenantID,
-		arg.ToBill,
 		arg.SupplierID,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -215,6 +211,78 @@ func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceip
 	var items []ListGoodsReceiptsPageRow
 	for rows.Next() {
 		var i ListGoodsReceiptsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.PurchaseOrderID,
+			&i.SupplierRef,
+			&i.ReceivedOn,
+			&i.Billing,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGoodsReceiptsToBillPage = `-- name: ListGoodsReceiptsToBillPage :many
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at
+FROM   purchase.goods_receipts g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+WHERE  g.tenant_id = $1
+AND    g.billing <> 'billed'
+AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
+AND    (g.created_at, g.id) < ($3::timestamptz, $4::uuid)
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  $5
+`
+
+type ListGoodsReceiptsToBillPageParams struct {
+	TenantID        pgtype.UUID
+	SupplierID      pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListGoodsReceiptsToBillPageRow struct {
+	ID              pgtype.UUID
+	NumberSeq       int64
+	SupplierID      pgtype.UUID
+	SupplierName    string
+	PurchaseOrderID pgtype.UUID
+	SupplierRef     string
+	ReceivedOn      pgtype.Date
+	Billing         string
+	CreatedAt       pgtype.Timestamptz
+}
+
+// The receipts a bill has not fully taken ("receipts pending for bill"), newest first, keyset on
+// (created_at, id) DESC. The literal billing predicate is the partial index's own (idx_purchase_grn_to_bill),
+// so the list is bounded by the open receipts, never by the company's receipt history.
+func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoodsReceiptsToBillPageParams) ([]ListGoodsReceiptsToBillPageRow, error) {
+	rows, err := q.db.Query(ctx, listGoodsReceiptsToBillPage,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGoodsReceiptsToBillPageRow
+	for rows.Next() {
+		var i ListGoodsReceiptsToBillPageRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,

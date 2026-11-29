@@ -11,6 +11,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const billInvoiceExists = `-- name: BillInvoiceExists :one
+SELECT EXISTS (
+    SELECT 1
+    FROM   purchase.bills
+    WHERE  tenant_id = $1
+    AND    supplier_id = $2
+    AND    invoice_key = $3
+    AND    fiscal_year = $4
+) AS entered
+`
+
+type BillInvoiceExistsParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+	InvoiceKey string
+	FiscalYear string
+}
+
+// Is the supplier's invoice already entered in the fiscal year? Served by the unique key
+// (tenant_id, supplier_id, invoice_key, fiscal_year); the insert's own unique violation is the final guard.
+func (q *Queries) BillInvoiceExists(ctx context.Context, arg BillInvoiceExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, billInvoiceExists,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.InvoiceKey,
+		arg.FiscalYear,
+	)
+	var entered bool
+	err := row.Scan(&entered)
+	return entered, err
+}
+
 const billsOfReceipt = `-- name: BillsOfReceipt :many
 SELECT b.id, b.number_seq, b.invoice_no, b.total_paise, b.outstanding_paise
 FROM   purchase.bills b

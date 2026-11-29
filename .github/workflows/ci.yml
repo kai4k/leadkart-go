@@ -208,6 +208,7 @@ jobs:
           - { name: crm,            pkg: ./internal/crm/... }
           - { name: orders,         pkg: ./internal/orders/... }
           - { name: dispatch,       pkg: ./internal/dispatch/... }
+          - { name: purchase,       pkg: ./internal/purchase/... }
           - { name: notifications,  pkg: ./internal/notifications/... }
           - { name: tasks,          pkg: ./internal/tasks/... }
           - { name: companysettings, pkg: ./internal/companysettings/... }

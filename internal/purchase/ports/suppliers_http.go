@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -19,16 +20,19 @@ import (
 //	GET   /api/v1/purchase/suppliers/{supplierId}       read, with what is owed
 //	PATCH /api/v1/purchase/suppliers/{supplierId}       update
 //	POST  /api/v1/purchase/suppliers/{supplierId}/deactivate | reactivate
-//	GET   /api/v1/purchase/suppliers/{supplierId}/statement  bills, payments, debit notes
-func (s server) supplierRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
-	mux.Handle("POST /api/v1/purchase/suppliers", h(manage, s.createSupplier))
-	mux.Handle("GET /api/v1/purchase/suppliers", h(read, s.listSuppliers))
-	mux.Handle("GET /api/v1/purchase/suppliers/options", h(read, s.supplierOptions))
-	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}", h(read, s.getSupplier))
-	mux.Handle("PATCH /api/v1/purchase/suppliers/{supplierId}", h(manage, s.updateSupplier))
-	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/deactivate", h(manage, s.switchSupplier(command.SupplierDeactivate)))
-	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/reactivate", h(manage, s.switchSupplier(command.SupplierReactivate)))
-	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}/statement", h(read, s.supplierStatement))
+//	GET   /api/v1/purchase/suppliers/{supplierId}/ledger-entries  the statement: bills, payments, debit notes
+func (s server) supplierRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Suppliers
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	mux.Handle("POST /api/v1/purchase/suppliers", manage(http.HandlerFunc(s.createSupplier)))
+	mux.Handle("GET /api/v1/purchase/suppliers", read(http.HandlerFunc(s.listSuppliers)))
+	mux.Handle("GET /api/v1/purchase/suppliers/options", read(http.HandlerFunc(s.supplierOptions)))
+	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}", read(http.HandlerFunc(s.getSupplier)))
+	mux.Handle("PATCH /api/v1/purchase/suppliers/{supplierId}", manage(http.HandlerFunc(s.updateSupplier)))
+	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/deactivate", manage(s.switchSupplier(command.SupplierDeactivate)))
+	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/reactivate", manage(s.switchSupplier(command.SupplierReactivate)))
+	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}/ledger-entries", read(http.HandlerFunc(s.supplierStatement)))
 }
 
 // detailsOf merges the fields a request states over a base set; a field the request omits keeps its value.

@@ -25,14 +25,27 @@ UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4
 WHERE id = $1;
 
 -- name: ListGoodsReceiptsPage :many
--- The receipt list, newest first, keyset on (created_at, id) DESC. to_bill = true lists only receipts a
--- bill has not fully taken ("receipts pending for bill", served by idx_purchase_grn_to_bill).
+-- The receipt list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
 SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
        g.billing, g.created_at
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
-AND    (NOT sqlc.arg('to_bill')::boolean OR g.billing <> 'billed')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListGoodsReceiptsToBillPage :many
+-- The receipts a bill has not fully taken ("receipts pending for bill"), newest first, keyset on
+-- (created_at, id) DESC. The literal billing predicate is the partial index's own (idx_purchase_grn_to_bill),
+-- so the list is bounded by the open receipts, never by the company's receipt history.
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at
+FROM   purchase.goods_receipts g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    g.billing <> 'billed'
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC

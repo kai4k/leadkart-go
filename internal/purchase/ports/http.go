@@ -46,25 +46,19 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	}
 	s := server{log: log, a: a}
 	pu := permission.IdentityPermissions.Purchase
-	gate := func(name string) func(http.Handler) http.Handler {
-		return authn.RequirePermission(verifier, stampValidator, name)
-	}
-	h := func(name string, fn http.HandlerFunc) http.Handler { return gate(name)(fn) }
 
-	s.supplierRoutes(mux, h, pu.Suppliers.Read, pu.Suppliers.Manage)
-	s.materialRoutes(mux, h, pu.Materials.Read, pu.Materials.Manage)
-	s.orderRoutes(mux, h, pu.Orders.Read, pu.Orders.Manage)
-	s.receiptRoutes(mux, h, pu.Orders.Read, pu.Receipts.Manage)
-	s.billRoutes(mux, h, pu.Bills.Read, pu.Bills.Manage)
-	s.paymentRoutes(mux, h, pu.Payments.Read, pu.Payments.Record)
-	s.debitNoteRoutes(mux, h, pu.Bills.Read, pu.Bills.Manage)
-	s.jobWorkRoutes(mux, h, pu.JobWork.Read, pu.JobWork.Manage)
-	mux.Handle("GET /api/v1/purchase/summary", authn.RequireAnyPermission(verifier, stampValidator,
-		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read, pu.Materials.Read, pu.JobWork.Read)(http.HandlerFunc(s.getSummary)))
+	s.supplierRoutes(mux, verifier, stampValidator)
+	s.materialRoutes(mux, verifier, stampValidator)
+	s.orderRoutes(mux, verifier, stampValidator)
+	s.receiptRoutes(mux, verifier, stampValidator)
+	s.billRoutes(mux, verifier, stampValidator)
+	s.paymentRoutes(mux, verifier, stampValidator)
+	s.debitNoteRoutes(mux, verifier, stampValidator)
+	s.jobWorkRoutes(mux, verifier, stampValidator)
+	summary := authn.RequireAnyPermission(verifier, stampValidator,
+		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read, pu.Materials.Read, pu.JobWork.Read)
+	mux.Handle("GET /api/v1/purchase/summary", summary(http.HandlerFunc(s.getSummary)))
 }
-
-// routeAdder is how an area registers its routes: it wraps a handler in its permission gate.
-type routeAdder = func(permission string, fn http.HandlerFunc) http.Handler
 
 // ----- shared handler helpers ------------------------------------------------------------
 
@@ -141,7 +135,7 @@ func pageQuery(w http.ResponseWriter, r *http.Request) (query.Page, bool) {
 	if !ok {
 		return query.Page{}, false
 	}
-	return query.Page{Cursor: cursor, PageSize: size}, true
+	return query.Page{Cursor: cursor, PageSize: pagination.ClampPageSize(size)}, true
 }
 
 // created answers a create: 201 with the new id, its number and any warnings (ADR 0074's own envelope for a create).

@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
@@ -17,17 +18,20 @@ import (
 //	GET   /api/v1/purchase/orders                          list (keyset; ?view=open|awaiting|<state>&supplier_id=)
 //	GET   /api/v1/purchase/orders/{orderId}                read, with its receipts
 //	PATCH /api/v1/purchase/orders/{orderId}                edit a draft
-//	POST  /api/v1/purchase/orders/{orderId}/place          send it (no approval step)
+//	POST  /api/v1/purchase/orders/{orderId}/placements     send it (no approval step)
 //	POST  /api/v1/purchase/orders/{orderId}/cancel         withdraw before any receipt
-//	POST  /api/v1/purchase/orders/{orderId}/short-close    end an order that will not be filled in full
-func (s server) orderRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
-	mux.Handle("POST /api/v1/purchase/orders", h(manage, s.createOrder))
-	mux.Handle("GET /api/v1/purchase/orders", h(read, s.listOrders))
-	mux.Handle("GET /api/v1/purchase/orders/{orderId}", h(read, s.getOrder))
-	mux.Handle("PATCH /api/v1/purchase/orders/{orderId}", h(manage, s.editOrder))
-	mux.Handle("POST /api/v1/purchase/orders/{orderId}/place", h(manage, s.changeOrder(command.POPlace)))
-	mux.Handle("POST /api/v1/purchase/orders/{orderId}/cancel", h(manage, s.changeOrder(command.POCancel)))
-	mux.Handle("POST /api/v1/purchase/orders/{orderId}/short-close", h(manage, s.changeOrder(command.POShortClose)))
+//	POST  /api/v1/purchase/orders/{orderId}/short-closures end an order that will not be filled in full
+func (s server) orderRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Orders
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	mux.Handle("POST /api/v1/purchase/orders", manage(http.HandlerFunc(s.createOrder)))
+	mux.Handle("GET /api/v1/purchase/orders", read(http.HandlerFunc(s.listOrders)))
+	mux.Handle("GET /api/v1/purchase/orders/{orderId}", read(http.HandlerFunc(s.getOrder)))
+	mux.Handle("PATCH /api/v1/purchase/orders/{orderId}", manage(http.HandlerFunc(s.editOrder)))
+	mux.Handle("POST /api/v1/purchase/orders/{orderId}/placements", manage(s.changeOrder(command.POPlace)))
+	mux.Handle("POST /api/v1/purchase/orders/{orderId}/cancel", manage(s.changeOrder(command.POCancel)))
+	mux.Handle("POST /api/v1/purchase/orders/{orderId}/short-closures", manage(s.changeOrder(command.POShortClose)))
 }
 
 // poHeader turns the request into the command's header, answering 400 for a malformed date.

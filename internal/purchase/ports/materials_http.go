@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -19,18 +20,21 @@ import (
 //	GET   /api/v1/purchase/materials/{materialId}             read
 //	PATCH /api/v1/purchase/materials/{materialId}             update
 //	POST  /api/v1/purchase/materials/{materialId}/deactivate | reactivate
-//	POST  /api/v1/purchase/materials/{materialId}/adjust      count the stock up or down by hand
+//	POST  /api/v1/purchase/materials/{materialId}/adjustments count the stock up or down by hand
 //	GET   /api/v1/purchase/materials/{materialId}/movements   the ledger (keyset)
-func (s server) materialRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
-	mux.Handle("POST /api/v1/purchase/materials", h(manage, s.createMaterial))
-	mux.Handle("GET /api/v1/purchase/materials", h(read, s.listMaterials))
-	mux.Handle("GET /api/v1/purchase/materials/options", h(read, s.materialOptions))
-	mux.Handle("GET /api/v1/purchase/materials/{materialId}", h(read, s.getMaterial))
-	mux.Handle("PATCH /api/v1/purchase/materials/{materialId}", h(manage, s.updateMaterial))
-	mux.Handle("POST /api/v1/purchase/materials/{materialId}/deactivate", h(manage, s.switchMaterial(command.MaterialDeactivate)))
-	mux.Handle("POST /api/v1/purchase/materials/{materialId}/reactivate", h(manage, s.switchMaterial(command.MaterialReactivate)))
-	mux.Handle("POST /api/v1/purchase/materials/{materialId}/adjust", h(manage, s.adjustMaterial))
-	mux.Handle("GET /api/v1/purchase/materials/{materialId}/movements", h(read, s.materialMovements))
+func (s server) materialRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Materials
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	mux.Handle("POST /api/v1/purchase/materials", manage(http.HandlerFunc(s.createMaterial)))
+	mux.Handle("GET /api/v1/purchase/materials", read(http.HandlerFunc(s.listMaterials)))
+	mux.Handle("GET /api/v1/purchase/materials/options", read(http.HandlerFunc(s.materialOptions)))
+	mux.Handle("GET /api/v1/purchase/materials/{materialId}", read(http.HandlerFunc(s.getMaterial)))
+	mux.Handle("PATCH /api/v1/purchase/materials/{materialId}", manage(http.HandlerFunc(s.updateMaterial)))
+	mux.Handle("POST /api/v1/purchase/materials/{materialId}/deactivate", manage(s.switchMaterial(command.MaterialDeactivate)))
+	mux.Handle("POST /api/v1/purchase/materials/{materialId}/reactivate", manage(s.switchMaterial(command.MaterialReactivate)))
+	mux.Handle("POST /api/v1/purchase/materials/{materialId}/adjustments", manage(http.HandlerFunc(s.adjustMaterial)))
+	mux.Handle("GET /api/v1/purchase/materials/{materialId}/movements", read(http.HandlerFunc(s.materialMovements)))
 }
 
 func materialDetailsOf(req MaterialRequest, base material.Details) material.Details {

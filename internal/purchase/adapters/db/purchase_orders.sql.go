@@ -116,6 +116,75 @@ func (q *Queries) InsertPurchaseOrder(ctx context.Context, arg InsertPurchaseOrd
 	return err
 }
 
+const listAwaitingOrdersPage = `-- name: ListAwaitingOrdersPage :many
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
+FROM   purchase.purchase_orders o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+WHERE  o.tenant_id = $1
+AND    o.state IN ('placed', 'part_received')
+AND    ($2::uuid IS NULL OR o.supplier_id = $2::uuid)
+AND    (o.created_at, o.id) < ($3::timestamptz, $4::uuid)
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT  $5
+`
+
+type ListAwaitingOrdersPageParams struct {
+	TenantID        pgtype.UUID
+	SupplierID      pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListAwaitingOrdersPageRow struct {
+	ID           pgtype.UUID
+	NumberSeq    int64
+	SupplierID   pgtype.UUID
+	SupplierName string
+	State        string
+	ExpectedOn   pgtype.Date
+	TotalPaise   int64
+	CreatedAt    pgtype.Timestamptz
+}
+
+// The orders awaiting goods (placed or part received), newest first, keyset on (created_at, id) DESC.
+// The literal state predicate is the partial index's own (idx_purchase_po_awaiting_created): the list is
+// bounded by the open orders, never by the company's order history.
+func (q *Queries) ListAwaitingOrdersPage(ctx context.Context, arg ListAwaitingOrdersPageParams) ([]ListAwaitingOrdersPageRow, error) {
+	rows, err := q.db.Query(ctx, listAwaitingOrdersPage,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAwaitingOrdersPageRow
+	for rows.Next() {
+		var i ListAwaitingOrdersPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.State,
+			&i.ExpectedOn,
+			&i.TotalPaise,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPurchaseOrdersPage = `-- name: ListPurchaseOrdersPage :many
 SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
 FROM   purchase.purchase_orders o

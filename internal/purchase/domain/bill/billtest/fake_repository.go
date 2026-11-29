@@ -45,6 +45,16 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id bill.
 	return b, nil
 }
 
+// ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.
+func (r *FakeRepository) ExistsInvoice(_ context.Context, tenantID tenant.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
+	for _, o := range r.Bills {
+		if o.TenantID() == tenantID && o.SupplierID() == supplierID && o.InvoiceKey() == invoiceKey && o.FiscalYear() == fiscalYear {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // UpdateByID runs the mutator on the stored bill and drains its events.
 func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
 	b, err := r.GetByID(ctx, tenantID, id)

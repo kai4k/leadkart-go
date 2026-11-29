@@ -57,7 +57,9 @@ CREATE TABLE purchase.suppliers (
 );
 -- one LIVE GSTIN per company
 CREATE UNIQUE INDEX uq_purchase_suppliers_live_gstin ON purchase.suppliers (tenant_id, gstin) WHERE gstin IS NOT NULL AND is_active;
-CREATE INDEX idx_purchase_suppliers_tenant_name ON purchase.suppliers (tenant_id, lower(name), id);
+CREATE INDEX idx_purchase_suppliers_tenant_created ON purchase.suppliers (tenant_id, created_at DESC, id DESC);
+-- the picker: active first, then by name
+CREATE INDEX idx_purchase_suppliers_picker ON purchase.suppliers (tenant_id, is_active DESC, lower(name), id);
 
 CREATE TABLE purchase.materials (
     id                uuid        PRIMARY KEY,
@@ -111,8 +113,10 @@ CREATE TABLE purchase.purchase_orders (
 );
 CREATE INDEX idx_purchase_po_tenant_created ON purchase.purchase_orders (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_po_tenant_supplier_created ON purchase.purchase_orders (tenant_id, supplier_id, created_at DESC, id DESC);
--- the open orders (awaiting receipt) are a small slice of the history
+-- the open orders (awaiting receipt) are a small slice of the history: by expected date for the summary,
+-- newest first for the list
 CREATE INDEX idx_purchase_po_awaiting ON purchase.purchase_orders (tenant_id, expected_on NULLS LAST, id) WHERE state IN ('placed','part_received');
+CREATE INDEX idx_purchase_po_awaiting_created ON purchase.purchase_orders (tenant_id, created_at DESC, id DESC) WHERE state IN ('placed','part_received');
 
 CREATE TABLE purchase.goods_receipts (
     id                 uuid        PRIMARY KEY,
@@ -132,7 +136,8 @@ CREATE TABLE purchase.goods_receipts (
 );
 CREATE INDEX idx_purchase_grn_tenant_created ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_grn_po ON purchase.goods_receipts (tenant_id, purchase_order_id) WHERE purchase_order_id IS NOT NULL;
-CREATE INDEX idx_purchase_grn_to_bill ON purchase.goods_receipts (tenant_id, supplier_id, created_at, id) WHERE billing <> 'billed';
+-- receipts pending for bill: a small slice of the history, listed newest first
+CREATE INDEX idx_purchase_grn_to_bill ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC) WHERE billing <> 'billed';
 
 CREATE TABLE purchase.bills (
     id                  uuid        PRIMARY KEY,

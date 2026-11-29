@@ -7,6 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -17,10 +18,13 @@ import (
 //	POST /api/v1/purchase/goods-receipts                 post a receipt (purchase.receipts.manage; without an order also purchase.receipts.direct)
 //	GET  /api/v1/purchase/goods-receipts                 list (keyset; ?to_bill=true&supplier_id=)
 //	GET  /api/v1/purchase/goods-receipts/{receiptId}     read, with the bills that cover it
-func (s server) receiptRoutes(mux *http.ServeMux, h routeAdder, read, manage string) {
-	mux.Handle("POST /api/v1/purchase/goods-receipts", h(manage, s.postReceipt))
-	mux.Handle("GET /api/v1/purchase/goods-receipts", h(read, s.listReceipts))
-	mux.Handle("GET /api/v1/purchase/goods-receipts/{receiptId}", h(read, s.getReceipt))
+func (s server) receiptRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	pu := permission.IdentityPermissions.Purchase
+	read := authn.RequirePermission(verifier, validator, pu.Orders.Read)
+	manage := authn.RequirePermission(verifier, validator, pu.Receipts.Manage)
+	mux.Handle("POST /api/v1/purchase/goods-receipts", manage(http.HandlerFunc(s.postReceipt)))
+	mux.Handle("GET /api/v1/purchase/goods-receipts", read(http.HandlerFunc(s.listReceipts)))
+	mux.Handle("GET /api/v1/purchase/goods-receipts/{receiptId}", read(http.HandlerFunc(s.getReceipt)))
 }
 
 func (s server) readReceipt(ctx context.Context, tid tenant.ID, id string) (GoodsReceiptDto, error) {
