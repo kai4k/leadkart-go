@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/handover"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -13,12 +14,19 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// Handover statuses of [HandoverView.Status] (ADR 0077).
+// Handover statuses of [HandoverView.StatusAt] (ADR 0077).
 const (
 	HandoverRunning    = "running"
 	HandoverDone       = "done"
 	HandoverNeedsOwner = "needs_owner"
+	// HandoverNeedsAttention: a kind has not reported within [HandoverStallAfter] of the hand-over (or
+	// of its latest retry). Terminal until someone retries it (LVR-I4); a late report still settles it.
+	HandoverNeedsAttention = "needs_attention"
 )
+
+// HandoverStallAfter bounds how long a hand-over may read running (common/handover.StallAfter, the one
+// bound the retry uses too).
+const HandoverStallAfter = handover.StallAfter
 
 // handoverKinds are the kinds of work a handover waits on before it is done.
 var handoverKinds = []string{handover.KindLeads, handover.KindTasks}
@@ -41,6 +49,14 @@ type HandoverView struct {
 	Lead            membership.ID
 	MovedReports    []membership.ID
 	RequestsWaiting int
+
+	// CreatedAt is when the deactivation wrote the hand-over, LastRetryAt when it was last retried (zero:
+	// never): the status bound runs from the later. Plan is the plan as the event carried it (JSON), which
+	// a retry re-sends. State is the status a query answered, decided at its own clock ([HandoverView.StatusAt]).
+	CreatedAt   time.Time
+	LastRetryAt time.Time
+	Plan        []byte
+	State       string
 }
 
 // HandoverResultView is one kind's result.
@@ -52,23 +68,35 @@ type HandoverResultView struct {
 	Remaining int
 }
 
-// Status is running until every kind reported, then needs_owner when anything stayed behind,
-// else done.
-func (v HandoverView) Status() string {
-	seen := 0
-	left := false
-	for _, r := range v.Results {
-		if slices.Contains(handoverKinds, r.Kind) {
-			seen++
-		}
-		if r.Remaining > 0 {
-			left = true
+// MissingKinds are the kinds of work that have not reported yet.
+func (v HandoverView) MissingKinds() []string {
+	var out []string
+	for _, k := range handoverKinds {
+		if !slices.ContainsFunc(v.Results, func(r HandoverResultView) bool { return r.Kind == k }) {
+			out = append(out, k)
 		}
 	}
-	switch {
-	case seen < len(handoverKinds):
+	return out
+}
+
+// Reported reports whether every kind of work has reported (the completion's condition).
+func (v HandoverView) Reported() bool { return len(v.MissingKinds()) == 0 }
+
+// StatusAt is the status at now: once every kind reported, needs_owner when anything stayed behind,
+// else done; before that running, until [HandoverStallAfter] has passed since the hand-over (or its
+// latest retry), then needs_attention (LVR-I4: never running for ever).
+func (v HandoverView) StatusAt(now time.Time) string {
+	if !v.Reported() {
+		since := v.CreatedAt
+		if v.LastRetryAt.After(since) {
+			since = v.LastRetryAt
+		}
+		if !since.IsZero() && now.Sub(since) >= HandoverStallAfter {
+			return HandoverNeedsAttention
+		}
 		return HandoverRunning
-	case left:
+	}
+	if slices.ContainsFunc(v.Results, func(r HandoverResultView) bool { return r.Remaining > 0 }) {
 		return HandoverNeedsOwner
 	}
 	return HandoverDone
@@ -94,22 +122,34 @@ type GetHandoversQuery struct {
 }
 
 // GetHandoversHandler answers the latest handovers of a page of members.
-type GetHandoversHandler struct{ reads HandoverReader }
+type GetHandoversHandler struct {
+	reads HandoverReader
+	now   func() time.Time
+}
 
-// NewGetHandoversHandler wires the handler.
-func NewGetHandoversHandler(r HandoverReader) GetHandoversHandler {
+// NewGetHandoversHandler wires the handler. Nil now means time.Now.
+func NewGetHandoversHandler(r HandoverReader, now func() time.Time) GetHandoversHandler {
 	if r == nil {
 		panic("query: NewGetHandoversHandler reader required")
 	}
-	return GetHandoversHandler{reads: r}
+	if now == nil {
+		now = time.Now
+	}
+	return GetHandoversHandler{reads: r, now: now}
 }
 
-// Handle returns the handover of each member that has one, keyed by member. No members, no read.
+// Handle returns the handover of each member that has one, keyed by member, each with its status at
+// the handler's clock. No members, no read.
 func (h GetHandoversHandler) Handle(ctx context.Context, q GetHandoversQuery) (map[membership.ID]*HandoverView, error) {
 	if h.reads == nil || len(q.MembershipIDs) == 0 {
 		return map[membership.ID]*HandoverView{}, nil
 	}
-	return h.reads.LatestOf(ctx, q.TenantID, q.MembershipIDs)
+	out, err := h.reads.LatestOf(ctx, q.TenantID, q.MembershipIDs)
+	now := h.now()
+	for _, v := range out {
+		v.State = v.StatusAt(now)
+	}
+	return out, err
 }
 
 // GetHandoverQuery asks for a member's latest handover.
@@ -119,22 +159,32 @@ type GetHandoverQuery struct {
 }
 
 // GetHandoverHandler answers the latest handover of a member.
-type GetHandoverHandler struct{ reads HandoverReader }
+type GetHandoverHandler struct {
+	reads HandoverReader
+	now   func() time.Time
+}
 
-// NewGetHandoverHandler wires the handler.
-func NewGetHandoverHandler(r HandoverReader) GetHandoverHandler {
+// NewGetHandoverHandler wires the handler. Nil now means time.Now.
+func NewGetHandoverHandler(r HandoverReader, now func() time.Time) GetHandoverHandler {
 	if r == nil {
 		panic("query: NewGetHandoverHandler reader required")
 	}
-	return GetHandoverHandler{reads: r}
+	if now == nil {
+		now = time.Now
+	}
+	return GetHandoverHandler{reads: r, now: now}
 }
 
-// Handle returns the member's latest handover, or nil.
+// Handle returns the member's latest handover with its status at the handler's clock, or nil.
 func (h GetHandoverHandler) Handle(ctx context.Context, q GetHandoverQuery) (*HandoverView, error) {
 	if h.reads == nil { // a composition without handovers (tests) has none to show
 		return nil, nil //nolint:nilnil // (nil, nil) is "no handover" by contract
 	}
-	return h.reads.Latest(ctx, q.TenantID, q.MembershipID)
+	v, err := h.reads.Latest(ctx, q.TenantID, q.MembershipID)
+	if v != nil {
+		v.State = v.StatusAt(h.now())
+	}
+	return v, err
 }
 
 // HandoverPreviewView is what a deactivation would do, for the dialog (ADR 0077).

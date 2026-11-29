@@ -283,6 +283,9 @@ const (
 	// member of the company other than the leaver (ADR 0077). 422 surface; nothing was written.
 	ErrCodeAssigneeNotEligible = "assignee_not_eligible"
 
+	// ErrCodeHandoverNotFound — a retry names a member who has no hand-over (ADR 0077). 404 surface.
+	ErrCodeHandoverNotFound = "handover_not_found"
+
 	// ErrCodeRoleLevelBreaksReporting — re-levelling a role would leave one of
 	// its active holders not strictly junior to their manager, or a direct
 	// report of a holder not strictly junior to the holder (ADR 0069 H3).

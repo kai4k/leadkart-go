@@ -611,6 +611,7 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `PATCH /api/v1/users/{userId}/profile` | `identity.users.update`, or the member's own record (`{userId}`) | honoured; writes allowed |
 | `GET /api/v1/users/{userId}/handover-previews` | `identity.users.deactivate` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `POST /api/v1/users/{userId}/deactivate` | `identity.users.deactivate` | honoured; writes allowed |
+| `POST /api/v1/users/{userId}/handover-retries` | `identity.users.deactivate` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `POST /api/v1/users/{userId}/reactivate` | `identity.users.reactivate` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/roles` | `identity.roles.assign` | honoured; writes allowed |
 | `DELETE /api/v1/users/{userId}/roles/{roleId}` | `identity.roles.revoke` | honoured; writes allowed |

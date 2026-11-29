@@ -287,6 +287,8 @@ type IdentityMemberHandover struct {
 	MovedReportIds         []pgtype.UUID
 	RequestsWaiting        int32
 	ActOperatorID          pgtype.UUID
+	// ADR 0077. The plan the deactivation decided, as the event carried it: a retry re-sends it.
+	Plan []byte
 }
 
 // ADR 0077. What each module did with a handover: one row per kind of work. Written once.
@@ -299,6 +301,16 @@ type IdentityMemberHandoverResult struct {
 	Assigned              int32
 	Remaining             int32
 	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+}
+
+// ADR 0077. A retry of a hand-over that needed attention: who asked and when. Written once.
+type IdentityMemberHandoverRetry struct {
+	ID                    pgtype.UUID
+	HandoverID            pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ActOperatorID         pgtype.UUID
 	CreatedAt             pgtype.Timestamptz
 }
 

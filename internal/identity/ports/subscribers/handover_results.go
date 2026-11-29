@@ -77,7 +77,7 @@ func (h *HandoverResults) insert(ctx context.Context, leaver membership.ID, r co
 		if err != nil {
 			return err
 		}
-		if v == nil || v.ID != r.HandoverID || v.Status() == query.HandoverRunning {
+		if v == nil || v.ID != r.HandoverID || !v.Reported() {
 			return nil // the other kind has not reported yet
 		}
 		ev, err := h.completion(ctx, r, leaver, v)

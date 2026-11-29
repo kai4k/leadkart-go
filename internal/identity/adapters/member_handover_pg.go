@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -17,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
 // MemberHandoverPG is the pgx/sqlc store of leaver handovers (ADR 0077). Every statement joins the
@@ -69,7 +71,15 @@ func reqUUID(raw string) (pgtype.UUID, error) {
 
 // Insert satisfies [command.HandoverStore].
 func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord) error {
+	plan, err := json.Marshal(integrationevents.HandoverPlanOf(h.Plan))
+	if err != nil {
+		return fmt.Errorf("member handover: encode plan: %w", err)
+	}
+	if h.Plan.IsZero() {
+		plan = []byte("{}")
+	}
 	p := db.InsertMemberHandoverParams{
+		Plan: plan,
 		Reason: h.Reason, WorkTo: string(h.WorkTo),
 		ReportsMoved: int32(h.ReportsMoved), ReportsSkipped: int32(h.ReportsSkipped), //nolint:gosec // bounded by a company's size
 		RequestsCancelled: int32(h.RequestsCancelled), //nolint:gosec // bounded by a member's open requests
@@ -84,7 +94,6 @@ func (s *MemberHandoverPG) Insert(ctx context.Context, h command.HandoverRecord)
 		}
 		p.MovedReportIds = append(p.MovedReportIds, moved)
 	}
-	var err error
 	for _, f := range []struct {
 		raw string
 		dst *pgtype.UUID
@@ -144,22 +153,83 @@ func (s *MemberHandoverPG) InsertResult(ctx context.Context, r command.HandoverR
 	return rows == 1, nil
 }
 
-func handoverViewOf(row db.IdentityMemberHandover) *query.HandoverView {
+// handoverRow is the columns both latest-handover reads answer (sqlc gives each its own row type).
+type handoverRow struct {
+	id, createdBy, lead, target, reportsTo                 pgtype.UUID
+	workTo                                                 string
+	reportsMoved, reportsSkipped, cancelled, waiting       int32
+	movedReports                                           []pgtype.UUID
+	createdAt, lastRetryAt                                 pgtype.Timestamptz
+	plan                                                   []byte
+}
+
+func handoverViewOf(row handoverRow) *query.HandoverView {
 	v := &query.HandoverView{
-		ID: pgconv.UUIDFromPg(row.ID).String(), WorkTo: membership.HandoverTo(row.WorkTo),
-		RequestedBy:       idOrZero[membership.ID](row.CreatedByMembershipID),
-		Lead:              idOrZero[membership.ID](row.LeadMembershipID),
-		WorkTarget:        idOrZero[membership.ID](row.WorkTargetMembershipID),
-		ReportsTo:         idOrZero[membership.ID](row.ReportsToMembershipID),
-		ReportsMoved:      int(row.ReportsMoved),
-		ReportsSkipped:    int(row.ReportsSkipped),
-		RequestsCancelled: int(row.RequestsCancelled),
-		RequestsWaiting:   int(row.RequestsWaiting),
+		ID: pgconv.UUIDFromPg(row.id).String(), WorkTo: membership.HandoverTo(row.workTo),
+		RequestedBy:       idOrZero[membership.ID](row.createdBy),
+		Lead:              idOrZero[membership.ID](row.lead),
+		WorkTarget:        idOrZero[membership.ID](row.target),
+		ReportsTo:         idOrZero[membership.ID](row.reportsTo),
+		ReportsMoved:      int(row.reportsMoved),
+		ReportsSkipped:    int(row.reportsSkipped),
+		RequestsCancelled: int(row.cancelled),
+		RequestsWaiting:   int(row.waiting),
+		CreatedAt:         pgconv.TimeFromPg(row.createdAt),
+		LastRetryAt:       pgconv.TimeFromPg(row.lastRetryAt),
+		Plan:              row.plan,
 	}
-	for _, id := range row.MovedReportIds {
+	for _, id := range row.movedReports {
 		v.MovedReports = append(v.MovedReports, idOrZero[membership.ID](id))
 	}
 	return v
+}
+
+// LatestForRetry satisfies [command.HandoverRetryReader]: the member's latest hand-over as a retry
+// needs it, from the same two reads as [MemberHandoverPG.Latest].
+func (s *MemberHandoverPG) LatestForRetry(ctx context.Context, tenantID tenant.ID, id membership.ID) (*command.HandoverToRetry, error) {
+	v, err := s.Latest(ctx, tenantID, id)
+	if err != nil || v == nil {
+		return nil, err
+	}
+	since := v.CreatedAt
+	if v.LastRetryAt.After(since) {
+		since = v.LastRetryAt
+	}
+	return &command.HandoverToRetry{ID: v.ID, Plan: v.Plan, Missing: v.MissingKinds(), Since: since}, nil
+}
+
+var _ command.HandoverRetryReader = (*MemberHandoverPG)(nil)
+
+// InsertRetry satisfies [command.HandoverStore].
+func (s *MemberHandoverPG) InsertRetry(ctx context.Context, r command.HandoverRetry) error {
+	p := db.InsertMemberHandoverRetryParams{CreatedAt: pgconv.PgRequiredTimestamp(r.At)}
+	var err error
+	for _, f := range []struct {
+		raw string
+		dst *pgtype.UUID
+		req bool
+	}{
+		{r.ID, &p.ID, true}, {r.HandoverID, &p.HandoverID, true}, {r.TenantID.String(), &p.TenantID, true},
+		{r.RequestedBy.String(), &p.CreatedByMembershipID, false}, {r.OperatorPersonID.String(), &p.ActOperatorID, false},
+	} {
+		if f.req {
+			*f.dst, err = reqUUID(f.raw)
+		} else {
+			*f.dst, err = optUUID(f.raw)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.run(ctx, r.TenantID, func(q *db.Queries) error {
+		if qerr := q.LockMemberHandover(ctx, p.HandoverID); qerr != nil {
+			return qerr
+		}
+		return q.InsertMemberHandoverRetry(ctx, p)
+	}); err != nil {
+		return fmt.Errorf("member handover: insert retry: %w", err)
+	}
+	return nil
 }
 
 func handoverResultView(kind string, target pgtype.UUID, chosen string, assigned, remaining int32) query.HandoverResultView {
@@ -195,7 +265,12 @@ func (s *MemberHandoverPG) LatestOf(ctx context.Context, tenantID tenant.ID, ids
 		handovers := make([]pgtype.UUID, 0, len(rows))
 		byHandover := make(map[string]*query.HandoverView, len(rows))
 		for _, row := range rows {
-			v := handoverViewOf(row)
+			v := handoverViewOf(handoverRow{
+				id: row.ID, createdBy: row.CreatedByMembershipID, lead: row.LeadMembershipID, target: row.WorkTargetMembershipID,
+				reportsTo: row.ReportsToMembershipID, workTo: row.WorkTo, reportsMoved: row.ReportsMoved, reportsSkipped: row.ReportsSkipped,
+				cancelled: row.RequestsCancelled, waiting: row.RequestsWaiting, movedReports: row.MovedReportIds,
+				createdAt: row.CreatedAt, lastRetryAt: row.LastRetryAt, plan: row.Plan,
+			})
 			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = v
 			byHandover[v.ID] = v
 			handovers = append(handovers, row.ID)
@@ -239,7 +314,12 @@ func (s *MemberHandoverPG) Latest(ctx context.Context, tenantID tenant.ID, id me
 		if qerr != nil {
 			return qerr
 		}
-		v := handoverViewOf(row)
+		v := handoverViewOf(handoverRow{
+			id: row.ID, createdBy: row.CreatedByMembershipID, lead: row.LeadMembershipID, target: row.WorkTargetMembershipID,
+			reportsTo: row.ReportsToMembershipID, workTo: row.WorkTo, reportsMoved: row.ReportsMoved, reportsSkipped: row.ReportsSkipped,
+			cancelled: row.RequestsCancelled, waiting: row.RequestsWaiting, movedReports: row.MovedReportIds,
+			createdAt: row.CreatedAt, lastRetryAt: row.LastRetryAt, plan: row.Plan,
+		})
 		for _, r := range res {
 			v.Results = append(v.Results, handoverResultView(r.Kind, r.TargetMembershipID, r.Chosen, r.Assigned, r.Remaining))
 		}

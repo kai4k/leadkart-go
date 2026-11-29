@@ -10,6 +10,7 @@
 package adapters_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
 func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
@@ -49,6 +51,7 @@ func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
 		ID: id, TenantID: tnA, MembershipID: leaver, RequestedBy: admin, Reason: "Left the company: resigned",
 		WorkTo: membership.HandoverToAuto, WorkTarget: lead, ReportsTo: lead, ReportsMoved: 2, ReportsSkipped: 1, RequestsCancelled: 3,
 		Lead: lead, MovedReports: []membership.ID{lead, admin}, RequestsWaiting: 4, At: at,
+		Plan: membership.HandoverPlan{ID: id, To: membership.HandoverToAuto, Target: lead, Manager: lead, Reason: "Left the company: resigned", RequestedBy: admin},
 	}))
 
 	got, err := store.Latest(ctxA, tnA, leaver)
@@ -64,7 +67,16 @@ func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
 	require.Equal(t, lead, got.Lead)
 	require.Equal(t, []membership.ID{lead, admin}, got.MovedReports)
 	require.Equal(t, 4, got.RequestsWaiting)
-	require.Equal(t, query.HandoverRunning, got.Status(), "no module has reported")
+	require.Equal(t, query.HandoverRunning, got.StatusAt(at.Add(time.Minute)), "no module has reported")
+	require.Equal(t, query.HandoverNeedsAttention, got.StatusAt(at.Add(time.Hour)), "and none did within the bound (LVR-I4)")
+	var kept integrationevents.MemberHandoverPlan
+	require.NoError(t, json.Unmarshal(got.Plan, &kept))
+	require.Equal(t, lead.String(), kept.ManagerMembershipID.String(), "the plan is kept for a retry")
+	require.Equal(t, id, kept.HandoverID.String())
+	retry, err := store.LatestForRetry(ctxA, tnA, leaver)
+	require.NoError(t, err)
+	require.Equal(t, []string{"leads", "tasks"}, retry.Missing)
+	require.Equal(t, at, retry.Since.UTC())
 
 	leads := command.HandoverResult{HandoverID: id, TenantID: tnA, Kind: command.HandoverKindLeads, Target: lead, Chosen: "auto", Assigned: 40, Remaining: 0, At: at}
 	stored, err := store.InsertResult(ctxA, leads)
@@ -77,13 +89,13 @@ func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Results, 1)
 	require.Equal(t, 40, got.Results[0].Assigned, "the first result stands")
-	require.Equal(t, query.HandoverRunning, got.Status(), "tasks have not reported")
+	require.Equal(t, query.HandoverRunning, got.StatusAt(at), "tasks have not reported")
 
 	_, err = store.InsertResult(ctxA, command.HandoverResult{HandoverID: id, TenantID: tnA, Kind: command.HandoverKindTasks, Chosen: "fallback", Remaining: 2, At: at})
 	require.NoError(t, err)
 	got, err = store.Latest(ctxA, tnA, leaver)
 	require.NoError(t, err)
-	require.Equal(t, query.HandoverNeedsOwner, got.Status(), "records stayed behind")
+	require.Equal(t, query.HandoverNeedsOwner, got.StatusAt(at.Add(48*time.Hour)), "records stayed behind, whenever they reported")
 
 	other, err := store.Latest(ctxB, tnB, leaver)
 	require.NoError(t, err)

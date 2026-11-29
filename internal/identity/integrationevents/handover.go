@@ -1,6 +1,7 @@
 package integrationevents
 
 import (
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,8 +49,37 @@ func (e MemberHandoverCompletedV1) OccurredAt() time.Time { return e.OccurredAtU
 // TenantID satisfies [TenantScoped].
 func (e MemberHandoverCompletedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// MemberHandoverRequestedV1 — an admin retried a leaver's hand-over that needed attention (a kind of
+// work had not reported within its bound, ADR 0077, LVR-I4): it re-sends the plan the deactivation
+// stored to the kinds that never reported (Kinds). The modules run it as they ran the deactivation's
+// plan (replay-safe: what already moved is not moved again, and the counts are the batch's). RetriedBy
+// is the admin (nil when platform staff retried). Wire alias: `identity.member_handover_requested.v1`.
+type MemberHandoverRequestedV1 struct {
+	HandoverID    uuid.UUID          `json:"handover_id"`
+	TenantIDClaim uuid.UUID          `json:"tenant_id"`
+	MembershipID  uuid.UUID          `json:"membership_id"`
+	Kinds         []string           `json:"kinds"`
+	Plan          MemberHandoverPlan `json:"plan"`
+	RetriedBy     uuid.UUID          `json:"retried_by,omitzero"`
+	OccurredAtUTC time.Time          `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MemberHandoverRequestedV1) Topic() string { return "identity.member_handover_requested.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MemberHandoverRequestedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MemberHandoverRequestedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+// Wants reports whether the retry asks the module that owns kind to run again.
+func (e MemberHandoverRequestedV1) Wants(kind string) bool { return slices.Contains(e.Kinds, kind) }
+
 var (
 	_ TenantScoped = MemberHandoverCompletedV1{}
+	_ TenantScoped = MemberHandoverRequestedV1{}
 
 	_ = register(MemberHandoverCompletedV1{})
+	_ = register(MemberHandoverRequestedV1{})
 )

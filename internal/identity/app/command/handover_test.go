@@ -20,7 +20,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
-type recordingHandoverStore struct{ rows []command.HandoverRecord }
+type recordingHandoverStore struct {
+	rows    []command.HandoverRecord
+	retries []command.HandoverRetry
+}
+
+func (s *recordingHandoverStore) InsertRetry(_ context.Context, r command.HandoverRetry) error {
+	s.retries = append(s.retries, r)
+	return nil
+}
 
 func (s *recordingHandoverStore) Insert(_ context.Context, h command.HandoverRecord) error {
 	s.rows = append(s.rows, h)

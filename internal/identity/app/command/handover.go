@@ -75,6 +75,19 @@ type HandoverRecord struct {
 	// OperatorPersonID is the platform person who deactivated when platform staff did (RequestedBy is
 	// then empty): the platform's own trail of who started the handover.
 	OperatorPersonID person.ID
+	// Plan is the plan the event carried, kept so a retry can re-send it (LVR-I4).
+	Plan membership.HandoverPlan
+	At   time.Time
+}
+
+// HandoverRetry is one retry of a hand-over that needed attention (identity.member_handover_retries).
+type HandoverRetry struct {
+	ID         string
+	HandoverID string
+	TenantID   tenant.ID
+	// RequestedBy is the admin who retried; OperatorPersonID the platform person when staff did.
+	RequestedBy      membership.ID
+	OperatorPersonID person.ID
 	At               time.Time
 }
 
@@ -97,6 +110,9 @@ type HandoverStore interface {
 	// (a redelivered event) or the handover is unknown. In a unit of work, the results of one handover
 	// are stored one at a time until it ends (LVR-I3): a read after it sees every result stored before.
 	InsertResult(ctx context.Context, r HandoverResult) (stored bool, err error)
+	// InsertRetry records a retry and, in the caller's unit of work, holds the hand-over's lock (the
+	// one InsertResult takes) until it ends: two retries at once re-send the plan once.
+	InsertRetry(ctx context.Context, r HandoverRetry) error
 }
 
 // HandoverEventEnqueuer writes the events no aggregate carries (identity.member_handover_completed.v1)

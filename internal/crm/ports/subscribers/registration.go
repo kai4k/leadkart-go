@@ -17,7 +17,8 @@ func Handlers(ingest *PurchasedLeadIngestor, callback *CallbackReminderCreator, 
 	var handlers []cqrs.EventHandler
 	for _, h := range handover {
 		if h != nil {
-			handlers = append(handlers, cqrs.NewEventHandler(HandlerMemberHandover, h.Handle))
+			handlers = append(handlers, cqrs.NewEventHandler(HandlerMemberHandover, h.Handle),
+				cqrs.NewEventHandler(HandlerMemberHandoverRetry, h.HandleRetry))
 		}
 	}
 	if ingest != nil {

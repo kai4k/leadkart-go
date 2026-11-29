@@ -50,9 +50,9 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 
 	old, newest, other := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
 	for _, h := range []command.HandoverRecord{
-		{ID: old, TenantID: tnA, MembershipID: first, Reason: "first stint", WorkTo: membership.HandoverToManager, WorkTarget: lead, At: at},
-		{ID: newest, TenantID: tnA, MembershipID: first, Reason: "second stint", WorkTo: membership.HandoverToAuto, WorkTarget: lead, At: at.Add(time.Hour)},
-		{ID: other, TenantID: tnA, MembershipID: second, Reason: "left", WorkTo: membership.HandoverToManager, WorkTarget: lead, At: at},
+		{ID: old, TenantID: tnA, MembershipID: first, RequestedBy: lead, Reason: "first stint", WorkTo: membership.HandoverToManager, WorkTarget: lead, At: at},
+		{ID: newest, TenantID: tnA, MembershipID: first, RequestedBy: lead, Reason: "second stint", WorkTo: membership.HandoverToAuto, WorkTarget: lead, At: at.Add(time.Hour)},
+		{ID: other, TenantID: tnA, MembershipID: second, RequestedBy: lead, Reason: "left", WorkTo: membership.HandoverToManager, WorkTarget: lead, At: at},
 	} {
 		require.NoError(t, store.Insert(ctxA, h))
 	}
@@ -71,10 +71,21 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 	require.Len(t, got, 2, "only the members that have a handover")
 	require.Equal(t, newest, got[first].ID, "the newest of two handovers")
 	require.Len(t, got[first].Results, 2)
-	require.Equal(t, query.HandoverNeedsOwner, got[first].Status(), "tasks stayed behind")
+	require.Equal(t, query.HandoverNeedsOwner, got[first].StatusAt(at.Add(2*time.Hour)), "tasks stayed behind")
+	require.Equal(t, at.Add(time.Hour), got[first].CreatedAt.UTC())
+	require.True(t, got[first].LastRetryAt.IsZero(), "never retried")
 	require.Equal(t, other, got[second].ID)
 	require.Len(t, got[second].Results, 1, "each handover keeps its own results")
 	require.NotContains(t, got, stayed)
+
+	// LVR-I4: a retry is a row of its own and the latest reads carry when it was made; LVR-M6: a hand-over
+	// names exactly one actor
+	require.NoError(t, store.InsertRetry(ctxA, command.HandoverRetry{ID: ids.NewV7().String(), HandoverID: newest, TenantID: tnA, RequestedBy: lead, At: at.Add(3 * time.Hour)}))
+	retried, err := store.Latest(ctxA, tnA, first)
+	require.NoError(t, err)
+	require.Equal(t, at.Add(3*time.Hour), retried.LastRetryAt.UTC())
+	require.Error(t, store.Insert(ctxA, command.HandoverRecord{ID: ids.NewV7().String(), TenantID: tnA, MembershipID: stayed, Reason: "nobody", WorkTo: membership.HandoverToManager, At: at}),
+		"a hand-over with neither the admin nor an operator is refused by the CHECK")
 
 	none, err := store.LatestOf(tenancy.WithID(t.Context(), tenancy.ID(tnB.String())), tnB, []membership.ID{first, second})
 	require.NoError(t, err)
@@ -92,6 +103,7 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.member_handover_retries WHERE tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM identity.member_handover_results WHERE tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM identity.member_handovers WHERE tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`)
 		_, _ = owner.Exec(done, `ANALYZE identity.member_handovers`)
@@ -101,10 +113,17 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// 20 companies x 1,500 handovers over 1,000 members each (a few left twice)
-	_, err = owner.Exec(ctx, `INSERT INTO identity.member_handovers (id, tenant_id, membership_id, reason, work_to, created_at)
+	_, err = owner.Exec(ctx, `INSERT INTO identity.member_handovers (id, tenant_id, membership_id, created_by_membership_id, reason, work_to, created_at)
 		SELECT md5('hh' || g)::uuid, md5('hx' || (g % 20))::uuid, md5('hm' || (g % 20) || '-' || (g % 1000))::uuid,
-		       'Left', 'manager', now() - (g || ' minutes')::interval
+		       md5('ha' || (g % 20))::uuid, 'Left', 'manager', now() - (g || ' minutes')::interval
 		FROM generate_series(1, 30000) g`)
+	require.NoError(t, err)
+	// one hand-over in ten was retried once (LVR-I4): the latest reads carry when
+	_, err = owner.Exec(ctx, `INSERT INTO identity.member_handover_retries (id, handover_id, tenant_id, created_by_membership_id, created_at)
+		SELECT md5('hr' || g)::uuid, md5('hh' || g)::uuid, md5('hx' || (g % 20))::uuid, md5('ha' || (g % 20))::uuid, now()
+		FROM generate_series(1, 30000) g WHERE g % 10 = 0`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE identity.member_handover_retries`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO identity.member_handover_results (handover_id, tenant_id, kind, chosen, assigned, remaining, created_at)
 		SELECT md5('hh' || g)::uuid, md5('hx' || (g % 20))::uuid, k, 'manager', 3, 0, now()
@@ -129,16 +148,18 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 	require.NotEmpty(t, members)
 	handovers := []string{uuid.NewString(), uuid.NewString()}
 
+	latest := []string{"idx_member_handover_retries_handover", "idx_member_handovers_member"} // the handover, then its latest retry
 	for _, tc := range []struct {
-		name, query, arg, index string
-		args                    map[string]any
+		name, query, arg string
+		indexes          []string
+		args             map[string]any
 	}{
-		{"the latest handovers of a page", "ListLatestMemberHandovers", "membership_ids", "idx_member_handovers_member", map[string]any{"membership_ids": members}},
-		{"their results", "ListMemberHandoverResultsOf", "handover_ids", "member_handover_results_pkey", map[string]any{"handover_ids": handovers}},
+		{"the latest handovers of a page", "ListLatestMemberHandovers", "membership_ids", latest, map[string]any{"membership_ids": members}},
+		{"their results", "ListMemberHandoverResultsOf", "handover_ids", []string{"member_handover_results_pkey"}, map[string]any{"handover_ids": handovers}},
 		// LVR-M5: the leaver's detail page and the results subscriber read one member's latest handover
 		// and one handover's results
-		{"one member's latest handover", "GetLatestMemberHandover", "membership_id", "idx_member_handovers_member", map[string]any{"membership_id": members[0]}},
-		{"one handover's results", "ListMemberHandoverResults", "handover_id", "member_handover_results_pkey", map[string]any{"handover_id": handovers[0]}},
+		{"one member's latest handover", "GetLatestMemberHandover", "membership_id", latest, map[string]any{"membership_id": members[0]}},
+		{"one handover's results", "ListMemberHandoverResults", "handover_id", []string{"member_handover_results_pkey"}, map[string]any{"handover_id": handovers[0]}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/member_handovers.sql", tc.query)
 		args := st.Args(nil, map[string]any{"tenant_id": tenantID.String(), tc.arg: tc.args[tc.arg]})
@@ -151,7 +172,7 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 			got, err := plan(tx)
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
-			require.Equal(t, []string{tc.index}, pgtest.IndexNames(got), "%s (%s) plan:\n%s", tc.name, mode, got)
+			require.Equal(t, tc.indexes, pgtest.IndexNames(got), "%s (%s) plan:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, "Seq Scan", "%s (%s) scans the table", tc.name, mode)
 		}
 	}

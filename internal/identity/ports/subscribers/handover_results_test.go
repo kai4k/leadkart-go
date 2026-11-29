@@ -36,6 +36,8 @@ func (f *fakeResults) InsertResult(_ context.Context, r command.HandoverResult) 
 
 func (f *fakeResults) Insert(context.Context, command.HandoverRecord) error { return nil }
 
+func (f *fakeResults) InsertRetry(context.Context, command.HandoverRetry) error { return nil }
+
 func (f *fakeResults) Latest(context.Context, tenant.ID, membership.ID) (*query.HandoverView, error) {
 	return f.view, nil
 }

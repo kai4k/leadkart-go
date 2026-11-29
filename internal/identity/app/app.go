@@ -53,6 +53,7 @@ type Commands struct {
 	// User (Membership) management.
 	UpdateUserProfile              command.UpdateUserProfileHandler
 	DeactivateUser                 command.DeactivateUserHandler
+	RetryHandover                  command.RetryHandoverHandler
 	ReactivateUser                 command.ReactivateUserHandler
 	AssignUserRole                 command.AssignUserRoleHandler
 	RevokeUserRole                 command.RevokeUserRoleHandler

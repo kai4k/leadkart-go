@@ -40,6 +40,12 @@ const (
 	ChosenFallback = "fallback"
 )
 
+// StallAfter bounds how long a hand-over may wait for a module's result: a small book moves in seconds
+// and a large one (500 records per transaction) in well under a minute, so a kind that has not reported
+// after a quarter of an hour has stopped (a dead-lettered event, a handler that cannot run), not slowed
+// down. The hand-over then needs attention and may be retried (LVR-I4).
+const StallAfter = 15 * time.Minute
+
 // ErrIneligible is what a [Mover] answers when the receiver cannot take the work (they left, lost the
 // permission or the caller's scope no longer reaches them): the chain moves on to the next receiver.
 var ErrIneligible = errors.New("handover: the receiver cannot take the work")

@@ -21,7 +21,8 @@ func Handlers(callLogged *CallLoggedSubscriber, leadConverted *LeadConvertedSubs
 	var handlers []cqrs.EventHandler
 	for _, h := range handover {
 		if h != nil {
-			handlers = append(handlers, cqrs.NewEventHandler(HandlerMemberHandover, h.Handle))
+			handlers = append(handlers, cqrs.NewEventHandler(HandlerMemberHandover, h.Handle),
+				cqrs.NewEventHandler(HandlerMemberHandoverRetry, h.HandleRetry))
 		}
 	}
 	if callLogged != nil {

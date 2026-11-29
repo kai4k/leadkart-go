@@ -12,13 +12,16 @@ import (
 )
 
 const getLatestMemberHandover = `-- name: GetLatestMemberHandover :many
-SELECT id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
-       work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
-FROM   identity.member_handovers
-WHERE  tenant_id = $1::uuid
-  AND  membership_id = $2::uuid
-ORDER  BY created_at DESC, id DESC
+SELECT h.id, h.tenant_id, h.membership_id, h.created_by_membership_id, h.reason, h.work_to,
+       h.work_target_membership_id, h.reports_to_membership_id, h.reports_moved, h.reports_skipped,
+       h.requests_cancelled, h.created_at, h.lead_membership_id, h.moved_report_ids, h.requests_waiting, h.act_operator_id, h.plan,
+       (SELECT r.created_at FROM identity.member_handover_retries r
+        WHERE  r.tenant_id = h.tenant_id AND r.handover_id = h.id
+        ORDER  BY r.created_at DESC LIMIT 1)::timestamptz AS last_retry_at
+FROM   identity.member_handovers h
+WHERE  h.tenant_id = $1::uuid
+  AND  h.membership_id = $2::uuid
+ORDER  BY h.created_at DESC, h.id DESC
 LIMIT  1
 `
 
@@ -27,16 +30,38 @@ type GetLatestMemberHandoverParams struct {
 	MembershipID pgtype.UUID
 }
 
-// A leaver's latest handover (zero or one row); idx_member_handovers_member.
-func (q *Queries) GetLatestMemberHandover(ctx context.Context, arg GetLatestMemberHandoverParams) ([]IdentityMemberHandover, error) {
+type GetLatestMemberHandoverRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	MembershipID           pgtype.UUID
+	CreatedByMembershipID  pgtype.UUID
+	Reason                 string
+	WorkTo                 string
+	WorkTargetMembershipID pgtype.UUID
+	ReportsToMembershipID  pgtype.UUID
+	ReportsMoved           int32
+	ReportsSkipped         int32
+	RequestsCancelled      int32
+	CreatedAt              pgtype.Timestamptz
+	LeadMembershipID       pgtype.UUID
+	MovedReportIds         []pgtype.UUID
+	RequestsWaiting        int32
+	ActOperatorID          pgtype.UUID
+	Plan                   []byte
+	LastRetryAt            pgtype.Timestamptz
+}
+
+// A leaver's latest handover (zero or one row), idx_member_handovers_member, with when it was last
+// retried (idx_member_handover_retries_handover; NULL: never).
+func (q *Queries) GetLatestMemberHandover(ctx context.Context, arg GetLatestMemberHandoverParams) ([]GetLatestMemberHandoverRow, error) {
 	rows, err := q.db.Query(ctx, getLatestMemberHandover, arg.TenantID, arg.MembershipID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []IdentityMemberHandover
+	var items []GetLatestMemberHandoverRow
 	for rows.Next() {
-		var i IdentityMemberHandover
+		var i GetLatestMemberHandoverRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -54,6 +79,8 @@ func (q *Queries) GetLatestMemberHandover(ctx context.Context, arg GetLatestMemb
 			&i.MovedReportIds,
 			&i.RequestsWaiting,
 			&i.ActOperatorID,
+			&i.Plan,
+			&i.LastRetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -70,8 +97,8 @@ const insertMemberHandover = `-- name: InsertMemberHandover :exec
 INSERT INTO identity.member_handovers (
     id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
     work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+    requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id, plan
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 `
 
 type InsertMemberHandoverParams struct {
@@ -91,9 +118,11 @@ type InsertMemberHandoverParams struct {
 	MovedReportIds         []pgtype.UUID
 	RequestsWaiting        int32
 	ActOperatorID          pgtype.UUID
+	Plan                   []byte
 }
 
-// Leaver handovers (ADR 0077): identity.member_handovers and identity.member_handover_results.
+// Leaver handovers (ADR 0077): identity.member_handovers, identity.member_handover_results and
+// identity.member_handover_retries.
 // Written once, in the transaction of the deactivation that carried the plan.
 func (q *Queries) InsertMemberHandover(ctx context.Context, arg InsertMemberHandoverParams) error {
 	_, err := q.db.Exec(ctx, insertMemberHandover,
@@ -113,6 +142,7 @@ func (q *Queries) InsertMemberHandover(ctx context.Context, arg InsertMemberHand
 		arg.MovedReportIds,
 		arg.RequestsWaiting,
 		arg.ActOperatorID,
+		arg.Plan,
 	)
 	return err
 }
@@ -161,15 +191,47 @@ func (q *Queries) InsertMemberHandoverResult(ctx context.Context, arg InsertMemb
 	return result.RowsAffected(), nil
 }
 
+const insertMemberHandoverRetry = `-- name: InsertMemberHandoverRetry :exec
+INSERT INTO identity.member_handover_retries (id, handover_id, tenant_id, created_by_membership_id, act_operator_id, created_at)
+VALUES ($1::uuid, $2::uuid, $3::uuid,
+        $4::uuid, $5::uuid, $6::timestamptz)
+`
+
+type InsertMemberHandoverRetryParams struct {
+	ID                    pgtype.UUID
+	HandoverID            pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ActOperatorID         pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+}
+
+// LVR-I4: one retry of a hand-over that needed attention, written once: who asked (the admin, or the
+// operator for platform staff: exactly one, by CHECK) and when (the status bound restarts from it).
+func (q *Queries) InsertMemberHandoverRetry(ctx context.Context, arg InsertMemberHandoverRetryParams) error {
+	_, err := q.db.Exec(ctx, insertMemberHandoverRetry,
+		arg.ID,
+		arg.HandoverID,
+		arg.TenantID,
+		arg.CreatedByMembershipID,
+		arg.ActOperatorID,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listLatestMemberHandovers = `-- name: ListLatestMemberHandovers :many
-SELECT DISTINCT ON (membership_id)
-       id, tenant_id, membership_id, created_by_membership_id, reason, work_to,
-       work_target_membership_id, reports_to_membership_id, reports_moved, reports_skipped,
-       requests_cancelled, created_at, lead_membership_id, moved_report_ids, requests_waiting, act_operator_id
-FROM   identity.member_handovers
-WHERE  tenant_id = $1::uuid
-  AND  membership_id = ANY($2::uuid[])
-ORDER  BY membership_id, created_at DESC, id DESC
+SELECT DISTINCT ON (h.membership_id)
+       h.id, h.tenant_id, h.membership_id, h.created_by_membership_id, h.reason, h.work_to,
+       h.work_target_membership_id, h.reports_to_membership_id, h.reports_moved, h.reports_skipped,
+       h.requests_cancelled, h.created_at, h.lead_membership_id, h.moved_report_ids, h.requests_waiting, h.act_operator_id, h.plan,
+       (SELECT r.created_at FROM identity.member_handover_retries r
+        WHERE  r.tenant_id = h.tenant_id AND r.handover_id = h.id
+        ORDER  BY r.created_at DESC LIMIT 1)::timestamptz AS last_retry_at
+FROM   identity.member_handovers h
+WHERE  h.tenant_id = $1::uuid
+  AND  h.membership_id = ANY($2::uuid[])
+ORDER  BY h.membership_id, h.created_at DESC, h.id DESC
 `
 
 type ListLatestMemberHandoversParams struct {
@@ -177,18 +239,40 @@ type ListLatestMemberHandoversParams struct {
 	MembershipIds []pgtype.UUID
 }
 
+type ListLatestMemberHandoversRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	MembershipID           pgtype.UUID
+	CreatedByMembershipID  pgtype.UUID
+	Reason                 string
+	WorkTo                 string
+	WorkTargetMembershipID pgtype.UUID
+	ReportsToMembershipID  pgtype.UUID
+	ReportsMoved           int32
+	ReportsSkipped         int32
+	RequestsCancelled      int32
+	CreatedAt              pgtype.Timestamptz
+	LeadMembershipID       pgtype.UUID
+	MovedReportIds         []pgtype.UUID
+	RequestsWaiting        int32
+	ActOperatorID          pgtype.UUID
+	Plan                   []byte
+	LastRetryAt            pgtype.Timestamptz
+}
+
 // The latest handover of each of a page of members, in one read (the member list's "Work waiting" flag):
 // the (tenant_id, membership_id, created_at DESC, id DESC) index walks each listed member's handovers
-// newest first and DISTINCT ON keeps the first of each. One row per member that has a handover.
-func (q *Queries) ListLatestMemberHandovers(ctx context.Context, arg ListLatestMemberHandoversParams) ([]IdentityMemberHandover, error) {
+// newest first and DISTINCT ON keeps the first of each. One row per member that has a handover, with
+// when it was last retried (idx_member_handover_retries_handover).
+func (q *Queries) ListLatestMemberHandovers(ctx context.Context, arg ListLatestMemberHandoversParams) ([]ListLatestMemberHandoversRow, error) {
 	rows, err := q.db.Query(ctx, listLatestMemberHandovers, arg.TenantID, arg.MembershipIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []IdentityMemberHandover
+	var items []ListLatestMemberHandoversRow
 	for rows.Next() {
-		var i IdentityMemberHandover
+		var i ListLatestMemberHandoversRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -206,6 +290,8 @@ func (q *Queries) ListLatestMemberHandovers(ctx context.Context, arg ListLatestM
 			&i.MovedReportIds,
 			&i.RequestsWaiting,
 			&i.ActOperatorID,
+			&i.Plan,
+			&i.LastRetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -334,6 +420,7 @@ SELECT pg_advisory_xact_lock(hashtextextended('identity.member_handover:' || $1:
 // has reported. Under READ COMMITTED each would see only its own uncommitted row, so neither would emit
 // the completion. This transaction-scoped advisory lock (the handover row is insert-only: no UPDATE
 // policy to take a row lock with) makes the second wait for the first to commit; its read then sees both.
+// A retry takes it too, so two admins retrying at once send the plan once.
 func (q *Queries) LockMemberHandover(ctx context.Context, handoverID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockMemberHandover, handoverID)
 	return err

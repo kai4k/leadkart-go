@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -96,7 +97,7 @@ func projectHandoverToDto(v *query.HandoverView) *UserHandoverDto {
 		return nil
 	}
 	out := &UserHandoverDto{
-		ID: v.ID, Status: v.Status(), RequestsCancelled: v.RequestsCancelled,
+		ID: v.ID, Status: v.State, RequestsCancelled: v.RequestsCancelled,
 		Reports: HandoverReportsDto{To: v.ReportsTo.String(), Moved: v.ReportsMoved, Skipped: v.ReportsSkipped},
 		Work:    make([]HandoverWorkResultDto, 0, len(v.Results)),
 	}
@@ -104,6 +105,31 @@ func projectHandoverToDto(v *query.HandoverView) *UserHandoverDto {
 		out.Work = append(out.Work, HandoverWorkResultDto{Kind: r.Kind, To: r.Target.String(), Chosen: r.Chosen, Assigned: r.Assigned, Left: r.Remaining})
 	}
 	return out
+}
+
+// handleRetryHandover serves POST /users/{userId}/handover-retries (LVR-I4): re-send a leaver's
+// hand-over that needs attention to the kinds of work that never reported. Idempotent: a hand-over that
+// is running, settled or just retried is answered as it is. ADR 0074: 200 the member, else 204.
+func handleRetryHandover(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		id, ok := parseUserIDPath(w, r)
+		if !ok {
+			return
+		}
+		err := a.Commands.RetryHandover.Handle(r.Context(), command.RetryHandoverCommand{
+			TenantID: tenant.ID(tid), MembershipID: id, Actor: authn.AuthorityFrom(r.Context()),
+		})
+		if errors.Is(err, command.ErrNoHandover) {
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeHandoverNotFound, "this member has no hand-over")
+			return
+		}
+		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+	})
 }
 
 // handleGetHandoverPreview serves GET /users/{userId}/handover-previews: what deactivating the

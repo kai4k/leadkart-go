@@ -1447,7 +1447,7 @@ paths:
       description: |
         Requires `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). Self-target forbidden (`self_modification_forbidden`). The caller must strictly outrank the target member (`insufficient_rank`; owners may act on owners; super users and exempt platform operators are exempt), decided inside the transaction that holds the tenant's authority lock (ADR 0069).
 
-        **Handover (ADR 0077).** The body may carry `handover`: where the leaver's work and reports go. Absent means the team lead (the nearest active manager above them, else an active Company Owner). The deactivation is never blocked by the plan's outcome. In the same transaction the member's Pending permission requests are cancelled (cause `requester_left`), their direct reports move to `reports_to_membership_id` (default the team lead; a report that cannot move by the rank rules is skipped and stays), and the plan is stored. Their leads and open tasks then move from the outbox within seconds, to `work.to` = `manager` (the team lead), `member` (`work.membership_id`) or `auto` (the lightest-loaded of the leaver's teammates who hold the permission to work that kind; none qualifying means the team lead); every record carries the reason "Left the company: ..." and the admin as the assigner. If the receiver cannot take the work when the job runs, it falls back to the team lead, then stays in today's queue under the team lead's custody and the handover reads `needs_owner`. Only the plan's own input is refused, before anything is written: 422 `assignee_not_eligible` (the named member is not an active member other than the leaver), 422 `manager_not_eligible` (the reports' new manager, or nobody active above the leaver and no active owner). The answer's `handover` shows the progress (`running` until leads and tasks have both reported).
+        **Handover (ADR 0077).** The body may carry `handover`: where the leaver's work and reports go. Absent means the team lead. The deactivation policy decides first (rank, then the last owner: the company's only owner is 409 `last_owner_protected`, never a plan error); the deactivation is never blocked by the plan's outcome. In the same transaction the member's Pending permission requests are cancelled (cause `requester_left`), their direct reports move to `reports_to_membership_id` (default the team lead: the nearest active manager above them, else an active Company Owner; a report that cannot move by the rank rules is skipped and stays), and the plan is stored. Their leads and open tasks then move from the outbox within seconds, to `work.to` = `manager`, `member` (`work.membership_id`) or `auto` (the lightest-loaded of the leaver's teammates who may take that kind; none qualifying means the team lead). "The team lead" for the work is the nearest member up the leaver's chain, else a Company Owner, who holds `crm.leads.manage` and `tasks.work_items.manage`; nobody: the work stays where it is (`needs_owner`). Every receiver must be inside the caller's lead and task scope (ADR 0076 W5: own, team or company, read from the caller's `read_team` / `read_all`), and is checked again, with the permission, when the work moves. A pending reminder the leaver holds on a colleague's lead goes to that lead's owner, as does an open task on a lead someone else owns. Every record carries the reason "Left the company: ..." (cut to 500 characters) and the admin as the assigner. If the receiver cannot take the work when the job runs, it falls back to the team lead, then stays in today's queue under the team lead's custody and the handover reads `needs_owner`. Only the plan's own input is refused, before anything is written: 422 `assignee_not_eligible` (the named member is not an active member other than the leaver, or is outside the caller's scope; `errors["handover.work.membership_id"] = ["lacks_permission"]` when they cannot work leads and tasks), 422 `manager_not_eligible` (the reports' new manager, or there are reports and nobody active above the leaver and no active owner). The answer's `handover` shows the progress (`running` until leads and tasks have both reported, `needs_attention` when a kind has not reported within 15 minutes).
 
         Text a person types that other people read is refused when it holds control characters (including CR, LF and TAB), Unicode direction overrides, or invisible or line-breaking characters (zero-width space, soft hyphen, word joiner and invisible operators, Hangul fillers, line and paragraph separators, annotation, object-replacement and tag characters, BOM; a zero-width joiner or non-joiner is accepted only INSIDE a word, between two letters or marks): 422 `user_invalid` with `errors{<field>: ["invalid_characters"]}` for `reason`, and nothing is written.
 
@@ -1474,6 +1474,37 @@ paths:
         '409': { description: "`last_owner_protected` — the change would leave the tenant without an active owner; `member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /api/v1/users/{userId}/handover-retries:
+    post:
+      tags: [users]
+      summary: Retry a leaver's hand-over that needs attention
+      description: |
+        ADR 0077 (review LVR-I4). A hand-over reads `needs_attention` when a kind of work (leads or tasks) has not
+        reported within 15 minutes of the deactivation or of its latest retry (a module stopped: a dead-lettered
+        event, a handler that cannot run). A retry re-sends the plan the deactivation stored to the kinds that never
+        reported and records who retried and when (the bound restarts); the modules run it as the first time and
+        move only what the leaver still holds. Idempotent: a hand-over that is still running, has settled
+        (`done`, `needs_owner`) or was just retried is answered as it is and nothing is sent. Requires
+        `identity.users.deactivate`, and the caller must outrank the member (`insufficient_rank`), as for the
+        deactivation. No body. 404 `user_not_found` for a member not in the company, 404 `handover_not_found` for
+        one with no hand-over.
+      x-required-permissions: [identity.users.deactivate]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The member, with their hand-over (`running` again after a retry), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
+        '204': { description: The retry was recorded; the caller may not read the member }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/AuthorityForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/users/{userId}/reactivate:
     post:
@@ -4162,7 +4193,8 @@ paths:
         and is safe to repeat; the CRM call is one all-or-nothing transaction) and its
         reassignment event and history row carry the call's `batch_id`; a task the caller cannot
         see (or that does not exist) is skipped as `work_item_not_found`, a finished one as
-        `work_item_terminal`. A task already with the target counts as assigned (the CRM rule),
+        `work_item_terminal`, and with `from_assignee_membership_id` one that left that member since
+        the selection as `work_item_moved` (never pulled back). A task already with the target counts as assigned (the CRM rule),
         so a repeat reports the same number. `remaining` counts further open tasks of the source
         member (capped at 500): call again while it is above zero.
 
@@ -7094,7 +7126,7 @@ components:
       type: object
       required: [reason]
       properties:
-        reason: { type: string, minLength: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500, description: "Trimmed, then at most 500 characters (not bytes); longer is 422 `reason_too_long`" }
         handover: { $ref: '#/components/schemas/HandoverRequestDto' }
 
     HandoverRequestDto:
@@ -7114,12 +7146,15 @@ components:
       description: |
         What became of a deactivated member's work (ADR 0077). `status` is running until the leads and the tasks
         have both reported, then done, or needs_owner when records stayed behind (the receiver could not take
-        them): they sit in today's queue under the team lead's custody. `work` has one entry per kind once its
-        module reported.
+        them): they sit in today's queue under the team lead's custody. A kind that has not reported within 15
+        minutes (of the deactivation or of the latest retry) makes it `needs_attention`: terminal until someone
+        retries it (`POST /users/{userId}/handover-retries`); a late report still settles it. `work` has one
+        entry per kind once its module reported; `assigned` counts every record the hand-over moved (its batch's
+        history rows), `left` what the member still holds.
       required: [id, status, requests_cancelled, reports, work]
       properties:
         id:                 { type: string, format: uuid }
-        status:             { type: string, enum: [running, done, needs_owner] }
+        status:             { type: string, enum: [running, done, needs_owner, needs_attention] }
         requests_cancelled: { type: integer, description: "Pending permission requests the deactivation cancelled (cause requester_left)" }
         reports:
           type: object
@@ -7144,7 +7179,8 @@ components:
       type: object
       required: [direct_reports, pending_requests_raised, requests_waiting_on_them, auto_candidates]
       properties:
-        effective_manager:        { type: string, format: uuid, description: "The team lead; absent when nobody active is above the member" }
+        effective_manager:        { type: string, format: uuid, description: "The team lead, who takes the reports by default: the nearest active manager above the member, else an active Company Owner; absent when there is nobody" }
+        work_manager:             { type: string, format: uuid, description: "Who the team-lead choice gives the work to: the nearest member up the chain (else a Company Owner) who holds crm.leads.manage and tasks.work_items.manage and is inside the caller's lead and task scope; absent when nobody may, and the work then waits for an owner" }
         direct_reports:           { type: integer }
         pending_requests_raised:  { type: integer }
         requests_waiting_on_them: { type: integer }
@@ -7953,7 +7989,7 @@ components:
             required: [work_item_id, code]
             properties:
               work_item_id: { type: string, format: uuid }
-              code:         { type: string, enum: [work_item_not_found, work_item_terminal] }
+              code:         { type: string, enum: [work_item_not_found, work_item_terminal, work_item_moved], description: "work_item_moved: with from_assignee_membership_id, the task left that member between the selection and its turn (someone else's reassignment wins)" }
         remaining: { type: integer }
 
     TasksHandoverSummaryResponse:
