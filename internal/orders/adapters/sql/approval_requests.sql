@@ -5,7 +5,7 @@
 -- name: InsertApprovalRequest :exec
 INSERT INTO orders.approval_requests (
     id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-    requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+    requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
     state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
     subject_ref, customer_lead_id
 ) VALUES (
@@ -17,7 +17,7 @@ INSERT INTO orders.approval_requests (
 
 -- name: GetApprovalRequest :one
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
@@ -25,7 +25,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetApprovalRequestForUpdate :one
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
@@ -62,7 +62,7 @@ SELECT EXISTS (
 
 -- name: LatestRequestForRevision :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
@@ -76,12 +76,12 @@ LIMIT  1;
 -- name: ListMyApprovalRequests :many
 -- The requester's own requests, any state, newest first. kind '' = every kind.
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
-WHERE  tenant_id               = sqlc.arg('tenant_id')
-AND    requester_membership_id = sqlc.arg('requester')
+WHERE  tenant_id                = sqlc.arg('tenant_id')
+AND    created_by_membership_id = sqlc.arg('requester')
 AND    (sqlc.arg('kind')::text = '' OR kind = sqlc.arg('kind')::text)
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
@@ -91,16 +91,16 @@ LIMIT  sqlc.arg('limit');
 -- The decide box: pending requests of one kind the caller may decide. bounded = false lifts the
 -- requester bound (the Administrator tier); has_max = false lifts the value bound (no limit).
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    kind      = sqlc.arg('kind')
 AND    state     = 'pending'
-AND    requester_membership_id <> sqlc.arg('caller')
+AND    created_by_membership_id <> sqlc.arg('caller')
 AND    requester_rank > sqlc.arg('caller_rank')
-AND    (NOT sqlc.arg('bounded')::boolean OR requester_membership_id = ANY(sqlc.arg('requesters')::uuid[]))
+AND    (NOT sqlc.arg('bounded')::boolean OR created_by_membership_id = ANY(sqlc.arg('requesters')::uuid[]))
 AND    (NOT sqlc.arg('has_max')::boolean OR requested_value <= sqlc.arg('max_value')::bigint)
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
@@ -110,16 +110,16 @@ LIMIT  sqlc.arg('limit');
 -- The Home's window of the decide box (one kind): the longest-waiting first, at most limit rows (the
 -- Home counts them, exact below the window, a floor at it).
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    kind      = sqlc.arg('kind')
 AND    state     = 'pending'
-AND    requester_membership_id <> sqlc.arg('caller')
+AND    created_by_membership_id <> sqlc.arg('caller')
 AND    requester_rank > sqlc.arg('caller_rank')
-AND    (NOT sqlc.arg('bounded')::boolean OR requester_membership_id = ANY(sqlc.arg('requesters')::uuid[]))
+AND    (NOT sqlc.arg('bounded')::boolean OR created_by_membership_id = ANY(sqlc.arg('requesters')::uuid[]))
 AND    (NOT sqlc.arg('has_max')::boolean OR requested_value <= sqlc.arg('max_value')::bigint)
 ORDER  BY created_at, id
 LIMIT  sqlc.arg('limit');

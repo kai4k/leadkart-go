@@ -47,6 +47,7 @@ const (
 	// The company's discount rules, binding everyone (422).
 	errCodeDiscountDisabled       = "discount_disabled"
 	errCodeDiscountOverCompanyCap = "discount_over_company_cap"
+	errCodeRateOverrideNotAllowed = "rate_override_not_allowed"
 	// The conversion gate: the tip discount is above the converting member's limit with no approval (409).
 	errCodeDiscountApprovalRequired = "discount_approval_required"
 	// Approval requests.

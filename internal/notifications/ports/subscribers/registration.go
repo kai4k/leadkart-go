@@ -24,6 +24,7 @@ func Handlers(
 	workItemOverdue *WorkItemOverdueSubscriber,
 	orderConfirmed *OrderConfirmedSubscriber,
 	stockAlerts *StockAlertSubscriber,
+	approvals *ApprovalSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if leadAssigned != nil {
@@ -46,6 +47,9 @@ func Handlers(
 	}
 	if stockAlerts != nil {
 		handlers = append(handlers, StockAlertHandlers(stockAlerts)...)
+	}
+	if approvals != nil {
+		handlers = append(handlers, ApprovalHandlers(approvals)...)
 	}
 	return handlers
 }

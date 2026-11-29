@@ -73,7 +73,8 @@ func FromDomainEvent(d any) (Event, error) {
 			QuotationID: r.Subject.QuotationID, RevisionNumber: r.Subject.RevisionNumber,
 			OrderID: r.Subject.OrderID, InvoiceID: r.Subject.InvoiceID,
 			RequestedValue: r.RequestedValue, LimitAtRequest: r.LimitAtRequest,
-			Requester: r.Requester.String(), RequestedAtUTC: r.At.UTC(),
+			Requester: r.Requester.String(), RequesterRank: r.RequesterRank, Ref: r.Subject.Ref,
+			RequestedAtUTC: r.At.UTC(),
 		}, nil
 	case approval.DecidedEvent:
 		r := e.Request
@@ -81,7 +82,7 @@ func FromDomainEvent(d any) (Event, error) {
 			RequestID: r.ID.String(), TenantID: r.TenantID.String(), Kind: string(r.Kind), State: string(r.State),
 			QuotationID: r.Subject.QuotationID, OrderID: r.Subject.OrderID, RequestedValue: r.RequestedValue,
 			Requester: r.Requester.String(), DecidedBy: r.DecidedBy.String(), DecisionReason: r.DecisionReason,
-			WriteOffID: r.WriteOffID, DecidedAtUTC: r.At.UTC(),
+			WriteOffID: r.WriteOffID, Ref: r.Subject.Ref, DecidedAtUTC: r.At.UTC(),
 		}, nil
 	case writeoff.PostedEvent:
 		return WriteOffPostedV1{

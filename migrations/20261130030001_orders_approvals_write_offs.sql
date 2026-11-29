@@ -29,7 +29,8 @@ CREATE TABLE orders.approval_requests (
     invoice_id               uuid        NULL,
     requested_value          bigint      NOT NULL CHECK (requested_value > 0),
     limit_at_request         bigint      NOT NULL CHECK (limit_at_request >= 0),
-    requester_membership_id  uuid        NOT NULL,
+    -- the requester: the member who created the request (the audit-chain column)
+    created_by_membership_id uuid        NOT NULL,
     requester_rank           integer     NOT NULL,
     reason                   text        NOT NULL CHECK (char_length(reason) BETWEEN 10 AND 1000),
     state                    text        NOT NULL CHECK (state IN ('pending','approved','rejected','withdrawn','superseded')),
@@ -49,7 +50,7 @@ CREATE TABLE orders.approval_requests (
      OR (kind = 'write_off' AND order_id IS NOT NULL AND invoice_id IS NOT NULL AND quotation_id IS NULL AND revision_number IS NULL)
     ),
     CONSTRAINT chk_approval_decider_not_requester CHECK (
-        decided_by_membership_id IS NULL OR decided_by_membership_id <> requester_membership_id
+        decided_by_membership_id IS NULL OR decided_by_membership_id <> created_by_membership_id
     ),
     CONSTRAINT chk_approval_reject_reason CHECK (state <> 'rejected' OR char_length(decision_reason) > 0),
     CONSTRAINT chk_approval_write_off_posted CHECK (
@@ -73,7 +74,7 @@ CREATE INDEX idx_orders_approval_requests_tenant_pending
     WHERE state = 'pending';
 -- The requester's own requests, newest first.
 CREATE INDEX idx_orders_approval_requests_tenant_requester
-    ON orders.approval_requests (tenant_id, requester_membership_id, created_at DESC, id DESC);
+    ON orders.approval_requests (tenant_id, created_by_membership_id, created_at DESC, id DESC);
 -- A quotation's open requests (revise supersedes them; the conversion gate reads the approved one).
 CREATE INDEX idx_orders_approval_requests_tenant_quotation
     ON orders.approval_requests (tenant_id, quotation_id, revision_number)
@@ -101,9 +102,10 @@ CREATE TABLE orders.write_offs (
     number_seq              bigint      NOT NULL CHECK (number_seq > 0),
     amount_paise            bigint      NOT NULL CHECK (amount_paise > 0),
     reason                  text        NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 1000),
-    approval_request_id     uuid        NULL,
-    issued_by_membership_id uuid        NOT NULL,
-    issued_at               timestamptz NOT NULL,
+    approval_request_id      uuid        NULL,
+    -- who posted it: the poster within their limit, or the approver who approved it
+    created_by_membership_id uuid        NOT NULL,
+    issued_at                timestamptz NOT NULL,
 
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, invoice_id)          REFERENCES orders.invoices (tenant_id, id),

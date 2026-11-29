@@ -33,16 +33,20 @@ type PolicyReader interface {
 }
 
 // QuotationLine is the caller's say on one line: which product, how many, and the discount off its
-// list rate. The prices come from the product master.
+// list rate, or a typed sale rate (RatePaise) where the company allows one and the caller may type
+// it. The MRP, GST rate and list rate come from the product master.
 type QuotationLine struct {
 	ProductID   string
 	Quantity    int32
 	DiscountBps int32
+	RatePaise   int64
 }
 
 // priceLines prices the caller's lines from the product master (one read) and applies the
-// company's discount switch and cap, which bind everyone before any approval.
-func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenant.ID, lines []QuotationLine) ([]quotation.LineItem, error) {
+// company's rules that bind everyone before any approval: a typed rate only where
+// pricing.rate_override allows it and the caller may type one (mayOverrideRate), the discount
+// switch and the cap.
+func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenant.ID, lines []QuotationLine, mayOverrideRate bool) ([]quotation.LineItem, error) {
 	if len(lines) > quotation.MaxLineItems {
 		return nil, fmt.Errorf("%w: at most %d lines (got %d)", quotation.ErrInvalid, quotation.MaxLineItems, len(lines))
 	}
@@ -50,15 +54,21 @@ func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, 
 	ids := make([]string, 0, len(lines))
 	seen := make(map[string]bool, len(lines))
 	for i, l := range lines {
-		reqs[i] = quotation.LineRequest{ProductID: l.ProductID, Quantity: l.Quantity, DiscountBps: l.DiscountBps}
+		reqs[i] = quotation.LineRequest{ProductID: l.ProductID, Quantity: l.Quantity, DiscountBps: l.DiscountBps, RatePaise: l.RatePaise}
 		if l.ProductID != "" && !seen[l.ProductID] {
 			seen[l.ProductID] = true
 			ids = append(ids, l.ProductID)
 		}
 	}
+	p, err := policy.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("read policy: %w", err)
+	}
+	if err := quotation.CheckRateOverride(reqs, p.Policy.Pricing.RateOverride, mayOverrideRate); err != nil {
+		return nil, err
+	}
 	catalogue := map[string]quotation.CatalogPrice{}
 	if len(ids) > 0 {
-		var err error
 		if catalogue, err = prices.CatalogPrices(ctx, tenantID, ids); err != nil {
 			return nil, fmt.Errorf("read product prices: %w", err)
 		}
@@ -66,10 +76,6 @@ func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, 
 	items, err := quotation.PriceLines(reqs, catalogue)
 	if err != nil {
 		return nil, err
-	}
-	p, err := policy.ReadPolicy(ctx, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("read policy: %w", err)
 	}
 	if err := quotation.CheckDiscountPolicy(items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
 		return nil, err
@@ -86,6 +92,8 @@ type CreateQuotationCommand struct {
 	Items                 []QuotationLine
 	Note                  string
 	CreatedByMembershipID membership.ID
+	// MayOverrideRate is whether the caller holds orders.quotations.override_rate (a typed rate).
+	MayOverrideRate bool
 }
 
 // CreateQuotationHandler creates the draft.
@@ -119,7 +127,7 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 		return "", errors.New("orders create_quotation: tenant id required")
 	}
 	// Priced before the transaction: the catalogue is another module's read and needs no lock here.
-	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items)
+	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items, cmd.MayOverrideRate)
 	if err != nil {
 		return "", fmt.Errorf("orders create_quotation: %w", err)
 	}
@@ -159,6 +167,8 @@ type ReviseQuotationCommand struct {
 	Items               []QuotationLine
 	Note                string
 	RevisedByMembership membership.ID
+	// MayOverrideRate is whether the caller holds orders.quotations.override_rate (a typed rate).
+	MayOverrideRate bool
 }
 
 // ReviseQuotationHandler runs the revise transition.
@@ -186,7 +196,7 @@ func NewReviseQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repositor
 // Handle prices the lines from the product master, appends the revision and supersedes the open
 // approval requests, in one transaction.
 func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationCommand) error {
-	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items)
+	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items, cmd.MayOverrideRate)
 	if err != nil {
 		return fmt.Errorf("orders revise_quotation: %w", err)
 	}

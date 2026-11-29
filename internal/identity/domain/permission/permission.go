@@ -185,8 +185,11 @@ type dispatchPermissions struct {
 // Read = view; Manage = create / revise / approve / reject. Which quotations
 // Read shows is decided by two more permissions (ADR 0075): none = those on
 // leads assigned to me; ReadTeam = mine plus my reporting hierarchy's;
-// ReadAll = the whole company. Neither grants view on its own.
-type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll string }
+// ReadAll = the whole company. Neither grants view on its own. OverrideRate =
+// type a line's sale rate instead of a discount off the list rate, where the
+// company allows it (pricing.rate_override; approvals design 2026-11-29); the
+// discount the rate makes still counts against the member's limit.
+type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll, OverrideRate string }
 
 // ordersOrdersPermissions cover the Order aggregate: Read = view; Manage =
 // drive the fulfillment lifecycle (token / confirm / pack / invoice / cancel).
@@ -389,6 +392,8 @@ var IdentityPermissions = struct {
 			Manage:   "orders.quotations.manage",
 			ReadTeam: "orders.quotations.read_team",
 			ReadAll:  "orders.quotations.read_all",
+			// approvals design 2026-11-29: a typed rate, where the company allows it
+			OverrideRate: "orders.quotations.override_rate",
 		},
 		Orders: ordersOrdersPermissions{
 			Read:     "orders.orders.read",
@@ -463,7 +468,7 @@ func allNames() []string {
 
 		// Orders bounded context (ADR 0063).
 		p.Orders.Quotations.Read, p.Orders.Quotations.Manage,
-		p.Orders.Quotations.ReadTeam, p.Orders.Quotations.ReadAll,
+		p.Orders.Quotations.ReadTeam, p.Orders.Quotations.ReadAll, p.Orders.Quotations.OverrideRate,
 		p.Orders.Orders.Read, p.Orders.Orders.Manage,
 		p.Orders.Orders.ReadTeam, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,

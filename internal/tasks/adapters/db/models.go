@@ -595,7 +595,7 @@ type OrdersApprovalRequest struct {
 	InvoiceID             pgtype.UUID
 	RequestedValue        int64
 	LimitAtRequest        int64
-	RequesterMembershipID pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
 	RequesterRank         int32
 	Reason                string
 	State                 string
@@ -741,16 +741,16 @@ type OrdersReceivable struct {
 
 // Write-off vouchers (WO-0001): a non-GST settlement of an unpaid balance. Append-only; never a tax credit note.
 type OrdersWriteOff struct {
-	ID                   pgtype.UUID
-	TenantID             pgtype.UUID
-	OrderID              pgtype.UUID
-	InvoiceID            pgtype.UUID
-	NumberSeq            int64
-	AmountPaise          int64
-	Reason               string
-	ApprovalRequestID    pgtype.UUID
-	IssuedByMembershipID pgtype.UUID
-	IssuedAt             pgtype.Timestamptz
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	InvoiceID             pgtype.UUID
+	NumberSeq             int64
+	AmountPaise           int64
+	Reason                string
+	ApprovalRequestID     pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	IssuedAt              pgtype.Timestamptz
 }
 
 // Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.

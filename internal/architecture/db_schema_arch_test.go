@@ -619,9 +619,6 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"orders.invoices":     "append-only tax invoice (carries issued_by_membership_id) per BRD §A-014",
 		"orders.credit_notes": "append-only reversal (carries issued_by_membership_id) per BRD §A-014",
 		"orders.payments":     "append-only receipts ledger (carries recorded_by_membership_id) per BRD §6.4",
-		"orders.write_offs":   "append-only settlement voucher (carries issued_by_membership_id), approvals design 2026-11-29",
-		// the author of a request is its requester; the decider is decided_by_membership_id
-		"orders.approval_requests": "authorship is requester_membership_id (and decided_by_membership_id), approvals design 2026-11-29",
 		// companysettings (ADR 0070): one versioned row per tenant, written by the
 		// system at tenant registration and then by an actor; the actor of EVERY
 		// version is recorded in the append-only history. gst_rates carries

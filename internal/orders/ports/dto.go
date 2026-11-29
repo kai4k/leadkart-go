@@ -12,26 +12,32 @@ import "time"
 // ----- Shared line item -----------------------------------------------------
 
 // LineItemDto is one product line on a quotation / order / invoice, as Go priced it from the
-// product master: list_rate_paise is the rate the discount is measured against.
+// product master: list_rate_paise is the rate the discount is measured against; rate_overridden marks
+// a quotation line whose sale rate a permitted member typed.
 type LineItemDto struct {
-	ProductID     string `json:"product_id"`
-	SKU           string `json:"sku"`
-	Description   string `json:"description,omitzero"`
-	Quantity      int32  `json:"quantity"`
-	UnitMrpPaise  int64  `json:"unit_mrp_paise,omitzero"`
-	ListRatePaise int64  `json:"list_rate_paise,omitzero"`
-	DiscountBps   int32  `json:"discount_bps"`
-	UnitSalePaise int64  `json:"unit_sale_paise"`
-	GstRateBps    int32  `json:"gst_rate_bps"`
+	ProductID      string `json:"product_id"`
+	SKU            string `json:"sku"`
+	Description    string `json:"description,omitzero"`
+	Quantity       int32  `json:"quantity"`
+	UnitMrpPaise   int64  `json:"unit_mrp_paise,omitzero"`
+	ListRatePaise  int64  `json:"list_rate_paise,omitzero"`
+	DiscountBps    int32  `json:"discount_bps"`
+	UnitSalePaise  int64  `json:"unit_sale_paise"`
+	GstRateBps     int32  `json:"gst_rate_bps"`
+	RateOverridden bool   `json:"rate_overridden,omitzero"`
 }
 
 // QuotationLineRequest is one line a caller asks for: the product, how many, and the discount off its
-// list rate. Every price comes from the product master; a body that carries a price, an MRP, a GST
-// rate, a SKU or a description is refused (400 invalid_body), never trusted.
+// list rate. Every MRP, GST rate, SKU and description comes from the product master; a body that
+// carries one is refused (400 invalid_body), never trusted. unit_rate_paise, a typed sale rate in
+// place of the discount, is taken only where the company allows a typed rate (pricing.rate_override)
+// and the caller holds orders.quotations.override_rate (else 422 rate_override_not_allowed); it is at
+// most the list rate, and the discount it makes counts against the caller's limit like any other.
 type QuotationLineRequest struct {
-	ProductID   string `json:"product_id"`
-	Quantity    int32  `json:"quantity"`
-	DiscountBps int32  `json:"discount_bps,omitzero"`
+	ProductID     string `json:"product_id"`
+	Quantity      int32  `json:"quantity"`
+	DiscountBps   int32  `json:"discount_bps,omitzero"`
+	UnitRatePaise int64  `json:"unit_rate_paise,omitzero"`
 }
 
 // ----- Quotation ------------------------------------------------------------
@@ -275,9 +281,11 @@ type WriteOffDto struct {
 	IssuedAt          time.Time `json:"issued_at"`
 }
 
-// ListWriteOffsResponse wraps an order's write-offs, oldest first.
+// ListWriteOffsResponse is the keyset envelope of an order's write-offs, oldest first.
 type ListWriteOffsResponse struct {
-	WriteOffs []WriteOffDto `json:"write_offs"`
+	Items      []WriteOffDto `json:"items"`
+	HasMore    bool          `json:"has_more"`
+	NextCursor string        `json:"next_cursor,omitempty"`
 }
 
 // ApprovalDto is one discount or write-off request, with the caller's say on it.

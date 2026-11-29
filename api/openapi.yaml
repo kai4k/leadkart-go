@@ -4585,7 +4585,9 @@ paths:
         the same as a lead that does not exist, and nothing is written. Answers 201 `{ quotation_id }`
         whatever the caller may read.
 
-        Price integrity (approvals): a line is `{product_id, quantity, discount_bps}` only. Go prices it
+        Price integrity (approvals): a line is `{product_id, quantity, discount_bps}` only, or
+        `unit_rate_paise` in place of the discount where the company allows a typed rate and the caller
+        holds `orders.quotations.override_rate` (else 422 `rate_override_not_allowed`). Go prices it
         from the product master: SKU, name, GST rate, MRP (the product's newest live batch) and list
         rate (`default_sale_rate_paise`, else the MRP); the sale rate is the list rate less the
         discount. A body carrying any other field (a price, an MRP, a GST rate, a SKU, a description)
@@ -4792,8 +4794,10 @@ paths:
         Administrator tier; strictly junior; within the caller's own limit; never their own; the
         kind's approving permission held: `orders.discounts.approve` / `orders.write_offs.approve`).
         A caller who may decide nothing of the kind gets an empty page. `box=mine`: the caller's own
-        requests, any state (`kind` optional). Signed-in only; the caller's own company (no operator
-        scope). 400 `invalid_box`, `invalid_kind`, `invalid_cursor`.
+        requests, any state (`kind` optional). Every approvals route needs one of
+        `orders.quotations.manage`, `orders.write_offs.manage`, `orders.discounts.approve` or
+        `orders.write_offs.approve` (403 `permission_required` otherwise); the caller's own company
+        (no operator scope). 400 `invalid_box`, `invalid_kind`, `invalid_cursor`.
       parameters:
         - { name: box, in: query, required: true, schema: { type: string, enum: [to_decide, mine] } }
         - { name: kind, in: query, required: false, schema: { type: string, enum: [discount, write_off] } }
@@ -4890,11 +4894,11 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/orders/approvals/{approvalId}/withdraw:
+  /api/v1/orders/approvals/{approvalId}/cancel:
     post:
       tags: [orders]
-      summary: Withdraw your own pending request
-      description: Only the requester (403 `not_requester`); only while pending (409 `invalid_state_transition`).
+      summary: Withdraw your own pending request (it reads `withdrawn`)
+      description: Only the requester (403 `not_requester`); only while pending (409 `invalid_state_transition`). Gated like every approvals route (any of `orders.quotations.manage`, `orders.write_offs.manage`, `orders.discounts.approve`, `orders.write_offs.approve`).
       parameters:
         - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -5387,10 +5391,12 @@ paths:
   /api/v1/orders/orders/{orderId}/write-offs:
     get:
       tags: [orders]
-      summary: List an order's write-offs, oldest first
-      description: The write-off vouchers (WO-0001) posted against the order's invoice. Follows the order's lead scope (404 `order_not_found` outside it). Gate `orders.invoices.read`.
+      summary: List an order's write-offs, oldest first (cursor-paginated)
+      description: The write-off vouchers (WO-0001) posted against the order's invoice, one keyset page at a time (at most 50 exist per invoice, so one page of 50 holds them all). Follows the order's lead scope (404 `order_not_found` outside it). Gate `orders.invoices.read`. 400 `invalid_cursor`.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200':
@@ -5665,7 +5671,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, approval_requested, approval_decided]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -8715,16 +8721,18 @@ components:
         discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999 }
         unit_sale_paise: { type: integer, format: int64, minimum: 1 }
         gst_rate_bps:    { type: integer, format: int32, minimum: 0, maximum: 10000 }
+        rate_overridden: { type: boolean, description: 'A quotation line whose sale rate a permitted member typed (`unit_rate_paise`); its `discount_bps` is measured from it. Absent otherwise.' }
 
     QuotationLineRequest:
       type: object
       additionalProperties: false
-      description: One line a caller asks for. Every price comes from the product master; a line that carries any other field (a price, an MRP, a GST rate, a SKU, a description) is refused 400 `invalid_body`, never trusted.
+      description: One line a caller asks for. The MRP, GST rate, SKU, name and list rate come from the product master; a line that carries any other field (a sale price, an MRP, a GST rate, a SKU, a description) is refused 400 `invalid_body`, never trusted.
       required: [product_id, quantity]
       properties:
-        product_id:   { type: string, format: uuid }
-        quantity:     { type: integer, format: int32, minimum: 1 }
-        discount_bps: { type: integer, format: int32, minimum: 0, maximum: 9999, description: 'The discount off the list rate, in basis points (500 = 5%). Bounded by the company''s `pricing.discount_enabled` and `pricing.discount_max_bps`; above the caller''s own limit the quotation needs an approval before it converts.' }
+        product_id:      { type: string, format: uuid }
+        quantity:        { type: integer, format: int32, minimum: 1 }
+        discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999, description: 'The discount off the list rate, in basis points (500 = 5%). Bounded by the company''s `pricing.discount_enabled` and `pricing.discount_max_bps`; above the caller''s own limit the quotation needs an approval before it converts.' }
+        unit_rate_paise: { type: integer, format: int64, minimum: 1, description: 'A typed sale rate in place of `discount_bps` (never both): taken only where the company allows it (`pricing.rate_override`) and the caller holds `orders.quotations.override_rate`, else 422 `rate_override_not_allowed` and nothing is written. At most the list rate (422 `validation_failed` above it). Its discount is measured from the list rate, rounded up to the basis point, and counts against the caller''s limit and the company''s rules like any discount.' }
 
     CreateQuotationRequest:
       type: object
@@ -8791,9 +8799,11 @@ components:
 
     ListWriteOffsResponse:
       type: object
-      required: [write_offs]
+      required: [items, has_more]
       properties:
-        write_offs: { type: array, items: { $ref: '#/components/schemas/WriteOffDto' } }
+        items:       { type: array, items: { $ref: '#/components/schemas/WriteOffDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     ApprovalDto:
       type: object
@@ -9036,7 +9046,7 @@ components:
                           items: { $ref: '#/components/schemas/HomePeekRow' }
             today:
               type: object
-              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` is never sent (Go has no deposit state).'
+              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `discount_requests`, `write_off_requests` (the approver queue, one row per kind of request, each counting only its own kind; `subject.ref` is the quotation or order number), `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` is never sent (Go has no deposit state).'
               required: [items, count]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
@@ -9059,7 +9069,7 @@ components:
                 customers_over_30: { type: integer, format: int64 }
             approvals:
               type: object
-              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting two (the Home''s list rows, one number for every list card), oldest first, never the caller''s own; `kind` is always `permission` (Go has no discount or write-off approvals). `count` is the number of requests the caller may decide, by the same rule as `items` and the queue (never a request of a member the caller does not outrank, never their own; a member who has left still counts, since their request can still be denied), so it is never more than zero while `items` is empty. The Home reads one bounded set, so its cost does not grow with the queue: `count` is exact up to 100, and when more wait than that `count_capped` is true and `count` is "at least" (show it as `100+`). `oldest_at` is absent when none waits. The `permission_requests` row of `today` follows the same queue.'
+              description: 'Owner. Exactly the caller''s approver queue (`GET /permission-requests?role=approver`): present when that queue lets the caller decide anything (Administrator rank and above for the whole company; a manager holding `identity.roles.approve` for the members who report to them; never an impersonation session), absent otherwise. `count` is that queue''s length and `items` its longest-waiting two (the Home''s list rows, one number for every list card), oldest first, never the caller''s own; `kind` is `permission`, `discount_override` or `write_off` (Orders'' discount and write-off requests the caller may decide join the queue). `count` is the number of requests the caller may decide, by the same rule as `items` and the queue (never a request of a member the caller does not outrank, never their own; a member who has left still counts, since their request can still be denied), so it is never more than zero while `items` is empty. The Home reads one bounded set, so its cost does not grow with the queue: `count` is exact up to 100, and when more wait than that `count_capped` is true and `count` is "at least" (show it as `100+`). `oldest_at` is absent when none waits. The `permission_requests`, `discount_requests` and `write_off_requests` rows of `today` follow the same queue, one per kind, each with its own count.'
               required: [count, items]
               properties:
                 count: { type: integer, format: int64 }
@@ -9429,7 +9439,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, approval_requested, approval_decided] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }

@@ -19,6 +19,7 @@ type Ref struct {
 	RequestedValue int64
 	LimitAtRequest int64
 	Requester      membership.ID
+	RequesterRank  int
 	State          State
 	DecidedBy      membership.ID // "" until decided
 	DecisionReason string
@@ -38,7 +39,7 @@ func (r *Request) snapshotRef() Ref {
 	return Ref{
 		ID: r.id, TenantID: r.tenantID, Kind: r.kind, Subject: r.subject,
 		RequestedValue: r.requestedValue, LimitAtRequest: r.limitAtRequest, Requester: r.requester,
-		State: r.state, DecidedBy: by, DecisionReason: r.decisionReason, WriteOffID: r.writeOffID, At: at,
+		RequesterRank: r.requesterRank, State: r.state, DecidedBy: by, DecisionReason: r.decisionReason, WriteOffID: r.writeOffID, At: at,
 	}
 }
 

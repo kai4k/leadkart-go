@@ -129,8 +129,9 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		p.Orders.Payments.Read, p.Orders.Payments.Record, p.Orders.Invoices.Read,
 	}
 	// Discount and write-off approvals (approvals design 2026-11-29): the sales chain above a rep decides
-	// discounts; the accounts function posts write-offs and its manager decides them.
-	discounts := []string{p.Orders.Discounts.Approve}
+	// discounts (and may type a line's rate where the company allows it); the accounts function posts
+	// write-offs and its manager decides them.
+	discounts := []string{p.Orders.Discounts.Approve, p.Orders.Quotations.OverrideRate}
 	want := map[string][]string{
 		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),

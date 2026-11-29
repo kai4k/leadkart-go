@@ -43,6 +43,29 @@ FROM   tree
 ORDER  BY depth, id
 `
 
+// AncestorsSQL walks UP from one member through every manager at any depth, active or not (H4):
+// one primary-key probe per level, no subtree read. CYCLE stops a loop written by raw SQL (H9);
+// the member themself met again on the way up is a cycle too (is_self); the depth predicate caps
+// the walk at MaxReportingDepth ($3) and capped marks the last level when it still has a manager.
+// Exported for the plan gate, which plans this exact text.
+const AncestorsSQL = `
+WITH RECURSIVE up AS (
+    SELECT m.reports_to AS id, 1 AS depth
+    FROM   identity.tenant_memberships m
+    WHERE  m.tenant_id = $1 AND m.id = $2 AND m.reports_to IS NOT NULL
+  UNION ALL
+    SELECT m.reports_to, u.depth + 1
+    FROM   up u
+    JOIN   identity.tenant_memberships m ON m.tenant_id = $1 AND m.id = u.id
+    WHERE  m.reports_to IS NOT NULL AND u.depth < $3::int AND u.id <> $2
+) CYCLE id SET is_cycle USING path
+SELECT u.id, a.status, u.depth, u.is_cycle, u.id = $2 AS is_self,
+       (u.depth >= $3::int AND a.reports_to IS NOT NULL) AS capped
+FROM   up u
+JOIN   identity.tenant_memberships a ON a.tenant_id = $1 AND a.id = u.id
+ORDER  BY u.depth
+`
+
 // effectiveManagerSQL walks UP from one member and returns the nearest active member above
 // (H5); when none is active it falls back to an active Company Owner of the company.
 const effectiveManagerSQL = `
@@ -127,6 +150,50 @@ func (r *Reader) Subtree(ctx context.Context, tenantID tenancy.ID, memberID stri
 				return fmt.Errorf("hierarchy subtree: scan: %w", serr)
 			}
 			if isCycle {
+				cycles++
+				continue
+			}
+			if capd {
+				capped++
+			}
+			out = append(out, hierarchy.Node{ID: uuid.UUID(id.Bytes).String(), Active: status == "active", Depth: int(depth)})
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if cycles > 0 || capped > 0 {
+		r.reportTruncated(ctx, tenantID, memberID, cycles, capped)
+	}
+	return out, nil
+}
+
+// Ancestors satisfies hierarchy.Reader.
+func (r *Reader) Ancestors(ctx context.Context, tenantID tenancy.ID, memberID string) ([]hierarchy.Node, error) {
+	tid, mid, err := parseTenantAndMember(tenantID, memberID)
+	if err != nil {
+		return nil, err
+	}
+	out := []hierarchy.Node{}
+	var cycles, capped int
+	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := tx.Query(ctx, AncestorsSQL, tid, mid, int32(hierarchy.MaxReportingDepth))
+		if qerr != nil {
+			return fmt.Errorf("hierarchy ancestors: query: %w", qerr)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				id                    pgtype.UUID
+				status                string
+				depth                 int32
+				isCycle, isSelf, capd bool
+			)
+			if serr := rows.Scan(&id, &status, &depth, &isCycle, &isSelf, &capd); serr != nil {
+				return fmt.Errorf("hierarchy ancestors: scan: %w", serr)
+			}
+			if isCycle || isSelf {
 				cycles++
 				continue
 			}

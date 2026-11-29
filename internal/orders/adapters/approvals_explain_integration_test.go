@@ -20,6 +20,53 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
+// The keyset page of an order's write-offs reads (tenant_id, order_id, issued_at, id) under a custom
+// and a generic plan, with realistic statistics (5 companies, 40,000 write-offs over 8,000 orders):
+// the cursor predicate (issued_at, id) > (…) and the ORDER BY are the index's own order.
+func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM orders.write_offs WHERE tenant_id IN (SELECT md5('wo' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `ANALYZE orders.write_offs`)
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.write_offs (id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
+			created_by_membership_id, issued_at)
+		SELECT gen_random_uuid(), md5('wo' || (g % 5))::uuid, md5('wor' || (g % 8000))::uuid, md5('woi' || (g % 8000))::uuid,
+		       g, 4500, 'short payment', md5('wom' || (g % 50))::uuid, now() - (g || ' minutes')::interval
+		FROM generate_series(1, 40000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.write_offs`)
+	require.NoError(t, err)
+	var tid, oid uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('wo0')::uuid, md5('wor5')::uuid`).Scan(&tid, &oid))
+
+	st := pgtest.ShippedStatement(t, "sql/write_offs.sql", "ListWriteOffsByOrder")
+	args := st.Args(nil, map[string]any{
+		"tenant_id": tid.String(), "order_id": oid.String(),
+		"cursor_issued_at": time.Time{}, "cursor_id": uuid.Nil.String(), "limit": 26,
+	})
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+	} {
+		dbtx, err := ordersPool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		got, err := plan(dbtx)
+		require.NoError(t, dbtx.Rollback(ctx))
+		require.NoError(t, err)
+		require.Equal(t, []string{"idx_orders_write_offs_tenant_order"}, pgtest.IndexNames(got), "%s plan reads another index:\n%s", mode, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans the table", mode)
+		require.NotContains(t, got, `"Node Type": "Sort"`, "%s plan sorts instead of reading the index in order", mode)
+	}
+}
+
 // The approval boxes read their partial indexes under a custom and a generic plan, with realistic
 // statistics (5 companies, 8,000 requests each, one in ten still pending): the decide box through
 // (tenant, kind, created_at, id) WHERE pending, the requester's own box through (tenant, requester,
@@ -37,7 +84,7 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, quotation_id, revision_number,
-			requested_value, limit_at_request, requester_membership_id, requester_rank, reason, state, created_at,
+			requested_value, limit_at_request, created_by_membership_id, requester_rank, reason, state, created_at,
 			subject_ref, customer_lead_id, decided_at, decided_by_membership_id, decision_reason)
 		SELECT gen_random_uuid(), md5('ap' || (g % 5))::uuid, 'discount', gen_random_uuid(), 1,
 		       800, 500, md5('am' || (g % 200))::uuid, 50, 'matching the distributor rate',

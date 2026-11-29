@@ -29,6 +29,39 @@ func NewPermissionHolderReader(pool *pgxpool.Pool, tx *pg.Transactor) *Permissio
 	return &PermissionHolderReader{tx: tx, q: db.New(pool)}
 }
 
+// RankedHolder is an active member who holds a permission, with their rank (authority.RankOf:
+// Owner 0, Administrator 10, ..., 99 with no role).
+type RankedHolder struct {
+	ID   membership.ID
+	Rank int
+}
+
+// ActiveHoldersWithRank returns the active memberships of the tenant whose roles grant at least one
+// of permissions (or are super-admin roles), each with their rank, ordered by id. One read.
+func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("ranked holders: tenant id: %w", err)
+	}
+	var out []RankedHolder
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListActiveHoldersWithRank(ctx, db.ListActiveHoldersWithRankParams{
+			TenantID: pgconv.PgUUID(tid), Permissions: permissions,
+		})
+		if qerr != nil {
+			return qerr
+		}
+		for _, row := range rows {
+			out = append(out, RankedHolder{ID: membership.ID(pgconv.UUIDFromPg(row.ID).String()), Rank: int(row.Rank)})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ranked holders: %w", err)
+	}
+	return out, nil
+}
+
 // ActiveMembershipsHoldingAny returns the active memberships of the tenant whose
 // roles grant at least one of permissions (or are super-admin roles).
 func (r *PermissionHolderReader) ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenant.ID, permissions []string) ([]membership.ID, error) {

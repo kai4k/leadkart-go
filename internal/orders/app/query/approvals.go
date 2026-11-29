@@ -228,6 +228,14 @@ type Decidable struct {
 	Count  int64
 	Capped bool
 	Oldest []ApprovalView
+	// PerKind is each kind's share of Count (a kind the caller may decide nothing of is absent).
+	PerKind map[approval.Kind]KindCount
+}
+
+// KindCount is one kind's count in the Home window: exact below the window, a floor at it.
+type KindCount struct {
+	Count  int64
+	Capped bool
 }
 
 // OldestDecidable reads the Home window: each kind's box, oldest first, at most window rows each.
@@ -252,6 +260,12 @@ func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c dec
 		}
 		out.Count += int64(len(got))
 		out.Capped = out.Capped || len(got) >= window
+		if len(got) > 0 {
+			if out.PerKind == nil {
+				out.PerKind = map[approval.Kind]KindCount{}
+			}
+			out.PerKind[kind] = KindCount{Count: int64(len(got)), Capped: len(got) >= window}
+		}
 		rows = append(rows, got...)
 	}
 	slices.SortFunc(rows, func(a, b *approval.Request) int { return a.CreatedAt().Compare(b.CreatedAt()) })
@@ -360,36 +374,46 @@ type WriteOffView struct {
 	IssuedAt          time.Time
 }
 
+// WriteOffLister reads one keyset page of an order's write-offs, oldest first: the rows after the
+// cursor (the first page when it is zero), at most limit of them.
+type WriteOffLister interface {
+	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error)
+}
+
 // ListWriteOffsByOrderHandler reads an order's write-offs under the order's lead scope.
 type ListWriteOffsByOrderHandler struct {
 	orders    order.Repository
-	writeOffs writeoff.Repository
+	writeOffs WriteOffLister
 	leads     leadscope.LeadSource
 }
 
 // NewListWriteOffsByOrderHandler wires the handler.
-func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs writeoff.Repository, leads leadscope.LeadSource) ListWriteOffsByOrderHandler {
+func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs WriteOffLister, leads leadscope.LeadSource) ListWriteOffsByOrderHandler {
 	if orders == nil || writeOffs == nil || leads == nil {
 		panic("query: NewListWriteOffsByOrderHandler orders, writeOffs and leads required")
 	}
 	return ListWriteOffsByOrderHandler{orders: orders, writeOffs: writeOffs, leads: leads}
 }
 
-// ListWriteOffsByOrderQuery selects an order's write-offs.
+// ListWriteOffsByOrderQuery selects one page of an order's write-offs.
 type ListWriteOffsByOrderQuery struct {
 	TenantID tenant.ID
 	OrderID  order.ID
 	Scope    leadscope.Scope
+	Cursor   pagination.Cursor
+	PageSize int
 }
 
-// Handle returns the write-offs oldest first, or [ErrOrderNotFound] outside the scope.
-func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffsByOrderQuery) ([]WriteOffView, error) {
+// Handle returns one keyset page of the write-offs, oldest first, or [ErrOrderNotFound] outside the
+// scope.
+func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffsByOrderQuery) (pagination.Page[WriteOffView], error) {
 	if err := orderVisible(ctx, h.orders, h.leads, q.TenantID, q.OrderID, q.Scope); err != nil {
-		return nil, err
+		return pagination.Page[WriteOffView]{}, err
 	}
-	ws, err := h.writeOffs.ListByOrder(ctx, q.TenantID, q.OrderID.String())
+	size := pagination.ClampPageSize(q.PageSize)
+	ws, err := h.writeOffs.ListByOrder(ctx, q.TenantID, q.OrderID.String(), q.Cursor, size+1)
 	if err != nil {
-		return nil, fmt.Errorf("orders list_write_offs: %w", err)
+		return pagination.Page[WriteOffView]{}, fmt.Errorf("orders list_write_offs: %w", err)
 	}
 	out := make([]WriteOffView, 0, len(ws))
 	for _, w := range ws {
@@ -400,5 +424,7 @@ func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffs
 			IssuedByID: w.IssuedBy().String(), IssuedAt: w.IssuedAt(),
 		})
 	}
-	return out, nil
+	return pagination.BuildPage(out, size, func(v WriteOffView) pagination.Cursor {
+		return pagination.Cursor{SortValue: v.IssuedAt, ID: v.ID}
+	}), nil
 }

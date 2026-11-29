@@ -37,7 +37,7 @@ func (q *Queries) ApprovedRequestForRevision(ctx context.Context, arg ApprovedRe
 
 const getApprovalRequest = `-- name: GetApprovalRequest :one
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
@@ -62,7 +62,7 @@ func (q *Queries) GetApprovalRequest(ctx context.Context, arg GetApprovalRequest
 		&i.InvoiceID,
 		&i.RequestedValue,
 		&i.LimitAtRequest,
-		&i.RequesterMembershipID,
+		&i.CreatedByMembershipID,
 		&i.RequesterRank,
 		&i.Reason,
 		&i.State,
@@ -79,7 +79,7 @@ func (q *Queries) GetApprovalRequest(ctx context.Context, arg GetApprovalRequest
 
 const getApprovalRequestForUpdate = `-- name: GetApprovalRequestForUpdate :one
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
@@ -105,7 +105,7 @@ func (q *Queries) GetApprovalRequestForUpdate(ctx context.Context, arg GetApprov
 		&i.InvoiceID,
 		&i.RequestedValue,
 		&i.LimitAtRequest,
-		&i.RequesterMembershipID,
+		&i.CreatedByMembershipID,
 		&i.RequesterRank,
 		&i.Reason,
 		&i.State,
@@ -124,7 +124,7 @@ const insertApprovalRequest = `-- name: InsertApprovalRequest :exec
 
 INSERT INTO orders.approval_requests (
     id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-    requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+    requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
     state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
     subject_ref, customer_lead_id
 ) VALUES (
@@ -145,7 +145,7 @@ type InsertApprovalRequestParams struct {
 	InvoiceID             pgtype.UUID
 	RequestedValue        int64
 	LimitAtRequest        int64
-	RequesterMembershipID pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
 	RequesterRank         int32
 	Reason                string
 	State                 string
@@ -172,7 +172,7 @@ func (q *Queries) InsertApprovalRequest(ctx context.Context, arg InsertApprovalR
 		arg.InvoiceID,
 		arg.RequestedValue,
 		arg.LimitAtRequest,
-		arg.RequesterMembershipID,
+		arg.CreatedByMembershipID,
 		arg.RequesterRank,
 		arg.Reason,
 		arg.State,
@@ -189,7 +189,7 @@ func (q *Queries) InsertApprovalRequest(ctx context.Context, arg InsertApprovalR
 
 const latestRequestForRevision = `-- name: LatestRequestForRevision :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
@@ -226,7 +226,7 @@ func (q *Queries) LatestRequestForRevision(ctx context.Context, arg LatestReques
 			&i.InvoiceID,
 			&i.RequestedValue,
 			&i.LimitAtRequest,
-			&i.RequesterMembershipID,
+			&i.CreatedByMembershipID,
 			&i.RequesterRank,
 			&i.Reason,
 			&i.State,
@@ -250,16 +250,16 @@ func (q *Queries) LatestRequestForRevision(ctx context.Context, arg LatestReques
 
 const listDecidableApprovalRequests = `-- name: ListDecidableApprovalRequests :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
 WHERE  tenant_id = $1
 AND    kind      = $2
 AND    state     = 'pending'
-AND    requester_membership_id <> $3
+AND    created_by_membership_id <> $3
 AND    requester_rank > $4
-AND    (NOT $5::boolean OR requester_membership_id = ANY($6::uuid[]))
+AND    (NOT $5::boolean OR created_by_membership_id = ANY($6::uuid[]))
 AND    (NOT $7::boolean OR requested_value <= $8::bigint)
 AND    (created_at, id) < ($9::timestamptz, $10::uuid)
 ORDER  BY created_at DESC, id DESC
@@ -313,7 +313,7 @@ func (q *Queries) ListDecidableApprovalRequests(ctx context.Context, arg ListDec
 			&i.InvoiceID,
 			&i.RequestedValue,
 			&i.LimitAtRequest,
-			&i.RequesterMembershipID,
+			&i.CreatedByMembershipID,
 			&i.RequesterRank,
 			&i.Reason,
 			&i.State,
@@ -337,12 +337,12 @@ func (q *Queries) ListDecidableApprovalRequests(ctx context.Context, arg ListDec
 
 const listMyApprovalRequests = `-- name: ListMyApprovalRequests :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
-WHERE  tenant_id               = $1
-AND    requester_membership_id = $2
+WHERE  tenant_id                = $1
+AND    created_by_membership_id = $2
 AND    ($3::text = '' OR kind = $3::text)
 AND    (created_at, id) < ($4::timestamptz, $5::uuid)
 ORDER  BY created_at DESC, id DESC
@@ -385,7 +385,7 @@ func (q *Queries) ListMyApprovalRequests(ctx context.Context, arg ListMyApproval
 			&i.InvoiceID,
 			&i.RequestedValue,
 			&i.LimitAtRequest,
-			&i.RequesterMembershipID,
+			&i.CreatedByMembershipID,
 			&i.RequesterRank,
 			&i.Reason,
 			&i.State,
@@ -409,16 +409,16 @@ func (q *Queries) ListMyApprovalRequests(ctx context.Context, arg ListMyApproval
 
 const oldestDecidableApprovalRequests = `-- name: OldestDecidableApprovalRequests :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
-       requested_value, limit_at_request, requester_membership_id, requester_rank, reason,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
 WHERE  tenant_id = $1
 AND    kind      = $2
 AND    state     = 'pending'
-AND    requester_membership_id <> $3
+AND    created_by_membership_id <> $3
 AND    requester_rank > $4
-AND    (NOT $5::boolean OR requester_membership_id = ANY($6::uuid[]))
+AND    (NOT $5::boolean OR created_by_membership_id = ANY($6::uuid[]))
 AND    (NOT $7::boolean OR requested_value <= $8::bigint)
 ORDER  BY created_at, id
 LIMIT  $9
@@ -467,7 +467,7 @@ func (q *Queries) OldestDecidableApprovalRequests(ctx context.Context, arg Oldes
 			&i.InvoiceID,
 			&i.RequestedValue,
 			&i.LimitAtRequest,
-			&i.RequesterMembershipID,
+			&i.CreatedByMembershipID,
 			&i.RequesterRank,
 			&i.Reason,
 			&i.State,

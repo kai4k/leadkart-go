@@ -3,7 +3,9 @@ package integrationevents
 import "time"
 
 // ApprovalRequestedV1 signals a discount or write-off approval request was raised. The outbox row is
-// the audit (ADR 0027); Notifications may tell the nearest eligible approver.
+// the audit (ADR 0027); Notifications tells the nearest eligible approver. RequesterRank is the
+// requester's rank stamped on the request (a decider must strictly outrank it); Ref is the
+// subject's human number (QT-0935 for a discount, SO-1042 for a write-off).
 type ApprovalRequestedV1 struct {
 	RequestID      string    `json:"request_id"`
 	TenantID       string    `json:"tenant_id"`
@@ -15,6 +17,8 @@ type ApprovalRequestedV1 struct {
 	RequestedValue int64     `json:"requested_value"` // bps (discount) or paise (write_off)
 	LimitAtRequest int64     `json:"limit_at_request"`
 	Requester      string    `json:"requester_membership_id"`
+	RequesterRank  int       `json:"requester_rank"`
+	Ref            string    `json:"ref"`
 	RequestedAtUTC time.Time `json:"requested_at_utc"`
 }
 
@@ -31,7 +35,8 @@ func (e ApprovalRequestedV1) OccurredAt() time.Time { return e.RequestedAtUTC }
 func (e ApprovalRequestedV1) TenantIDString() string { return e.TenantID }
 
 // ApprovalDecidedV1 signals a request left pending or approved: approved, rejected, withdrawn or
-// superseded. Notifications may tell the requester.
+// superseded. Notifications tells the requester of an approval or a rejection. Ref is the subject's
+// human number.
 type ApprovalDecidedV1 struct {
 	RequestID      string    `json:"request_id"`
 	TenantID       string    `json:"tenant_id"`
@@ -44,6 +49,7 @@ type ApprovalDecidedV1 struct {
 	DecidedBy      string    `json:"decided_by_membership_id,omitempty"`
 	DecisionReason string    `json:"decision_reason,omitempty"`
 	WriteOffID     string    `json:"write_off_id,omitempty"`
+	Ref            string    `json:"ref"`
 	DecidedAtUTC   time.Time `json:"decided_at_utc"`
 }
 

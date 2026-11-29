@@ -71,6 +71,56 @@ func TestPriceLine(t *testing.T) {
 	}
 }
 
+// TestPriceLine_ATypedRate: where allowed, a typed rate is the sale rate itself, never above the list
+// rate; its discount is measured from it and rounded UP to the basis point, so the limits and the
+// approvals see it whole; it never rides with a discount.
+func TestPriceLine_ATypedRate(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		rate     int64
+		bps      int32
+		wantErr  error
+		wantSale int64
+		wantBps  int32
+	}{
+		"a rate at the list is no discount":                  {rate: 8000, wantSale: 8000, wantBps: 0},
+		"7,360 of 8,000 is 8% off":                           {rate: 7360, wantSale: 7360, wantBps: 800},
+		"7,999 of 8,000 is 0.0125%: two basis points, not 0": {rate: 7999, wantSale: 7999, wantBps: 2},
+		"above the list rate is refused":                     {rate: 8001, wantErr: quotation.ErrInvalid},
+		"a negative rate is refused":                         {rate: -1, wantErr: quotation.ErrInvalid},
+		"a rate with a discount is refused":                  {rate: 7000, bps: 100, wantErr: quotation.ErrInvalid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: tc.bps, RatePaise: tc.rate}, catalogPrice())
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantSale, li.UnitSalePaise)
+			require.Equal(t, tc.wantBps, li.DiscountBps)
+			require.Equal(t, int64(8000), li.ListRatePaise)
+			require.True(t, li.RateOverridden)
+		})
+	}
+	li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 500}, catalogPrice())
+	require.NoError(t, err)
+	require.False(t, li.RateOverridden, "a discount line is not a typed rate")
+}
+
+// TestCheckRateOverride: a typed rate needs the company's switch AND the caller's permission; lines
+// without one pass either way.
+func TestCheckRateOverride(t *testing.T) {
+	t.Parallel()
+	plain := []quotation.LineRequest{{ProductID: "p-1", Quantity: 1, DiscountBps: 300}}
+	typed := []quotation.LineRequest{{ProductID: "p-1", Quantity: 1}, {ProductID: "p-2", Quantity: 1, RatePaise: 7000}}
+	require.NoError(t, quotation.CheckRateOverride(plain, false, false))
+	require.ErrorIs(t, quotation.CheckRateOverride(typed, false, true), quotation.ErrRateOverrideNotAllowed, "the company does not allow typed rates")
+	require.ErrorIs(t, quotation.CheckRateOverride(typed, true, false), quotation.ErrRateOverrideNotAllowed, "the caller may not type one")
+	require.NoError(t, quotation.CheckRateOverride(typed, true, true))
+}
+
 func TestPriceLines_UnknownProductIsRefused(t *testing.T) {
 	t.Parallel()
 	_, err := quotation.PriceLines([]quotation.LineRequest{{ProductID: "missing", Quantity: 1}}, map[string]quotation.CatalogPrice{})

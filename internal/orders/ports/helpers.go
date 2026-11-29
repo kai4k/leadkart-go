@@ -328,6 +328,8 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 		code = errCodeDiscountDisabled
 	case errors.Is(err, quotation.ErrDiscountOverCap):
 		code = errCodeDiscountOverCompanyCap
+	case errors.Is(err, quotation.ErrRateOverrideNotAllowed):
+		code = errCodeRateOverrideNotAllowed
 	default:
 		return false
 	}
@@ -393,7 +395,7 @@ func toCmdItems(w http.ResponseWriter, in []QuotationLineRequest) ([]command.Quo
 		if !ok {
 			return nil, false
 		}
-		out[i] = command.QuotationLine{ProductID: product, Quantity: li.Quantity, DiscountBps: li.DiscountBps}
+		out[i] = command.QuotationLine{ProductID: product, Quantity: li.Quantity, DiscountBps: li.DiscountBps, RatePaise: li.UnitRatePaise}
 	}
 	return out, true
 }
@@ -405,7 +407,7 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
+			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, RateOverridden: li.RateOverridden,
 		}
 	}
 	return out

@@ -56,15 +56,25 @@ func (p CatalogPrice) ListRatePaise() int64 {
 	return p.MrpPaise
 }
 
-// LineRequest is the caller's say on one line.
+// ErrRateOverrideNotAllowed is a line carrying its own rate where the company does not allow a
+// typed rate (pricing.rate_override off) or the caller may not type one
+// (orders.quotations.override_rate). Map to 422 rate_override_not_allowed.
+var ErrRateOverrideNotAllowed = errors.New("quotation: a typed rate is not allowed here")
+
+// LineRequest is the caller's say on one line: the product, how many, and either a discount off its
+// list rate or (where the company allows a typed rate and the caller may type one) the rate itself.
 type LineRequest struct {
 	ProductID   string
 	Quantity    int32
 	DiscountBps int32
+	// RatePaise is a typed sale rate; 0 = none (the list rate less DiscountBps).
+	RatePaise int64
 }
 
 // PriceLine prices one line from the catalogue. The sale rate is the list rate less the discount,
-// rounded half up to the paisa.
+// rounded half up to the paisa. A typed rate (RatePaise) is the sale rate itself, at most the list
+// rate; its discount is measured against the list rate, rounded UP to the basis point, so a typed
+// rate never reads as a smaller discount than it is (the limits and the approvals see it whole).
 func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 	if !price.Active {
 		return LineItem{}, fmt.Errorf("%w: %s", ErrProductInactive, req.ProductID)
@@ -76,17 +86,31 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 	if req.DiscountBps < 0 || req.DiscountBps >= FullDiscountBps {
 		return LineItem{}, fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, req.DiscountBps)
 	}
-	off := (list*int64(req.DiscountBps) + FullDiscountBps/2) / FullDiscountBps
+	bps, sale := req.DiscountBps, list-(list*int64(req.DiscountBps)+FullDiscountBps/2)/FullDiscountBps
+	if req.RatePaise != 0 {
+		if req.DiscountBps != 0 {
+			return LineItem{}, fmt.Errorf("%w: a line carries a discount or a typed rate, not both", ErrInvalid)
+		}
+		if req.RatePaise < 0 || req.RatePaise > list {
+			return LineItem{}, fmt.Errorf("%w: line.unit_rate_paise must be 1..%d, the list rate (got %d)", ErrInvalid, list, req.RatePaise)
+		}
+		off := (list - req.RatePaise) * FullDiscountBps
+		bps, sale = int32((off+list-1)/list), req.RatePaise //nolint:gosec // below FullDiscountBps: the rate is positive and at most the list
+		if bps >= FullDiscountBps {
+			return LineItem{}, fmt.Errorf("%w: line.unit_rate_paise %d is a whole discount off %d", ErrInvalid, req.RatePaise, list)
+		}
+	}
 	li := LineItem{
-		ProductID:     req.ProductID,
-		SKU:           price.SKU,
-		Description:   price.Name,
-		Quantity:      req.Quantity,
-		UnitMrpPaise:  price.MrpPaise,
-		ListRatePaise: list,
-		DiscountBps:   req.DiscountBps,
-		UnitSalePaise: list - off,
-		GstRateBps:    price.GstRateBps,
+		ProductID:      req.ProductID,
+		SKU:            price.SKU,
+		Description:    price.Name,
+		Quantity:       req.Quantity,
+		UnitMrpPaise:   price.MrpPaise,
+		ListRatePaise:  list,
+		DiscountBps:    bps,
+		UnitSalePaise:  sale,
+		GstRateBps:     price.GstRateBps,
+		RateOverridden: req.RatePaise != 0,
 	}
 	if price.MrpPaise > 0 && list > price.MrpPaise {
 		return LineItem{}, fmt.Errorf("%w: the list rate of %s (%d) exceeds its MRP (%d)", ErrInvalid, price.SKU, list, price.MrpPaise)
@@ -119,6 +143,23 @@ func PriceLines(reqs []LineRequest, prices map[string]CatalogPrice) ([]LineItem,
 		out = append(out, li)
 	}
 	return out, nil
+}
+
+// CheckRateOverride refuses a typed rate unless the company allows one (pricing.rate_override) and
+// the caller may type one: otherwise every line is priced at the master rate less its discount.
+func CheckRateOverride(reqs []LineRequest, allowed, mayOverride bool) error {
+	for i, r := range reqs {
+		if r.RatePaise == 0 {
+			continue
+		}
+		if !allowed {
+			return fmt.Errorf("%w: item[%d]: the company prices every line from the product master (pricing.rate_override is off)", ErrRateOverrideNotAllowed, i)
+		}
+		if !mayOverride {
+			return fmt.Errorf("%w: item[%d]: typing a rate needs orders.quotations.override_rate", ErrRateOverrideNotAllowed, i)
+		}
+	}
+	return nil
 }
 
 // MaxDiscountBps is a revision's discount: its largest line discount.

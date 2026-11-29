@@ -373,9 +373,6 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 		// creditnote.MaxCreditNotesPerInvoice (50) credit notes plus its one cancellation note (a unique
 		// index), checked under the invoice row lock (CheckCreditNoteCount); the web shows them in one section.
 		"handleListCreditNotes": "credit notes of one invoice: at most creditnote.MaxCreditNotesPerInvoice (50) plus one cancellation note (LB-9, RG2-M11)",
-		// Bounded by domain: ONE order's invoice carries at most writeoff.MaxPerInvoice (50) write-offs,
-		// checked under the order lock (writeoff.CheckCount) before each posts.
-		"handleListWriteOffs": "write-offs of one invoice: at most writeoff.MaxPerInvoice (50), checked under the order lock",
 		// Bounded by the reference table: one row per product category
 		// (nine seeded, BRD Appendix C.5), written only by migrations: there
 		// is no write endpoint, and no tenant can add a row.

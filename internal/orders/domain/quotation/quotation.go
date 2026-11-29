@@ -58,17 +58,19 @@ func (c CustomerLeadID) String() string { return string(c) }
 // (ADR 0061); Quantity is in units (pack semantics live in app layer).
 // Every price comes from the product master ([PriceLine]); ListRatePaise is
 // the rate the line's discount is measured against, DiscountBps the discount
-// off it.
+// off it. RateOverridden marks a sale rate a permitted member typed (where the
+// company allows it, pricing.rate_override); its DiscountBps is measured from it.
 type LineItem struct {
-	ProductID     string
-	SKU           string
-	Description   string
-	Quantity      int32
-	UnitMrpPaise  int64
-	ListRatePaise int64
-	DiscountBps   int32
-	UnitSalePaise int64
-	GstRateBps    int32 // basis points (12% = 1200)
+	ProductID      string
+	SKU            string
+	Description    string
+	Quantity       int32
+	UnitMrpPaise   int64
+	ListRatePaise  int64
+	DiscountBps    int32
+	UnitSalePaise  int64
+	GstRateBps     int32 // basis points (12% = 1200)
+	RateOverridden bool
 }
 
 // Totals sums items to (subtotal, tax, grand), the one money rule of a quotation, the order made

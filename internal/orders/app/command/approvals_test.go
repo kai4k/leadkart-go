@@ -41,9 +41,11 @@ func (f fakeTeam) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarch
 // fakeBalances owes Billed on every order, less the write-offs posted.
 type fakeBalances struct {
 	Billed    int64
-	writeOffs *writeofftest.FakeRepository
+	writeOffs *writeofftest.FakeLedger
 	NoInvoice bool
 }
+
+var _ command.WriteOffLedger = (*writeofftest.FakeLedger)(nil)
 
 func (f fakeBalances) Outstanding(_ context.Context, _ tenant.ID, oid order.ID) (string, int64, error) {
 	if f.NoInvoice {
@@ -60,7 +62,7 @@ type world struct {
 	quotes    *quotationtest.FakeRepository
 	orders    *ordertest.FakeRepository
 	approvals *approvaltest.FakeRepository
-	writeOffs *writeofftest.FakeRepository
+	writeOffs *writeofftest.FakeLedger
 	numbers   *documentnumbertest.FakeAllocator
 	catalog   *quotationtest.FakeCatalog
 	policy    quotationtest.Policy
@@ -78,7 +80,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		t: t, tid: tenant.ID(uuid.NewString()),
 		quotes: quotationtest.NewFakeRepository(), orders: ordertest.NewFakeRepository(),
-		approvals: approvaltest.NewFakeRepository(), writeOffs: writeofftest.NewFakeRepository(),
+		approvals: approvaltest.NewFakeRepository(), writeOffs: writeofftest.NewFakeLedger(),
 		numbers: documentnumbertest.NewFakeAllocator(), catalog: quotationtest.NewFakeCatalog(),
 		team: fakeTeam{Below: map[string][]string{
 			lead: {rep}, manager: {lead, rep, peerLead}, accManager: {accExec},
@@ -200,6 +202,38 @@ func TestQuotationLines_FollowTheCompanyDiscountRules(t *testing.T) {
 		Items: []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 1, DiscountBps: 1}},
 	})
 	require.ErrorIs(t, err, quotation.ErrDiscountDisabled)
+}
+
+// TestQuotationLines_ATypedRate: a typed rate is taken only where the company allows it
+// (pricing.rate_override) and the caller may type one; otherwise nothing is stored. A taken rate is
+// the line's sale rate, its discount measured from the master's list rate, and that discount counts
+// against the caller's limit like any other: a rep's typed 8% blocks their own conversion.
+func TestQuotationLines_ATypedRate(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t) // the fake catalogue lists every product at 9,000 (MRP 10,000)
+	line := []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 2, RatePaise: 8280}}
+	create := func(may bool) (quotation.ID, error) {
+		return command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, now, qID).Handle(t.Context(), command.CreateQuotationCommand{
+			TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep, Items: line, MayOverrideRate: may,
+		})
+	}
+	_, err := create(false)
+	require.ErrorIs(t, err, quotation.ErrRateOverrideNotAllowed, "a caller without orders.quotations.override_rate")
+	w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.RateOverride = false }}
+	_, err = create(true)
+	require.ErrorIs(t, err, quotation.ErrRateOverrideNotAllowed, "a company that prices from the master only")
+	require.Empty(t, w.quotes.Store, "a refused typed rate stores nothing")
+
+	w.policy = quotationtest.Policy{}
+	id, err := create(true)
+	require.NoError(t, err)
+	q, _ := w.quotes.GetByID(t.Context(), w.tid, id)
+	li := q.CurrentRevision().Items[0]
+	require.Equal(t, int64(8280), li.UnitSalePaise)
+	require.Equal(t, int64(9000), li.ListRatePaise)
+	require.Equal(t, int32(800), li.DiscountBps, "720 off 9,000 is 8%")
+	require.True(t, li.RateOverridden)
+	require.ErrorIs(t, w.convert(id, rep, 50), quotation.ErrDiscountApprovalRequired, "the typed rate's 8% is above the rep's 5%")
 }
 
 // TestConversionGate is the walk of rule 4: a rep's 8% needs approval (their limit is 5%); a manager

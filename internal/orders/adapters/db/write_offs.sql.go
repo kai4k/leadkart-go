@@ -11,25 +11,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countWriteOffsByOrder = `-- name: CountWriteOffsByOrder :one
+SELECT count(*)::int AS n
+FROM   orders.write_offs
+WHERE  tenant_id = $1 AND order_id = $2
+`
+
+type CountWriteOffsByOrderParams struct {
+	TenantID pgtype.UUID
+	OrderID  pgtype.UUID
+}
+
+// How many write-offs the order has (writeoff.MaxPerInvoice): read under the order lock, so final.
+func (q *Queries) CountWriteOffsByOrder(ctx context.Context, arg CountWriteOffsByOrderParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countWriteOffsByOrder, arg.TenantID, arg.OrderID)
+	var n int32
+	err := row.Scan(&n)
+	return n, err
+}
+
 const insertWriteOff = `-- name: InsertWriteOff :exec
 
 INSERT INTO orders.write_offs (
     id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
-    approval_request_id, issued_by_membership_id, issued_at
+    approval_request_id, created_by_membership_id, issued_at
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertWriteOffParams struct {
-	ID                   pgtype.UUID
-	TenantID             pgtype.UUID
-	OrderID              pgtype.UUID
-	InvoiceID            pgtype.UUID
-	NumberSeq            int64
-	AmountPaise          int64
-	Reason               string
-	ApprovalRequestID    pgtype.UUID
-	IssuedByMembershipID pgtype.UUID
-	IssuedAt             pgtype.Timestamptz
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	InvoiceID             pgtype.UUID
+	NumberSeq             int64
+	AmountPaise           int64
+	Reason                string
+	ApprovalRequestID     pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	IssuedAt              pgtype.Timestamptz
 }
 
 // Write-off vouchers (migration 20261130030001). Append-only.
@@ -43,7 +62,7 @@ func (q *Queries) InsertWriteOff(ctx context.Context, arg InsertWriteOffParams) 
 		arg.AmountPaise,
 		arg.Reason,
 		arg.ApprovalRequestID,
-		arg.IssuedByMembershipID,
+		arg.CreatedByMembershipID,
 		arg.IssuedAt,
 	)
 	return err
@@ -51,19 +70,32 @@ func (q *Queries) InsertWriteOff(ctx context.Context, arg InsertWriteOffParams) 
 
 const listWriteOffsByOrder = `-- name: ListWriteOffsByOrder :many
 SELECT id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
-       approval_request_id, issued_by_membership_id, issued_at
+       approval_request_id, created_by_membership_id, issued_at
 FROM   orders.write_offs
 WHERE  tenant_id = $1 AND order_id = $2
+AND    (issued_at, id) > ($3::timestamptz, $4::uuid)
 ORDER  BY issued_at, id
+LIMIT  $5
 `
 
 type ListWriteOffsByOrderParams struct {
-	TenantID pgtype.UUID
-	OrderID  pgtype.UUID
+	TenantID       pgtype.UUID
+	OrderID        pgtype.UUID
+	CursorIssuedAt pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	Limit          int32
 }
 
+// One keyset page of an order's write-offs, oldest first: the rows after the cursor (issued_at, id),
+// read from idx_orders_write_offs_tenant_order. The first page passes the lowest cursor.
 func (q *Queries) ListWriteOffsByOrder(ctx context.Context, arg ListWriteOffsByOrderParams) ([]OrdersWriteOff, error) {
-	rows, err := q.db.Query(ctx, listWriteOffsByOrder, arg.TenantID, arg.OrderID)
+	rows, err := q.db.Query(ctx, listWriteOffsByOrder,
+		arg.TenantID,
+		arg.OrderID,
+		arg.CursorIssuedAt,
+		arg.CursorID,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +112,7 @@ func (q *Queries) ListWriteOffsByOrder(ctx context.Context, arg ListWriteOffsByO
 			&i.AmountPaise,
 			&i.Reason,
 			&i.ApprovalRequestID,
-			&i.IssuedByMembershipID,
+			&i.CreatedByMembershipID,
 			&i.IssuedAt,
 		); err != nil {
 			return nil, err

@@ -48,6 +48,16 @@ const (
 
 	// CategoryReminder — CRM reminder due (per BRD §4.6).
 	CategoryReminder Category = "reminder"
+
+	// CategoryApprovalRequested — a discount or write-off request waits for
+	// the recipient: the nearest member above the requester whose limit
+	// covers it (ApprovalRequestedV1 subscriber; approvals design 2026-11-29).
+	CategoryApprovalRequested Category = "approval_requested"
+
+	// CategoryApprovalDecided — the recipient's own discount or write-off
+	// request was approved, rejected or superseded (ApprovalDecidedV1
+	// subscriber).
+	CategoryApprovalDecided Category = "approval_decided"
 )
 
 // String returns the wire form.
@@ -58,7 +68,8 @@ func (c Category) IsValid() bool {
 	switch c {
 	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
-		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder:
+		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder,
+		CategoryApprovalRequested, CategoryApprovalDecided:
 		return true
 	}
 	return false

@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
@@ -53,6 +54,14 @@ func New(team leadscope.TeamReader, policy PolicyReader) Deciders {
 
 // Subtree is the members below the caller in the reporting tree (any depth, the caller excluded),
 // or nil for the Administrator tier, who is above everyone.
+//
+// The design's rule is "the decider is an ancestor of the requester in the reports-to chain". A
+// requester is in the decider's Subtree (less the decider) exactly when the decider is among the
+// requester's hierarchy Ancestors: the two walks follow the same reports_to links in opposite
+// directions, with the same depth cap and cycle stop (pinned against the database by
+// TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree). The decide box reads the Subtree
+// once per caller to bound a page of many requesters; the notification of the nearest approver
+// walks the requester's Ancestors.
 func (d Deciders) Subtree(ctx context.Context, tid tenant.ID, c Caller) ([]membership.ID, error) {
 	if commercepolicy.IsAdminTier(c.Rank) {
 		return nil, nil
@@ -124,6 +133,52 @@ func (f Facts) Decider(r *approval.Request) approval.Decider {
 		LimitCovers:   limit == nil || r.RequestedValue() <= *limit,
 		Impersonating: f.Caller.Impersonating,
 	}
+}
+
+// Candidate is an ACTIVE member who holds a kind's approving permission, with their rank.
+type Candidate struct {
+	MembershipID membership.ID
+	Rank         int
+}
+
+// Covers reports whether a member of rank may decide value of kind under the company's limits:
+// their tier's limit (the cap for the Administrator tier on a discount, none on a write-off).
+func Covers(p commercepolicy.Policy, kind approval.Kind, rank int, value int64) bool {
+	c := Caller{Rank: &rank}
+	limit := Limit(p, c, kind)
+	return limit == nil || value <= *limit
+}
+
+// NearestApprover is the member the notification of a new request goes to (design 2026-11-29
+// §4.3): the NEAREST of the requester's ancestors who may decide it (an active holder of the kind's
+// permission who strictly outranks the requester and whose limit covers the value), walking up the
+// chain; when nobody in the chain may, the Administrator tier, the least senior first (an
+// Administrator before the Owner, H5). chain is the requester's ancestors nearest first, already
+// narrowed to active holders; admins are the active holders of the Administrator tier, any order.
+// Any such member may decide (the rule is not serial); only the nearest is told. ok is false when
+// nobody may decide it.
+func NearestApprover(p commercepolicy.Policy, kind approval.Kind, value int64, requester membership.ID, requesterRank int, chain, admins []Candidate) (membership.ID, bool) {
+	eligible := func(c Candidate) bool {
+		return c.MembershipID != requester && c.Rank < requesterRank && Covers(p, kind, c.Rank, value)
+	}
+	for _, c := range chain {
+		if eligible(c) {
+			return c.MembershipID, true
+		}
+	}
+	tier := slices.Clone(admins)
+	slices.SortFunc(tier, func(a, b Candidate) int {
+		if a.Rank != b.Rank {
+			return b.Rank - a.Rank // the least senior of the tier first: the Owner last
+		}
+		return strings.Compare(a.MembershipID.String(), b.MembershipID.String())
+	})
+	for _, c := range tier {
+		if commercepolicy.IsAdminTier(&c.Rank) && eligible(c) {
+			return c.MembershipID, true
+		}
+	}
+	return "", false
 }
 
 // DecideBox is the filter of the caller's decide box for kind: pending requests of members below

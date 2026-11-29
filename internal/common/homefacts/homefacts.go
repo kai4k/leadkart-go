@@ -286,6 +286,18 @@ type Approvals struct {
 	CountCapped bool
 	// Oldest are the longest-waiting few of the counted requests, oldest first.
 	Oldest []PendingRequest
+	// ByKind splits the count per kind of request ("" permission, ApprovalKindDiscountOverride,
+	// ApprovalKindWriteOff), each with its own longest-waiting request: the Home's "today" lists one
+	// row per kind. A kind with nothing to decide is absent. The counts sum to Count.
+	ByKind map[string]KindApprovals
+}
+
+// KindApprovals is one kind's share of the requests waiting for a decision.
+type KindApprovals struct {
+	Count  int64
+	Capped bool
+	// Oldest is the kind's longest-waiting request.
+	Oldest PendingRequest
 }
 
 // MemberName is how a member of the company is named.

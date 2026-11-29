@@ -117,6 +117,9 @@ func (q approverQueue) Decidable(ctx context.Context, tenantID tenancy.ID, rows 
 			requesterOf[r.ID().String()] = r.RequesterMembershipID().String()
 			oldest = append(oldest, homefacts.PendingRequest{ID: r.ID().String(), CreatedAt: r.CreatedAt()})
 		}
+		if res.Count > 0 && len(oldest) > 0 {
+			out.ByKind = map[string]homefacts.KindApprovals{"": {Count: res.Count, Capped: res.Capped, Oldest: oldest[0]}}
+		}
 	}
 	if q.decidesOrders() {
 		res, err := q.orders.Handle(ctx, ordersquery.OldestDecidableQuery{
@@ -127,8 +130,16 @@ func (q approverQueue) Decidable(ctx context.Context, tenantID tenancy.ID, rows 
 		}
 		out.Count += res.Count
 		out.CountCapped = out.CountCapped || res.Capped
-		for _, v := range res.Oldest {
-			oldest = append(oldest, ordersPending(v))
+		for _, v := range res.Oldest { // oldest first across both kinds
+			p := ordersPending(v)
+			oldest = append(oldest, p)
+			if out.ByKind == nil {
+				out.ByKind = map[string]homefacts.KindApprovals{}
+			}
+			if _, seen := out.ByKind[p.Kind]; !seen {
+				c := res.PerKind[approval.Kind(v.Kind)]
+				out.ByKind[p.Kind] = homefacts.KindApprovals{Count: c.Count, Capped: c.Capped, Oldest: p}
+			}
 		}
 	}
 	slices.SortStableFunc(oldest, func(a, b homefacts.PendingRequest) int { return a.CreatedAt.Compare(b.CreatedAt) })
@@ -144,6 +155,10 @@ func (q approverQueue) Decidable(ctx context.Context, tenantID tenancy.ID, rows 
 			if m, ok := requesterOf[oldest[i].ID]; ok {
 				oldest[i].RequesterName = names[m].Name
 			}
+		}
+		if k, ok := out.ByKind[""]; ok {
+			k.Oldest.RequesterName = names[requesterOf[k.Oldest.ID]].Name
+			out.ByKind[""] = k
 		}
 	}
 	out.Oldest = oldest

@@ -139,12 +139,24 @@ func handleListWriteOffs(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		q := r.URL.Query()
+		cursor, err := pagination.Decode(q.Get("cursor"))
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+			return
+		}
+		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		if !ok {
+			return
+		}
 		scope, err := orderScope(r.Context(), a)
 		if err != nil {
 			internal(w, log, r, "list write-offs: scope", err)
 			return
 		}
-		vs, err := a.Queries.ListWriteOffsByOrder.Handle(r.Context(), query.ListWriteOffsByOrderQuery{TenantID: tenant.ID(effTenant), OrderID: id, Scope: scope})
+		page, err := a.Queries.ListWriteOffsByOrder.Handle(r.Context(), query.ListWriteOffsByOrderQuery{
+			TenantID: tenant.ID(effTenant), OrderID: id, Scope: scope, Cursor: cursor, PageSize: size,
+		})
 		if errors.Is(err, query.ErrOrderNotFound) {
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
@@ -153,9 +165,9 @@ func handleListWriteOffs(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list write-offs", err)
 			return
 		}
-		out := ListWriteOffsResponse{WriteOffs: make([]WriteOffDto, 0, len(vs))}
-		for _, v := range vs {
-			out.WriteOffs = append(out.WriteOffs, WriteOffDto{
+		out := ListWriteOffsResponse{Items: make([]WriteOffDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, WriteOffDto{
 				ID: v.ID, OrderID: v.OrderID, InvoiceID: v.InvoiceID, NumberDisplay: v.NumberDisplay,
 				AmountPaise: v.AmountPaise, Reason: v.Reason, ApprovalRequestID: v.ApprovalRequestID, IssuedAt: v.IssuedAt,
 			})

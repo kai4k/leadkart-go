@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -110,6 +111,34 @@ func TestE2E_Approvals_AClientPriceIsRefused_TheMasterPricesTheLine(t *testing.T
 	wantCode(t, "a whole discount", w.f.authedJSON(t, http.MethodPost, w.quotes, w.repTok, over), http.StatusUnprocessableEntity, "validation_failed")
 }
 
+// TestE2E_Approvals_ATypedRate: pricing.rate_override (on by default) lets a member holding
+// orders.quotations.override_rate type a line's rate; a rep without it is refused and nothing is
+// stored; the typed rate's discount is measured from the master's list rate and counts against the
+// typist's own limit (the lead's 8% converts, a rate above the list is refused).
+func TestE2E_Approvals_ATypedRate(t *testing.T) {
+	w := newApprovalsWorld(t)
+	typed := func(rate int64) map[string]any {
+		return map[string]any{"customer_lead_id": w.customer, "items": []map[string]any{{"product_id": w.product, "quantity": 2, "unit_rate_paise": rate}}}
+	}
+	wantCode(t, "a rep types a rate", w.f.authedJSON(t, http.MethodPost, w.quotes, w.repTok, typed(8280)), http.StatusUnprocessableEntity, "rate_override_not_allowed")
+	wantCode(t, "the lead types a rate above the list", w.f.authedJSON(t, http.MethodPost, w.quotes, w.leadTok, typed(9001)), http.StatusUnprocessableEntity, "validation_failed")
+	r := w.f.authedJSON(t, http.MethodPost, w.quotes, w.leadTok, typed(8280))
+	var c ordersports.CreateQuotationResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
+		t.Fatalf("the lead types 8,280: %d %s", r.status, r.body)
+	}
+	q := w.getQuote(t, w.leadTok, c.QuotationID)
+	if li := q.Items[0]; li.UnitSalePaise != 8280 || li.ListRatePaise != 9000 || li.DiscountBps != 800 || !li.RateOverridden || li.UnitMrpPaise != 10000 {
+		t.Fatalf("typed line %+v, want 8,280 against the list 9,000: 8%%, marked typed", li)
+	}
+	if q.Discount == nil || q.Discount.Bps != 800 || q.Discount.LimitBps != 800 {
+		t.Fatalf("discount %+v, want 800 against the lead's 800", q.Discount)
+	}
+	if cv := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+c.QuotationID+"/approve", w.leadTok, nil); cv.status != http.StatusOK {
+		t.Fatalf("the lead converts within their own limit: %d %s", cv.status, cv.body)
+	}
+}
+
 // TestE2E_Approvals_DiscountWalk: the rep's 8% needs approval; only their lead may give it; a
 // revision supersedes it.
 func TestE2E_Approvals_DiscountWalk(t *testing.T) {
@@ -199,6 +228,40 @@ func TestE2E_Approvals_AboveTheLeadsLimit(t *testing.T) {
 	if d := w.getQuote(t, w.repTok, q).Discount; d.Approval == nil || d.Approval.State != "rejected" || d.Approval.DecisionReason != "margin too thin" {
 		t.Fatalf("the quotation's discount %+v, want the rejection and its reason", d)
 	}
+
+	// The requester takes a pending request back (POST …/cancel); nobody else may.
+	q2 := w.quote(t, 900)
+	r = w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q2+"/discount-approvals", w.repTok, ordersports.RequestDiscountApprovalRequest{Reason: "a festival offer for this chain"})
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
+		t.Fatalf("ask on the second quote: %d %s", r.status, r.body)
+	}
+	cancel := "/api/v1/orders/approvals/" + created.ID + "/cancel"
+	wantCode(t, "the lead cancels the rep's request", w.f.authedJSON(t, http.MethodPost, cancel, w.leadTok, nil), http.StatusForbidden, "not_requester")
+	var withdrawn ordersports.ApprovalDto
+	if c := w.f.authedJSON(t, http.MethodPost, cancel, w.repTok, nil); c.status != http.StatusOK || json.Unmarshal(c.body, &withdrawn) != nil || withdrawn.State != "withdrawn" {
+		t.Fatalf("the rep cancels their own: %d %s, want 200 withdrawn", c.status, c.body)
+	}
+}
+
+// TestE2E_Approvals_TheRoutesNeedAnApprovalsPermission: the approvals reads and decisions are gated
+// (any of quotations.manage, write_offs.manage, discounts.approve, write_offs.approve): a member who
+// may neither ask nor decide is refused before the decide rule runs.
+func TestE2E_Approvals_TheRoutesNeedAnApprovalsPermission(t *testing.T) {
+	w := newApprovalsWorld(t)
+	nobody := w.f.createMember(t, w.owner, "nobody")
+	tok := w.f.loginToken(t, nobody.email, nobody.password)
+	for _, r := range []httpResp{
+		w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/approvals?box=mine", tok, nil),
+		w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/approvals/0197a2c0-0000-7000-8000-00000000beef", tok, nil),
+		w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/approvals/0197a2c0-0000-7000-8000-00000000beef/cancel", tok, nil),
+	} {
+		if r.status != http.StatusForbidden {
+			t.Errorf("a member with no approvals permission: %d %s, want 403", r.status, r.body)
+		}
+	}
+	if r := w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/approvals?box=mine", w.repTok, nil); r.status != http.StatusOK {
+		t.Fatalf("a rep who quotes reads their own box: %d %s", r.status, r.body)
+	}
 }
 
 // TestE2E_Approvals_WriteOffWalk: an accounts executive's write-off goes to the accounts manager
@@ -234,10 +297,22 @@ func TestE2E_Approvals_WriteOffWalk(t *testing.T) {
 	}
 	var list ordersports.ListWriteOffsResponse
 	lr := f.authedJSON(t, http.MethodGet, orderPath+"/write-offs", owner.AccessToken, nil)
-	if lr.status != http.StatusOK || json.Unmarshal(lr.body, &list) != nil || len(list.WriteOffs) != 2 ||
-		list.WriteOffs[0].NumberDisplay != "WO-0001" || list.WriteOffs[0].AmountPaise != 4500 || list.WriteOffs[0].ApprovalRequestID == "" ||
-		list.WriteOffs[1].NumberDisplay != "WO-0002" || list.WriteOffs[1].ApprovalRequestID != "" {
+	if lr.status != http.StatusOK || json.Unmarshal(lr.body, &list) != nil || len(list.Items) != 2 || list.HasMore ||
+		list.Items[0].NumberDisplay != "WO-0001" || list.Items[0].AmountPaise != 4500 || list.Items[0].ApprovalRequestID == "" ||
+		list.Items[1].NumberDisplay != "WO-0002" || list.Items[1].ApprovalRequestID != "" {
 		t.Fatalf("the order's write-offs: %d %s", lr.status, lr.body)
+	}
+	// keyset pages, oldest first: one row a page, the cursor leads to the second and no further
+	var first, second ordersports.ListWriteOffsResponse
+	p1 := f.authedJSON(t, http.MethodGet, orderPath+"/write-offs?page_size=1", owner.AccessToken, nil)
+	if p1.status != http.StatusOK || json.Unmarshal(p1.body, &first) != nil || len(first.Items) != 1 || !first.HasMore ||
+		first.NextCursor == "" || first.Items[0].NumberDisplay != "WO-0001" {
+		t.Fatalf("first page of one: %d %s", p1.status, p1.body)
+	}
+	p2 := f.authedJSON(t, http.MethodGet, orderPath+"/write-offs?page_size=1&cursor="+url.QueryEscape(first.NextCursor), owner.AccessToken, nil)
+	if p2.status != http.StatusOK || json.Unmarshal(p2.body, &second) != nil || len(second.Items) != 1 || second.HasMore ||
+		second.Items[0].NumberDisplay != "WO-0002" {
+		t.Fatalf("second page of one: %d %s", p2.status, p2.body)
 	}
 	// 75800 - 4500 - 50000 = 21300 still owed: the projection follows.
 	var owed int64

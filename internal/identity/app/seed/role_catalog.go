@@ -153,8 +153,10 @@ func DefaultRoleCatalog() []RoleSpec {
 	invRead := []string{p.Inventory.Catalog.Read, p.Inventory.Stock.Read}
 	// Discount and write-off approvals (orders.approval_requests): the sales chain above a rep decides
 	// discounts within its own limit; the accounts function posts write-offs, its manager decides
-	// them. The Administrator tier gets both through tenant.admin.
-	discountApprover := []string{p.Orders.Discounts.Approve}
+	// them. The Administrator tier gets both through tenant.admin. The same sales chain may type a
+	// line's rate where the company allows it (pricing.rate_override); the discount it makes still
+	// counts against their limit.
+	discountApprover := []string{p.Orders.Discounts.Approve, p.Orders.Quotations.OverrideRate}
 	writeOffPoster := []string{p.Orders.WriteOffs.Manage}
 	writeOffApprover := []string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve}
 

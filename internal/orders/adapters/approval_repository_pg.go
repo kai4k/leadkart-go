@@ -296,7 +296,7 @@ func insertApprovalParams(a *approval.Request) (db.InsertApprovalRequestParams, 
 		QuotationID: pgUUIDFromStringOrNull(s.QuotationID), RevisionNumber: rev,
 		OrderID: pgUUIDFromStringOrNull(s.OrderID), InvoiceID: pgUUIDFromStringOrNull(s.InvoiceID),
 		RequestedValue: a.RequestedValue(), LimitAtRequest: a.LimitAtRequest(),
-		RequesterMembershipID: req, RequesterRank: int32(min(a.RequesterRank(), math.MaxInt32)), //nolint:gosec // bounded
+		CreatedByMembershipID: req, RequesterRank: int32(min(a.RequesterRank(), math.MaxInt32)), //nolint:gosec // bounded
 		Reason: a.Reason(), State: string(a.State()),
 		DecidedByMembershipID: pgUUIDFromMembershipPtr(a.DecidedBy()), DecidedAt: pgconv.PgTimestampPtr(a.DecidedAt()),
 		DecisionReason: a.DecisionReason(), WriteOffID: pgUUIDFromStringOrNull(a.WriteOffID()),
@@ -319,7 +319,7 @@ func approvalFromRow(row db.OrdersApprovalRequest) *approval.Request {
 			Ref: row.SubjectRef, CustomerLeadID: stringFromPgUUID(row.CustomerLeadID),
 		},
 		RequestedValue: row.RequestedValue, LimitAtRequest: row.LimitAtRequest,
-		Requester: membership.ID(stringFromPgUUID(row.RequesterMembershipID)), RequesterRank: int(row.RequesterRank),
+		Requester: membership.ID(stringFromPgUUID(row.CreatedByMembershipID)), RequesterRank: int(row.RequesterRank),
 		Reason: row.Reason, State: approval.State(row.State),
 		DecidedBy: membershipPtrFromPg(row.DecidedByMembershipID), DecidedAt: pgconv.TimePtrFromPg(row.DecidedAt),
 		DecisionReason: row.DecisionReason, WriteOffID: stringFromPgUUID(row.WriteOffID),

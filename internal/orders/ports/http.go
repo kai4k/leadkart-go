@@ -57,9 +57,9 @@ import (
 //	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
 //	POST orders/{orderId}/write-offs         write off, or ask for it  (write_offs.manage)
 //	GET  orders/{orderId}/write-offs         an order's write-offs     (invoices.read)
-//	GET  approvals?box=to_decide|mine&kind=  a box of requests         (signed in; the rule filters)
-//	GET  approvals/{approvalId}              one request               (signed in; the rule decides)
-//	POST approvals/{approvalId}/approve|reject|withdraw                (signed in; the rule decides)
+//	GET  approvals?box=to_decide|mine&kind=  a box of requests         (any approvals permission; the rule filters)
+//	GET  approvals/{approvalId}              one request               (any approvals permission; the rule decides)
+//	POST approvals/{approvalId}/approve|reject|cancel                  (any approvals permission; the rule decides)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -94,20 +94,21 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
 
 	// Discount and write-off approvals (approvals_http.go).
-	// The approval reads and decisions are self-service routes (as permission requests are): the
-	// decide rule in the command and the reads is the authorisation (the kind's approving
-	// permission, the reporting chain, the rank and the limit), and they are the caller's own
-	// company's only.
+	// The approval reads and decisions are open to a member who may ask for an approval or decide
+	// one (any of the four permissions). Inside that gate the decide rule in the command and the
+	// reads is the finer authorisation (the kind's approving permission, the reporting chain, the
+	// rank and the limit), and they are the caller's own company's only.
 	writeOffsManage := authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Manage)
-	auth := authn.RequireFreshStamp(verifier, stampValidator)
+	approvals := authn.RequireAnyPermission(verifier, stampValidator,
+		p.Quotations.Manage, p.WriteOffs.Manage, p.Discounts.Approve, p.WriteOffs.Approve)
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/discount-approvals", quoteManage(handleRequestDiscountApproval(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/write-offs", writeOffsManage(handlePostWriteOff(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/write-offs", invoiceRead(handleListWriteOffs(log, a)))
-	mux.Handle("GET /api/v1/orders/approvals", authn.RejectTenantScope(auth(handleListApprovals(log, a))))
-	mux.Handle("GET /api/v1/orders/approvals/{approvalId}", authn.RejectTenantScope(auth(handleGetApproval(log, a))))
-	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/approve", authn.RejectTenantScope(auth(handleDecideApproval(log, a, command.ActionApprove))))
-	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/reject", authn.RejectTenantScope(auth(handleDecideApproval(log, a, command.ActionReject))))
-	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/withdraw", authn.RejectTenantScope(auth(handleDecideApproval(log, a, command.ActionWithdraw))))
+	mux.Handle("GET /api/v1/orders/approvals", authn.RejectTenantScope(approvals(handleListApprovals(log, a))))
+	mux.Handle("GET /api/v1/orders/approvals/{approvalId}", authn.RejectTenantScope(approvals(handleGetApproval(log, a))))
+	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/approve", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionApprove))))
+	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/reject", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionReject))))
+	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/cancel", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionWithdraw))))
 }
 
 // handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the
@@ -254,6 +255,7 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		id, err := a.Commands.CreateQuotation.Handle(r.Context(), command.CreateQuotationCommand{
 			TenantID: tid, CustomerLeadID: lead,
 			Items: items, Note: req.Note, CreatedByMembershipID: actor,
+			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
 		})
 		switch {
 		case err == nil:
@@ -313,6 +315,7 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
 			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor,
+			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
 		})
 		writeQuotationResult(w, log, r, a, tid, id, "revise quotation", err)
 	})
