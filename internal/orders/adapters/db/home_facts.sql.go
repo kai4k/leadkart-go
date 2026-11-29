@@ -11,6 +11,122 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const homeChequeNoticesDue = `-- name: HomeChequeNoticesDue :many
+SELECT c.id, c.customer_lead_id, c.cheque_number, r.memo_received_on,
+       (count(*) OVER ())::bigint AS total
+FROM   orders.cheques c
+JOIN   orders.cheque_returns r ON r.tenant_id = c.tenant_id AND r.cheque_id = c.id AND r.presentation = c.presentations
+WHERE  c.tenant_id = $1
+AND    c.state = 'bounced'
+AND    r.s138_eligible
+AND    r.notice_sent_on IS NULL
+AND    r.settled_on IS NULL
+AND    (NOT $2::boolean OR c.customer_lead_id = ANY($3::uuid[]))
+ORDER  BY r.memo_received_on, c.id
+LIMIT  1
+`
+
+type HomeChequeNoticesDueParams struct {
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeChequeNoticesDueRow struct {
+	ID             pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	ChequeNumber   string
+	MemoReceivedOn pgtype.Date
+	Total          int64
+}
+
+// Bounced cheques whose open Section 138 return has no demand notice yet, the longest-waiting first, and
+// how many there are (window count over the matches: the set is the bounced cheques, a handful).
+func (q *Queries) HomeChequeNoticesDue(ctx context.Context, arg HomeChequeNoticesDueParams) ([]HomeChequeNoticesDueRow, error) {
+	rows, err := q.db.Query(ctx, homeChequeNoticesDue, arg.TenantID, arg.RestrictLeads, arg.LeadIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeChequeNoticesDueRow
+	for rows.Next() {
+		var i HomeChequeNoticesDueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.MemoReceivedOn,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeChequeTotals = `-- name: HomeChequeTotals :one
+SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date))::bigint AS to_deposit_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date), 0))::bigint AS to_deposit_paise,
+       (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $2::date))::bigint AS post_dated_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $2::date), 0))::bigint AS post_dated_paise,
+       (count(*) FILTER (WHERE state = 'deposited'))::bigint AS in_clearing_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'deposited'), 0))::bigint AS in_clearing_paise,
+       (count(*) FILTER (WHERE state = 'bounced'))::bigint AS bounced_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'bounced'), 0))::bigint AS bounced_paise
+FROM   orders.cheques
+WHERE  tenant_id = $3
+AND    state IN ('in_hand', 'deposited', 'bounced')
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+`
+
+type HomeChequeTotalsParams struct {
+	Today         pgtype.Date
+	WeekEnd       pgtype.Date
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeChequeTotalsRow struct {
+	ToDepositCount  int64
+	ToDepositPaise  int64
+	PostDatedCount  int64
+	PostDatedPaise  int64
+	InClearingCount int64
+	InClearingPaise int64
+	BouncedCount    int64
+	BouncedPaise    int64
+}
+
+// The four counters of the cheques widget in ONE pass over the cheques that are in play (in hand,
+// at the bank, bounced), through idx_orders_cheques_tenant_state: what is to deposit (in hand, its
+// date has arrived), post-dated inside the next week, in clearing, and bounced and still open.
+func (q *Queries) HomeChequeTotals(ctx context.Context, arg HomeChequeTotalsParams) (HomeChequeTotalsRow, error) {
+	row := q.db.QueryRow(ctx, homeChequeTotals,
+		arg.Today,
+		arg.WeekEnd,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
+	var i HomeChequeTotalsRow
+	err := row.Scan(
+		&i.ToDepositCount,
+		&i.ToDepositPaise,
+		&i.PostDatedCount,
+		&i.PostDatedPaise,
+		&i.InClearingCount,
+		&i.InClearingPaise,
+		&i.BouncedCount,
+		&i.BouncedPaise,
+	)
+	return i, err
+}
+
 const homeCollectedByDay = `-- name: HomeCollectedByDay :many
 SELECT (floor(extract(epoch FROM (p.received_at - $1::timestamptz)) / 86400))::int AS day_index,
        sum(p.amount_paise)::bigint AS paise
@@ -65,6 +181,67 @@ func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDay
 	for rows.Next() {
 		var i HomeCollectedByDayRow
 		if err := rows.Scan(&i.DayIndex, &i.Paise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeFirstChequeToDeposit = `-- name: HomeFirstChequeToDeposit :many
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = $1
+AND    state = 'in_hand'
+AND    cheque_date <= $2::date
+AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
+ORDER  BY cheque_date, id
+LIMIT  1
+`
+
+type HomeFirstChequeToDepositParams struct {
+	TenantID      pgtype.UUID
+	Today         pgtype.Date
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeFirstChequeToDepositRow struct {
+	ID             pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	ChequeNumber   string
+	DraweeBank     string
+	ChequeDate     pgtype.Date
+	AmountPaise    int64
+}
+
+// The in-hand cheque that has waited longest since its date, through the partial index on in-hand
+// cheques by date (no sort): the row the "cheques to deposit" kind shows.
+func (q *Queries) HomeFirstChequeToDeposit(ctx context.Context, arg HomeFirstChequeToDepositParams) ([]HomeFirstChequeToDepositRow, error) {
+	rows, err := q.db.Query(ctx, homeFirstChequeToDeposit,
+		arg.TenantID,
+		arg.Today,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeFirstChequeToDepositRow
+	for rows.Next() {
+		var i HomeFirstChequeToDepositRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.ChequeDate,
+			&i.AmountPaise,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

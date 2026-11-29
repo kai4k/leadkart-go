@@ -2,20 +2,21 @@ package query
 
 import "slices"
 
-// The kinds of the "today" widget (web contract A-1). Go cannot compute cheques_to_deposit
-// (there is no deposit state) so that kind is never sent.
+// The kinds of the "today" widget (web contract A-1).
 const (
-	todayFollowUps       = "follow_ups_to_call"
-	todayOrdersToPack    = "orders_to_pack"
-	todayParcelsNeedNote = "parcels_need_note"
-	todayOverdueCollect  = "overdue_to_collect"
-	todayBatchExpiring   = "batch_expiring"
-	todayPermissions     = "permission_requests"
-	todayLateDeliveries  = "late_deliveries"
-	todayWaitInvoice     = "orders_wait_for_invoice"
-	todayBatchesHeld     = "batches_held"
-	todayInvoicesToRaise = "invoices_to_raise"
-	todayRemindersToSend = "reminders_to_send"
+	todayChequesToDeposit = "cheques_to_deposit"
+	todayChequeNotices    = "cheque_notices_due"
+	todayFollowUps        = "follow_ups_to_call"
+	todayOrdersToPack     = "orders_to_pack"
+	todayParcelsNeedNote  = "parcels_need_note"
+	todayOverdueCollect   = "overdue_to_collect"
+	todayBatchExpiring    = "batch_expiring"
+	todayPermissions      = "permission_requests"
+	todayLateDeliveries   = "late_deliveries"
+	todayWaitInvoice      = "orders_wait_for_invoice"
+	todayBatchesHeld      = "batches_held"
+	todayInvoicesToRaise  = "invoices_to_raise"
+	todayRemindersToSend  = "reminders_to_send"
 )
 
 // todayGate is the permission each kind of "today" needs: its own app's read permission.
@@ -26,14 +27,15 @@ var todayGate = map[string]string{
 	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
+	todayChequesToDeposit: permPaymentsRead, todayChequeNotices: permPaymentsRead,
 }
 
 // todayByKind is the kinds each Home lists, in the order it shows them.
 var todayByKind = map[Kind][]string{
-	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions},
+	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayChequesToDeposit, todayChequeNotices, todayLateDeliveries, todayBatchExpiring, todayPermissions},
 	KindOffice:   {todayOrdersToPack, todayParcelsNeedNote, todayLateDeliveries, todayBatchExpiring, todayBatchesHeld, todayWaitInvoice},
 	KindRep:      {todayFollowUps},
-	KindAccounts: {todayInvoicesToRaise, todayRemindersToSend},
+	KindAccounts: {todayChequesToDeposit, todayChequeNotices, todayInvoicesToRaise, todayRemindersToSend},
 }
 
 // todayKinds is the kinds of this Home the caller may see.
@@ -77,6 +79,7 @@ type needs struct {
 	approvalRows     int
 	sellerRows       int
 	members          bool
+	cheques          bool // the cheque register's counters and first rows
 }
 
 // leadScoped reports whether any needed fact reads inside the caller's lead scope (the
@@ -84,7 +87,7 @@ type needs struct {
 // caller's own reminders, the approvals and the member count do not.
 func (n needs) leadScoped() bool {
 	return n.stateCounts || n.stateCountsToday || len(n.queueStates) > 0 || n.recent > 0 || n.receivables ||
-		n.collected || n.payments > 0 || n.topProducts > 0 || n.sellerRows > 0 || n.dispatchRoad > 0 || n.dispatchWaiting > 0
+		n.collected || n.payments > 0 || n.topProducts > 0 || n.sellerRows > 0 || n.dispatchRoad > 0 || n.dispatchWaiting > 0 || n.cheques
 }
 
 func (n *needs) queues(rows int, states ...string) {
@@ -133,6 +136,7 @@ func (w wanted) needs() needs {
 	if w.paymentsAge {
 		n.receivable(0)
 	}
+	n.cheques = w.cheques
 	if w.reminders {
 		n.receivable(HomeListRows)
 	}
@@ -149,6 +153,8 @@ func (w wanted) needs() needs {
 			n.dispatchWaiting = max(n.dispatchWaiting, 1)
 		case todayOverdueCollect, todayRemindersToSend:
 			n.receivable(1)
+		case todayChequesToDeposit, todayChequeNotices:
+			n.cheques = true
 		case todayBatchExpiring, todayBatchesHeld:
 			n.stockPerKind = max(n.stockPerKind, 1)
 		case todayPermissions:

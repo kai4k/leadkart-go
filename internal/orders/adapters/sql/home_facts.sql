@@ -214,3 +214,48 @@ CROSS  JOIN LATERAL (
 ) o
 ORDER  BY o.created_at DESC, o.id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: HomeChequeTotals :one
+-- The four counters of the cheques widget in ONE pass over the cheques that are in play (in hand,
+-- at the bank, bounced), through idx_orders_cheques_tenant_state: what is to deposit (in hand, its
+-- date has arrived), post-dated inside the next week, in clearing, and bounced and still open.
+SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date))::bigint AS to_deposit_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date), 0))::bigint AS to_deposit_paise,
+       (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > sqlc.arg('today')::date AND cheque_date <= sqlc.arg('week_end')::date))::bigint AS post_dated_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date > sqlc.arg('today')::date AND cheque_date <= sqlc.arg('week_end')::date), 0))::bigint AS post_dated_paise,
+       (count(*) FILTER (WHERE state = 'deposited'))::bigint AS in_clearing_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'deposited'), 0))::bigint AS in_clearing_paise,
+       (count(*) FILTER (WHERE state = 'bounced'))::bigint AS bounced_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'bounced'), 0))::bigint AS bounced_paise
+FROM   orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state IN ('in_hand', 'deposited', 'bounced')
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
+
+-- name: HomeFirstChequeToDeposit :many
+-- The in-hand cheque that has waited longest since its date, through the partial index on in-hand
+-- cheques by date (no sort): the row the "cheques to deposit" kind shows.
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state = 'in_hand'
+AND    cheque_date <= sqlc.arg('today')::date
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY cheque_date, id
+LIMIT  1;
+
+-- name: HomeChequeNoticesDue :many
+-- Bounced cheques whose open Section 138 return has no demand notice yet, the longest-waiting first, and
+-- how many there are (window count over the matches: the set is the bounced cheques, a handful).
+SELECT c.id, c.customer_lead_id, c.cheque_number, r.memo_received_on,
+       (count(*) OVER ())::bigint AS total
+FROM   orders.cheques c
+JOIN   orders.cheque_returns r ON r.tenant_id = c.tenant_id AND r.cheque_id = c.id AND r.presentation = c.presentations
+WHERE  c.tenant_id = sqlc.arg('tenant_id')
+AND    c.state = 'bounced'
+AND    r.s138_eligible
+AND    r.notice_sent_on IS NULL
+AND    r.settled_on IS NULL
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR c.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY r.memo_received_on, c.id
+LIMIT  1;

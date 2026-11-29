@@ -166,7 +166,51 @@ var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resol
 	todayBatchesHeld: func(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
 		return stockRow(kind, homefacts.AlertBatchHeld, "held", clk, g)
 	},
-	todayPermissions: permissionRow,
+	todayPermissions:      permissionRow,
+	todayChequesToDeposit: chequeToDepositRow,
+	todayChequeNotices:    chequeNoticeRow,
+}
+
+// chequeToDepositRow is the in-hand cheque that has waited longest since its date and how many are due to
+// deposit. Amber ("late") once its date is more than 2 days past; red ("overdue") within 7 days of going
+// stale (a cheque is valid three months from its date).
+func chequeToDepositRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	c := g.cheques
+	if c.ToDeposit.Count == 0 || c.FirstToDeposit == nil {
+		return Row{}, false
+	}
+	f := c.FirstToDeposit
+	waited := int64(clk.today.Sub(f.ChequeDate).Hours() / 24)
+	row := Row{ID: f.ID, Kind: kind, AmountPaise: new(c.ToDeposit.Paise), Subject: Subject{
+		Name: nm.lead(f.CustomerLeadID).Name, Ref: f.Number, Place: f.DraweeBank, Days: new(waited), Items: new(c.ToDeposit.Count),
+	}}
+	switch {
+	case f.StaleOn.Sub(clk.today) <= 7*24*time.Hour:
+		row.Flag = new("overdue")
+	case waited > 2:
+		row.Flag = new("late")
+	}
+	return row, true
+}
+
+// chequeNoticeRow is the bounced cheque whose Section 138 demand notice has waited longest and how many
+// wait. Subject.days is how many days are left to send it (negative once the 30 days have passed); red
+// ("overdue") when it is past, amber ("late") within 5 days.
+func chequeNoticeRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	c := g.cheques
+	if c.NoticesDue == 0 || c.FirstNoticeDue == nil {
+		return Row{}, false
+	}
+	f := c.FirstNoticeDue
+	left := int64(f.NoticeDueBy.Sub(clk.today).Hours() / 24)
+	row := Row{ID: f.ChequeID, Kind: kind, Subject: Subject{Name: nm.lead(f.CustomerLeadID).Name, Ref: f.Number, Days: new(left), Items: new(c.NoticesDue)}}
+	switch {
+	case left < 0:
+		row.Flag = new("overdue")
+	case left <= 5:
+		row.Flag = new("late")
+	}
+	return row, true
 }
 
 func todayRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {

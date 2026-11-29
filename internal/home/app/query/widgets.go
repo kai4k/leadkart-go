@@ -31,6 +31,22 @@ type Widgets struct {
 	Collections      *Collections      `json:"collections,omitzero"`
 	InvoicesToRaise  *InvoicesToRaise  `json:"invoices_to_raise,omitzero"`
 	PaymentReminders *PaymentReminders `json:"payment_reminders,omitzero"`
+	Cheques          *Cheques          `json:"cheques,omitzero"`
+}
+
+// Cheques is the cheque register at a glance (accounts, `orders.payments.read`): how many and how much
+// is to deposit now, post-dated inside the next 7 days, at the bank, and bounced and still open.
+type Cheques struct {
+	ToDeposit   ChequeTotal `json:"to_deposit"`
+	PostDated7d ChequeTotal `json:"post_dated_7d"`
+	InClearing  ChequeTotal `json:"in_clearing"`
+	BouncedOpen ChequeTotal `json:"bounced_open"`
+}
+
+// ChequeTotal is a count and the paise it adds up to.
+type ChequeTotal struct {
+	Count int64 `json:"count"`
+	Paise int64 `json:"paise"`
 }
 
 // Subject is what a row is about; every key is optional.

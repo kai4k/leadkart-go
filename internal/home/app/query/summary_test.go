@@ -33,6 +33,7 @@ type fakeOrders struct {
 	customers   map[string]homefacts.OrderRow
 	topProducts []homefacts.ProductSale
 	sellers     []homefacts.SellerSale
+	cheques     homefacts.Cheques
 	err         error
 	gotR        []homefacts.LeadRestriction
 	gotFrom     time.Time
@@ -72,6 +73,10 @@ func (f *fakeOrders) Receivables(_ context.Context, _ tenancy.ID, r homefacts.Le
 	defer f.touch(r)()
 	f.gotAsOf = asOf
 	return f.recv, f.err
+}
+func (f *fakeOrders) Cheques(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ time.Time) (homefacts.Cheques, error) {
+	defer f.touch(r)()
+	return f.cheques, f.err
 }
 func (f *fakeOrders) CollectedByDay(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, _ int) ([]homefacts.DayAmount, error) {
 	defer f.touch(r)()

@@ -46,9 +46,11 @@ var orderStateRank = map[string]int{
 // wanted is which widgets the kind shows AND the caller may see.
 type wanted struct {
 	ordersMonth, myOrders, invoices, paymentsAge, collections, reminders, activity, packing bool
-	onTheRoad, stockAlerts, topProducts                                                     bool
-	followUps, nextVisit, approvals, teamPerf                                               bool
-	campus                                                                                  bool
+	// cheques is the accounts widget of the cheque register's counters.
+	cheques                                   bool
+	onTheRoad, stockAlerts, topProducts       bool
+	followUps, nextVisit, approvals, teamPerf bool
+	campus                                    bool
 	// today are the kinds of "today" the caller may see on this Home, in the order shown.
 	today []string
 	has   func(string) bool
@@ -103,6 +105,7 @@ func (w *wanted) accountsWidgets(has func(string) bool) {
 	w.paymentsAge = has(permPaymentsRead)
 	w.collections = has(permPaymentsRead)
 	w.reminders = has(permPaymentsRead)
+	w.cheques = has(permPaymentsRead)
 }
 
 // compose builds each wanted widget from what was gathered.
@@ -121,6 +124,9 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 	}
 	if want.collections {
 		w.Collections = collections(clk, g.collected)
+	}
+	if want.cheques {
+		w.Cheques = chequesWidget(g.cheques)
 	}
 	if want.reminders {
 		w.PaymentReminders = paymentReminders(clk, g.recv, nm)
@@ -256,6 +262,12 @@ func paymentsAge(rc homefacts.Receivables) *PaymentsAge {
 			{ID: "31-60", Paise: rc.Buckets.D31to60}, {ID: "60+", Paise: rc.Buckets.Over60},
 		},
 	}
+}
+
+// chequesWidget is the four counters of the cheque register, each a count and the paise behind it.
+func chequesWidget(c homefacts.Cheques) *Cheques {
+	tot := func(t homefacts.ChequeTotal) ChequeTotal { return ChequeTotal{Count: t.Count, Paise: t.Paise} }
+	return &Cheques{ToDeposit: tot(c.ToDeposit), PostDated7d: tot(c.PostDated7d), InClearing: tot(c.InClearing), BouncedOpen: tot(c.BouncedOpen)}
 }
 
 // collections lays the seven business days out oldest first; a day with nothing is 0.

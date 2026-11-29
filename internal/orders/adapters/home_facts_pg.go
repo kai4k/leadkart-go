@@ -199,6 +199,59 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 	})
 }
 
+// Cheques satisfies [homefacts.OrdersFacts]: the counters of the cheques widget in one pass over
+// the cheques in play, then the first cheque to deposit (an in-hand index walk) and the first
+// bounced cheque still waiting for its Section 138 demand notice. today is the business date.
+func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, today time.Time) (homefacts.Cheques, error) {
+	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (homefacts.Cheques, error) {
+		t, err := q.HomeChequeTotals(ctx, db.HomeChequeTotalsParams{
+			Today: pgconv.PgDate(today), WeekEnd: pgconv.PgDate(today.AddDate(0, 0, 7)),
+			TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+		})
+		if err != nil {
+			return homefacts.Cheques{}, fmt.Errorf("orders home: cheque totals: %w", err)
+		}
+		out := homefacts.Cheques{
+			ToDeposit:   homefacts.ChequeTotal{Count: t.ToDepositCount, Paise: t.ToDepositPaise},
+			PostDated7d: homefacts.ChequeTotal{Count: t.PostDatedCount, Paise: t.PostDatedPaise},
+			InClearing:  homefacts.ChequeTotal{Count: t.InClearingCount, Paise: t.InClearingPaise},
+			BouncedOpen: homefacts.ChequeTotal{Count: t.BouncedCount, Paise: t.BouncedPaise},
+		}
+		if t.ToDepositCount > 0 {
+			rows, err := q.HomeFirstChequeToDeposit(ctx, db.HomeFirstChequeToDepositParams{
+				TenantID: s.tenant, Today: pgconv.PgDate(today), RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+			})
+			if err != nil {
+				return homefacts.Cheques{}, fmt.Errorf("orders home: first cheque to deposit: %w", err)
+			}
+			for _, row := range rows {
+				date := pgconv.TimeFromPgDate(row.ChequeDate)
+				out.FirstToDeposit = &homefacts.ChequeRow{
+					ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), Number: row.ChequeNumber, DraweeBank: row.DraweeBank,
+					ChequeDate: date, StaleOn: date.AddDate(0, 3, 0), AmountPaise: row.AmountPaise,
+				}
+			}
+		}
+		if t.BouncedCount > 0 {
+			rows, err := q.HomeChequeNoticesDue(ctx, db.HomeChequeNoticesDueParams{TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads})
+			if err != nil {
+				return homefacts.Cheques{}, fmt.Errorf("orders home: cheque notices due: %w", err)
+			}
+			for _, row := range rows {
+				out.NoticesDue = row.Total
+				out.FirstNoticeDue = &homefacts.NoticeRow{
+					ChequeID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), Number: row.ChequeNumber,
+					NoticeDueBy: pgconv.TimeFromPgDate(row.MemoReceivedOn).AddDate(0, 0, noticeWindowDays),
+				}
+			}
+		}
+		return out, nil
+	})
+}
+
+// noticeWindowDays is how many days after the bank's return memo the Section 138 demand notice must go out.
+const noticeWindowDays = 30
+
 // CollectedByDay satisfies [homefacts.OrdersFacts]: the days with payments, oldest first
 // (the Home fills the quiet days in). The business day is the one conversion of the module
 // (expiry.BusinessDay / expiry.DayStart, the orders list's placed days use it too): the

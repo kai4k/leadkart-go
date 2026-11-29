@@ -4780,8 +4780,7 @@ paths:
         each in its own short tenant transaction: they can differ by the milliseconds the request took.
 
         Every widget is described under `HomeSummary.widgets`. NOT answered (and never sent as `null`):
-        `sales_target` and `target` (Go stores no sales goals), `route` (no geo data), `cheques_to_deposit`
-        (no deposit state), the `discount_override` and `write_off` kinds of `approvals`, and
+        `sales_target` and `target` (Go stores no sales goals), `route` (no geo data), the `discount_override` and `write_off` kinds of `approvals`, and
         `team_performance.target_paise`. "Overdue" means past the company's default credit terms
         (`credit.default_terms_days`): invoices carry no due date of their own. Money owed is read from
         a projection kept in the transaction of every invoice, payment and credit note, never a scan
@@ -9564,7 +9563,7 @@ components:
                           items: { $ref: '#/components/schemas/HomePeekRow' }
             today:
               type: object
-              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` is never sent (Go has no deposit state).'
+              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`, `cheques_to_deposit`, `cheque_notices_due`); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` (Owner and Accounts Homes, `orders.payments.read`): the in-hand cheque that has waited longest since its date and how many are due to deposit (`amount_paise` is their total); `flag` is `late` (amber) once its date is more than 2 days past and `overdue` (red) within 7 days of going stale (three months from its date). `cheque_notices_due`: the bounced cheque whose Section 138 demand notice has waited longest and how many wait; `subject.days` is the days left to send it (negative once the 30 days after the bank''s return memo have passed), `flag` `late` within 5 days and `overdue` once past.'
               required: [items, count]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
@@ -9745,6 +9744,15 @@ components:
                     properties:
                       date: { type: string, format: date }
                       paise: { type: integer, format: int64 }
+            cheques:
+              type: object
+              description: 'Accounts, `orders.payments.read` (inside the caller''s orders lead scope). The cheque register at a glance: what is to deposit now (in hand, its date has arrived), post-dated within the next 7 days, in clearing (at the bank) and bounced and still open. A count is neutral; the web shows red only for a deadline.'
+              required: [to_deposit, post_dated_7d, in_clearing, bounced_open]
+              properties:
+                to_deposit: { $ref: '#/components/schemas/HomeChequeTotal' }
+                post_dated_7d: { $ref: '#/components/schemas/HomeChequeTotal' }
+                in_clearing: { $ref: '#/components/schemas/HomeChequeTotal' }
+                bounced_open: { $ref: '#/components/schemas/HomeChequeTotal' }
             payment_reminders:
               type: object
               description: 'Accounts, `orders.payments.read`. Invoices past the company''s default credit terms, oldest first, at most two; `due` is issued plus the terms, `days` whole days past it.'
@@ -9764,6 +9772,13 @@ components:
                       due: { type: string, format: date }
                       days: { type: integer, format: int64 }
                       amount_paise: { type: integer, format: int64 }
+
+    HomeChequeTotal:
+      type: object
+      required: [count, paise]
+      properties:
+        count: { type: integer, format: int64 }
+        paise: { type: integer, format: int64 }
 
     HomeSubject:
       type: object
