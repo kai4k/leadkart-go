@@ -182,7 +182,7 @@ func (h RegisterTenantHandler) Handle(
 	if err := tenant.DefaultPasswordPolicy().Check(cmd.AdminPassword); err != nil {
 		return RegisterTenantResult{}, err
 	}
-	if err := refuseBreached(ctx, h.breachChecker, cmd.AdminPassword); err != nil {
+	if err := refuseBreached(ctx, h.breachChecker, cmd.AdminPassword, cmd.AdminEmail.String(), cmd.AdminFirstName, cmd.AdminLastName); err != nil {
 		return RegisterTenantResult{}, fmt.Errorf("register tenant: %w", err)
 	}
 	pwd, err := h.hashAdminPassword(ctx, cmd.AdminPassword)

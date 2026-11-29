@@ -217,7 +217,8 @@ type RateLimitConfig struct {
 	// before any 429, and it refills within [LoginLockoutDuration].
 	Login RouteLimit `koanf:"login"`
 	// Refresh is the per-session bucket of POST /api/v1/auth/refresh (keyed by the
-	// refresh-token family the presented token belongs to).
+	// person whose refresh-token family the presented token belongs to: one device at
+	// a time, so that is the session, and the keys are bounded by the people).
 	Refresh RouteLimit `koanf:"refresh"`
 	// PasswordResetRequest is the per-person bucket of
 	// POST /api/v1/auth/request-password-reset.

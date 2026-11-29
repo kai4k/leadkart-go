@@ -59,6 +59,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -129,10 +130,6 @@ func run(ctx context.Context) error {
 		return nil
 	}
 
-	if err := checkSuperAdminPassword(password); err != nil {
-		return err
-	}
-
 	firstName := strings.TrimSpace(os.Getenv(envSuperAdminFirstName))
 	if firstName == "" {
 		firstName = "Platform"
@@ -140,6 +137,10 @@ func run(ctx context.Context) error {
 	lastName := strings.TrimSpace(os.Getenv(envSuperAdminLastName))
 	if lastName == "" {
 		lastName = "SuperAdmin"
+	}
+
+	if err := checkSuperAdminPassword(password, email, firstName, lastName); err != nil {
+		return err
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
@@ -166,8 +167,9 @@ func run(ctx context.Context) error {
 // checkSuperAdminPassword holds the first operator's password to the default
 // password policy, like every other password set (ADR 0068 D13); the platform
 // tenant has no stored policy to prefer yet. The error names the failed rules,
-// never the password.
-func checkSuperAdminPassword(password string) error {
+// never the password. about are the operator's email and names (context-specific
+// words, refused like a common password).
+func checkSuperAdminPassword(password string, about ...string) error {
 	if err := tenant.DefaultPasswordPolicy().Check(password); err != nil {
 		return fmt.Errorf("%s does not satisfy the password policy: %w", envSuperAdminPassword, err)
 	}
@@ -177,7 +179,7 @@ func checkSuperAdminPassword(password string) error {
 	if err != nil {
 		return fmt.Errorf("%s breach check: %w", envSuperAdminPassword, err)
 	}
-	if breached {
+	if breached || passwordpolicy.BuiltOn(password, about...) {
 		return fmt.Errorf("%s is a breached or common password (it appears in the bundled breach list); choose another", envSuperAdminPassword)
 	}
 	return nil

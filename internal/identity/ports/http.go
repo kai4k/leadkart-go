@@ -420,7 +420,7 @@ func writeRegisterInvalid(w http.ResponseWriter, err error) {
 func writePasswordPolicyError(w http.ResponseWriter, field string, err error) bool {
 	if errors.Is(err, command.ErrPasswordBreached) {
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordBreached,
-			"this password appears in known breach databases; choose another")
+			"this password is breached, common, or built on the person's own name or email; choose another")
 		return true
 	}
 	var v *tenant.PasswordPolicyViolation

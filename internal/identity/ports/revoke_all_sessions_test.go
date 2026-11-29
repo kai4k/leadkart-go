@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -39,7 +40,7 @@ func TestRevokeAllSessions_ExceptCurrentKeepsTheTokensOwnSession(t *testing.T) {
 			}
 		}
 		var a app.Application
-		a.Commands.RevokeAllSessions = command.NewRevokeAllSessionsHandler(repo, func() time.Time { return now })
+		a.Commands.RevokeAllSessions = command.NewRevokeAllSessionsHandler(repo, persontest.NewFakeRepository(), inlineUoW{}, func() time.Time { return now })
 		return a, repo
 	}
 	active := func(t *testing.T, repo *refreshtokentest.FakeRepository) map[string]bool {

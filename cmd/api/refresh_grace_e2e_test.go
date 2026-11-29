@@ -235,7 +235,9 @@ func TestE2E_Refresh_GraceRacesPasswordChangeAndLogout(t *testing.T) {
 	close(start)
 	wg.Wait()
 
-	if cpErr != nil || cpStatus != http.StatusNoContent || loErr != nil || loStatus >= 300 {
+	// The logout ends the session at once (review PSR-M3), so a change-password that
+	// arrives after it is refused with that session's own token: 401, nothing changed.
+	if cpErr != nil || cpStatus != http.StatusNoContent && cpStatus != http.StatusUnauthorized || loErr != nil || loStatus >= 300 {
 		t.Fatalf("change-password %d %v, logout %d %v", cpStatus, cpErr, loStatus, loErr)
 	}
 	f.evictStamp(t, tn.PersonID)

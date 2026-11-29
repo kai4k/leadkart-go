@@ -297,7 +297,8 @@ func TestE2E_BacklogProbes_ReadTheRealTables(t *testing.T) {
 func TestE2E_PasswordPolicy_DefaultIsEightCharactersWithFourClasses(t *testing.T) {
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "pweight")
-	const eight, seven = "Ab1!cdef", "Ab1!cde"
+	// "Ab1!cdef" is the alphabet run behind a decoration inside: the common-password block refuses it (review PSR-M2)
+	const eight, seven = "Tq7!mzRw", "Tq7!mzR"
 
 	req := ports.CreateUserRequest{Email: "seven@e2e.test", Password: seven, FirstName: "S", LastName: "V"}
 	f.requirePolicyViolation(t, f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken, req), "password", []string{"min_length"})

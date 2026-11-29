@@ -5,6 +5,59 @@ One page. Read it before every production deploy and keep it next to
 runbook: Task 14's runbook will link here. Every item names the setting, why it
 matters and how to check it.
 
+## Launch gate (BLOCKING: do not launch without it)
+
+**L1. The edge limit on the BFF's sign-in surface.** Owner decision 2026-11-29 ("Edge
+guard at launch", review PSR-I1): the app has no per-address or per-network share on
+sign-in, so the edge is the ONLY bound against a platform-wide sign-in flood. One host
+sending sign-ins for made-up emails fills the process-wide password pool (about 300
+checks a second per api instance; 503 for everyone once about 600 are queued), and
+nothing in Go or the BFF stops it (ADR 0068 D11 addendum 2, "the numbers of that risk").
+Launch is blocked until every box below is ticked.
+
+*Where.* On the ingress or WAF in front of the **web (BFF) origin**, the public one. A
+browser never calls Go's `/api/v1/auth/*` (the BFF proxy refuses `v1/auth/login` and
+`v1/auth/refresh`). **Never** put an address limit between the BFF and Go: Go sees only
+the BFF's address, so such a rule limits everyone together. Count by the client's real
+address (the edge is the first hop; item 7's `ADDRESS_HEADER` / `XFF_DEPTH` must agree).
+
+*The requests to cover* (review PSR-I2; the web paths of leadkart-web):
+
+| What | Browser request (web origin) | Go call the BFF makes |
+|---|---|---|
+| Sign-in | `POST /signin` | `POST /api/v1/auth/login` |
+| Forgot password (the reset request) | `POST /forgot-password` | `POST /api/v1/auth/request-password-reset` |
+| Reset password | `POST /reset-password?token=…` | `POST /api/v1/auth/reset-password` |
+| First sign-in password change | `POST /must-change-password` | `POST /api/v1/auth/change-password` |
+| Change password (signed in) | `POST /settings/account/security?/changePassword` | `POST /api/v1/auth/change-password` |
+| Refresh | **any** request (page or `/api/*`) that carries an `lk_refresh` cookie and no live access cookie: `hooks.server.ts` refreshes before the request runs, the proxy once more on a Go 401. Anyone can set any `lk_refresh` value, so a refresh flood rides arbitrary paths. | `POST /api/v1/auth/refresh` |
+
+*The rules* (minimums; tune them from the monitoring below, never below what an office
+needs: 40 reps behind one address signing in in the same minute must pass untouched):
+
+- [ ] **R1 sign-in rate.** `POST /signin`: at most 60 requests a minute per source (an
+  IPv4 address, an IPv6 `/64`); above that a managed bot challenge (not a block); above
+  300 a minute, block for 10 minutes.
+- [ ] **R2 reset rate.** `POST /forgot-password` and `POST /reset-password`: at most 10 a
+  minute per source; above that the challenge.
+- [ ] **R3 password-change rate.** `POST /must-change-password` and
+  `POST /settings/account/security`: at most 20 a minute per source; above that the
+  challenge.
+- [ ] **R4 IPv6 networks.** R1 to R3 also per IPv6 `/48`, at 10 times the per-source
+  number (one `/48` is 65,536 `/64`s).
+- [ ] **R5 burst challenge.** A source sending more than 20 of the R1 to R3 requests in 10
+  seconds gets the challenge on those paths for 10 minutes.
+- [ ] **R6 general request rate** (the refresh flood, which has no path of its own): at
+  most 600 requests a minute per source across the whole web origin; above that the
+  challenge. Each forged refresh costs Go one SHA-256 of at most 128 bytes and one
+  indexed lookup (a longer token is refused unhashed).
+- [ ] **Proven before launch:** from one test address, the 61st `POST /signin` within a
+  minute is challenged; 40 parallel sign-ins of distinct accounts from one address all
+  pass (the shape of `TestE2E_Login_FortyAtOnceFromOneAddress`); a burst of 21 in 10 s is
+  challenged.
+- [ ] **Alerts wired:** the `leadkart.identity.argon2.*` rows and the edge's
+  challenge and block rates (see "Alerts to configure").
+
 ## Before the deploy
 
 1. **Deploy order: `migrate`, then the worker, then the api.** `compose.prod.yml`
@@ -172,6 +225,8 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 - **Rotating the JWT signing key signs some people out** (item 8: the grace successor derives from it), and access tokens issued before a **tenant suspension live up to 600 s**.
 - **Someone who holds a CONSUMED refresh token can force a sign-out.** Presenting a consumed token revokes the whole family (reuse detection): a stolen old token can end the owner's session. That is the price of detecting theft.
 - **Residual timing differences between login branches** (a right password is distinguishable by design; one branch writes an extra row) are below database jitter next to the Argon2 time (ADR 0068 D12).
+- **Sign-in has no per-address bound in the app (owner decision 2026-11-29).** One host sending sign-ins for made-up emails can fill the password pool (about 300 checks a second per api instance; every sign-in answers 503 once about 600 are queued) until the edge rules of L1 stop it; password spraying (one password against many accounts) is bounded only by that pool, the per-person lockout (10 tries, 15 minutes) and the breached-password block (ADR 0068 D11 addendum 2).
+- **Anyone can hold up one person's reset email or lock their sign-in.** The reset request's bucket is the person's alone (5 a minute): someone spending 5 a minute from anywhere keeps it empty, so the person's own "send link" answers 429 (they still get at most one email a minute from the attacker's requests). Ten wrong passwords lock any known account for 15 minutes, as before. Known and unknown emails answer the same.
 - **Impersonation sessions live in one process's memory.** A restart of the api ends every session; with more than one api instance a session is only known to the instance that created it (ADR 0045).
 
 ## Alerts to configure
@@ -183,7 +238,10 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 | `leadkart.outbox.oldest_unacked_age_seconds` (gauge) | age of the oldest outbox row the worker has not acknowledged | above 300 for 5 minutes (a dead or wedged worker; the api also logs a WARN at boot) |
 | `leadkart.identity.login_phantom_failures.rows` (gauge) | rows in the phantom failed-login table | still growing for 30 minutes, or above 100,000 (the purge job is not running) |
 | River job failures (`river_job` with state `discarded`, or the worker's job error log) | background jobs failing, `identity.login_phantom_purge` included | any discarded job |
-| `service_busy` 503 rate on the password routes | the Argon2 gate is saturated, or a client's wait ran out or its line of 8 was full | sustained above 1% of login requests |
+| `leadkart.identity.argon2.busy` (counter; `class` = anonymous / authenticated) | password checks refused with `503 service_busy`: the pool stayed full for the 2 s queue timeout, or one person's line of 8 was full. The launch gate's main signal (L1) | rate > 0 for 5 minutes, or above 1% of sign-ins; page at once when `class=authenticated` rises (signed-in work keeps 4 slots, so that means the pool itself is too small) |
+| `leadkart.identity.argon2.waiting` (gauge) | checks queued for a slot or in a person's line right now (the queue depth) | above 12 (a full anonymous pool's worth) for 1 minute: a sign-in flood or a shift start larger than the pool |
+| `leadkart.identity.argon2.in_use` (gauge) | Argon2id slots held right now, out of `MAX_CONCURRENT` | at `MAX_CONCURRENT` for 1 minute (saturated; read with `waiting`) |
+| The edge's challenge and block counts for R1 to R6 (the WAF's own metrics) | sources over the launch-gate rules | any block on R1 for 5 minutes; challenges on R1 rising together with `argon2.waiting` (a flood the rules are not catching: tighten them) |
 
 ## Configuration reference (password work)
 
@@ -192,11 +250,11 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 | `LEADKART_ARGON2__MAX_CONCURRENT` | 16 | 1..64 |
 | `LEADKART_ARGON2__QUEUE_TIMEOUT` | 2s | 100ms..30s |
 | `LEADKART_ARGON2__MAX_PER_PERSON` | 1 (checks one person, keyed by the sign-in's canonical email, has running; up to 8 more of theirs wait, a fixed bound in code; nothing is bounded per address) | 1..MAX_CONCURRENT |
-
-**Customers behind one NAT address (an office, a carrier-grade NAT).** The four credential routes are limited PER PERSON, never per address (owner decision 2026-11-29, ADR 0068 D11 addendum 2): login 6 per minute, burst 12 per person; the reset request 5 per minute per person; reset-password 10 per minute per person; refresh 30 per minute, burst 20 per session; and the global per-address limiter skips them. The password-work gate counts nothing per address either (same owner rule): it is one process-wide pool (`MAX_CONCURRENT` 16, 4 kept for signed-in work, so 12 for sign-in) plus at most 1 running check per person (`MAX_PER_PERSON`). Forty people behind one address signing in at the same instant share the 12 slots and finish in about four rounds of 30 to 50 ms, inside the 2 s queue timeout (`TestE2E_Login_FortyAtOnceFromOneAddress`); a shift start of several hundred within one second would queue past it and see `503 service_busy` + `Retry-After`: raise `MAX_CONCURRENT` (with the container memory and `GOMEMLIMIT`) or `QUEUE_TIMEOUT` for that, or add replicas. **Edge limits are now the only volumetric bound on these routes:** configure the ingress or WAF (per-address request rate on `/api/v1/auth/*`, bot and credential-stuffing rules) before launch; ADR 0068 D11 addendum 2 records the accepted password-spraying risk.
 | `LEADKART_ARGON2__RESERVED_AUTHENTICATED` | 4 | 0..MAX_CONCURRENT-1 |
 | `LEADKART_IDENTITY__LOCKOUT_KEY` | none (required in production) | base64, at least 32 bytes |
 | `LEADKART_REFRESH__GRACE_WINDOW` | 30s | 0 (strict rotation) .. 120s, below `SLIDING_TTL` |
 | `LEADKART_REFRESH__ABSOLUTE_TTL` | 336h (14 days; a session ends this long after its login) | above `SLIDING_TTL` |
 | `LEADKART_REFRESH__SLIDING_TTL` | 24h: the IDLE timeout (a session unused for this long ends, 401 `session_expired`; a rotation renews it, never past `ABSOLUTE_TTL`). The owner's ruling of 2026-11-21 (it was 2h) | above `GRACE_WINDOW`, below `ABSOLUTE_TTL` |
 | `GOMEMLIMIT` | 900MiB (compose) | Go runtime setting |
+
+**Customers behind one NAT address (an office, a carrier-grade NAT).** The four credential routes are limited PER PERSON, never per address (owner decision 2026-11-29, ADR 0068 D11 addendum 2): login 6 per minute, burst 12 per person; the reset request 5 per minute per person; reset-password 10 per minute per person; refresh 30 per minute, burst 20 per session (keyed by the session's person); and the global per-address limiter skips them. The password-work gate counts nothing per address either (same owner rule): it is one process-wide pool (`MAX_CONCURRENT` 16, 4 kept for signed-in work, so 12 for sign-in) plus at most 1 running check per person (`MAX_PER_PERSON`). Forty people behind one address signing in at the same instant share the 12 slots and finish in about four rounds of 30 to 50 ms, inside the 2 s queue timeout (`TestE2E_Login_FortyAtOnceFromOneAddress`); a shift start of several hundred within one second would queue past it and see `503 service_busy` + `Retry-After`: raise `MAX_CONCURRENT` (with the container memory and `GOMEMLIMIT`) or `QUEUE_TIMEOUT` for that, or add replicas. **The edge is the only volumetric bound on these requests, and a blocking launch gate:** see "Launch gate" (L1) at the top, with the BFF paths it must cover (never Go's `/api/v1/auth/*`, which no browser reaches); ADR 0068 D11 addendum 2 records the accepted password-spraying risk and its numbers.

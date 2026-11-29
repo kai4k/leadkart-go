@@ -431,3 +431,28 @@ var (
 	_ Platform = PersonSessionStartedV1{}
 	_          = register(PersonSessionStartedV1{})
 )
+
+// PersonSessionEndedV1 — the person signed out of SessionID, their current session
+// (sign-out, revoking that device, signing out everywhere), and has no session until
+// the next sign-in. Its access tokens are refused from now on; its refresh family was
+// revoked in the same transaction (its own RefreshTokenFamilyRevokedV1). Subscribers
+// evict the cached session guard (the backstop of the repository's own eviction after
+// the commit).
+type PersonSessionEndedV1 struct {
+	platformMarker
+
+	PersonID      uuid.UUID `json:"person_id"`
+	SessionID     uuid.UUID `json:"session_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PersonSessionEndedV1) Topic() string { return "identity.person_session_ended.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PersonSessionEndedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+var (
+	_ Platform = PersonSessionEndedV1{}
+	_          = register(PersonSessionEndedV1{})
+)

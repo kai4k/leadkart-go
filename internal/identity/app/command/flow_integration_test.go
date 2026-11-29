@@ -127,7 +127,7 @@ func newWiredApp(t *testing.T) wiredApp {
 		tx,
 	)
 	refresh := command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"))
-	logout := command.NewLogoutHandler(families, now)
+	logout := command.NewLogoutHandler(families, persons, tx, now)
 
 	return wiredApp{
 		pool:     pool,

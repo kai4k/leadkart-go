@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // ErrBusy is returned when a password operation could not start within the
@@ -123,6 +127,11 @@ type Gate struct {
 	mu     sync.Mutex
 	people map[string]*personState // person keys with an operation running or waiting; deleted at zero
 
+	// waitingNow counts the operations inside Acquire that hold no slot yet (the
+	// queue); busy counts the refusals (each a 503). See [WithMeter].
+	waitingNow atomic.Int64
+	busy       metric.Int64Counter
+
 	// hash and verify are the work under the gate; tests swap them for blocking
 	// fakes so the bound is observed with barriers, not stopwatches.
 	hash   func(password string) (string, error)
@@ -146,6 +155,45 @@ func WithPerPerson(n int) GateOption {
 // running ones; the next is refused at once. 0 means no waiting.
 func WithMaxWaiting(n int) GateOption {
 	return func(g *Gate) { g.maxWaiting = n }
+}
+
+// WithMeter reports the gate through m (review PSR-I1, the production checklist's
+// launch-gate monitoring): leadkart.identity.argon2.in_use (slots held),
+// leadkart.identity.argon2.waiting (checks queued for a slot or in a person's line)
+// and leadkart.identity.argon2.busy (refusals, each a 503 service_busy, by class). A
+// sign-in flood shows as a rising queue and refusals before it shows as an outage.
+// An instrument that cannot be created is skipped: metrics never fail the gate.
+func WithMeter(m metric.Meter) GateOption {
+	return func(g *Gate) {
+		if busy, err := m.Int64Counter("leadkart.identity.argon2.busy",
+			metric.WithDescription("Password checks refused because the gate stayed full for the queue timeout or the person's line was full (each answered 503 service_busy), by class.")); err == nil {
+			g.busy = busy
+		}
+		inUse, err1 := m.Int64ObservableGauge("leadkart.identity.argon2.in_use",
+			metric.WithDescription("Argon2id slots held right now (out of LEADKART_ARGON2__MAX_CONCURRENT)."))
+		waiting, err2 := m.Int64ObservableGauge("leadkart.identity.argon2.waiting",
+			metric.WithDescription("Password checks waiting for a slot or in a person's line right now."))
+		if err1 != nil || err2 != nil {
+			return
+		}
+		_, _ = m.RegisterCallback(func(_ context.Context, o metric.Observer) error { // arch-test:ignore-err - metrics never fail the gate
+			o.ObserveInt64(inUse, int64(len(g.slots)))
+			o.ObserveInt64(waiting, g.waitingNow.Load())
+			return nil
+		}, inUse, waiting)
+	}
+}
+
+// refused counts a refusal of class when it is [ErrBusy] and returns err.
+func (g *Gate) refused(ctx context.Context, class Class, err error) error {
+	if g.busy != nil && errors.Is(err, ErrBusy) {
+		name := "anonymous"
+		if class == Authenticated {
+			name = "authenticated"
+		}
+		g.busy.Add(ctx, 1, metric.WithAttributes(attribute.String("class", name)))
+	}
+	return err
 }
 
 // personState is the bookkeeping of one person key.
@@ -211,16 +259,19 @@ func (g *Gate) Acquire(ctx context.Context) (release func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	g.waitingNow.Add(1)
+	defer g.waitingNow.Add(-1)
 	timer := time.NewTimer(g.queueTimeout)
 	defer timer.Stop()
+	class := classOf(ctx)
 	dropPerson, err := g.admitPerson(ctx, personOf(ctx), timer)
 	if err != nil {
-		return nil, err
+		return nil, g.refused(ctx, class, err)
 	}
-	dropSlots, err := g.takeSlots(ctx, classOf(ctx), timer)
+	dropSlots, err := g.takeSlots(ctx, class, timer)
 	if err != nil {
 		dropPerson()
-		return nil, err
+		return nil, g.refused(ctx, class, err)
 	}
 	return func() {
 		dropSlots()

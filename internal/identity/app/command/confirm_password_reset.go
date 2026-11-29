@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -164,6 +165,9 @@ func (h ConfirmPasswordResetHandler) Handle(ctx context.Context, cmd ConfirmPass
 // or a token that is not the pending one answer [ErrResetTokenInvalid]; an expired one
 // is cleared (persisted) and answers the same. No password work happens here.
 func (h ConfirmPasswordResetHandler) liveReset(ctx context.Context, rawToken string, now time.Time) (*person.Person, person.PasswordResetTokenHash, error) {
+	if len(rawToken) > refreshmint.MaxPresentedLen {
+		return nil, person.PasswordResetTokenHash{}, ErrResetTokenInvalid // longer than any minted token: unknown, unhashed
+	}
 	tokenHash, err := person.NewPasswordResetTokenHash(hashResetToken(rawToken))
 	if err != nil {
 		// Hash format-rejection — should never happen because we
@@ -204,7 +208,7 @@ func (h ConfirmPasswordResetHandler) liveReset(ctx context.Context, rawToken str
 // breach check (a refusal counts like a policy refusal), the hash, and the write that
 // consumes the token and revokes every refresh family of the person.
 func (h ConfirmPasswordResetHandler) complete(ctx context.Context, p *person.Person, tokenHash person.PasswordResetTokenHash, newPassword string, now time.Time) error {
-	if err := refuseBreached(ctx, h.breachChecker, newPassword); err != nil {
+	if err := refuseBreached(ctx, h.breachChecker, newPassword, p.Email().String(), p.FirstName(), p.LastName()); err != nil {
 		if errors.Is(err, ErrPasswordBreached) {
 			return h.refuse(ctx, p.ID(), tokenHash, now, ErrPasswordBreached)
 		}

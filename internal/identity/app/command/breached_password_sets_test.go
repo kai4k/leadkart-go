@@ -5,12 +5,14 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
@@ -55,6 +57,39 @@ func TestRegisterTenant_RefusesABreachedAdminPassword(t *testing.T) {
 	}
 	if all := deps.tenants.(*tenanttest.FakeRepository).All(); len(all) != 0 {
 		t.Fatalf("a refused registration added a tenant: %d", len(all))
+	}
+}
+
+// NIST SP 800-63B §5.1.1.2 context-specific words (review PSR-M2): a password built on
+// the person's own name or email is refused at every password set, as a common one is,
+// though no list holds it.
+func TestPasswordSets_RefuseAPasswordBuiltOnThePersonsOwnNameOrEmail(t *testing.T) {
+	t.Parallel()
+	never := breachedWord("")
+	addr, _ := email.New("aman.verma@example.test")
+	create := newCreateUserHandlerT(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), policyNow, testNewPersonID, testNewMembershipID).
+		WithBreachChecker(never)
+	for _, pw := range []string{"Aman@2026", "Verma#2026", "AmanVerma1!"} {
+		_, err := create.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
+			TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"), Email: addr, Password: pw, FirstName: "Aman", LastName: "Verma",
+		})
+		if !errors.Is(err, command.ErrPasswordBreached) {
+			t.Errorf("create user with %q: %v, want ErrPasswordBreached", pw, err)
+		}
+	}
+
+	register := b2NewRegisterHandler(b2NewRegisterDeps()).WithBreachChecker(never)
+	cmd := b2RegisterCmd(t)
+	cmd.AdminPassword = "Alice@2026"
+	if _, err := register.Handle(t.Context(), cmd); !errors.Is(err, command.ErrPasswordBreached) {
+		t.Fatalf("register tenant with the admin's own name: %v, want ErrPasswordBreached", err)
+	}
+
+	p := newPersonWithPassword(t, "real-current-pw") // Alice Test, alice@example.test
+	tenants, tid := lenientTenantRepo(t)
+	change := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), tenants, fakeUoW{}, never, func() time.Time { return testNow })
+	if err := change.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), TenantID: tid, CurrentPassword: "real-current-pw", NewPassword: "Alice@2026"}); !errors.Is(err, command.ErrPasswordBreached) {
+		t.Fatalf("change to the person's own name: %v, want ErrPasswordBreached", err)
 	}
 }
 

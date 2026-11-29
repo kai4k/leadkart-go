@@ -428,8 +428,9 @@ func TestE2E_I1_SignOutOtherDevicesKeepsThisOne(t *testing.T) {
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.RevokedCount != 1 {
 		t.Fatalf("revoke all: %d %s, want 200 revoked_count 1", r.status, r.body)
 	}
-	if got := f.sessionIDs(t, tablet); len(got) != 0 {
-		t.Fatalf("sessions after revoke-all = %v, want none", got)
+	// This device included: its access token is refused at once (review PSR-M3).
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", tablet, nil); r.status != http.StatusUnauthorized || errCodeOf(r) != "session_replaced" {
+		t.Fatalf("this device after revoke-all: %d %s, want 401 session_replaced", r.status, r.body)
 	}
 }
 

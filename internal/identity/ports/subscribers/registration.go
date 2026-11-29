@@ -39,6 +39,7 @@ const (
 	HandlerInvalidateCacheOnEmailChanged      = "identity.subscribers.InvalidateCacheOnEmailChanged"
 	HandlerInvalidateCacheOnStampRotated      = "identity.subscribers.InvalidateCacheOnStampRotated"
 	HandlerInvalidateCacheOnSessionStarted    = "identity.subscribers.InvalidateCacheOnSessionStarted"
+	HandlerInvalidateCacheOnSessionEnded      = "identity.subscribers.InvalidateCacheOnSessionEnded"
 
 	// Family-revocation subscribers (Subscriber B — must-succeed).
 	HandlerRevokeOnPasswordChange       = "identity.subscribers.RevokeFamiliesOnPasswordChange"
@@ -94,6 +95,7 @@ func Handlers(
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInvalidateCacheOnEmailChanged, invalidate.HandleEmailChanged)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInvalidateCacheOnStampRotated, invalidate.HandleSecurityStampRotated)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInvalidateCacheOnSessionStarted, invalidate.HandleSessionStarted)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInvalidateCacheOnSessionEnded, invalidate.HandleSessionEnded)),
 
 		// Family-revoke (must-succeed). Replay-safe, decided by reading the handlers: a
 		// family only ever goes active -> revoked and Revoke is a no-op on a revoked one,

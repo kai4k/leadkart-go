@@ -579,6 +579,19 @@ The compensating control for 4ab (no per-address limit means password spraying i
 
 Login never consults the list: a weak stored password still signs in and is replaced at the next set.
 
+## 4ae. Security review fixes of the person-level sign-in (branch `feat/person-level-signin`, after 4ad; review PSR, owner decision 2026-11-29 "Edge guard at launch")
+
+No new route or response shape. The edge (ingress or WAF) in front of the WEB origin is the only volumetric bound on sign-in and a blocking launch gate (production checklist L1); it covers the BFF's form actions `POST /signin`, `POST /forgot-password`, `POST /reset-password`, `POST /must-change-password`, `POST /settings/account/security?/changePassword`, plus a general per-address rate on every path, because the BFF's refresh runs on ANY request carrying an `lk_refresh` cookie. Never put an address limit between the BFF and Go.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/logout`, `DELETE /auth/sessions/{familyId}` (this device), `DELETE /auth/sessions` (everything) | The person's current session ends with the revoke: the signed-out access token answers `401 session_replaced` on its very next request, not at its expiry. `DELETE /auth/sessions` with `except_current: true` keeps this device. | unchanged (`204` / `200`) | After a sign-out, do not reuse the access cookie: clear it (the BFF already does). A call made with it answers `401 session_replaced`; handle it like any `session_replaced`. |
+| `POST /auth/refresh` | The per-session budget (30 a minute, burst 20) is keyed by the session's person (one device at a time, so the same budget). | unchanged | Nothing. |
+| `POST /auth/refresh`, `POST /auth/reset-password`, `POST /auth/logout`, `POST /auth/confirm-email-change` | A token longer than 128 characters (every minted one is 43) is refused as unknown before it is hashed. | the route's unknown-token answer | Nothing. |
+| Every password set (`POST /users`, `POST /tenants`, change, reset) | The list also refuses decorations in front or inside and a doubled word (`@123Password`, `Pass@word1`, `PasswordPassword1!`), and a password built on the person's own first or last name or email (`Aman@2026` for Aman). | `422 password_breached` | Show the `password_breached` copy on the password field (create user: `password`; register tenant: `admin_password`). |
+
+Events: `identity.person_session_ended.v1` (new, platform-scoped: `person_id`, `session_id`). Metrics: `leadkart.identity.argon2.in_use`, `.waiting`, `.busy`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

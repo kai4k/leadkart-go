@@ -575,7 +575,7 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 	}
 }
 
-// tokenAttemptLimiters are the per-session refresh budget and the per-person
+// tokenAttemptLimiters are the per-session (per-person key) refresh budget and the per-person
 // reset-password budget the two token-carrying credential routes spend in their
 // handlers.
 type tokenAttemptLimiters struct {
@@ -846,7 +846,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		argonCfg = config.Defaults().Argon2 // partial test configs; Validate guarantees it in production
 	}
 	argonGate := argon2.NewGate(argonCfg.MaxConcurrent, argonCfg.QueueTimeout,
-		argon2.WithPerPerson(argonCfg.MaxPerPerson), argon2.WithReserved(argonCfg.ReservedAuthenticated))
+		argon2.WithPerPerson(argonCfg.MaxPerPerson), argon2.WithReserved(argonCfg.ReservedAuthenticated),
+		argon2.WithMeter(otel.Meter("leadkart/identity")))
 	changePasswordLimit := cfg.RateLimit.ChangePassword
 	if changePasswordLimit.Burst == 0 {
 		changePasswordLimit = config.Defaults().RateLimit.ChangePassword
@@ -882,11 +883,11 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				RegisterTenant:       command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker),
 				Login:                command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
 				Refresh:              command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey).WithAttemptLimiter(tokenAttempts.refresh),
-				Logout:               command.NewLogoutHandler(families, now),
+				Logout:               command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:      command.NewSavePreferencesHandler(preferences, now),
 				ChangePassword:       command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(changePasswordAttempts),
-				RevokeSession:        command.NewRevokeSessionHandler(families, now),
-				RevokeAllSessions:    command.NewRevokeAllSessionsHandler(families, now),
+				RevokeSession:        command.NewRevokeSessionHandler(families, persons, tx, now),
+				RevokeAllSessions:    command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 				RequestPasswordReset: command.NewRequestPasswordResetHandler(persons, now),
 				ConfirmPasswordReset: command.NewConfirmPasswordResetHandler(persons, families, memberships, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.passwordReset),
 				RequestEmailChange:   command.NewRequestEmailChangeHandler(persons, now),

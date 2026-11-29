@@ -270,6 +270,13 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:     e.At.UTC(),
 		}, nil
 
+	case person.SessionEndedEvent:
+		return PersonSessionEndedV1{
+			PersonID:      mustParseUUID(e.PersonID.String()),
+			SessionID:     mustParseUUID(e.SessionID.String()),
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
 	// ----- Membership -------------------------------------------------
 
 	case membership.CreatedEvent:

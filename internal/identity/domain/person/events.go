@@ -278,6 +278,19 @@ type SessionStartedEvent struct {
 
 func (SessionStartedEvent) isPersonEvent() {}
 
+// SessionEndedEvent fires when [Person.EndSession] signs the person out of SessionID,
+// their current session (sign-out, revoking that device, signing out everywhere): the
+// person has no session until the next sign-in, and the session's access tokens are
+// refused from now on. The revocation of its refresh family, in the same transaction,
+// is its own audit row. Subscribers evict the cached session guard.
+type SessionEndedEvent struct {
+	PersonID  ID
+	SessionID SessionID
+	At        time.Time
+}
+
+func (SessionEndedEvent) isPersonEvent() {}
+
 // SecurityStampRotatedEvent fires when [Person.RotateSecurityStamp] ends the
 // access tokens minted before an authority change (a role, a permission
 // override or the membership status changed) WITHOUT ending the session:

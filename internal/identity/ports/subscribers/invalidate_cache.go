@@ -125,6 +125,19 @@ func (h *InvalidateSecurityStampCache) HandleSessionStarted(
 	return nil
 }
 
+// HandleSessionEnded handles `identity.person_session_ended.v1`: the person signed out
+// of their current session. The person repository already evicted the cached guard
+// right after the commit; this is the backstop against a concurrent read on another
+// instance refilling it, so the signed-out token answers 401 session_replaced well
+// before the 30 s TTL. No family revocation here: the sign-out revoked the family in
+// its own transaction.
+func (h *InvalidateSecurityStampCache) HandleSessionEnded(
+	ctx context.Context, evt *integrationevents.PersonSessionEndedV1,
+) error {
+	h.invalidate(ctx, evt.PersonID.String(), "session_ended")
+	return nil
+}
+
 // invalidate is the shared cache-eviction body. Always succeeds from the
 // caller's view — see the type docstring for the "WARN-and-continue, TTL
 // is the contract" rationale.

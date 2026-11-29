@@ -119,7 +119,8 @@ type RefreshHandler struct {
 }
 
 // WithAttemptLimiter returns the handler refreshing a session at most as often as l
-// allows, keyed by the family the presented token belongs to (owner decision
+// allows, keyed by the person whose family the presented token belongs to (one device
+// at a time, so that is the session; review PSR-M1) (owner decision
 // 2026-11-29: the credential routes meet no per-address limit). A refused refresh
 // rotates nothing and answers [TooManyAttemptsError]; a token that names no session
 // spends nothing.
@@ -405,9 +406,12 @@ func (h RefreshHandler) personForSession(ctx context.Context, family *refreshtok
 }
 
 // presentedFamily hashes the presented plaintext, looks its family up by that hash and
-// spends one attempt of that session's budget. A token that names no family is
+// spends one attempt of that session's (its person's) budget. A token that names no family is
 // [ErrRefreshRejected] and spends nothing.
 func (h RefreshHandler) presentedFamily(ctx context.Context, plain string) (refreshtoken.TokenHash, *refreshtoken.Family, error) {
+	if len(plain) > refreshmint.MaxPresentedLen {
+		return refreshtoken.TokenHash{}, nil, ErrRefreshRejected // longer than any minted token: unknown, unhashed
+	}
 	presentedHash, err := refreshtoken.NewTokenHash(refreshmint.HashOf(plain))
 	if err != nil {
 		return refreshtoken.TokenHash{}, nil, ErrRefreshRejected
@@ -419,7 +423,10 @@ func (h RefreshHandler) presentedFamily(ctx context.Context, plain string) (refr
 		}
 		return refreshtoken.TokenHash{}, nil, fmt.Errorf("refresh: lookup family: %w", err)
 	}
-	if err := spendAttempt(h.attempts, family.ID().String()); err != nil {
+	// Keyed by the person (one device at a time: the person IS the session), not the
+	// family id, so the limiter's keys are bounded by the number of people: refresh
+	// tokens kept from revoked families cannot fill its key table (review PSR-M1).
+	if err := spendAttempt(h.attempts, family.PersonID().String()); err != nil {
 		return refreshtoken.TokenHash{}, nil, err
 	}
 	return presentedHash, family, nil

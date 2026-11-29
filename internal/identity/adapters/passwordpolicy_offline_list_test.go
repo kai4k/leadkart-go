@@ -44,6 +44,9 @@ func TestOfflinePasswordList_AcceptsStrongPasswords(t *testing.T) {
 		"P@ssw0rd-th@t-1s-actually-strong-9876",
 		"7zR9Q$kLmW4#vXp8",
 		"my-uncommon-paraphrase-7382",
+		// The dev superadmin, web live-suite and Go e2e passwords stay valid.
+		"LeadKart!Dev2026", "Live!Suite-2026-New-7q", "Live!Suite-2026-Pw-9x",
+		"Tr0ub4dor&3-newly-strong", "Correct-Horse-Battery-9!", "Member-Pass-2026!x", "R1ver-Stone-42",
 	}
 	for _, raw := range cases {
 		t.Run(raw, func(t *testing.T) {
@@ -72,6 +75,8 @@ func TestOfflinePasswordList_FlagsCommonWordsBehindDecorations(t *testing.T) {
 		"India@123", "Bharat#1947", "Pharma@123", "Leadkart@2026", "Krishna@123", "Sairam@1234",
 		"Qwerty@123", "Abcd@1234", "Welc0me!", "Adm1n@123", "Medical@123", "Cricket@11",
 		"Aaaaaaa1!", "Abcdefg1!",
+		// Review PSR-M2: decorations in front and inside, a doubled word, a non-ASCII repeat.
+		"@123Password", "123Welcome!", "Pass@word1", "PasswordPassword1!", "#2026Pharma", "ककककक1!",
 	} {
 		t.Run(raw, func(t *testing.T) {
 			t.Parallel()

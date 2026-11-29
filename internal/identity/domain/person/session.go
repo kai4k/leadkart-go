@@ -44,3 +44,18 @@ func (p *Person) StartSession(id SessionID, now time.Time) error {
 	})
 	return nil
 }
+
+// EndSession signs the person out of id when it is their current session (sign-out,
+// revoking that device, signing out everywhere): the person is left with no session,
+// so the cached session guard is evicted and the access tokens of id are refused on
+// their very next request rather than at their expiry (review PSR-M3). It records
+// [SessionEndedEvent] and reports true only when it ended the current session; any
+// other id (zero, replaced, never current) changes nothing.
+func (p *Person) EndSession(id SessionID, now time.Time) bool {
+	if id.IsZero() || id != p.currentSession {
+		return false
+	}
+	p.currentSession = ""
+	p.recordEvent(SessionEndedEvent{PersonID: p.id, SessionID: id, At: now.UTC()})
+	return true
+}

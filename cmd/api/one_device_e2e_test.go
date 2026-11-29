@@ -55,6 +55,44 @@ func TestE2E_OneDevice_ASignInEndsTheOtherDevice(t *testing.T) {
 	}
 }
 
+// Review PSR-M3: signing out ends the access token at once, not at its expiry. Sign-out,
+// revoking this device and signing out everywhere leave the person with no session,
+// so the signed-out token answers 401 session_replaced on its very next request (the
+// cached guard was warm). "Sign out my other devices" keeps this one working.
+func TestE2E_OneDevice_SigningOutEndsTheAccessTokenAtOnce(t *testing.T) {
+	f := newE2EFixture(t)
+	reg := f.registerAndLogin(t, "signout-now")
+	refused := func(t *testing.T, step, token string) {
+		t.Helper()
+		if r := f.authedJSON(t, http.MethodGet, capabilitiesPath, token, nil); r.status != http.StatusUnauthorized || errCodeOf(r) != "session_replaced" {
+			t.Fatalf("%s: the signed-out access token answers %d %s; want 401 session_replaced", step, r.status, r.body)
+		}
+	}
+	warm := func(t *testing.T, token string) {
+		t.Helper()
+		if r := f.authedJSON(t, http.MethodGet, capabilitiesPath, token, nil); r.status != http.StatusOK {
+			t.Fatalf("before signing out: %d %s", r.status, r.body)
+		}
+	}
+
+	warm(t, reg.AccessToken)
+	if r := f.postJSON(t, "/api/v1/auth/logout", ports.LogoutRequest{RefreshToken: reg.RefreshToken}); r.status != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", r.status, r.body)
+	}
+	refused(t, "logout", reg.AccessToken)
+
+	other := f.loginPair(t, reg.Email, reg.Password)
+	warm(t, other.AccessToken)
+	if r := f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", other.AccessToken, ports.RevokeAllSessionsRequest{ExceptCurrent: true}); r.status != http.StatusOK && r.status != http.StatusNoContent {
+		t.Fatalf("sign out other devices: %d %s", r.status, r.body)
+	}
+	warm(t, other.AccessToken) // the kept device still works
+	if r := f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", other.AccessToken, ports.RevokeAllSessionsRequest{}); r.status != http.StatusOK && r.status != http.StatusNoContent {
+		t.Fatalf("sign out everywhere: %d %s", r.status, r.body)
+	}
+	refused(t, "sign out everywhere", other.AccessToken)
+}
+
 // Two sign-ins of one person racing: both succeed (each verified the password), they
 // serialise on the person row, and the one that commits last is the one session left.
 // Exactly one of the returned access tokens works; every other answers session_replaced.

@@ -191,7 +191,7 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	}
 
 	// 5. Breach check.
-	if err := refuseBreached(ctx, h.breachChecker, cmd.NewPassword); err != nil {
+	if err := refuseBreached(ctx, h.breachChecker, cmd.NewPassword, p.Email().String(), p.FirstName(), p.LastName()); err != nil {
 		return fmt.Errorf("change_password: %w", err)
 	}
 
@@ -314,7 +314,11 @@ func (h ChangePasswordHandler) spendAttempt(id person.ID) error {
 // answers [ErrPasswordBreached] for a listed password, the checker's failure wrapped,
 // and refuses outright when no checker is wired (fail closed: a password is never set
 // unchecked).
-func refuseBreached(ctx context.Context, checker passwordpolicy.Checker, plaintext string) error {
+//
+// about are the person's own email and names: a password built on one of them is
+// refused the same way (NIST SP 800-63B §5.1.1.2 context-specific words, review
+// PSR-M2; [passwordpolicy.BuiltOn]).
+func refuseBreached(ctx context.Context, checker passwordpolicy.Checker, plaintext string, about ...string) error {
 	if checker == nil {
 		return errors.New("breach checker not wired")
 	}
@@ -322,7 +326,7 @@ func refuseBreached(ctx context.Context, checker passwordpolicy.Checker, plainte
 	if err != nil {
 		return fmt.Errorf("breach check: %w", err)
 	}
-	if breached {
+	if breached || passwordpolicy.BuiltOn(plaintext, about...) {
 		return ErrPasswordBreached
 	}
 	return nil

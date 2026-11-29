@@ -184,7 +184,7 @@ func (h CreateUserHandler) Handle(
 	if err := tn.Settings().EffectivePasswordPolicy().Check(cmd.Password); err != nil {
 		return CreateUserResult{}, err
 	}
-	if err := refuseBreached(ctx, h.breachChecker, cmd.Password); err != nil {
+	if err := refuseBreached(ctx, h.breachChecker, cmd.Password, cmd.Email.String(), cmd.FirstName, cmd.LastName); err != nil {
 		return CreateUserResult{}, fmt.Errorf("create user: %w", err)
 	}
 	pwd, err := h.hashPassword(ctx, cmd.Password)

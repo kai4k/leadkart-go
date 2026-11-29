@@ -63,13 +63,28 @@ func TestE2E_RevokeSession_OwnIsIdempotent204_UnknownAndForeignAre404(t *testing
 		t.Fatal("an unknown session and another person's session answer differently: session ids can be enumerated")
 	}
 
-	if r := del(mine[0]); r.status != http.StatusNoContent {
-		t.Fatalf("revoke own session: %d %s, want 204", r.status, r.body)
+	// A second sign-in ends the first device (one device at a time), whose family is
+	// now an own, already-revoked session: revoking it is the idempotent 204, twice,
+	// and leaves the current device working.
+	current := f.loginPair(t, owner.Email, owner.Password)
+	delAs := func(token, id string) httpResp {
+		return f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions/"+id, token, nil)
 	}
-	// The owner's token is a different matter (the access token outlives its
-	// family); the second revoke of the SAME family is a no-op 204.
-	if r := del(mine[0]); r.status != http.StatusNoContent {
-		t.Fatalf("revoke own session again: %d %s, want the idempotent 204", r.status, r.body)
+	for range 2 {
+		if r := delAs(current.AccessToken, mine[0]); r.status != http.StatusNoContent {
+			t.Fatalf("revoke own ended session: %d %s, want the idempotent 204", r.status, r.body)
+		}
+	}
+	now := f.sessionIDs(t, current.AccessToken)
+	if len(now) != 1 {
+		t.Fatalf("sessions after the idempotent revokes = %v, want the current one", now)
+	}
+	// Revoking the current device ends its access token at once (review PSR-M3).
+	if r := delAs(current.AccessToken, now[0]); r.status != http.StatusNoContent {
+		t.Fatalf("revoke this device: %d %s, want 204", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodGet, capabilitiesPath, current.AccessToken, nil); r.status != http.StatusUnauthorized || errCodeOf(r) != "session_replaced" {
+		t.Fatalf("this device's token after revoking it: %d %s, want 401 session_replaced", r.status, r.body)
 	}
 	// The other person's session was untouched.
 	if st, _ := f.mustRefresh(t, other.RefreshToken); st != http.StatusOK {

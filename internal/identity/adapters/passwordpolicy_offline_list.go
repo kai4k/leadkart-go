@@ -9,8 +9,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 )
@@ -20,11 +18,11 @@ import (
 // case-insensitive; no network dependency. Source: OWASP Auth Cheat Sheet
 // 2025, NIST SP 800-63B §5.1.1.2, and credential-stuffing datasets.
 //
-// A password is breached when, lowercased and trimmed, it is in the set, or when its
-// BASE is: the password with the trailing run of digits, symbols and spaces removed and
-// common leetspeak undone (`Pharma@123` → `pharma`, `P@ssw0rd1!` → `password`), or a
-// base made of one repeated character or a run of the alphabet or the keyboard row
-// (`Aaaaaaa1!`, `Abcdefg1!`). These are the composition-passing passwords a password
+// A password is breached when, lowercased and trimmed, it is in the set, or when one of
+// its BASES is ([passwordpolicy.Bases]: decorations at either end, digits and symbols
+// inside, leetspeak and a doubled word undone: `Pharma@123`, `@123Password`,
+// `Pass@word1`, `P@ssw0rd1!`, `PasswordPassword1!`), or a base is one repeated
+// character or a run of the alphabet or the keyboard row (`Aaaaaaa1!`, `Abcdefg1!`). These are the composition-passing passwords a password
 // spray tries first (the per-person sign-in limit leaves spraying unbounded per address,
 // ADR 0068 D11 addendum 2). The rule matches the whole password, so a passphrase that
 // merely contains a common word is not refused.
@@ -64,61 +62,26 @@ func (c *OfflinePasswordList) IsBreached(_ context.Context, plaintext string) (b
 	if c == nil {
 		return false, errors.New("passwordpolicy: OfflinePasswordList is nil")
 	}
-	p := normalisePassword(plaintext)
-	if _, breached := c.set[p]; breached {
+	forms := passwordpolicy.Bases(plaintext)
+	if _, breached := c.set[forms[0]]; breached {
 		return true, nil
 	}
-	base := strings.TrimRightFunc(p, func(r rune) bool { return !unicode.IsLetter(r) })
-	if base == "" || base == p && !hasLeet(base) {
-		// Nothing to strip and nothing to undo: the exact lookup above decided. (An
-		// all-digit or all-symbol password is held by the list and the policy.)
-		return isRunOrRepeat(base) && base != "", nil
-	}
-	for _, candidate := range unLeet(base) {
-		if _, breached := c.set[candidate]; breached || isRunOrRepeat(candidate) {
+	for _, base := range forms[1:] {
+		if _, breached := c.set[base]; breached || isRunOrRepeat(base) {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// leet maps the common leetspeak digits and symbols back to letters; '1' is tried as
-// both 'i' and 'l'.
-var leet = map[rune]rune{'@': 'a', '4': 'a', '0': 'o', '3': 'e', '$': 's', '5': 's', '7': 't', '!': 'i', '|': 'l', '8': 'b', '9': 'g'}
-
-func hasLeet(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { _, ok := leet[r]; return ok || r == '1' })
-}
-
-// unLeet returns s with leetspeak undone, in its two readings of '1' (i and l).
-func unLeet(s string) []string {
-	var asI, asL strings.Builder
-	for _, r := range s {
-		switch {
-		case r == '1':
-			asI.WriteRune('i')
-			asL.WriteRune('l')
-		case leet[r] != 0:
-			asI.WriteRune(leet[r])
-			asL.WriteRune(leet[r])
-		default:
-			asI.WriteRune(r)
-			asL.WriteRune(r)
-		}
-	}
-	if asI.String() == asL.String() {
-		return []string{asI.String()}
-	}
-	return []string{asI.String(), asL.String()}
-}
-
 // isRunOrRepeat reports a base of at least three letters that is one repeated
 // character or a run of the alphabet or of a keyboard row, forwards or backwards.
 func isRunOrRepeat(s string) bool {
-	if utf8.RuneCountInString(s) < 3 {
+	r := []rune(s)
+	if len(r) < 3 {
 		return false
 	}
-	if strings.Count(s, s[:1]) == len(s) {
+	if strings.Count(s, string(r[0])) == len(r) {
 		return true
 	}
 	for _, run := range []string{"abcdefghijklmnopqrstuvwxyz", "qwertyuiop", "asdfghjkl", "zxcvbnm"} {
