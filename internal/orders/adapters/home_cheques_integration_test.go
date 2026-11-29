@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 )
 
 // seedChequeCompanies makes 5 companies of 20,000 cheques each (mostly cleared or handed back, as in
@@ -83,7 +84,7 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 			ls = leads
 		}
 		return map[string]any{
-			"tenant_id": tid.String(), "today": today, "week_end": today.AddDate(0, 0, 7),
+			"tenant_id": tid.String(), "today": today, "week_end": today.AddDate(0, 0, 7), "fresh_from": cheque.FreshFrom(today),
 			"restrict_leads": restricted, "lead_ids": ls,
 		}
 	}
@@ -134,16 +135,23 @@ func TestHomeCheques_ReadsTheRegister(t *testing.T) {
 	pool := ordersPool(t)
 	facts := adapters.NewHomeFacts(pool, pg.NewTransactor(pool))
 	today := time.Now().UTC().Truncate(24 * time.Hour)
+	// a stale cheque still in hand (dated 200 days ago) is not "to deposit": it can only be handed back (RCV-I7)
+	_, err := owner.Exec(ctx, `INSERT INTO orders.cheques (id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawer_name,
+			amount_paise, cheque_date, received_on, state, presentations, created_by_membership_id, recorded_at, updated_at)
+		VALUES (gen_random_uuid(), $1, gen_random_uuid(), '999999', 'Stale Bank', 'stale bank', 'Drawer', 777, current_date - 200, current_date - 200,
+		        'in_hand', 1, gen_random_uuid(), now(), now())`, tid.String())
+	require.NoError(t, err)
 
 	got, err := facts.Cheques(tenancy.WithID(ctx, tenancy.ID(tid.String())), tenancy.ID(tid.String()), homefacts.LeadRestriction{}, today)
 	require.NoError(t, err)
 
 	var inHandDue, deposited, bounced int64
-	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= current_date),
+	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= current_date AND cheque_date >= $2),
 			count(*) FILTER (WHERE state = 'deposited'), count(*) FILTER (WHERE state = 'bounced')
-		FROM orders.cheques WHERE tenant_id = $1`, tid.String()).Scan(&inHandDue, &deposited, &bounced))
+		FROM orders.cheques WHERE tenant_id = $1`, tid.String(), cheque.FreshFrom(today)).Scan(&inHandDue, &deposited, &bounced))
 	require.Positive(t, inHandDue)
-	require.Equal(t, inHandDue, got.ToDeposit.Count)
+	require.Equal(t, inHandDue, got.ToDeposit.Count, "the stale cheque is not counted")
+	require.NotEqual(t, "999999", got.FirstToDeposit.Number, "the stale cheque is never the first to deposit")
 	require.Equal(t, deposited, got.InClearing.Count)
 	require.Equal(t, bounced, got.BouncedOpen.Count)
 	require.Equal(t, bounced, got.NoticesDue, "every bounced cheque here is a Section 138 return with no notice yet")

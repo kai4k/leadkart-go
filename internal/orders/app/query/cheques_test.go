@@ -1,0 +1,58 @@
+package query_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+)
+
+type fakeChequeReader struct{ got query.ChequeFilter }
+
+func (f *fakeChequeReader) ListCheques(_ context.Context, _ tenant.ID, flt query.ChequeFilter, _ pagination.Cursor, _ int) ([]*cheque.Cheque, error) {
+	f.got = flt
+	return nil, nil
+}
+
+func dateOf(p *time.Time) string {
+	if p == nil {
+		return ""
+	}
+	return p.Format(time.DateOnly)
+}
+
+// Each list of the register is a state and a date range on the company's business date. A stale cheque
+// (more than three months past its date) is not "to deposit": it has its own list, whose action is to hand
+// it back (RCV-I7).
+func TestListCheques_ViewsAreStatesAndDateRanges(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 4, 30, 6, 0, 0, 0, time.UTC) // 30 Apr in IST: FreshFrom is 30 Jan
+	for view, want := range map[string]struct{ state, dueBy, datedAfter string }{
+		query.ChequeViewToDeposit:  {"in_hand", "2027-04-30", "2027-01-29"},
+		query.ChequeViewStale:      {"in_hand", "2027-01-29", ""},
+		query.ChequeViewPostDated:  {"in_hand", "", "2027-04-30"},
+		query.ChequeViewInClearing: {"deposited", "", ""},
+		query.ChequeViewBounced:    {"bounced", "", ""},
+		query.ChequeViewCleared:    {"cleared", "", ""},
+		query.ChequeViewReturned:   {"returned", "", ""},
+	} {
+		t.Run(view, func(t *testing.T) {
+			t.Parallel()
+			rows := &fakeChequeReader{}
+			h := query.NewListChequesPageHandler(rows, &leadsFake{}, query.WithPolicy(fixedPolicy{offset: 330}), query.WithClock(func() time.Time { return now }))
+			_, err := h.Handle(t.Context(), query.ListChequesPageQuery{TenantID: recTenant, View: view, Scope: leadscope.All()})
+			require.NoError(t, err)
+			require.Equal(t, want.state, rows.got.State)
+			require.Equal(t, want.dueBy, dateOf(rows.got.DueBy))
+			require.Equal(t, want.datedAfter, dateOf(rows.got.DatedAfter))
+		})
+	}
+	require.True(t, query.IsValidChequeView(query.ChequeViewStale))
+}

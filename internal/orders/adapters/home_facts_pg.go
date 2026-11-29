@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
@@ -202,8 +203,9 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 // bounced cheque still waiting for its Section 138 demand notice. today is the business date.
 func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, today time.Time) (homefacts.Cheques, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (homefacts.Cheques, error) {
+		fresh := pgconv.PgDate(cheque.FreshFrom(today))
 		t, err := q.HomeChequeTotals(ctx, db.HomeChequeTotalsParams{
-			Today: pgconv.PgDate(today), WeekEnd: pgconv.PgDate(today.AddDate(0, 0, 7)),
+			Today: pgconv.PgDate(today), WeekEnd: pgconv.PgDate(today.AddDate(0, 0, 7)), FreshFrom: fresh,
 			TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 		})
 		if err != nil {
@@ -217,7 +219,7 @@ func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefact
 		}
 		if t.ToDepositCount > 0 {
 			rows, err := q.HomeFirstChequeToDeposit(ctx, db.HomeFirstChequeToDepositParams{
-				TenantID: s.tenant, Today: pgconv.PgDate(today), RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+				TenantID: s.tenant, Today: pgconv.PgDate(today), FreshFrom: fresh, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 			})
 			if err != nil {
 				return homefacts.Cheques{}, fmt.Errorf("orders home: first cheque to deposit: %w", err)

@@ -227,7 +227,24 @@ func DraweeKey(bank string) string { return strings.ToLower(strings.Join(strings
 func (c *Cheque) IsPostDated() bool { return c.chequeDate.After(c.receivedOn) }
 
 // StaleOn is the last day the cheque can be presented: three months from its date.
-func (c *Cheque) StaleOn() time.Time { return c.chequeDate.AddDate(0, 3, 0) }
+func (c *Cheque) StaleOn() time.Time { return staleOn(c.chequeDate) }
+
+func staleOn(chequeDate time.Time) time.Time { return chequeDate.AddDate(0, 3, 0) }
+
+// FreshFrom is the earliest cheque date still presentable on day today: a cheque dated before it is
+// stale. The register's "to deposit" lists and counters keep cheque_date >= FreshFrom(today), so the
+// SQL never re-implements the month arithmetic (Go's AddDate normalises 31 Jan + 3 months to 1 May,
+// Postgres clamps it to 30 Apr).
+func FreshFrom(today time.Time) time.Time {
+	d := today.AddDate(0, -3, 0)
+	for staleOn(d).Before(today) {
+		d = d.AddDate(0, 0, 1)
+	}
+	for prev := d.AddDate(0, 0, -1); !staleOn(prev).Before(today); prev = d.AddDate(0, 0, -1) {
+		d = prev
+	}
+	return d
+}
 
 // Allocate replaces the orders this cheque pays. Allowed until the cheque is cleared; the
 // sum may not exceed the amount (the rest is unallocated and can be allocated later).

@@ -5177,15 +5177,16 @@ paths:
         A cheque is an instrument with a life before it is money: `in_hand`, `deposited`, then `cleared`
         or `bounced` (or `returned` to the drawer). The payment rows are written only when it clears.
         `view` picks a list on the company's business date: `to_deposit` (in hand, its date has
-        arrived), `post_dated` (in hand, its date is ahead), `in_clearing` (deposited), `bounced`,
-        `cleared`, `returned`; anything else is 400 `invalid_cheque_view`. Follows the caller's orders
-        lead scope (ADR 0075). Gate `orders.payments.read`.
+        arrived and it is not stale), `post_dated` (in hand, its date is ahead), `stale` (in hand, more
+        than three months past its date: it can only be handed back), `in_clearing` (deposited),
+        `bounced`, `cleared`, `returned`; anything else is 400 `invalid_cheque_view`. Follows the
+        caller's orders lead scope (ADR 0075). Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
-        - { name: view, in: query, required: false, schema: { type: string, enum: [to_deposit, post_dated, in_clearing, bounced, cleared, returned] } }
+        - { name: view, in: query, required: false, schema: { type: string, enum: [to_deposit, post_dated, stale, in_clearing, bounced, cleared, returned] } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
       responses:

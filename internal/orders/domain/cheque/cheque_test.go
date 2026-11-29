@@ -106,6 +106,28 @@ func TestDeposit_DateRules(t *testing.T) {
 	}
 }
 
+// FreshFrom is the earliest cheque date still presentable on a day: the boundary of the stale rule,
+// including the month ends Go normalises (31 Jan + 3 months is 1 May).
+func TestFreshFrom_IsTheStaleBoundary(t *testing.T) {
+	t.Parallel()
+	for _, today := range []string{"2027-03-10", "2027-05-01", "2027-04-30", "2027-02-28", "2026-12-31", "2027-03-01"} {
+		t.Run(today, func(t *testing.T) {
+			t.Parallel()
+			d := day(today)
+			from := cheque.FreshFrom(d)
+			fresh := mustNew(t, func(in *cheque.NewInput) { in.ChequeDate, in.ReceivedOn = from, from })
+			if err := fresh.Deposit(d); err != nil {
+				t.Fatalf("a cheque dated %s is presentable on %s: %v", from.Format(time.DateOnly), today, err)
+			}
+			prev := from.AddDate(0, 0, -1)
+			stale := mustNew(t, func(in *cheque.NewInput) { in.ChequeDate, in.ReceivedOn = prev, prev })
+			if err := stale.Deposit(d); !errors.Is(err, cheque.ErrStale) {
+				t.Fatalf("a cheque dated %s is stale on %s: %v", prev.Format(time.DateOnly), today, err)
+			}
+		})
+	}
+}
+
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	c := mustNew(t, nil)

@@ -219,9 +219,11 @@ LIMIT  sqlc.arg('row_limit');
 -- name: HomeChequeTotals :one
 -- The four counters of the cheques widget in ONE pass over the cheques that are in play (in hand,
 -- at the bank, bounced), through idx_orders_cheques_tenant_state: what is to deposit (in hand, its
--- date has arrived), post-dated inside the next week, in clearing, and bounced and still open.
-SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date))::bigint AS to_deposit_count,
-       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date), 0))::bigint AS to_deposit_paise,
+-- date has arrived and it is not stale: dated on or after fresh_from, cheque.FreshFrom in Go),
+-- post-dated inside the next week, in clearing, and bounced and still open. A stale cheque is not
+-- "to deposit": it can only be handed back (the register's `stale` view lists it).
+SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date AND cheque_date >= sqlc.arg('fresh_from')::date))::bigint AS to_deposit_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date AND cheque_date >= sqlc.arg('fresh_from')::date), 0))::bigint AS to_deposit_paise,
        (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > sqlc.arg('today')::date AND cheque_date <= sqlc.arg('week_end')::date))::bigint AS post_dated_count,
        (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date > sqlc.arg('today')::date AND cheque_date <= sqlc.arg('week_end')::date), 0))::bigint AS post_dated_paise,
        (count(*) FILTER (WHERE state = 'deposited'))::bigint AS in_clearing_count,
@@ -234,13 +236,14 @@ AND    state IN ('in_hand', 'deposited', 'bounced')
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
 
 -- name: HomeFirstChequeToDeposit :many
--- The in-hand cheque that has waited longest since its date, through the partial index on in-hand
--- cheques by date (no sort): the row the "cheques to deposit" kind shows.
+-- The in-hand cheque that has waited longest since its date and is not stale, through the partial
+-- index on in-hand cheques by date (a range, no sort): the row the "cheques to deposit" kind shows.
 SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
 FROM   orders.cheques
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    state = 'in_hand'
 AND    cheque_date <= sqlc.arg('today')::date
+AND    cheque_date >= sqlc.arg('fresh_from')::date
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 ORDER  BY cheque_date, id
 LIMIT  1;

@@ -69,22 +69,23 @@ func (q *Queries) HomeChequeNoticesDue(ctx context.Context, arg HomeChequeNotice
 }
 
 const homeChequeTotals = `-- name: HomeChequeTotals :one
-SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date))::bigint AS to_deposit_count,
-       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date), 0))::bigint AS to_deposit_paise,
-       (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $2::date))::bigint AS post_dated_count,
-       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $2::date), 0))::bigint AS post_dated_paise,
+SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date AND cheque_date >= $2::date))::bigint AS to_deposit_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date AND cheque_date >= $2::date), 0))::bigint AS to_deposit_paise,
+       (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $3::date))::bigint AS post_dated_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $3::date), 0))::bigint AS post_dated_paise,
        (count(*) FILTER (WHERE state = 'deposited'))::bigint AS in_clearing_count,
        (COALESCE(sum(amount_paise) FILTER (WHERE state = 'deposited'), 0))::bigint AS in_clearing_paise,
        (count(*) FILTER (WHERE state = 'bounced'))::bigint AS bounced_count,
        (COALESCE(sum(amount_paise) FILTER (WHERE state = 'bounced'), 0))::bigint AS bounced_paise
 FROM   orders.cheques
-WHERE  tenant_id = $3
+WHERE  tenant_id = $4
 AND    state IN ('in_hand', 'deposited', 'bounced')
-AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
 `
 
 type HomeChequeTotalsParams struct {
 	Today         pgtype.Date
+	FreshFrom     pgtype.Date
 	WeekEnd       pgtype.Date
 	TenantID      pgtype.UUID
 	RestrictLeads bool
@@ -104,10 +105,13 @@ type HomeChequeTotalsRow struct {
 
 // The four counters of the cheques widget in ONE pass over the cheques that are in play (in hand,
 // at the bank, bounced), through idx_orders_cheques_tenant_state: what is to deposit (in hand, its
-// date has arrived), post-dated inside the next week, in clearing, and bounced and still open.
+// date has arrived and it is not stale: dated on or after fresh_from, cheque.FreshFrom in Go),
+// post-dated inside the next week, in clearing, and bounced and still open. A stale cheque is not
+// "to deposit": it can only be handed back (the register's `stale` view lists it).
 func (q *Queries) HomeChequeTotals(ctx context.Context, arg HomeChequeTotalsParams) (HomeChequeTotalsRow, error) {
 	row := q.db.QueryRow(ctx, homeChequeTotals,
 		arg.Today,
+		arg.FreshFrom,
 		arg.WeekEnd,
 		arg.TenantID,
 		arg.RestrictLeads,
@@ -197,7 +201,8 @@ FROM   orders.cheques
 WHERE  tenant_id = $1
 AND    state = 'in_hand'
 AND    cheque_date <= $2::date
-AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
+AND    cheque_date >= $3::date
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
 ORDER  BY cheque_date, id
 LIMIT  1
 `
@@ -205,6 +210,7 @@ LIMIT  1
 type HomeFirstChequeToDepositParams struct {
 	TenantID      pgtype.UUID
 	Today         pgtype.Date
+	FreshFrom     pgtype.Date
 	RestrictLeads bool
 	LeadIds       []pgtype.UUID
 }
@@ -218,12 +224,13 @@ type HomeFirstChequeToDepositRow struct {
 	AmountPaise    int64
 }
 
-// The in-hand cheque that has waited longest since its date, through the partial index on in-hand
-// cheques by date (no sort): the row the "cheques to deposit" kind shows.
+// The in-hand cheque that has waited longest since its date and is not stale, through the partial
+// index on in-hand cheques by date (a range, no sort): the row the "cheques to deposit" kind shows.
 func (q *Queries) HomeFirstChequeToDeposit(ctx context.Context, arg HomeFirstChequeToDepositParams) ([]HomeFirstChequeToDepositRow, error) {
 	rows, err := q.db.Query(ctx, homeFirstChequeToDeposit,
 		arg.TenantID,
 		arg.Today,
+		arg.FreshFrom,
 		arg.RestrictLeads,
 		arg.LeadIds,
 	)

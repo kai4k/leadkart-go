@@ -34,8 +34,9 @@ type ChequeView struct {
 
 // ChequeView names for the register's lists (the web's section nav).
 const (
-	ChequeViewToDeposit  = "to_deposit"  // in hand, its date has arrived
+	ChequeViewToDeposit  = "to_deposit"  // in hand, its date has arrived, not yet stale
 	ChequeViewPostDated  = "post_dated"  // in hand, its date is ahead
+	ChequeViewStale      = "stale"       // in hand, more than three months past its date: hand it back
 	ChequeViewInClearing = "in_clearing" // deposited
 	ChequeViewBounced    = "bounced"
 	ChequeViewCleared    = "cleared"
@@ -45,7 +46,7 @@ const (
 // IsValidChequeView reports whether v names a list.
 func IsValidChequeView(v string) bool {
 	switch v {
-	case ChequeViewToDeposit, ChequeViewPostDated, ChequeViewInClearing, ChequeViewBounced, ChequeViewCleared, ChequeViewReturned:
+	case ChequeViewToDeposit, ChequeViewPostDated, ChequeViewStale, ChequeViewInClearing, ChequeViewBounced, ChequeViewCleared, ChequeViewReturned:
 		return true
 	}
 	return false
@@ -117,9 +118,12 @@ func NewListChequesPageHandler(rows ChequeReader, leads leadscope.LeadSource, op
 
 // viewFilter maps a list name to its state and date range on the business day today.
 func viewFilter(view string, today time.Time) (state string, dueBy, datedAfter *time.Time) {
+	lastStale := cheque.FreshFrom(today).AddDate(0, 0, -1)
 	switch view {
 	case ChequeViewToDeposit:
-		return string(cheque.StateInHand), &today, nil
+		return string(cheque.StateInHand), &today, &lastStale
+	case ChequeViewStale:
+		return string(cheque.StateInHand), &lastStale, nil
 	case ChequeViewPostDated:
 		return string(cheque.StateInHand), nil, &today
 	case ChequeViewInClearing:
