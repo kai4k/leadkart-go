@@ -46,7 +46,7 @@ func TestReorderSuggestions(t *testing.T) {
 			open:      map[string]int64{"p1": 30, "p2": 60},
 			last:      map[string]query.LastPurchase{"p1": {SupplierID: "s1", SupplierName: "Sun Remedies", RatePaise: 4000}},
 		})
-	got, err := h.Handle(t.Context(), query.ReorderSuggestionsQuery{TenantID: "t", Today: time.Now()})
+	got, err := h.Handle(t.Context(), query.ReorderSuggestionsQuery{TenantID: "t", Today: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)})
 	require.NoError(t, err)
 	require.Len(t, got, 2, "p2 is covered by its open order")
 	require.Equal(t, query.ReorderKindProduct, got[0].Kind)
