@@ -74,6 +74,9 @@ func NewRequestDiscountApprovalHandler(uow pg.UnitOfWork, quotations quotation.R
 // it). A discount within the requester's own limit is [approval.ErrWithinLimit]; a second pending
 // request is [approval.ErrAlreadyPending]; a closed quotation is [quotation.ErrInvalidTransition].
 func (h RequestDiscountApprovalHandler) Handle(ctx context.Context, cmd RequestDiscountApprovalCommand) (approval.ID, error) {
+	if cmd.Requester.Impersonating {
+		return "", fmt.Errorf("orders request_discount_approval: %w", approval.ErrImpersonation)
+	}
 	id := h.newID()
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var (
@@ -183,6 +186,9 @@ func NewPostWriteOffHandler(
 // Handle checks the amount against the outstanding balance under the order lock, then posts it
 // when the caller's limit covers it, else raises a request the approver's transaction will post.
 func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand) (PostWriteOffResult, error) {
+	if cmd.PostedBy.Impersonating {
+		return PostWriteOffResult{}, fmt.Errorf("orders post_write_off: %w", approval.ErrImpersonation)
+	}
 	if _, err := writeoff.CleanReason(cmd.Reason); err != nil {
 		return PostWriteOffResult{}, fmt.Errorf("orders post_write_off: %w", err)
 	}

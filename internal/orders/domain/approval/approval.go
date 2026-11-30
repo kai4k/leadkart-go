@@ -55,8 +55,9 @@ var (
 	ErrOverDeciderLimit = errors.New("approval: the value is above the decider's limit")
 	// ErrNotPermitted: the decider does not hold the kind's approving permission.
 	ErrNotPermitted = errors.New("approval: the decider does not hold the approving permission")
-	// ErrImpersonation: an impersonation session may not decide.
-	ErrImpersonation = errors.New("approval: an impersonation session may not decide")
+	// ErrImpersonation: an impersonation session may not decide, ask for a discount approval or
+	// post a write-off.
+	ErrImpersonation = errors.New("approval: an impersonation session may not decide or ask")
 	// ErrNotRequester: only the requester may withdraw.
 	ErrNotRequester = errors.New("approval: only the requester may withdraw")
 )

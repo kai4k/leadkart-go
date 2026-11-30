@@ -365,6 +365,26 @@ func TestDecideRule(t *testing.T) {
 	}
 }
 
+// TestImpersonation_MayNotAskOrPost (APR-M8): a support session may neither ask for a discount
+// approval nor post a write-off, even within the default tier's limit; nothing is stored.
+func TestImpersonation_MayNotAskOrPost(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) {
+		p.Approvals.WriteOffLimitPaise.Default = 100000 // a company that lets the default tier write off
+	}}
+	session := caller(uuid.NewString(), 10)
+	session.Rank, session.Impersonating = nil, true
+	q := w.quote(800)
+	_, err := command.NewRequestDiscountApprovalHandler(fakeUoW{}, w.quotes, w.approvals, w.policy, now, func() approval.ID { return approval.ID(uuid.NewString()) }).
+		Handle(t.Context(), command.RequestDiscountApprovalCommand{TenantID: w.tid, QuotationID: q, Requester: session, Reason: "matching the distributor's rate"})
+	require.ErrorIs(t, err, approval.ErrImpersonation)
+	_, err = w.writeOff(w.order(), 500, session)
+	require.ErrorIs(t, err, approval.ErrImpersonation)
+	require.Empty(t, w.approvals.Store)
+	require.Empty(t, w.writeOffs.Rows)
+}
+
 func TestDecide_RejectNeedsAReasonAndWithdrawIsTheRequesters(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
