@@ -158,6 +158,8 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 // but Spectral's rule engine dereferences the null and aborts the whole lint
 // ("Cannot read properties of null (reading 'enum')"), so CI's openapi-lint
 // job reports nothing at all. Quote such a description.
+//
+// arch-test:no-negative-fixture (the gate reads the one real spec file through loadSpec; it was proven red on the two null keys of 5g before they were quoted, commit history)
 func TestArch_SpecHasNoNullNodes(t *testing.T) {
 	var nulls []string
 	var walk func(path string, node any)
