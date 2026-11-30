@@ -544,13 +544,30 @@ func (w *WorkItem) Reassign(newAssigneeID, reassignedByID, reason string, now ti
 // ReassignInBatch is [WorkItem.Reassign] for one task of a bulk transfer (ADR 0076 L6): the event
 // carries the id the call minted, shared by every task it moved. batchID is a UUID or "".
 func (w *WorkItem) ReassignInBatch(newAssigneeID, reassignedByID, reason, batchID string, now time.Time) error {
+	return w.ReassignInBatchAs(newAssigneeID, reassignedByID, "", reason, batchID, now)
+}
+
+// ReassignInBatchAs is [WorkItem.ReassignInBatch] for a move made by a member of the company
+// (reassignedByID) or by platform staff acting for it (actOperatorID, the operator's person,
+// reassignedByID empty): exactly one. A handover started by staff (ADR 0077) names the operator and no
+// member, and the task keeps its assigner, since staff is nobody of the company.
+func (w *WorkItem) ReassignInBatchAs(newAssigneeID, reassignedByID, actOperatorID, reason, batchID string, now time.Time) error {
 	if err := validateUUIDString("new assignee id", newAssigneeID); err != nil {
 		return err
 	}
 	if err := validateOptionalUUID("batch id", batchID); err != nil {
 		return err
 	}
-	if err := validateUUIDString("reassigned-by id", reassignedByID); err != nil {
+	// the CRM twin is crmlead.NewMovedBy; Tasks keeps its own at the module boundary (LVR-M7), with the
+	// same trimming
+	reassignedByID, actOperatorID = strings.TrimSpace(reassignedByID), strings.TrimSpace(actOperatorID)
+	if (reassignedByID == "") == (actOperatorID == "") {
+		return fmt.Errorf("%w: reassigned-by: exactly one of a membership id or an operator person id", ErrInvalid)
+	}
+	if err := validateOptionalUUID("reassigned-by id", reassignedByID); err != nil {
+		return err
+	}
+	if err := validateOptionalUUID("reassigned-by operator person id", actOperatorID); err != nil {
 		return err
 	}
 	if now.IsZero() {
@@ -570,13 +587,16 @@ func (w *WorkItem) ReassignInBatch(newAssigneeID, reassignedByID, reason, batchI
 	// The reassigner becomes the assigner (review G4 scope I-2): the previous holder, who may also
 	// have been the assigner of a self-assigned task, loses "assigned by me" with the task, while
 	// the chain that moved it keeps it. created_by stays the permanent stamp.
-	w.assignedByMembershipID = reassignedByID
+	if reassignedByID != "" {
+		w.assignedByMembershipID = reassignedByID
+	}
 	w.recordEvent(ReassignedEvent{
 		WorkItemID:               w.id,
 		TenantID:                 w.tenantID,
 		PreviousAssignee:         previous,
 		NewAssigneeMembershipID:  newAssigneeID,
 		ReassignedByMembershipID: reassignedByID,
+		ActOperatorID:            actOperatorID,
 		Reason:                   reason,
 		BatchID:                  batchID,
 		At:                       now.UTC(),

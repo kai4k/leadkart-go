@@ -39,6 +39,10 @@ func TestParse_OneParserForBothModules(t *testing.T) {
 		{"too many", bulktransfer.Request{To: "t", IDs: over}, "too_many_x"},
 		{"both", bulktransfer.Request{To: "t", IDs: []string{"a"}, From: "m"}, "invalid_selection"},
 		{"neither", bulktransfer.Request{To: "t"}, "invalid_selection"},
+		{"batch", bulktransfer.Request{To: "t", Batch: "b"}, ""},
+		{"bad batch", bulktransfer.Request{To: "t", Batch: "!"}, "invalid_selection"},
+		{"batch and ids", bulktransfer.Request{To: "t", Batch: "b", IDs: []string{"a"}}, "invalid_selection"},
+		{"batch and from", bulktransfer.Request{To: "t", Batch: "b", From: "m"}, "invalid_selection"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

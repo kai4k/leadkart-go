@@ -58,6 +58,15 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 		return UserDto{}, err
 	}
 	dto := projectUserViewToDto(view)
+	if dto.Status == membership.StatusInactive.String() {
+		// one index probe, for an inactive member only. Kept in the request goroutine on purpose
+		// (LVR-M16): read side by side in goroutines, a panic in either would escape the HTTP recoverer.
+		hv, herr := a.Queries.GetHandover.Handle(ctx, query.GetHandoverQuery{TenantID: tid, MembershipID: id})
+		if herr != nil {
+			return UserDto{}, herr
+		}
+		dto.Handover = projectHandoverToDto(hv)
+	}
 	// The overrides ride the single read for a caller who holds the permission
 	// that changes them AND may act on this member (rank, not self). Anyone else
 	// gets the user without the field: no error, nothing to learn from.
@@ -181,6 +190,11 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		for _, v := range page.Items {
 			out.Users = append(out.Users, projectUserViewToDto(v))
 		}
+		if err := attachHandovers(r.Context(), a, tenant.ID(tid), out.Users); err != nil {
+			log.ErrorContext(r.Context(), "list users: handovers failed", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
 		// The status chips' counts ride the FIRST page only (no cursor): they are one
 		// grouped read of the tenant's rows, not something to repeat per page.
 		if cursor.ID == "" && cursor.SortValue.IsZero() {
@@ -292,11 +306,19 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
+		ho, ok := parseHandoverRequest(w, req.Handover)
+		if !ok {
+			return
+		}
+		leads, tasks := handoverReaches(r.Context())
 		err := a.Commands.DeactivateUser.Handle(r.Context(), command.DeactivateUserCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
 			Actor:        authn.AuthorityFrom(r.Context()),
+			Handover:     ho,
+			LeadReach:    leads,
+			TaskReach:    tasks,
 		})
 		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
 	})

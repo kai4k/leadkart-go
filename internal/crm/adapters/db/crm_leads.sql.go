@@ -403,6 +403,153 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 	return err
 }
 
+const listBatchCrmLeadsPage = `-- name: ListBatchCrmLeadsPage :many
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, state, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+FROM   crm.crm_leads l
+WHERE  l.tenant_id = $1
+  AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
+              WHERE h.tenant_id = $1 AND h.batch_id = $2::uuid)
+  AND  ($3::text IS NULL OR stage = $3::text)
+  AND  ($4::text[] IS NULL OR stage = ANY($4::text[]))
+  AND  ($5::text IS NULL OR temperature = $5::text)
+  AND  ($6::uuid IS NULL OR assignee_membership_id = $6::uuid)
+  AND  ($7::uuid[] IS NULL
+        OR assignee_membership_id = ANY($7::uuid[])
+        OR ($8::bool AND assignee_membership_id IS NULL))
+  AND  ($9::uuid[] IS NULL OR assignee_membership_id = ANY($9::uuid[]))
+  AND  ($10::text IS NULL OR city = $10::text)
+  AND  ($11::text IS NULL OR pincode = $11::text)
+  AND  ($12::text IS NULL OR business_type = $12::text)
+  AND  ($13::text IS NULL OR medicine_system = $13::text)
+  AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
+  AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
+  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  (NOT $17::bool OR source_purchase_id IS NOT NULL)
+  AND  (NOT $18::bool OR source_purchase_id IS NULL)
+  AND  ($19::timestamptz IS NULL OR
+        (created_at, id) < ($19::timestamptz, $20::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  $21::int
+`
+
+type ListBatchCrmLeadsPageParams struct {
+	TenantID        pgtype.UUID
+	BatchID         pgtype.UUID
+	Stage           *string
+	Stages          []string
+	Temperature     *string
+	Assignee        pgtype.UUID
+	SelfAssignees   []pgtype.UUID
+	SelfUnassigned  bool
+	AssigneeIn      []pgtype.UUID
+	City            *string
+	Pincode         *string
+	BusinessType    *string
+	MedicineSystem  *string
+	ProductRanges   []string
+	DosageForms     []string
+	NameQuery       *string
+	PurchasedOnly   bool
+	ManualOnly      bool
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	PageSize        int32
+}
+
+// "The book X left" (ADR 0077): the leads one handover (or one bulk call) moved, newest first, keyset on
+// (created_at, id) DESC. A statement of its own: the batch is a mandatory predicate, so the plan starts
+// from the batch's rows in idx_assignment_history_tenant_batch (an index-only read of lead_id), reads
+// those leads by primary key and sorts the batch, bounded by it and never by the company. The pool
+// (unassigned) cannot combine with a batch (the port refuses it); the source is a switch here because
+// the batch is the small side whichever slice it is.
+func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLeadsPageParams) ([]CrmCrmLead, error) {
+	rows, err := q.db.Query(ctx, listBatchCrmLeadsPage,
+		arg.TenantID,
+		arg.BatchID,
+		arg.Stage,
+		arg.Stages,
+		arg.Temperature,
+		arg.Assignee,
+		arg.SelfAssignees,
+		arg.SelfUnassigned,
+		arg.AssigneeIn,
+		arg.City,
+		arg.Pincode,
+		arg.BusinessType,
+		arg.MedicineSystem,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.NameQuery,
+		arg.PurchasedOnly,
+		arg.ManualOnly,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmCrmLead
+	for rows.Next() {
+		var i CrmCrmLead
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SourcePurchaseID,
+			&i.SourcePlatformLeadID,
+			&i.Stage,
+			&i.Temperature,
+			&i.ContactName,
+			&i.PhoneE164,
+			&i.City,
+			&i.District,
+			&i.State,
+			&i.Pincode,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstVerified,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.ExtraProfile,
+			&i.AssigneeMembershipID,
+			&i.AssignedAt,
+			&i.ConvertedAt,
+			&i.ConvertedByMembershipID,
+			&i.LostAt,
+			&i.LostByMembershipID,
+			&i.LostReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCrmLeadsPage = `-- name: ListCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,

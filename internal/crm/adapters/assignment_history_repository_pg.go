@@ -64,17 +64,15 @@ func (r *AssignmentHistoryRepository) addOnTx(ctx context.Context, tx pgx.Tx, e 
 	if err != nil {
 		return fmt.Errorf("crm assignment_history repo: parse assignee %q: %w", e.AssigneeMembershipID(), err)
 	}
-	assignedBy, err := uuid.Parse(e.AssignedByMembershipID())
-	if err != nil {
-		return fmt.Errorf("crm assignment_history repo: parse assigned_by %q: %w", e.AssignedByMembershipID(), err)
-	}
+	// a move made by platform staff names the operator and no member: exactly one is set (the table's CHECK)
 	if err := q.InsertAssignmentHistory(ctx, db.InsertAssignmentHistoryParams{
 		ID:                           pgconv.PgUUID(id),
 		TenantID:                     pgconv.PgUUID(tid),
 		LeadID:                       pgconv.PgUUID(lid),
 		PreviousAssigneeMembershipID: uuidParamOpt(e.PreviousAssignee()),
 		AssigneeMembershipID:         pgconv.PgUUID(assignee),
-		AssignedByMembershipID:       pgconv.PgUUID(assignedBy),
+		AssignedByMembershipID:       uuidParamOpt(e.AssignedByMembershipID()),
+		ActOperatorID:                uuidParamOpt(e.ActOperatorID()),
 		Reason:                       e.Reason(),
 		AssignedAt:                   pgconv.PgRequiredTimestamp(e.AssignedAt()),
 		CreatedAt:                    pgconv.PgRequiredTimestamp(e.CreatedAt()),
@@ -141,7 +139,8 @@ func rowToHistoryEntry(row db.CrmAssignmentHistory) *assignmenthistory.Entry {
 		LeadID:                 crmlead.ID(pgconv.UUIDFromPg(row.LeadID).String()),
 		PreviousAssignee:       uuidStringOrEmpty(row.PreviousAssigneeMembershipID),
 		AssigneeMembershipID:   pgconv.UUIDFromPg(row.AssigneeMembershipID).String(),
-		AssignedByMembershipID: pgconv.UUIDFromPg(row.AssignedByMembershipID).String(),
+		AssignedByMembershipID: uuidStringOrEmpty(row.AssignedByMembershipID),
+		ActOperatorID:          uuidStringOrEmpty(row.ActOperatorID),
 		Reason:                 row.Reason,
 		AssignedAt:             pgconv.TimeFromPg(row.AssignedAt),
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),

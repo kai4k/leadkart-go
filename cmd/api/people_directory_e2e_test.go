@@ -74,13 +74,38 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 	check("holders of a role, active", "role="+execRole, e1.membershipID)
 	check("no manager, every status", "manager=none&status=all", owner.MembershipID, lead.membershipID)
 
-	// the flag: deactivate the lead and the active report shows as reporting to an inactive manager
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
-		t.Fatalf("deactivate lead: %d %s", r.status, r.body)
+	// the flag: a deactivation moves the reports to the team lead (ADR 0077), so the state "reports
+	// to an inactive manager" is what a hand-over leaves when a report cannot move. Name a receiver
+	// who is no more senior than the reports: the call is accepted, each report is skipped and stays.
+	// the receiver's role is named, not left to createMember's default (LVR-M18): as senior as the reports
+	peer := f.createMember(t, owner, "peer")
+	f.assignRole(t, owner.AccessToken, peer.membershipID, execRole)
+	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+		Reason:   "left",
+		Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},
+	})
+	var gone ports.UserDto
+	if dec.status != http.StatusOK || json.Unmarshal(dec.body, &gone) != nil || gone.Handover == nil {
+		t.Fatalf("deactivate lead: %d %s", dec.status, dec.body)
+	}
+	if h := gone.Handover.Reports; h.Moved != 0 || h.Skipped != 2 {
+		t.Fatalf("the reports of the leaver: %+v, want both skipped (the receiver is no more senior)", h)
 	}
 	check("reports to an inactive manager", "manager=inactive", e1.membershipID)
 	check("reports to an inactive manager, every status", "manager=inactive&status=all", e1.membershipID, e2.membershipID)
 	check("a member of nowhere matches nobody", "reports_to=00000000-0000-7000-8000-00000000dead")
+
+	// the inactive leaver's row carries its hand-over, the Team "Work waiting" source
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=inactive&page_size=200", owner.AccessToken, nil)
+	var inactive ports.ListUsersResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &inactive) != nil {
+		t.Fatalf("list inactive: %d %s", r.status, r.body)
+	}
+	for _, u := range inactive.Users {
+		if u.MembershipID == lead.membershipID && (u.Handover == nil || u.Handover.ID != gone.Handover.ID) {
+			t.Errorf("the leaver's list row carries %+v, want the hand-over %s", u.Handover, gone.Handover.ID)
+		}
+	}
 
 	for _, q := range []string{"reports_to=nope", "role=nope", "manager=sideways"} {
 		if _, r := list(q); r.status != http.StatusBadRequest || errCodeOf(r) != "invalid_filter" {

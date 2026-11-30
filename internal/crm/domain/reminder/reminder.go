@@ -419,12 +419,20 @@ func (r *Reminder) MarkSent(markedBy string, now time.Time) error {
 // lead's new assignee (ADR 0076 W7). Attribution (created-by) never changes. A sent or
 // cancelled reminder is history and returns [ErrConflict].
 func (r *Reminder) Reassign(to, by, reason, batchID string, now time.Time) error {
+	return r.ReassignAs(to, by, "", reason, batchID, now)
+}
+
+// ReassignAs is [Reminder.Reassign] for a move made by a member of the company (by) or by platform
+// staff acting for it (actOperatorID, the operator's person, by empty): exactly one (ADR 0077).
+func (r *Reminder) ReassignAs(to, by, actOperatorID, reason, batchID string, now time.Time) error {
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(to)); err != nil {
 		return err
 	}
-	if err := validateUUIDString("reassigned-by membership id", strings.TrimSpace(by)); err != nil {
-		return err
+	mover, err := crmlead.NewMovedBy(by, actOperatorID)
+	if err != nil {
+		return fmt.Errorf("%w: reassigned-by: %w", ErrInvalid, err)
 	}
+	by, actOperatorID = mover.Member, mover.Operator
 	if err := validateOptionalUUID("batch id", strings.TrimSpace(batchID)); err != nil {
 		return err
 	}
@@ -438,7 +446,7 @@ func (r *Reminder) Reassign(to, by, reason, batchID string, now time.Time) error
 	r.assignedToMembershipID, r.responsibleMembershipID = to, "" // the new assignee is accountable: the stand-in is over
 	r.recordEvent(ReassignedEvent{
 		ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID,
-		PreviousAssignee: previous, NewAssignee: to, ReassignedByMembershipID: by,
+		PreviousAssignee: previous, NewAssignee: to, ReassignedByMembershipID: by, ActOperatorID: actOperatorID,
 		Reason: reason, BatchID: batchID, At: now.UTC(),
 	})
 	return nil

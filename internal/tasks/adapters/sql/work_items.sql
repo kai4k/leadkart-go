@@ -112,6 +112,7 @@ WHERE  tenant_id = $1
         OR assigned_by_membership_id = sqlc.narg('also_assigned_by')::uuid)
   AND  (sqlc.narg('batch_id')::uuid IS NULL OR batch_id = sqlc.narg('batch_id')::uuid)
   AND  (NOT sqlc.arg('open_only')::bool OR state IN ('pending', 'in_progress', 'overdue'))
+  AND  (NOT sqlc.arg('without_lead')::bool OR lead_id IS NULL)
   AND  (sqlc.narg('due_before')::timestamptz IS NULL OR due_at <  sqlc.narg('due_before')::timestamptz)
   AND  (sqlc.narg('due_after')::timestamptz  IS NULL OR due_at >  sqlc.narg('due_after')::timestamptz)
   AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR

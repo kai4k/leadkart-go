@@ -53,6 +53,7 @@ type Commands struct {
 	// User (Membership) management.
 	UpdateUserProfile              command.UpdateUserProfileHandler
 	DeactivateUser                 command.DeactivateUserHandler
+	RetryHandover                  command.RetryHandoverHandler
 	ReactivateUser                 command.ReactivateUserHandler
 	AssignUserRole                 command.AssignUserRoleHandler
 	RevokeUserRole                 command.RevokeUserRoleHandler
@@ -105,6 +106,9 @@ type Queries struct {
 	GetUser              query.GetUserHandler
 	GetUserOverrides     query.GetUserOverridesHandler
 	GetReportingHistory  query.GetReportingHistoryHandler
+	GetHandover          query.GetHandoverHandler
+	GetHandovers         query.GetHandoversHandler
+	HandoverPreview      query.HandoverPreviewHandler
 	ResolveMemberNames   query.ResolveMemberNamesHandler
 	SearchMembers        query.SearchMembersHandler
 	ListUsers            query.ListUsersHandler

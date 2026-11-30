@@ -58,7 +58,8 @@ type Entry struct {
 	leadID                 crmlead.ID
 	previousAssignee       string // empty for first assignment
 	assigneeMembershipID   string
-	assignedByMembershipID string
+	assignedByMembershipID string // empty when platform staff made the move
+	actOperatorID          string // the platform person behind a move made by staff; empty for a member
 	reason                 string
 	assignedAt             time.Time
 	createdAt              time.Time
@@ -92,6 +93,12 @@ func (e *Entry) BatchID() string { return e.batchID }
 // (handler) passes the same wall-clock used for the lead-aggregate
 // mutator so the audit row's CreatedAt aligns with AssignedAt.
 func New(id ID, tenantID tenant.ID, leadID crmlead.ID, previousAssignee, assignee, assignedBy, reason string, assignedAt time.Time, now time.Time) (*Entry, error) {
+	return NewAs(id, tenantID, leadID, previousAssignee, assignee, assignedBy, "", reason, assignedAt, now)
+}
+
+// NewAs is [New] for a move made by a member of the company (assignedBy) or by platform staff acting
+// for it (actOperatorID, the operator's person, assignedBy empty): exactly one (ADR 0077).
+func NewAs(id ID, tenantID tenant.ID, leadID crmlead.ID, previousAssignee, assignee, assignedBy, actOperatorID, reason string, assignedAt time.Time, now time.Time) (*Entry, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -110,9 +117,11 @@ func New(id ID, tenantID tenant.ID, leadID crmlead.ID, previousAssignee, assigne
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(assignee)); err != nil {
 		return nil, err
 	}
-	if err := validateUUIDString("assigned-by membership id", strings.TrimSpace(assignedBy)); err != nil {
-		return nil, err
+	mover, err := crmlead.NewMovedBy(assignedBy, actOperatorID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: assigned-by: %w", ErrInvalid, err)
 	}
+	assignedBy, actOperatorID = mover.Member, mover.Operator
 	if err := validateOptionalUUID("previous assignee membership id", strings.TrimSpace(previousAssignee)); err != nil {
 		return nil, err
 	}
@@ -132,6 +141,7 @@ func New(id ID, tenantID tenant.ID, leadID crmlead.ID, previousAssignee, assigne
 		previousAssignee:       previousAssignee,
 		assigneeMembershipID:   assignee,
 		assignedByMembershipID: assignedBy,
+		actOperatorID:          actOperatorID,
 		reason:                 reason,
 		assignedAt:             assignedAt,
 		createdAt:              now,
@@ -170,6 +180,7 @@ type Snapshot struct {
 	PreviousAssignee       string
 	AssigneeMembershipID   string
 	AssignedByMembershipID string
+	ActOperatorID          string
 	Reason                 string
 	AssignedAt             time.Time
 	CreatedAt              time.Time
@@ -185,6 +196,7 @@ func UnmarshalFromDB(s Snapshot) *Entry {
 		previousAssignee:       s.PreviousAssignee,
 		assigneeMembershipID:   s.AssigneeMembershipID,
 		assignedByMembershipID: s.AssignedByMembershipID,
+		actOperatorID:          s.ActOperatorID,
 		reason:                 s.Reason,
 		assignedAt:             s.AssignedAt,
 		createdAt:              s.CreatedAt,
@@ -210,8 +222,16 @@ func (e *Entry) PreviousAssignee() string { return e.previousAssignee }
 // AssigneeMembershipID returns the newly-assigned member.
 func (e *Entry) AssigneeMembershipID() string { return e.assigneeMembershipID }
 
-// AssignedByMembershipID returns the actor who performed the assignment.
+// AssignedByMembershipID returns the member who performed the assignment; empty when platform
+// staff did ([Entry.ByStaff]).
 func (e *Entry) AssignedByMembershipID() string { return e.assignedByMembershipID }
+
+// ActOperatorID returns the platform person behind an assignment made by staff, empty for a member.
+// It is the platform's own trail: the company-facing reads never show it.
+func (e *Entry) ActOperatorID() string { return e.actOperatorID }
+
+// ByStaff reports whether platform staff made the assignment.
+func (e *Entry) ByStaff() bool { return e.assignedByMembershipID == "" && e.actOperatorID != "" }
 
 // Reason returns the optional audit reason supplied at assignment.
 func (e *Entry) Reason() string { return e.reason }

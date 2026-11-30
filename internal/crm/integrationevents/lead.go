@@ -39,13 +39,23 @@ type CrmLeadAssignedV1 struct {
 	TenantIDClaim          uuid.UUID `json:"tenant_id"`
 	PreviousAssignee       uuid.UUID `json:"previous_assignee,omitzero"` // zero on first assignment
 	AssigneeMembershipID   uuid.UUID `json:"assignee_membership_id"`
-	AssignedByMembershipID uuid.UUID `json:"assigned_by_membership_id"`
-	Reason                 string    `json:"reason,omitzero"` // the actor's reason; consumers that move work with the lead record it
+	AssignedByMembershipID uuid.UUID `json:"assigned_by_membership_id,omitzero"` // zero when platform staff made the move
+	// ActOperatorID is the platform person behind a move made by platform staff (a handover started by
+	// staff, ADR 0077), who is no member of the company; zero for a member. Consumers that stamp the
+	// moves they make with the lead (the Tasks move) carry it on.
+	ActOperatorID uuid.UUID `json:"act_operator_id,omitzero"`
+	Reason        string    `json:"reason,omitzero"` // the actor's reason; consumers that move work with the lead record it
 	// AssignmentVersion is the lead's fencing token: +1 on every real assignment, under the lead's
 	// row lock. Consumers order a lead's assignments by it, never by OccurredAtUTC (two API servers'
 	// clocks can disagree by more than the gap between two reassignments).
-	AssignmentVersion int64     `json:"assignment_version,omitzero"`
-	OccurredAtUTC     time.Time `json:"occurred_at_utc"`
+	AssignmentVersion int64 `json:"assignment_version,omitzero"`
+	// BatchID is the bulk call that made the assignment (a leaver's handover id for a handover); zero
+	// for a single assignment. Consumers that notify use it to send one notice per batch.
+	BatchID uuid.UUID `json:"batch_id,omitzero"`
+	// Handover says the batch was a leaver's hand-over (BatchID is its id, ADR 0077): its receiver is told
+	// by the hand-over's own digest, with counts, not by a batch notice (LVR-M9).
+	Handover      bool      `json:"handover,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

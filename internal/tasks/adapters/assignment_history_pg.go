@@ -31,15 +31,16 @@ func recordReassignment(ctx context.Context, tx pgx.Tx, e workitem.ReassignedEve
 		return fmt.Errorf("tasks history: parse work item id %q: %w", e.WorkItemID, err)
 	}
 	return db.New(tx).InsertWorkItemAssignment(ctx, db.InsertWorkItemAssignmentParams{
-		ID:                     pgconv.PgUUID(ids.NewV7()),
-		TenantID:               pgconv.PgUUID(tid),
-		WorkItemID:             pgconv.PgUUID(wid),
-		PreviousAssignee:       pgUUIDOpt(e.PreviousAssignee),
-		AssigneeMembershipID:   pgUUIDOpt(e.NewAssigneeMembershipID),
-		AssignedByMembershipID: pgUUIDOpt(e.ReassignedByMembershipID),
-		Reason:                 e.Reason,
-		BatchID:                pgUUIDOpt(e.BatchID),
-		AssignedAt:             pgconv.PgRequiredTimestamp(e.At),
+		ID:                   pgconv.PgUUID(ids.NewV7()),
+		TenantID:             pgconv.PgUUID(tid),
+		WorkItemID:           pgconv.PgUUID(wid),
+		PreviousAssignee:     pgUUIDOpt(e.PreviousAssignee),
+		AssigneeMembershipID: pgUUIDOpt(e.NewAssigneeMembershipID),
+		AssignedBy:           pgUUIDOpt(e.ReassignedByMembershipID),
+		ActOperatorID:        pgUUIDOpt(e.ActOperatorID),
+		Reason:               e.Reason,
+		BatchID:              pgUUIDOpt(e.BatchID),
+		AssignedAt:           pgconv.PgRequiredTimestamp(e.At),
 	})
 }
 
@@ -81,6 +82,7 @@ func (h *AssignmentHistoryPG) ListByWorkItem(ctx context.Context, tenantID tenan
 				PreviousAssignee: uuidStringOrEmpty(r.PreviousAssigneeMembershipID),
 				Assignee:         uuidStringOrEmpty(r.AssigneeMembershipID),
 				AssignedBy:       uuidStringOrEmpty(r.AssignedByMembershipID),
+				BySupport:        r.ActOperatorID.Valid,
 				Reason:           r.Reason,
 				BatchID:          uuidStringOrEmpty(r.BatchID),
 				At:               r.AssignedAt.Time.UTC(),

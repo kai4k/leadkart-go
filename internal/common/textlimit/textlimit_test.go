@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 )
@@ -26,6 +27,37 @@ func TestBytesAndChars(t *testing.T) {
 	}
 	if err := textlimit.Chars("notes", strings.Repeat("a", 101), 100); err == nil {
 		t.Fatal("101 ASCII characters over 100 must be refused")
+	}
+}
+
+// Cut keeps a text within a character and a byte limit and never splits a character: a byte slice
+// at the limit would leave invalid UTF-8, which PostgreSQL refuses (SQLSTATE 22021).
+func TestCutKeepsWholeCharactersWithinBothLimits(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name            string
+		in              string
+		chars, bytes    int
+		want            string
+		wantRunes, maxB int
+	}{
+		{"short text is kept", "resigned", 500, 1000, "resigned", 8, 8},
+		{"the character limit binds", strings.Repeat("a", 600), 500, 1000, strings.Repeat("a", 500), 500, 500},
+		{"a 3-byte character at the byte limit is dropped, not split", strings.Repeat("a", 9) + "’", 500, 10, strings.Repeat("a", 9), 9, 9},
+		{"the byte limit binds for a non-Latin script", strings.Repeat("क", 500), 500, 1000, strings.Repeat("क", 333), 333, 999},
+		{"an invalid byte counts as one", "a\xffb", 2, 10, "a\xff", 2, 2},
+	}
+	for _, c := range cases {
+		got := textlimit.Cut(c.in, c.chars, c.bytes)
+		if got != c.want {
+			t.Errorf("%s: got %d bytes, want %d", c.name, len(got), len(c.want))
+		}
+		if c.name != "an invalid byte counts as one" && !utf8.ValidString(got) {
+			t.Errorf("%s: cut is not valid UTF-8", c.name)
+		}
+		if n := utf8.RuneCountInString(got); n != c.wantRunes || len(got) != c.maxB {
+			t.Errorf("%s: %d characters, %d bytes", c.name, n, len(got))
+		}
 	}
 }
 

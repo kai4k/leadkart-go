@@ -755,10 +755,19 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	roles := adapters.NewRoleRepository(pool, tx)
 	roleHierarchyEdges := adapters.NewRoleHierarchyEdgeRepository(pool, tx)
 	permissionRequests := adapters.NewPermissionRequestRepository(pool, tx)
+	memberHandovers := adapters.NewMemberHandoverPG(pool, tx)
 	authRouter := adapters.NewAuthRouterPG(pool, tx)
 	authorityLock := adapters.NewAuthorityLockPG()                                                         // ADR 0069: per-tenant lock for every authority-changing command
 	personChangeGuard := command.NewPersonChangeGuard(tx, authorityLock, memberships, roles, persons, now) // last-owner guard for person-level changes
 	permResolver := permissions.NewResolver(memberships, roles, time.Now)
+	// One deactivation handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
+	deactivateUser := command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, now).WithHandover(command.HandoverDeps{
+		Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
+		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
+		Team:     newProductionHierarchyReader(tx),
+	})
+	retryHandover := command.NewRetryHandoverHandler(tx, authorityLock, memberships, roles, persons, memberHandovers, memberHandovers,
+		adapters.NewOutboxEnqueuer(), now, func() string { return ids.NewV7().String() })
 
 	// Read-side adapters per ADR 00xx boundary discipline (app/query/
 	// depends on the interface; concrete sqlc-aware impl lives in
@@ -903,7 +912,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
 				UpdateUserProfile:              command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
-				DeactivateUser:                 command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, now),
+				DeactivateUser:                 deactivateUser,
+				RetryHandover:                  retryHandover,
 				ReactivateUser:                 command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, now),
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -952,6 +962,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetUser:                   query.NewGetUserHandler(memberships, persons),
 				GetUserOverrides:          query.NewGetUserOverridesHandler(memberships, roles, persons, now),
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
+				GetHandover:               query.NewGetHandoverHandler(memberHandovers, now),
+				GetHandovers:              query.NewGetHandoversHandler(memberHandovers, now),
+				HandoverPreview:           query.NewHandoverPreviewHandler(deactivateUser, permissionRequests),
 				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
 				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(tx)),
 				ListUsers:                 query.NewListUsersHandler(memberships, persons),
@@ -1161,13 +1174,14 @@ func buildTasksApp(pool *pgxpool.Pool, now func() time.Time) tasksapp.Applicatio
 	tx := pg.NewTransactor(pool)
 
 	repo := tasksadapters.NewWorkItemRepository(pool, tx)
-	members := newTasksMembershipAdapter(pool, tx)
+	tree := newProductionHierarchyReader(tx)
+	members := bridges.TaskMembers{Directory: tree}
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
 	reassign := taskscommand.NewReassignWorkItemHandler(repo, members, now)
 
 	return tasksapp.Application{
 		// the team tier of the work-item scope walks the reporting tree (ADR 0076 section 2.3)
-		Team: newProductionHierarchyReader(tx),
+		Team: tree,
 		Commands: tasksapp.Commands{
 			CreateWorkItem:        taskscommand.NewCreateWorkItemHandler(repo, members, now, newWorkItemID),
 			StartWorkItem:         taskscommand.NewStartWorkItemHandler(repo, now),

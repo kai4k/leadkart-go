@@ -39,7 +39,11 @@ type AssignLeadCommand struct {
 	LeadID                 crmlead.ID
 	AssigneeMembershipID   string
 	AssignedByMembershipID string
-	Reason                 string
+	// ActOperatorID is the platform person behind a move made by platform staff, who has no member of
+	// this company to stamp (a leaver's handover started by staff, ADR 0077): the history row names
+	// the operator and no member, never the leaver. Set only when AssignedByMembershipID is empty.
+	ActOperatorID string
+	Reason        string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -52,6 +56,9 @@ type AssignLeadCommand struct {
 	Scope leadscope.Scope
 	// BatchID, when set, stamps the history row with the bulk call that wrote it (L6).
 	BatchID string
+	// Handover marks the bulk call as a leaver's hand-over (BatchID is its id, ADR 0077): the event
+	// says so, and the receiver is told by the hand-over's own digest (LVR-M9).
+	Handover bool
 	// ExpectedAssignee, when set, is who the caller selected the lead from (the bulk call's
 	// "everything member A holds"): a lead that moved since is [ErrLeadMoved], not overridden.
 	ExpectedAssignee string
@@ -152,8 +159,8 @@ func validateAssign(cmd AssignLeadCommand) error {
 	if cmd.AssigneeMembershipID == "" {
 		return errors.New("crm assign: assignee membership id required")
 	}
-	if cmd.AssignedByMembershipID == "" {
-		return errors.New("crm assign: assigned-by membership id required")
+	if cmd.AssignedByMembershipID == "" && cmd.ActOperatorID == "" {
+		return errors.New("crm assign: assigned-by membership id (or the operator's person id) required")
 	}
 	return nil
 }
@@ -211,7 +218,11 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 				return false, ErrAssigneeNotEligible
 			}
 		}
-		if err := l.Assign(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.Reason, now); err != nil {
+		move := l.AssignInBatchAs
+		if cmd.Handover {
+			move = l.HandOverAs
+		}
+		if err := move(cmd.AssigneeMembershipID, cmd.AssignedByMembershipID, cmd.ActOperatorID, cmd.Reason, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		// idempotent self-assignment: aggregate emitted no event.
@@ -224,13 +235,14 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 	if err != nil || captured.noop {
 		return AssignLeadResult{}, err
 	}
-	entry, err := assignmenthistory.New(
+	entry, err := assignmenthistory.NewAs(
 		h.newHistID(),
 		cmd.TenantID,
 		cmd.LeadID,
 		captured.previous,
 		cmd.AssigneeMembershipID,
 		cmd.AssignedByMembershipID,
+		cmd.ActOperatorID,
 		cmd.Reason,
 		now,
 		now,
@@ -274,7 +286,7 @@ func (h AssignLeadHandler) moveReminders(ctx context.Context, cmd AssignLeadComm
 				if r.State().IsTerminal() || r.AssignedToMembershipID() != from {
 					return false, nil // finished or moved since the list: nothing to move, never a failure
 				}
-				return true, r.Reassign(to, cmd.AssignedByMembershipID, cmd.Reason, cmd.BatchID, now)
+				return true, r.ReassignAs(to, cmd.AssignedByMembershipID, cmd.ActOperatorID, cmd.Reason, cmd.BatchID, now)
 			}); err != nil {
 				return fmt.Errorf("crm assign: move reminder %s: %w", rem.ID(), err)
 			}

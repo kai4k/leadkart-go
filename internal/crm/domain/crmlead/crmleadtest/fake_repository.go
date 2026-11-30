@@ -207,7 +207,7 @@ func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenant.ID, phon
 func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, f crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
 	out := make([]*crmlead.CrmLead, 0, len(r.ByID))
 	for _, l := range r.ByID {
-		if l.TenantID() != tenantID || !matchesFilter(l, f) {
+		if l.TenantID() != tenantID || !matchesFilter(l, f) || (f.BatchID != "" && !r.inBatch(l.ID(), f.BatchID)) {
 			continue
 		}
 		out = append(out, l)
@@ -234,6 +234,14 @@ func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, f crmle
 		next = pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
 	}
 	return pagination.Page[*crmlead.CrmLead]{Items: out, HasMore: hasMore, NextCursor: next}, nil
+}
+
+// inBatch mirrors the batch filter: the lead has an assignment of that batch among its emitted events.
+func (r *FakeRepository) inBatch(id crmlead.ID, batch string) bool {
+	return slices.ContainsFunc(r.EmittedEventsByLead[id], func(e crmlead.Event) bool {
+		a, ok := e.(crmlead.AssignedEvent)
+		return ok && a.BatchID == batch
+	})
 }
 
 func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {

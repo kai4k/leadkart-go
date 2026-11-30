@@ -58,24 +58,25 @@ const insertWorkItemAssignment = `-- name: InsertWorkItemAssignment :exec
 INSERT INTO tasks.work_item_assignment_history (
     id, tenant_id, work_item_id,
     previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-    reason, batch_id, assigned_at
+    reason, batch_id, assigned_at, act_operator_id
 ) VALUES (
     $1, $2, $3,
-    $8::uuid, $4, $5,
-    $6, $9::uuid, $7
+    $7::uuid, $4, $8::uuid,
+    $5, $9::uuid, $6, $10::uuid
 )
 `
 
 type InsertWorkItemAssignmentParams struct {
-	ID                     pgtype.UUID
-	TenantID               pgtype.UUID
-	WorkItemID             pgtype.UUID
-	AssigneeMembershipID   pgtype.UUID
-	AssignedByMembershipID pgtype.UUID
-	Reason                 string
-	AssignedAt             pgtype.Timestamptz
-	PreviousAssignee       pgtype.UUID
-	BatchID                pgtype.UUID
+	ID                   pgtype.UUID
+	TenantID             pgtype.UUID
+	WorkItemID           pgtype.UUID
+	AssigneeMembershipID pgtype.UUID
+	Reason               string
+	AssignedAt           pgtype.Timestamptz
+	PreviousAssignee     pgtype.UUID
+	AssignedBy           pgtype.UUID
+	BatchID              pgtype.UUID
+	ActOperatorID        pgtype.UUID
 }
 
 // Reassignment trail of tasks (ADR 0076 A1, G4 fix wave I-3) and the per-lead watermark of the
@@ -86,11 +87,12 @@ func (q *Queries) InsertWorkItemAssignment(ctx context.Context, arg InsertWorkIt
 		arg.TenantID,
 		arg.WorkItemID,
 		arg.AssigneeMembershipID,
-		arg.AssignedByMembershipID,
 		arg.Reason,
 		arg.AssignedAt,
 		arg.PreviousAssignee,
+		arg.AssignedBy,
 		arg.BatchID,
+		arg.ActOperatorID,
 	)
 	return err
 }
@@ -98,7 +100,7 @@ func (q *Queries) InsertWorkItemAssignment(ctx context.Context, arg InsertWorkIt
 const listWorkItemAssignments = `-- name: ListWorkItemAssignments :many
 SELECT id, tenant_id, work_item_id,
        previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id,
-       reason, batch_id, assigned_at
+       reason, batch_id, assigned_at, act_operator_id
 FROM   tasks.work_item_assignment_history
 WHERE  tenant_id = $1
   AND  work_item_id = $2
@@ -126,6 +128,7 @@ type ListWorkItemAssignmentsRow struct {
 	Reason                       string
 	BatchID                      pgtype.UUID
 	AssignedAt                   pgtype.Timestamptz
+	ActOperatorID                pgtype.UUID
 }
 
 // A task's reassignment history, newest first, keyset on (assigned_at, id) per ADR 0038. LIMIT is
@@ -155,6 +158,7 @@ func (q *Queries) ListWorkItemAssignments(ctx context.Context, arg ListWorkItemA
 			&i.Reason,
 			&i.BatchID,
 			&i.AssignedAt,
+			&i.ActOperatorID,
 		); err != nil {
 			return nil, err
 		}

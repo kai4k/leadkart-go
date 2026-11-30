@@ -70,6 +70,31 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *crmevents.CrmL
 		return nil // unassigned — nobody to notify
 	}
 	leadID := evt.LeadID.String()
+	if evt.BatchID != uuid.Nil {
+		if evt.Handover {
+			// a leaver's hand-over tells its receiver once, with the count, from its own digest
+			// (identity.member_handover_completed.v1, LVR-M9)
+			return nil
+		}
+		// One notice per batch and recipient, never one per lead (ADR 0077): the batch is the source
+		// entity, so the dedup window drops the batch's other leads.
+		batch := evt.BatchID.String()
+		_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+			TenantID:              tenant.ID(evt.TenantID().String()),
+			RecipientMembershipID: membership.ID(recipient),
+			Category:              notification.CategoryLeadAssigned,
+			Title:                 "Leads were assigned to you",
+			SourceModule:          "crm",
+			SourceEntityType:      "lead_batch",
+			SourceEntityID:        batch,
+			DeepLink:              "/leads?handover=" + batch,
+			CreatedByMembershipID: membership.ID(midString(evt.AssignedByMembershipID)),
+		})
+		if err != nil {
+			return fmt.Errorf("notifications lead-assigned (batch): %w", err)
+		}
+		return nil
+	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
 		TenantID:              tenant.ID(evt.TenantID().String()),
 		RecipientMembershipID: membership.ID(recipient),

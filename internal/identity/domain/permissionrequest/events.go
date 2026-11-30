@@ -69,6 +69,12 @@ type CancelledEvent struct {
 	RequestID ID
 	TenantID  tenant.ID
 	At        time.Time
+	// Cause is empty when the requester withdrew the request; for a cancellation made by their
+	// deactivation it is [CancelCauseRequesterLeft], with the hand-over that made it and the admin who
+	// deactivated (CancelledBy, zero when platform staff did): ADR 0077, LVR-M8.
+	Cause       CancelCause
+	HandoverID  string
+	CancelledBy membership.ID
 }
 
 func (CancelledEvent) isPermissionRequestEvent() {}

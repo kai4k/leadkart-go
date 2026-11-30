@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/handover"
 )
 
 // MembershipCreatedV1 — a Person joined a tenant (or rejoined after a
@@ -36,6 +38,69 @@ type MembershipDeactivatedV1 struct {
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	Reason        string    `json:"reason"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+
+	// Handover is the plan for the leaver's work (ADR 0077); nil when the deactivation carried none.
+	Handover *MemberHandoverPlan `json:"handover,omitzero"`
+}
+
+// MemberHandoverPlan is the plan a deactivation carries for the leaver's work (a field of
+// [MembershipDeactivatedV1], not an event). To is manager | member | auto; TargetMembershipID is
+// the receiver for manager and member and the fallback for auto; the candidate lists are the
+// teammates auto picks the lightest-loaded from, per kind of work (those who hold the permission
+// to work it).
+type MemberHandoverPlan struct {
+	HandoverID  uuid.UUID `json:"handover_id"`
+	RequestedBy uuid.UUID `json:"requested_by,omitzero"`
+	// OperatorPersonID is the platform person who deactivated, set instead of RequestedBy when platform
+	// staff (no member of the company) made the deactivation: the moves are stamped with it.
+	OperatorPersonID uuid.UUID `json:"operator_person_id,omitzero"`
+	To               string    `json:"to"`
+	// TargetMembershipID is absent when nobody may take the work (the work then stays where it is).
+	TargetMembershipID uuid.UUID `json:"target_membership_id,omitzero"`
+	// ManagerMembershipID is "the team lead" for the work: the nearest member up the leaver's chain
+	// (else a Company Owner) who may take every kind of it; the next receiver after a named member who
+	// can no longer take it. Absent when nobody may.
+	ManagerMembershipID uuid.UUID `json:"manager_membership_id,omitzero"`
+	// Reason is what every moved record's history row carries ("Left the company: …"), built once by
+	// identity and already cut to the smallest column it lands in: the modules write it as given.
+	Reason         string      `json:"reason"`
+	LeadCandidates []uuid.UUID `json:"lead_candidates,omitzero"`
+	TaskCandidates []uuid.UUID `json:"task_candidates,omitzero"`
+	// LeadReach and TaskReach are the deactivating caller's write scope for each kind (ADR 0076 W5):
+	// the modules re-check every receiver against it when the work moves.
+	LeadReach HandoverReach `json:"lead_reach"`
+	TaskReach HandoverReach `json:"task_reach"`
+}
+
+// HandoverReach is a caller's write scope for one kind of work (a field, not an event): the whole
+// company, their team (the caller's own subtree), or, with neither, only the caller.
+type HandoverReach struct {
+	All  bool `json:"all"`
+	Team bool `json:"team"`
+}
+
+// ForKind is the plan as the module that owns kind (common/handover KindLeads, KindTasks) runs it, with
+// the caller's reach for that kind: the one mapping every module's subscriber uses (LVR-I11).
+func (p MemberHandoverPlan) ForKind(leaver uuid.UUID, kind string) (handover.Plan, HandoverReach) {
+	str := func(id uuid.UUID) string {
+		if id == uuid.Nil {
+			return ""
+		}
+		return id.String()
+	}
+	cands, reach := p.LeadCandidates, p.LeadReach
+	if kind == handover.KindTasks {
+		cands, reach = p.TaskCandidates, p.TaskReach
+	}
+	out := handover.Plan{
+		ID: str(p.HandoverID), From: str(leaver), To: p.To, Target: str(p.TargetMembershipID), Manager: str(p.ManagerMembershipID),
+		RequestedBy: str(p.RequestedBy), OperatorPersonID: str(p.OperatorPersonID), Reason: p.Reason,
+		Candidates: make([]string, 0, len(cands)),
+	}
+	for _, c := range cands {
+		out.Candidates = append(out.Candidates, c.String())
+	}
+	return out, reach
 }
 
 // Topic returns the canonical wire alias.

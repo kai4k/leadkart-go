@@ -176,6 +176,7 @@ func (r *WorkItemRepository) ListPage(
 		AlsoAssignedBy: pgUUIDOpt(filter.AlsoAssignedBy),
 		BatchID:        pgUUIDOpt(filter.BatchID),
 		OpenOnly:       filter.OpenOnly,
+		WithoutLead:    filter.WithoutLead,
 		DueBefore:      pgconv.PgTimestamp(filter.DueBefore),
 		DueAfter:       pgconv.PgTimestamp(filter.DueAfter),
 		CursorDueAt:    pgconv.PgTimestamp(cursor.SortValue),

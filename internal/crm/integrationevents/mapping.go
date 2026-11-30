@@ -82,7 +82,7 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
-		assignedBy, err := parseUUID("assigned_by_membership_id", e.AssignedByMembershipID)
+		assignedBy, operator, err := parseActor("assigned_by_membership_id", e.AssignedByMembershipID, e.ActOperatorID)
 		if err != nil {
 			return nil, err
 		}
@@ -93,14 +93,23 @@ func FromDomainEvent(d any) (Event, error) {
 				return nil, err
 			}
 		}
+		var batch uuid.UUID
+		if e.BatchID != "" {
+			if batch, err = parseUUID("batch_id", e.BatchID); err != nil {
+				return nil, err
+			}
+		}
 		return CrmLeadAssignedV1{
 			LeadID:                 leadID,
 			TenantIDClaim:          tenantID,
 			PreviousAssignee:       prev,
 			AssigneeMembershipID:   assignee,
 			AssignedByMembershipID: assignedBy,
+			ActOperatorID:          operator,
 			Reason:                 e.Reason,
 			AssignmentVersion:      e.Version,
+			BatchID:                batch,
+			Handover:               e.Handover,
 			OccurredAtUTC:          e.At.UTC(),
 		}, nil
 
@@ -345,13 +354,13 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
-		by, err := parseUUID("reassigned_by_membership_id", e.ReassignedByMembershipID)
+		by, operator, err := parseActor("reassigned_by_membership_id", e.ReassignedByMembershipID, e.ActOperatorID)
 		if err != nil {
 			return nil, err
 		}
 		return CrmReminderReassignedV1{
 			ReminderID: reminderID, TenantIDClaim: tenantID, LeadID: leadID,
-			PreviousAssignee: previous, NewAssigneeMembershipID: next, ReassignedByMembershipID: by,
+			PreviousAssignee: previous, NewAssigneeMembershipID: next, ReassignedByMembershipID: by, ActOperatorID: operator,
 			Reason: e.Reason, BatchID: e.BatchID, OccurredAtUTC: e.At.UTC(),
 		}, nil
 
@@ -362,6 +371,17 @@ func FromDomainEvent(d any) (Event, error) {
 		// retry/alert path takes over.
 		panic(fmt.Sprintf("crm integrationevents: unmapped domain event %T", d))
 	}
+}
+
+// parseActor parses who made a move: the member of the company, or, when platform staff made it and
+// no member did, the operator's person (exactly one is set; both empty is malformed).
+func parseActor(name, member, operator string) (by, op uuid.UUID, err error) {
+	if member == "" && operator != "" {
+		op, err = parseUUID("act_operator_id", operator)
+		return uuid.Nil, op, err
+	}
+	by, err = parseUUID(name, member)
+	return by, uuid.Nil, err
 }
 
 // parseUUID is the error-returning UUID parser used by FromDomainEvent.

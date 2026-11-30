@@ -17,8 +17,14 @@ import (
 // crm.lead_converted.v1 → crm.events), so this no longer takes topic strings.
 // Both handlers are cross-module consumers of CRM's `crm.events` topic. The
 // composition root registers each handler via messaging.Router.AddCqrsHandler.
-func Handlers(callLogged *CallLoggedSubscriber, leadConverted *LeadConvertedSubscriber, leadAssigned *LeadAssignedSubscriber) []cqrs.EventHandler {
+func Handlers(callLogged *CallLoggedSubscriber, leadConverted *LeadConvertedSubscriber, leadAssigned *LeadAssignedSubscriber, handover ...*MemberHandoverSubscriber) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
+	for _, h := range handover {
+		if h != nil {
+			handlers = append(handlers, cqrs.NewEventHandler(HandlerMemberHandover, h.Handle),
+				cqrs.NewEventHandler(HandlerMemberHandoverRetry, h.HandleRetry))
+		}
+	}
 	if callLogged != nil {
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerCallLogged, callLogged.Handle))
 	}

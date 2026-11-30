@@ -182,8 +182,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("GET /api/v1/users/{userId}/reporting-history", userSelfOrView(handleGetReportingHistory(log, a)))
 		mux.Handle("PATCH /api/v1/users/{userId}/profile",
 			writable(userSelfOrUpdate(handleUpdateUserProfile(log, a))))
+		// ADR 0077: what deactivating the member would do (the dialog's counts); gated like the deactivation.
+		mux.Handle("GET /api/v1/users/{userId}/handover-previews", usersDeactivate(handleGetHandoverPreview(log, a)))
 		mux.Handle("POST /api/v1/users/{userId}/deactivate",
 			writable(usersDeactivate(handleDeactivateUser(log, a))))
+		// ADR 0077 (LVR-I4): re-send a hand-over that needs attention; gated like the deactivation. Not
+		// writable under a foreign X-Tenant-Id (the scope stays read-only): platform staff retry from an
+		// impersonation session, inside the company.
+		mux.Handle("POST /api/v1/users/{userId}/handover-retries", usersDeactivate(handleRetryHandover(log, a)))
 		mux.Handle("POST /api/v1/users/{userId}/reactivate",
 			writable(usersReactivate(handleReactivateUser(log, a))))
 		mux.Handle("POST /api/v1/users/{userId}/roles",

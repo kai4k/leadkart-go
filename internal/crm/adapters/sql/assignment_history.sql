@@ -6,13 +6,13 @@
 INSERT INTO crm.assignment_history (
     id, tenant_id, lead_id,
     previous_assignee_membership_id, assignee_membership_id,
-    assigned_by_membership_id, reason, assigned_at, created_at, batch_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+    assigned_by_membership_id, reason, assigned_at, created_at, batch_id, act_operator_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 
 -- name: GetAssignmentHistoryByID :one
 SELECT id, tenant_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id,
-       assigned_by_membership_id, reason, assigned_at, created_at, batch_id
+       assigned_by_membership_id, reason, assigned_at, created_at, batch_id, act_operator_id
 FROM   crm.assignment_history
 WHERE  id = $1;
 
@@ -22,7 +22,7 @@ WHERE  id = $1;
 -- serve the read: the RLS policy is an OR with is_platform(), which never becomes an index condition.
 SELECT id, tenant_id, lead_id,
        previous_assignee_membership_id, assignee_membership_id,
-       assigned_by_membership_id, reason, assigned_at, created_at, batch_id
+       assigned_by_membership_id, reason, assigned_at, created_at, batch_id, act_operator_id
 FROM   crm.assignment_history
 WHERE  tenant_id = $1
   AND  lead_id = $2

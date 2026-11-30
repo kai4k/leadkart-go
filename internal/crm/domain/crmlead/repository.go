@@ -109,6 +109,11 @@ type ListFilter struct {
 	// Source narrows to purchased or hand-entered leads ("" = both, LB-2).
 	Source Source
 
+	// BatchID narrows to the leads one handover or one bulk call moved: the batch id its assignment-
+	// history rows share ("the book X left", ADR 0077). It never combines with UnassignedOnly (the
+	// port refuses it); "" = no narrowing.
+	BatchID string
+
 	// SelfFilter constrains the result set to these assignees (ANDed with
 	// AssigneeMembershipID). Used by the app layer to enforce the caller's lead
 	// scope (ADR 0075): themselves, or themselves plus their team, for callers

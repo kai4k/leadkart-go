@@ -146,7 +146,7 @@ func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Han
 		for _, v := range page.Items {
 			out.Items = append(out.Items, WorkItemAssignmentDto{
 				ID: v.ID, WorkItemID: v.WorkItemID, PreviousAssignee: v.PreviousAssignee, Assignee: v.Assignee,
-				AssignedBy: v.AssignedBy, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
+				AssignedBy: v.AssignedBy, BySupport: v.BySupport, Reason: v.Reason, BatchID: v.BatchID, AssignedAt: v.AssignedAt,
 			})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)

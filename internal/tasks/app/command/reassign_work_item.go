@@ -76,7 +76,7 @@ func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkIte
 		if targetErr != nil {
 			return false, targetErr
 		}
-		return reassign(w, cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, cmd.Reason, now)
+		return reassign(w, cmd.NewAssigneeMembershipID, cmd.ReassignedByMembershipID, "", cmd.Reason, now)
 	})
 	return mapErr(err)
 }
@@ -120,9 +120,9 @@ func checkAssignee(ctx context.Context, memberships MembershipReader, tenantID t
 }
 
 // reassign moves one work item inside an update closure; it reports whether anything changed.
-func reassign(w *workitem.WorkItem, to, by, reason string, now time.Time) (bool, error) {
+func reassign(w *workitem.WorkItem, to, by, actOperatorID, reason string, now time.Time) (bool, error) {
 	old := w.AssignedToMembershipID()
-	if err := w.Reassign(to, by, reason, now); err != nil {
+	if err := w.ReassignInBatchAs(to, by, actOperatorID, reason, "", now); err != nil {
 		return false, err
 	}
 	return w.AssignedToMembershipID() != old, nil // unchanged = idempotent

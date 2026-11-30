@@ -33,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -50,6 +51,11 @@ const (
 	DepartmentMaxLen    = 120
 	StatusMessageMaxLen = 280
 )
+
+// DeactivationReasonMaxChars is the longest deactivation reason, in characters (runes, the unit of
+// PostgreSQL's length()): the reason every row of a leaver's hand-over carries is built from it
+// (ADR 0077), so it is bounded here, at the one place every deactivation passes.
+const DeactivationReasonMaxChars = 500
 
 // GrantedOverride is one entry in the per-Membership permission overlay
 // GRANT slice. ExpiresAt zero = perpetual; otherwise the resolver filters
@@ -311,9 +317,18 @@ func (m *Membership) ReportsTo() ID { return m.reportsTo }
 //
 // Idempotent — second Deactivate on already-inactive Membership is no-op.
 func (m *Membership) Deactivate(reason string, now time.Time) error {
+	return m.DeactivateWithHandover(reason, HandoverPlan{}, now)
+}
+
+// DeactivateWithHandover is [Membership.Deactivate] that also carries the plan for the leaver's
+// work on the event it records (ADR 0077). An already-inactive member records nothing, plan or not.
+func (m *Membership) DeactivateWithHandover(reason string, plan HandoverPlan, now time.Time) error {
 	reason = strings.TrimSpace(reason) // stored and emitted trimmed
 	if reason == "" {
 		return fmt.Errorf("%w: deactivation reason required for audit", ErrInvalid)
+	}
+	if err := textlimit.Chars("reason", reason, DeactivationReasonMaxChars); err != nil {
+		return err // reason_too_long: the port answers 422 with the field's own code
 	}
 	if err := humantext.Check("reason", reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -330,6 +345,7 @@ func (m *Membership) Deactivate(reason string, now time.Time) error {
 		TenantID:     m.tenantID,
 		Reason:       reason,
 		At:           now,
+		Handover:     plan,
 	})
 	return nil
 }

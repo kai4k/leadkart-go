@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +17,13 @@ import (
 const (
 	SkipCodeWorkItemNotFound = "work_item_not_found"
 	SkipCodeWorkItemTerminal = "work_item_terminal"
+	// SkipCodeWorkItemMoved marks a task that left the source member between the selection and its
+	// turn (mode 2): someone else's reassignment wins, the bulk call does not pull it back.
+	SkipCodeWorkItemMoved = "work_item_moved"
 )
+
+// errTaskMoved is the closure's signal for [SkipCodeWorkItemMoved].
+var errTaskMoved = errors.New("tasks bulk reassign: the task left the source member")
 
 // BulkReassignWorkItemsCommand moves tasks to one member: the listed tasks, or every open task the
 // source member holds (ADR 0076 L6; the CRM bulk transfer's twin, sharing common/bulktransfer).
@@ -24,10 +31,20 @@ type BulkReassignWorkItemsCommand struct {
 	TenantID   tenant.ID
 	ToAssignee string
 	ActedBy    string
-	Reason     string
+	// ActOperatorID is the platform person behind a call made by platform staff, who has no member of
+	// this company to stamp: set instead of ActedBy (ADR 0077).
+	ActOperatorID string
+	Reason        string
 
 	WorkItemIDs  []workitem.ID // mode 1: these tasks
 	FromAssignee string        // mode 2: every open task this member holds
+
+	// BatchID, when set, is the id the moved tasks' history and events share, instead of a fresh one
+	// (a leaver's handover id).
+	BatchID string
+
+	// WithoutLead (mode 2) leaves out the tasks that belong to a CRM lead: they follow the lead.
+	WithoutLead bool
 
 	// Limit caps the tasks moved by this call: 0 or above bulktransfer.Max means bulktransfer.Max.
 	Limit int
@@ -73,7 +90,7 @@ func NewBulkReassignWorkItemsHandler(reassign ReassignWorkItemHandler, repo work
 // Handle moves the tasks. An unknown, inactive or out-of-scope target is [ErrInvalidAssignee] /
 // [ErrForbiddenReassign] for the whole call, answered before anything moves.
 func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassignWorkItemsCommand) (BulkReassignWorkItemsResult, error) {
-	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || cmd.ActedBy == "" {
+	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || (cmd.ActedBy == "" && cmd.ActOperatorID == "") {
 		return BulkReassignWorkItemsResult{}, errors.New("tasks bulk reassign: tenant, target and actor required")
 	}
 	if err := bulktransfer.CheckSelection(len(cmd.WorkItemIDs), cmd.FromAssignee); err != nil {
@@ -86,7 +103,7 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 	if err != nil {
 		return BulkReassignWorkItemsResult{}, err
 	}
-	out := BulkReassignWorkItemsResult{BatchID: h.newBatchID(), Remaining: remaining}
+	out := BulkReassignWorkItemsResult{BatchID: cmp.Or(cmd.BatchID, h.newBatchID()), Remaining: remaining}
 	now := h.reassign.now()
 	for _, id := range ids {
 		err := h.repo.UpdateByID(ctx, cmd.TenantID, id, func(w *workitem.WorkItem) (bool, error) {
@@ -94,7 +111,12 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 				return false, err
 			}
 			old := w.AssignedToMembershipID()
-			if err := w.ReassignInBatch(cmd.ToAssignee, cmd.ActedBy, cmd.Reason, out.BatchID, now); err != nil {
+			if cmd.FromAssignee != "" && old != cmd.FromAssignee {
+				// mode 2 moves what the source member still holds: a task someone moved since the
+				// selection keeps that decision (LVR-I10, the CRM twin's lead_moved)
+				return false, errTaskMoved
+			}
+			if err := w.ReassignInBatchAs(cmd.ToAssignee, cmd.ActedBy, cmd.ActOperatorID, cmd.Reason, out.BatchID, now); err != nil {
 				return false, err
 			}
 			return w.AssignedToMembershipID() != old, nil // already with the target: nothing to write
@@ -106,6 +128,8 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemNotFound})
 		case errors.Is(err, workitem.ErrConflict):
 			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemTerminal})
+		case errors.Is(err, errTaskMoved):
+			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeWorkItemMoved})
 		default:
 			return BulkReassignWorkItemsResult{}, fmt.Errorf("tasks bulk reassign: move %s: %w", id, err)
 		}
@@ -115,7 +139,7 @@ func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassi
 
 // selectWorkItems picks the tasks of this call (see [bulktransfer.Pick]).
 func (h BulkReassignWorkItemsHandler) selectWorkItems(ctx context.Context, cmd BulkReassignWorkItemsCommand) ([]workitem.ID, int, error) {
-	filter := workitem.ListFilter{AssignedToMembershipID: cmd.FromAssignee, OpenOnly: true}
+	filter := workitem.ListFilter{AssignedToMembershipID: cmd.FromAssignee, OpenOnly: true, WithoutLead: cmd.WithoutLead}
 	if v := cmd.OnlyVisibleTo; v != nil {
 		filter.SelfFilter = v.Members
 		if filter.SelfFilter == nil {

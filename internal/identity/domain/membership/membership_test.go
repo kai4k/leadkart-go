@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -184,6 +185,22 @@ func TestDeactivate_RequiresReason(t *testing.T) {
 	m := newMembership(t)
 	if err := m.Deactivate("", testNow); err == nil {
 		t.Fatal("expected error on empty reason")
+	}
+}
+
+// LVR-I2: the deactivation reason has a stated limit in characters (not bytes), so a reason in a
+// non-Latin script is measured the way PostgreSQL measures the column it lands in, and one over the
+// limit is refused with the field's own code before anything is written.
+func TestDeactivate_ReasonIsCappedInCharacters(t *testing.T) {
+	t.Parallel()
+	m := newMembership(t)
+	err := m.Deactivate(strings.Repeat("क", membership.DeactivationReasonMaxChars+1), testNow)
+	te, ok := textlimit.Of(err)
+	if !ok || te.Code() != "reason_too_long" || m.Status() != membership.StatusActive {
+		t.Fatalf("over the limit: err = %v, status %v", err, m.Status())
+	}
+	if err := m.Deactivate(strings.Repeat("क", membership.DeactivationReasonMaxChars), testNow); err != nil {
+		t.Fatalf("at the limit (1500 bytes, 500 characters): %v", err)
 	}
 }
 

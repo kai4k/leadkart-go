@@ -446,6 +446,7 @@ func projectPermissionRequestViewToDto(v query.PermissionRequestView) Permission
 		ApproverMembershipID:  v.ApproverMembershipID,
 		DecidedAt:             v.DecidedAt,
 		DecisionReason:        v.DecisionReason,
+		CancelCause:           v.CancelCause,
 		ExpiresAt:             v.ExpiresAt,
 		CreatedAt:             v.CreatedAt,
 		UpdatedAt:             v.UpdatedAt,

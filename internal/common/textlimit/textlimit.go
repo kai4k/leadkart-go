@@ -120,6 +120,24 @@ func Chars(field, s string, max int) error {
 	return nil
 }
 
+// Cut returns the longest prefix of s that holds at most maxChars characters and at most maxBytes
+// UTF-8 bytes, never ending inside a character (a byte slice at the limit can split one, and
+// PostgreSQL refuses the invalid UTF-8 that leaves, SQLSTATE 22021). It is for a text the system
+// composes from a caller's text and must fit every column it is written to, each with its own unit.
+func Cut(s string, maxChars, maxBytes int) string {
+	for i, chars := 0, 0; i < len(s); chars++ {
+		if chars >= maxChars {
+			return s[:i]
+		}
+		_, w := utf8.DecodeRuneInString(s[i:])
+		if i+w > maxBytes {
+			return s[:i]
+		}
+		i += w
+	}
+	return s
+}
+
 // Of returns the [*Error] inside err, if there is one, so a transport layer
 // can answer 422 with its Code.
 func Of(err error) (*Error, bool) {

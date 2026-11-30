@@ -134,6 +134,8 @@ type CrmAssignmentHistory struct {
 	CreatedAt                    pgtype.Timestamptz
 	// Set by POST /crm/leads/bulk-assign: every history row written by one call carries the same id. NULL for a single assignment.
 	BatchID pgtype.UUID
+	// The platform person behind a move made by platform staff (assigned_by_membership_id is then NULL). Platform trail only.
+	ActOperatorID pgtype.UUID
 }
 
 // CallLog aggregate per ADR 0060. Append-only. Tenant-scoped FORCE RLS.
@@ -225,6 +227,8 @@ type CrmReminderAssignmentHistory struct {
 	BatchID                      pgtype.UUID
 	AssignedAt                   pgtype.Timestamptz
 	CreatedAt                    pgtype.Timestamptz
+	// The platform person behind a move made by platform staff (assigned_by_membership_id is then NULL). Platform trail only.
+	ActOperatorID pgtype.UUID
 }
 
 // Transport document per shipment (ADR 0063). State machine: pending → dispatched → in_transit → delivered | failed. One per order via UNIQUE(tenant_id, order_id). Tenant-scoped RLS.
@@ -263,6 +267,52 @@ type IdentityLoginPhantomFailure struct {
 	FailedCount  int32
 	LastFailedAt pgtype.Timestamptz
 	LockedUntil  pgtype.Timestamptz
+}
+
+// ADR 0077. The plan one deactivation carried and what its own transaction settled. Written once.
+type IdentityMemberHandover struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	MembershipID           pgtype.UUID
+	CreatedByMembershipID  pgtype.UUID
+	Reason                 string
+	WorkTo                 string
+	WorkTargetMembershipID pgtype.UUID
+	ReportsToMembershipID  pgtype.UUID
+	ReportsMoved           int32
+	ReportsSkipped         int32
+	RequestsCancelled      int32
+	CreatedAt              pgtype.Timestamptz
+	LeadMembershipID       pgtype.UUID
+	MovedReportIds         []pgtype.UUID
+	RequestsWaiting        int32
+	ActOperatorID          pgtype.UUID
+	// ADR 0077. The plan the deactivation decided, as the event carried it: a retry re-sends it.
+	Plan                 []byte
+	RequestsWaitingMoved int32
+}
+
+// ADR 0077. What each module did with a handover: one row per kind of work. Written once.
+type IdentityMemberHandoverResult struct {
+	HandoverID            pgtype.UUID
+	TenantID              pgtype.UUID
+	Kind                  string
+	TargetMembershipID    pgtype.UUID
+	Chosen                string
+	Assigned              int32
+	Remaining             int32
+	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+}
+
+// ADR 0077. A retry of a hand-over that needed attention: who asked and when. Written once.
+type IdentityMemberHandoverRetry struct {
+	ID                    pgtype.UUID
+	HandoverID            pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ActOperatorID         pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
 }
 
 // Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.
@@ -878,4 +928,6 @@ type TasksWorkItemAssignmentHistory struct {
 	BatchID                      pgtype.UUID
 	AssignedAt                   pgtype.Timestamptz
 	CreatedAt                    pgtype.Timestamptz
+	// The platform person behind a move made by platform staff (assigned_by_membership_id is then NULL). Platform trail only.
+	ActOperatorID pgtype.UUID
 }

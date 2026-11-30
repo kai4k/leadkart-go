@@ -24,8 +24,13 @@ func Handlers(
 	workItemOverdue *WorkItemOverdueSubscriber,
 	orderConfirmed *OrderConfirmedSubscriber,
 	stockAlerts *StockAlertSubscriber,
+	memberHandover *MemberHandoverSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
+	if memberHandover != nil {
+		// Replay-safe like the others: a digest says a handover finished, which does not un-happen.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberHandover, memberHandover.Handle)))
+	}
 	if leadAssigned != nil {
 		// Replay-safe (also the next two and order-confirmed): the handler only writes one
 		// inbox notification saying something happened, and the happening does not

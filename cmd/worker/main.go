@@ -309,6 +309,9 @@ func run(ctx context.Context, stdout *os.File) error {
 	reminderTree := hierarchypg.New(tx, logger, otel.Meter(hierarchypg.MeterName))
 	reminderCustody := crmadapters.NewReminderCustodyPG(pool, tx)
 	crmMembershipCustody := crmsubscribers.NewMembershipCustodySubscriber(crmjobs.NewCustodyRefresher(reminderCustody, reminderTree), logger)
+	// ADR 0077: a deactivation's handover plan moves the leaver's leads and open tasks, and identity stores
+	// each module's result; the one wiring the wired e2e proves (cmd/internal/bridges, LVR-I12).
+	handover := bridges.NewHandoverSubscribers(pool, tx, reminderTree, logger)
 
 	// Platform subscriber: identity.tenant_registered.v1 → init a zero-balance
 	// LeadCredit row for the new tenant (BRD §6.2). Cross-module consumer of
@@ -465,14 +468,15 @@ func run(ctx context.Context, stdout *os.File) error {
 	// call-logged event (callback reminders); Platform consumes the
 	// Identity tenant-registered event.
 	cqrsHandlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, buildEmailSender(logger), logger, time.Now)
-	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody)...)
+	cqrsHandlers = append(cqrsHandlers, subscribers.HandoverResultHandlers(handover.Results)...)
+	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover.CRM)...)
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
-	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub)...)
+	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub, handover.Tasks)...)
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
-	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger))...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)

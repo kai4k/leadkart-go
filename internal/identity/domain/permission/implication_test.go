@@ -7,6 +7,29 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 )
 
+// A hand-over receiver is judged by Holds: the name itself, or tenant.admin where it implies it.
+func TestHolds_NamedOrImpliedByTenantAdmin(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	cases := []struct {
+		set  []string
+		name string
+		want bool
+	}{
+		{[]string{p.Crm.Leads.Manage}, p.Crm.Leads.Manage, true},
+		{[]string{p.Meta.TenantAdmin}, p.Crm.Leads.Manage, true},
+		{[]string{p.Meta.TenantAdmin}, p.Tasks.WorkItems.Manage, true},
+		{[]string{p.Meta.TenantAdmin}, p.Platform.AuditView, false},
+		{[]string{p.Crm.Leads.Read}, p.Crm.Leads.Manage, false},
+		{nil, p.Crm.Leads.Manage, false},
+	}
+	for _, c := range cases {
+		if got := permission.Holds(c.set, c.name); got != c.want {
+			t.Errorf("Holds(%v, %q) = %v, want %v", c.set, c.name, got, c.want)
+		}
+	}
+}
+
 func TestImpliedByTenantAdmin(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions

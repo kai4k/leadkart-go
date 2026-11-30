@@ -306,6 +306,9 @@ func matchesLinks(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if f.LeadID != "" && w.LeadID() != f.LeadID {
 		return false
 	}
+	if f.WithoutLead && w.LeadID() != "" {
+		return false
+	}
 	return !f.OpenOnly || !w.State().IsTerminal()
 }
 

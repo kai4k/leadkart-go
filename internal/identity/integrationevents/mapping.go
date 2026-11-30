@@ -294,6 +294,7 @@ func FromDomainEvent(d any) (Event, error) {
 			TenantIDClaim: mustParseUUID(e.TenantID.String()),
 			Reason:        e.Reason,
 			OccurredAtUTC: e.At.UTC(),
+			Handover:      handoverPlanV1(e.Handover),
 		}, nil
 
 	case membership.ReactivatedEvent:
@@ -481,11 +482,19 @@ func FromDomainEvent(d any) (Event, error) {
 		}, nil
 
 	case permissionrequest.CancelledEvent:
-		return PermissionRequestCancelledV1{
+		out := PermissionRequestCancelledV1{
 			RequestID:     mustParseUUID(e.RequestID.String()),
 			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			Cause:         string(e.Cause),
 			OccurredAtUTC: e.At.UTC(),
-		}, nil
+		}
+		if e.HandoverID != "" {
+			out.HandoverID = mustParseUUID(e.HandoverID)
+		}
+		if !e.CancelledBy.IsZero() {
+			out.CancelledBy = mustParseUUID(e.CancelledBy.String())
+		}
+		return out, nil
 
 	// ----- Role hierarchy edges (ADR 0058 — Wave 9.4) ----------------
 
@@ -534,6 +543,46 @@ func (u unknownErr) Error() string { return string(u) }
 // mustParseUUID panics on a malformed UUID. Domain IDs are minted via
 // ids.NewV7 (RFC 9562); a parse failure means the aggregate used a
 // non-canonical ID path — fail-fast per coding-standards.md.
+// HandoverPlanOf is the wire form of a deactivation's handover plan (nil when there is none): what the
+// deactivation event carries, what the hand-over row keeps, and what a retry re-sends (ADR 0077).
+func HandoverPlanOf(p membership.HandoverPlan) *MemberHandoverPlan { return handoverPlanV1(p) }
+
+// handoverPlanV1 is the wire form of a deactivation's handover plan; nil when there is none.
+func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
+	if p.IsZero() {
+		return nil
+	}
+	ids := func(in []membership.ID) []uuid.UUID {
+		var out []uuid.UUID
+		for _, id := range in {
+			out = append(out, mustParseUUID(id.String()))
+		}
+		return out
+	}
+	out := &MemberHandoverPlan{
+		HandoverID:     mustParseUUID(p.ID),
+		To:             string(p.To),
+		Reason:         p.Reason,
+		LeadCandidates: ids(p.LeadCands),
+		TaskCandidates: ids(p.TaskCands),
+		LeadReach:      HandoverReach{All: p.LeadReach.All, Team: p.LeadReach.Team},
+		TaskReach:      HandoverReach{All: p.TaskReach.All, Team: p.TaskReach.Team},
+	}
+	if !p.Target.IsZero() {
+		out.TargetMembershipID = mustParseUUID(p.Target.String())
+	}
+	if !p.Manager.IsZero() {
+		out.ManagerMembershipID = mustParseUUID(p.Manager.String())
+	}
+	if !p.RequestedBy.IsZero() {
+		out.RequestedBy = mustParseUUID(p.RequestedBy.String())
+	}
+	if p.OperatorPersonID != "" {
+		out.OperatorPersonID = mustParseUUID(p.OperatorPersonID.String())
+	}
+	return out
+}
+
 func mustParseUUID(s string) uuid.UUID {
 	u, err := uuid.Parse(s)
 	if err != nil {

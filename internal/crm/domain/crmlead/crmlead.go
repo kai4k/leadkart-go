@@ -46,6 +46,36 @@ func validateUUIDString(name, val string) error {
 	return nil
 }
 
+// MovedBy is who moved a record (ADR 0077): a member of the company, or platform staff acting for it
+// (the operator's person, Member empty), exactly one. The CRM's three moves (a lead, a reminder, an
+// assignment-history row) take it from [NewMovedBy], the one check they share (LVR-M7); Tasks keeps its
+// own at the module boundary.
+type MovedBy struct {
+	Member   string
+	Operator string
+}
+
+// NewMovedBy trims both ids and refuses anything but exactly one UUID ([ErrInvalid]).
+func NewMovedBy(member, operator string) (MovedBy, error) {
+	member, operator = strings.TrimSpace(member), strings.TrimSpace(operator)
+	if err := validateExactlyOneActor(member, operator); err != nil {
+		return MovedBy{}, err
+	}
+	return MovedBy{Member: member, Operator: operator}, nil
+}
+
+// validateExactlyOneActor checks who made a move (ADR 0077): a member of the company, or platform staff
+// acting for it (the operator's person), exactly one and a UUID.
+func validateExactlyOneActor(member, operator string) error {
+	if (member == "") == (operator == "") {
+		return fmt.Errorf("%w: assigned-by: exactly one of a membership id or an operator person id", ErrInvalid)
+	}
+	if member != "" {
+		return validateUUIDString("assigned-by membership id", member)
+	}
+	return validateUUIDString("assigned-by operator person id", operator)
+}
+
 // validateOptionalUUID is the empty-allowed variant. Returns nil if
 // val is empty; otherwise validates per validateUUIDString.
 func validateOptionalUUID(name, val string) error {
@@ -494,10 +524,44 @@ func (l *CrmLead) CreatedByMembershipID() string { return l.createdByMembershipI
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) error {
+	return l.AssignInBatch(newAssignee, assignedBy, reason, "", now)
+}
+
+// AssignInBatch is [CrmLead.Assign] for a move made by a bulk call: batchID (the call's id; a
+// leaver's handover id for a handover) rides the lead-assigned event, so a consumer can tell one
+// bulk move from a thousand single ones (one digest per batch, never one notice per lead).
+func (l *CrmLead) AssignInBatch(newAssignee, assignedBy, reason, batchID string, now time.Time) error {
+	return l.AssignInBatchAs(newAssignee, assignedBy, "", reason, batchID, now)
+}
+
+// AssignInBatchAs is [CrmLead.AssignInBatch] for a move made by a member of the company (assignedBy) or
+// by platform staff acting for it (actOperatorID, the operator's person, assignedBy empty): exactly one.
+// A handover started by staff is stamped with the operator, never with the leaver (ADR 0077).
+func (l *CrmLead) AssignInBatchAs(newAssignee, assignedBy, actOperatorID, reason, batchID string, now time.Time) error {
+	return l.assign(newAssignee, assignedBy, actOperatorID, reason, batchID, false, now)
+}
+
+// HandOverAs is [CrmLead.AssignInBatchAs] for a move made by a leaver's hand-over (ADR 0077): the batch
+// is the hand-over id, and the event says so, so the receiver is told once, with counts, by the
+// hand-over's own digest instead of the plain batch notice of an ordinary bulk call (LVR-M9).
+func (l *CrmLead) HandOverAs(newAssignee, assignedBy, actOperatorID, reason, handoverID string, now time.Time) error {
+	if handoverID == "" {
+		return fmt.Errorf("%w: a hand-over needs its id", ErrInvalid)
+	}
+	return l.assign(newAssignee, assignedBy, actOperatorID, reason, handoverID, true, now)
+}
+
+func (l *CrmLead) assign(newAssignee, assignedBy, actOperatorID, reason, batchID string, handover bool, now time.Time) error {
+	if batchID != "" {
+		if err := validateUUIDString("batch id", batchID); err != nil {
+			return err
+		}
+	}
 	if err := validateUUIDString("assignee membership id", strings.TrimSpace(newAssignee)); err != nil {
 		return err
 	}
-	if err := validateUUIDString("assigned-by membership id", strings.TrimSpace(assignedBy)); err != nil {
+	by, err := NewMovedBy(assignedBy, actOperatorID)
+	if err != nil {
 		return err
 	}
 	if l.assigneeMembershipID == newAssignee {
@@ -515,10 +579,13 @@ func (l *CrmLead) Assign(newAssignee, assignedBy, reason string, now time.Time) 
 		TenantID:               l.tenantID,
 		PreviousAssignee:       previous,
 		AssigneeMembershipID:   newAssignee,
-		AssignedByMembershipID: assignedBy,
+		AssignedByMembershipID: by.Member,
+		ActOperatorID:          by.Operator,
 		Reason:                 reason,
 		At:                     now,
 		Version:                l.assignmentVersion,
+		BatchID:                batchID,
+		Handover:               handover,
 	})
 	return nil
 }

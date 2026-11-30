@@ -40,10 +40,13 @@ type AssignedEvent struct {
 	TenantID               tenant.ID
 	PreviousAssignee       string // empty for first assignment
 	AssigneeMembershipID   string
-	AssignedByMembershipID string
+	AssignedByMembershipID string // empty when platform staff made the move
+	ActOperatorID          string // the platform person behind a move made by staff; empty for a member
 	Reason                 string
 	At                     time.Time
-	Version                int64 // the lead's assignment fencing token after this assignment
+	Version                int64  // the lead's assignment fencing token after this assignment
+	BatchID                string // the bulk call that made it; empty for a single assignment
+	Handover               bool   // the bulk call was a leaver's hand-over (BatchID is its id)
 }
 
 func (AssignedEvent) isCrmLeadEvent() {}
