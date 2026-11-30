@@ -97,7 +97,7 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 			IssueDebitNote:      purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, stock, numbers, now, newNoteID),
 			RecordCreditNote:    purchasecommand.NewRecordCreditNoteHandler(notes, now),
 			SendJobWork:         purchasecommand.NewSendJobWorkHandler(tx, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),
-			ReceiveJobWork:      purchasecommand.NewReceiveJobWorkHandler(tx, challans, materials, now, newLedgerID),
+			ReceiveJobWork:      purchasecommand.NewReceiveJobWorkHandler(tx, challans, materials, receipts, now, newLedgerID),
 		},
 		Queries: purchaseapp.Queries{
 			ListSuppliers:         purchasequery.NewListSuppliersHandler(supplierReader),
@@ -123,7 +123,7 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 			ListChallans:          purchasequery.NewListChallansHandler(jobWorkReader),
 			GetChallan:            purchasequery.NewGetChallanHandler(challans, base),
 			JobWorkBalances:       purchasequery.NewJobWorkBalancesHandler(jobWorkReader),
-			Itc04:                 purchasequery.NewItc04Handler(jobWorkReader),
+			Itc04:                 purchasequery.NewItc04Handler(jobWorkReader, company),
 			Summary:               purchasequery.NewSummaryHandler(purchaseadapters.NewSummaryReader(base)),
 		},
 	}

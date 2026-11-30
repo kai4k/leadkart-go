@@ -118,54 +118,73 @@ func (q *Queries) InsertJobworkChallan(ctx context.Context, arg InsertJobworkCha
 
 const itc04ReceivedRows = `-- name: Itc04ReceivedRows :many
 SELECT x.id, x.number_seq, x.challan_date, x.job_worker_id, x.job_worker_name, x.job_worker_gstin, x.job_worker_state,
-       x.receipt_no, x.received_on, x.challan_ref, x.line_no, x.description, x.hsn, x.uqc, x.qty_returned, x.qty_consumed
+       x.receipt_no, x.received_on, x.challan_ref, x.jw_challan_date, x.nature_of_job_work,
+       x.line_no, x.description, x.hsn, x.uqc, x.qty_returned, x.qty_consumed, x.qty_lost
 FROM (
     SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, s.name AS job_worker_name, s.gstin AS job_worker_gstin,
            s.state_code AS job_worker_state,
            (r.e ->> 'receipt_no')::integer AS receipt_no, (r.e ->> 'received_on')::timestamptz AS received_on,
            (r.e ->> 'challan_ref')::text AS challan_ref,
+           (coalesce(r.e ->> 'challan_date', r.e ->> 'received_on'))::timestamptz AS jw_challan_date,
+           (coalesce(r.e ->> 'nature_of_job_work', ''))::text AS nature_of_job_work,
            (rl.e ->> 'line_no')::integer AS line_no,
            (cl.e ->> 'description')::text AS description, (cl.e ->> 'hsn')::text AS hsn, (cl.e ->> 'uqc')::text AS uqc,
-           (rl.e ->> 'qty_returned')::bigint AS qty_returned, (rl.e ->> 'qty_consumed')::bigint AS qty_consumed
+           (rl.e ->> 'qty_returned')::bigint AS qty_returned, (rl.e ->> 'qty_consumed')::bigint AS qty_consumed,
+           (coalesce(rl.e ->> 'qty_lost', '0'))::bigint AS qty_lost
     FROM   purchase.jobwork_challans c
     JOIN   purchase.suppliers s ON s.id = c.job_worker_id
     CROSS  JOIN LATERAL jsonb_array_elements(c.receipts) AS r(e)
     CROSS  JOIN LATERAL jsonb_array_elements(r.e -> 'lines') AS rl(e)
     JOIN   LATERAL jsonb_array_elements(c.lines) AS cl(e) ON (cl.e ->> 'line_no') = (rl.e ->> 'line_no')
     WHERE  c.tenant_id = $1
+    AND    c.challan_date <= $2::date
+    AND    c.updated_at >= ($3::date - 1)::timestamptz
 ) AS x
-WHERE  x.received_on::date BETWEEN $2::date AND $3::date
+WHERE  x.received_on::date BETWEEN $3::date AND $2::date
 ORDER  BY x.received_on, x.number_seq, x.line_no
+LIMIT  $4
 `
 
 type Itc04ReceivedRowsParams struct {
 	TenantID pgtype.UUID
-	FromDate pgtype.Date
 	ToDate   pgtype.Date
+	FromDate pgtype.Date
+	RowLimit int32
 }
 
 type Itc04ReceivedRowsRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	ChallanDate    pgtype.Date
-	JobWorkerID    pgtype.UUID
-	JobWorkerName  string
-	JobWorkerGstin *string
-	JobWorkerState string
-	ReceiptNo      int32
-	ReceivedOn     pgtype.Timestamptz
-	ChallanRef     string
-	LineNo         int32
-	Description    string
-	Hsn            string
-	Uqc            string
-	QtyReturned    int64
-	QtyConsumed    int64
+	ID              pgtype.UUID
+	NumberSeq       int64
+	ChallanDate     pgtype.Date
+	JobWorkerID     pgtype.UUID
+	JobWorkerName   string
+	JobWorkerGstin  *string
+	JobWorkerState  string
+	ReceiptNo       int32
+	ReceivedOn      pgtype.Timestamptz
+	ChallanRef      string
+	JwChallanDate   pgtype.Timestamptz
+	NatureOfJobWork string
+	LineNo          int32
+	Description     string
+	Hsn             string
+	Uqc             string
+	QtyReturned     int64
+	QtyConsumed     int64
+	QtyLost         int64
 }
 
-// ITC-04 table 5A: what came back in the period, one row per receipt line, with the original challan.
+// ITC-04 table 5A: what came back in the period, one row per receipt line, with the original challan, the
+// job worker's challan and date, the nature of the job work and the losses. Only challans that can hold
+// such a receipt are expanded: issued by the period's end (challan_date <= to, idx_purchase_jw_tenant_date)
+// and changed since the day before its start (a receipt is recorded on or after the day it came back).
 func (q *Queries) Itc04ReceivedRows(ctx context.Context, arg Itc04ReceivedRowsParams) ([]Itc04ReceivedRowsRow, error) {
-	rows, err := q.db.Query(ctx, itc04ReceivedRows, arg.TenantID, arg.FromDate, arg.ToDate)
+	rows, err := q.db.Query(ctx, itc04ReceivedRows,
+		arg.TenantID,
+		arg.ToDate,
+		arg.FromDate,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -184,12 +203,15 @@ func (q *Queries) Itc04ReceivedRows(ctx context.Context, arg Itc04ReceivedRowsPa
 			&i.ReceiptNo,
 			&i.ReceivedOn,
 			&i.ChallanRef,
+			&i.JwChallanDate,
+			&i.NatureOfJobWork,
 			&i.LineNo,
 			&i.Description,
 			&i.Hsn,
 			&i.Uqc,
 			&i.QtyReturned,
 			&i.QtyConsumed,
+			&i.QtyLost,
 		); err != nil {
 			return nil, err
 		}
@@ -206,6 +228,8 @@ SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, s.name AS job_worker
        s.state_code AS job_worker_state,
        (l.e ->> 'line_no')::integer AS line_no, (l.e ->> 'description')::text AS description,
        (l.e ->> 'hsn')::text AS hsn, (l.e ->> 'uqc')::text AS uqc,
+       (coalesce(l.e ->> 'gst_rate_bps', '0'))::integer AS gst_rate_bps,
+       (coalesce(l.e ->> 'goods_type', 'inputs'))::text AS goods_type,
        (l.e ->> 'qty_sent')::bigint AS qty_sent, (l.e ->> 'value_paise')::bigint AS value_paise
 FROM   purchase.jobwork_challans c
 JOIN   purchase.suppliers s ON s.id = c.job_worker_id
@@ -213,12 +237,14 @@ CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(e)
 WHERE  c.tenant_id = $1
 AND    c.challan_date BETWEEN $2::date AND $3::date
 ORDER  BY c.challan_date, c.number_seq, line_no
+LIMIT  $4
 `
 
 type Itc04SentParams struct {
 	TenantID pgtype.UUID
 	FromDate pgtype.Date
 	ToDate   pgtype.Date
+	RowLimit int32
 }
 
 type Itc04SentRow struct {
@@ -233,13 +259,22 @@ type Itc04SentRow struct {
 	Description    string
 	Hsn            string
 	Uqc            string
+	GstRateBps     int32
+	GoodsType      string
 	QtySent        int64
 	ValuePaise     int64
 }
 
-// ITC-04 table 4: goods sent to a job worker in the period, one row per challan line.
+// ITC-04 table 4: goods sent to a job worker in the period, one row per challan line, with the GST rate and
+// the type of goods stamped from the material master. Bounded by row_limit (the caller asks one more row than
+// it will export and refuses a period that does not fit: never a silent cut).
 func (q *Queries) Itc04Sent(ctx context.Context, arg Itc04SentParams) ([]Itc04SentRow, error) {
-	rows, err := q.db.Query(ctx, itc04Sent, arg.TenantID, arg.FromDate, arg.ToDate)
+	rows, err := q.db.Query(ctx, itc04Sent,
+		arg.TenantID,
+		arg.FromDate,
+		arg.ToDate,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +294,8 @@ func (q *Queries) Itc04Sent(ctx context.Context, arg Itc04SentParams) ([]Itc04Se
 			&i.Description,
 			&i.Hsn,
 			&i.Uqc,
+			&i.GstRateBps,
+			&i.GoodsType,
 			&i.QtySent,
 			&i.ValuePaise,
 		); err != nil {

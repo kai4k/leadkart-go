@@ -77,6 +77,8 @@ var refusals = []refusal{
 	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
 	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},
 	{query.ErrInvalidFilter, http.StatusBadRequest, errCodeInvalidFilter},
+	{query.ErrTooManyRows, http.StatusUnprocessableEntity, "period_too_large"},
+	{command.ErrReceiptNotOfJobWorker, http.StatusUnprocessableEntity, "receipt_mismatch"},
 	{supplier.ErrInvalid, http.StatusUnprocessableEntity, "invalid_supplier"},
 	{material.ErrInvalid, http.StatusUnprocessableEntity, "invalid_material"},
 	{purchaseorder.ErrInvalid, http.StatusUnprocessableEntity, "invalid_purchase_order"},

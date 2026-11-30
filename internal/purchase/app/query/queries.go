@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -640,7 +641,16 @@ func (h GetDebitNoteHandler) Handle(ctx context.Context, q GetDebitNoteQuery) (D
 type JobWorkReader interface {
 	ListPage(ctx context.Context, tenantID tenant.ID, openOnly bool, jobWorkerID string, p Page) (pagination.Page[ChallanRow], error)
 	Balances(ctx context.Context, tenantID tenant.ID, jobWorkerID string, limit int) ([]BalanceRow, error)
-	Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time) (Itc04, error)
+	// Itc04 reads at most limit rows of each table, [ErrTooManyRows] beyond (never a silent cut).
+	Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time, limit int) (Itc04, error)
+}
+
+// ErrTooManyRows — an export does not fit its bound; ask for a shorter period (422 period_too_large).
+var ErrTooManyRows = errors.New("purchase query: the period has more rows than one export holds")
+
+// CompanyStateReader answers the company's own GST state code (the ITC-04 rates of tax by head).
+type CompanyStateReader interface {
+	StateCode(ctx context.Context, tenantID tenant.ID) (string, error)
 }
 
 // ListChallansQuery is the input of GET /purchase/job-work.
@@ -724,18 +734,42 @@ type Itc04Query struct {
 // MaxItc04Days bounds an export (a financial year).
 const MaxItc04Days = 366
 
+// MaxItc04Rows bounds each table of one export.
+const MaxItc04Rows = 10000
+
 // Itc04Handler builds the ITC-04 return of a period.
-type Itc04Handler struct{ r JobWorkReader }
+type Itc04Handler struct {
+	r       JobWorkReader
+	company CompanyStateReader
+}
 
 // NewItc04Handler wires the handler.
-func NewItc04Handler(r JobWorkReader) Itc04Handler { return Itc04Handler{r: r} }
+func NewItc04Handler(r JobWorkReader, company CompanyStateReader) Itc04Handler {
+	return Itc04Handler{r: r, company: company}
+}
 
-// Handle returns the sent and received tables; ErrInvalidFilter for an empty, reversed or over-long period.
+// Handle returns the sent and received tables, each table-4 row with its rates of tax by head (common/
+// gsttax between the job worker's state and the company's). ErrInvalidFilter for an empty, reversed or
+// over-long period; ErrTooManyRows when a table does not fit one export.
 func (h Itc04Handler) Handle(ctx context.Context, q Itc04Query) (Itc04, error) {
 	if q.From.IsZero() || q.To.IsZero() || q.To.Before(q.From) || q.To.Sub(q.From) > MaxItc04Days*24*time.Hour {
 		return Itc04{}, fmt.Errorf("%w: period", ErrInvalidFilter)
 	}
-	return h.r.Itc04(ctx, q.TenantID, q.From, q.To)
+	companyState, err := h.company.StateCode(ctx, q.TenantID)
+	if err != nil {
+		return Itc04{}, err
+	}
+	out, err := h.r.Itc04(ctx, q.TenantID, q.From, q.To, MaxItc04Rows)
+	if err != nil {
+		return Itc04{}, err
+	}
+	for i := range out.Sent {
+		s := &out.Sent[i]
+		if s.Rates, err = gsttax.RatesFor(s.StateCode, companyState, s.GSTRateBps); err != nil {
+			return Itc04{}, fmt.Errorf("purchase query: itc-04 rates: %w", err)
+		}
+	}
+	return out, nil
 }
 
 // ----- supplier statement ------------------------------------------------------------------

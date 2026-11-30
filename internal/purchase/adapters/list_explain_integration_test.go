@@ -71,13 +71,13 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 100, 'neft', current_date, '[]'::jsonb, 0,
 		          now() - (g || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, amount_paise, created_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 'short', '[]'::jsonb, 100,
+		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 'short', '[]'::jsonb, 100, 100,
 		          now() - (g || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, current_date, (ARRAY['open','closed'])[1 + g % 2], '[]'::jsonb, 100, 0,
-		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
+		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, current_date - (g % 730), (ARRAY['open','closed'])[1 + g % 2], '[]'::jsonb, 100, 0,
+		          now() - (g || ' minutes')::interval, now() - ((g % 730) || ' days')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
 	}
 	for _, s := range seed {
@@ -120,6 +120,29 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		{"sql/jobwork.sql", "ListJobworkChallansPage", keyset(map[string]any{"open_only": false}), []string{"idx_purchase_jw_tenant_created"}, nil},
 		{"sql/bills.sql", "ListPayablesPage", map[string]any{"tenant_id": tid, "today": time.Now().UTC(), "cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
 			"cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51}, []string{"idx_purchase_bills_payables"}, nil},
+		// PUR-M13: the supplier-filtered lists, the payables of a supplier and of a bucket, and the module's other reads
+		{"sql/goods_receipts.sql", "ListGoodsReceiptsPage", keyset(map[string]any{"supplier_id": sup}),
+			[]string{"idx_purchase_grn_tenant_supplier_created"}, []string{"idx_purchase_grn_tenant_created"}},
+		// a supplier's open receipts: its own (tenant, supplier) index under a custom plan, the open-receipts index generic
+		{"sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", keyset(map[string]any{"supplier_id": sup}),
+			[]string{"idx_purchase_grn_tenant_supplier_created"}, []string{"idx_purchase_grn_to_bill"}},
+		// a supplier's bills: the (tenant, supplier, invoice) key under a custom plan (a supplier has few bills)
+		{"sql/bills.sql", "ListBillsPage", keyset(map[string]any{"supplier_id": sup}),
+			[]string{"bills_tenant_id_supplier_id_invoice_key_fiscal_year_key"}, []string{"idx_purchase_bills_tenant_created"}},
+		{"sql/payments.sql", "ListSupplierPaymentsPage", keyset(map[string]any{"supplier_id": sup}),
+			[]string{"idx_purchase_payments_tenant_supplier_created"}, []string{"idx_purchase_payments_tenant_created"}},
+		{"sql/payments.sql", "ListDebitNotesPage", keyset(map[string]any{"supplier_id": sup}),
+			[]string{"idx_purchase_dn_tenant_supplier_created"}, []string{"idx_purchase_dn_tenant_created"}},
+		{"sql/bills.sql", "ListPayablesPage", map[string]any{"tenant_id": tid, "today": time.Now().UTC(), "supplier_id": sup, "min_days_past_due": 1, "max_days_past_due": 15,
+			"cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51},
+			[]string{"idx_purchase_bills_tenant_supplier_created"}, []string{"idx_purchase_bills_payables"}},
+		{"sql/bills.sql", "SupplierStatement", keyset(map[string]any{"supplier_id": sup}),
+			[]string{"bills_tenant_id_supplier_id_invoice_key_fiscal_year_key", "idx_purchase_dn_tenant_supplier_created", "idx_purchase_payments_tenant_supplier_created"},
+			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_dn_tenant_supplier_created", "idx_purchase_payments_tenant_supplier_created"}},
+		{"sql/jobwork.sql", "Itc04Sent", map[string]any{"tenant_id": tid, "from_date": time.Now().UTC().AddDate(0, -1, 0), "to_date": time.Now().UTC(), "row_limit": 10001},
+			[]string{"idx_purchase_jw_tenant_date"}, nil},
+		{"sql/jobwork.sql", "Itc04ReceivedRows", map[string]any{"tenant_id": tid, "from_date": time.Now().UTC().AddDate(0, -1, 0), "to_date": time.Now().UTC(), "row_limit": 10001},
+			[]string{"idx_purchase_jw_tenant_updated"}, nil},
 	} {
 		st := pgtest.ShippedStatement(t, tc.file, tc.name)
 		args := st.Args(nil, tc.named)

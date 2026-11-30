@@ -55,21 +55,35 @@ const (
 	StateClosed State = "closed"
 )
 
-// Line is one material sent.
+// GoodsType is the ITC-04 "type of goods" of a line: inputs or capital goods.
+type GoodsType string
+
+// The two types of goods of ITC-04 table 4. Packing material is an input; a mould or a die lent to the
+// job worker is a capital good.
+const (
+	GoodsInputs       GoodsType = "inputs"
+	GoodsCapitalGoods GoodsType = "capital_goods"
+)
+
+// Line is one material sent. The GST rate and the type of goods are stamped from the material master,
+// so the ITC-04 return carries the rates of tax without re-keying.
 type Line struct {
-	LineNo      int    `json:"line_no"`
-	MaterialID  string `json:"material_id"`
-	Description string `json:"description"`
-	HSN         string `json:"hsn"`
-	UQC         string `json:"uqc"` // unit of quantity, as the material states it
-	QtySent     int64  `json:"qty_sent"`
-	ValuePaise  int64  `json:"value_paise"`
-	QtyReturned int64  `json:"qty_returned"`
-	QtyConsumed int64  `json:"qty_consumed"`
+	LineNo      int       `json:"line_no"`
+	MaterialID  string    `json:"material_id"`
+	Description string    `json:"description"`
+	HSN         string    `json:"hsn"`
+	UQC         string    `json:"uqc"` // unit of quantity, as the material states it
+	GSTRateBps  int       `json:"gst_rate_bps"`
+	GoodsType   GoodsType `json:"goods_type"`
+	QtySent     int64     `json:"qty_sent"`
+	ValuePaise  int64     `json:"value_paise"`
+	QtyReturned int64     `json:"qty_returned"`
+	QtyConsumed int64     `json:"qty_consumed"`
+	QtyLost     int64     `json:"qty_lost"`
 }
 
 // Balance is what is still with the job worker.
-func (l Line) Balance() int64 { return l.QtySent - l.QtyReturned - l.QtyConsumed }
+func (l Line) Balance() int64 { return l.QtySent - l.QtyReturned - l.QtyConsumed - l.QtyLost }
 
 // LineInput is the editable part of a line.
 type LineInput struct {
@@ -77,37 +91,48 @@ type LineInput struct {
 	Description string
 	HSN         string
 	UQC         string
+	GSTRateBps  int
+	GoodsType   GoodsType
 	QtySent     int64
 	ValuePaise  int64
 }
 
-// ReceiptLine is the part of one challan line a receipt takes back or books as consumed.
+// ReceiptLine is the part of one challan line a receipt takes back, books as consumed in the job, or
+// books as lost or wasted (ITC-04 table 5A "losses and wastes").
 type ReceiptLine struct {
 	LineNo      int   `json:"line_no"`
 	QtyReturned int64 `json:"qty_returned"`
 	QtyConsumed int64 `json:"qty_consumed"`
+	QtyLost     int64 `json:"qty_lost"`
 }
 
 // Receipt is one receipt against the challan (material in, finished goods back).
 type Receipt struct {
-	ReceiptNo     int           `json:"receipt_no"`
-	ReceivedOn    time.Time     `json:"received_on"`
-	ChallanRef    string        `json:"challan_ref"` // the job worker's own challan or invoice number
-	Lines         []ReceiptLine `json:"lines"`
-	FGDescription string        `json:"fg_description"`
-	FGQty         int64         `json:"fg_qty"`
-	GRNID         string        `json:"grn_id,omitempty"` // the goods receipt that took the finished goods in, if any
-	RecordedAt    time.Time     `json:"recorded_at"`
+	ReceiptNo  int       `json:"receipt_no"`
+	ReceivedOn time.Time `json:"received_on"`
+	ChallanRef string    `json:"challan_ref"` // the job worker's own challan or invoice number
+	// ChallanDate is the date of the job worker's challan (ITC-04 table 5A).
+	ChallanDate time.Time `json:"challan_date"`
+	// NatureOfJobWork is what the job worker did (ITC-04 table 5A), e.g. "packing", "labelling".
+	NatureOfJobWork string        `json:"nature_of_job_work"`
+	Lines           []ReceiptLine `json:"lines"`
+	FGDescription   string        `json:"fg_description"`
+	FGQty           int64         `json:"fg_qty"`
+	GRNID           string        `json:"grn_id,omitempty"` // the goods receipt that took the finished goods in, if any
+	RecordedAt      time.Time     `json:"recorded_at"`
 }
 
 // ReceiptInput is the input of [Challan.ReceiveBack].
 type ReceiptInput struct {
-	ReceivedOn    time.Time
-	ChallanRef    string
-	Lines         []ReceiptLine
-	FGDescription string
-	FGQty         int64
-	GRNID         string
+	ReceivedOn time.Time
+	ChallanRef string
+	// ChallanDate is the job worker's challan date; zero takes ReceivedOn.
+	ChallanDate     time.Time
+	NatureOfJobWork string
+	Lines           []ReceiptLine
+	FGDescription   string
+	FGQty           int64
+	GRNID           string
 }
 
 // NewInput is the constructor input.
@@ -191,11 +216,21 @@ func buildLines(in []LineInput) ([]Line, int64, error) {
 			return nil, 0, fmt.Errorf("%w: %s: the material is on the challan twice", ErrInvalid, pre)
 		}
 		seen[l.MaterialID] = true
-		if err := validate.Positive(ErrInvalid, pre+" qty_sent", l.QtySent); err != nil {
+		if err := validate.Qty(ErrInvalid, pre+" qty_sent", l.QtySent, 1); err != nil {
 			return nil, 0, err
 		}
 		if err := validate.NonNegative(ErrInvalid, pre+" value_paise", l.ValuePaise); err != nil {
 			return nil, 0, err
+		}
+		goods := l.GoodsType
+		if goods == "" {
+			goods = GoodsInputs
+		}
+		if goods != GoodsInputs && goods != GoodsCapitalGoods {
+			return nil, 0, fmt.Errorf("%w: %s: goods_type %q unknown", ErrInvalid, pre, goods)
+		}
+		if l.GSTRateBps < 0 || l.GSTRateBps > 2800 {
+			return nil, 0, fmt.Errorf("%w: %s: gst_rate_bps must be 0..2800", ErrInvalid, pre)
 		}
 		desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, true)
 		if err != nil {
@@ -207,7 +242,7 @@ func buildLines(in []LineInput) ([]Line, int64, error) {
 		}
 		total += l.ValuePaise
 		out = append(out, Line{LineNo: i + 1, MaterialID: l.MaterialID, Description: desc, HSN: l.HSN, UQC: uqc,
-			QtySent: l.QtySent, ValuePaise: l.ValuePaise})
+			GSTRateBps: l.GSTRateBps, GoodsType: goods, QtySent: l.QtySent, ValuePaise: l.ValuePaise})
 	}
 	return out, total, nil
 }
@@ -228,24 +263,42 @@ func (c *Challan) ReceiveBack(in ReceiptInput, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	nature, err := validate.Text(ErrInvalid, "nature_of_job_work", in.NatureOfJobWork, 200, true)
+	if err != nil {
+		return err
+	}
+	if in.GRNID != "" {
+		if err := validate.UUID(ErrInvalid, "grn_id", in.GRNID); err != nil {
+			return err
+		}
+	}
 	if in.ReceivedOn.IsZero() || len(in.Lines) == 0 || in.FGQty < 0 {
 		return fmt.Errorf("%w: received_on, at least one line and a non-negative fg_qty are required", ErrInvalid)
 	}
+	jwDate := in.ChallanDate
+	if jwDate.IsZero() {
+		jwDate = in.ReceivedOn
+	}
+	if jwDate.Before(c.challanDate) {
+		return fmt.Errorf("%w: the job worker's challan is dated before the challan it answers", ErrInvalid)
+	}
 	next := append([]Line(nil), c.lines...)
 	for _, r := range in.Lines {
-		if r.LineNo < 1 || r.LineNo > len(next) || r.QtyReturned < 0 || r.QtyConsumed < 0 || r.QtyReturned+r.QtyConsumed == 0 {
+		if r.LineNo < 1 || r.LineNo > len(next) || r.QtyReturned < 0 || r.QtyConsumed < 0 || r.QtyLost < 0 || r.QtyReturned+r.QtyConsumed+r.QtyLost == 0 {
 			return fmt.Errorf("%w: receipt line %d is not a challan line, or has no positive quantity", ErrInvalid, r.LineNo)
 		}
 		l := &next[r.LineNo-1]
 		l.QtyReturned += r.QtyReturned
 		l.QtyConsumed += r.QtyConsumed
+		l.QtyLost += r.QtyLost
 		if l.Balance() < 0 {
 			return fmt.Errorf("%w: line %d", ErrOverReceived, r.LineNo)
 		}
 	}
 	c.lines = next
 	c.receipts = append(append([]Receipt(nil), c.receipts...), Receipt{ReceiptNo: len(c.receipts) + 1, ReceivedOn: in.ReceivedOn.UTC(),
-		ChallanRef: ref, Lines: append([]ReceiptLine(nil), in.Lines...), FGDescription: fg, FGQty: in.FGQty, GRNID: in.GRNID, RecordedAt: now.UTC()})
+		ChallanRef: ref, ChallanDate: jwDate.UTC(), NatureOfJobWork: nature, Lines: append([]ReceiptLine(nil), in.Lines...),
+		FGDescription: fg, FGQty: in.FGQty, GRNID: in.GRNID, RecordedAt: now.UTC()})
 	c.state = StateClosed
 	for _, l := range c.lines {
 		if l.Balance() > 0 {

@@ -69,7 +69,7 @@ func (r *GoodsReceiptRepository) Add(ctx context.Context, g *goodsreceipt.GoodsR
 		}); err != nil {
 			return fmt.Errorf("goods receipt repo: insert: %w", err)
 		}
-		if err := r.addKeys(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id)); err != nil {
+		if err := r.addKeys(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id), pgconv.PgUUID(by)); err != nil {
 			return err
 		}
 		return drainEvents(ctx, tx, g.TenantID(), toAny(g.PullEvents()))
@@ -79,15 +79,16 @@ func (r *GoodsReceiptRepository) Add(ctx context.Context, g *goodsreceipt.GoodsR
 // addKeys writes the duplicate-guard keys of the receipt (PUR-I7) under a savepoint: when another receipt
 // booked the same delivery first, the savepoint rolls back and the receipt that did is named
 // ([*goodsreceipt.DuplicateError]), so two teams booking one challan at once get a 409, never a 500.
-func (r *GoodsReceiptRepository) addKeys(ctx context.Context, tx pgx.Tx, g *goodsreceipt.GoodsReceipt, tid, sup, id pgtype.UUID) error {
+func (r *GoodsReceiptRepository) addKeys(ctx context.Context, tx pgx.Tx, g *goodsreceipt.GoodsReceipt, tid, sup, id, by pgtype.UUID) error {
 	ref := goodsreceipt.RefKey(g.SupplierRef())
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("goods receipt repo: savepoint: %w", err)
 	}
+	defer sp.Rollback(ctx) //nolint:errcheck // a no-op once the savepoint is released or rolled back
 	for _, key := range g.LineKeys() {
 		ierr := r.q.WithTx(sp).InsertGoodsReceiptKey(ctx, db.InsertGoodsReceiptKeyParams{TenantID: tid, SupplierID: sup, RefKey: ref,
-			LineKey: key, GoodsReceiptID: id, NumberSeq: g.NumberSeq()})
+			LineKey: key, GoodsReceiptID: id, NumberSeq: g.NumberSeq(), CreatedByMembershipID: by})
 		if ierr == nil {
 			continue
 		}
@@ -104,8 +105,8 @@ func (r *GoodsReceiptRepository) addKeys(ctx context.Context, tx pgx.Tx, g *good
 	return nil
 }
 
-// BookedBy answers the receipt that already booked a delivered line of the supplier's challan.
-func (r *GoodsReceiptRepository) BookedBy(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+// FindBooking answers the receipt that already booked a delivered line of the supplier's challan.
+func (r *GoodsReceiptRepository) FindBooking(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
 	var seq int64
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -126,8 +127,8 @@ func (r *GoodsReceiptRepository) BookedBy(ctx context.Context, tenantID tenant.I
 	return seq, seq > 0, nil
 }
 
-// LatestWithBatch returns the supplier's latest receipt that took stock into the batch.
-func (r *GoodsReceiptRepository) LatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
+// FindLatestWithBatch returns the supplier's latest receipt that took stock into the batch.
+func (r *GoodsReceiptRepository) FindLatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
 	var out *goodsreceipt.GoodsReceipt
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())

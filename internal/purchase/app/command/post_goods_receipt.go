@@ -139,7 +139,7 @@ func (h PostGoodsReceiptHandler) refuseBooked(ctx context.Context, cmd PostGoods
 	for _, l := range cmd.Lines {
 		keys = append(keys, goodsreceipt.LineKey(cmd.PurchaseOrderID, l.POLineNo, l.Kind, l.ItemID, l.BatchNumber))
 	}
-	seq, found, err := h.receipts.BookedBy(ctx, cmd.TenantID, cmd.SupplierID, goodsreceipt.RefKey(cmd.SupplierRef), keys)
+	seq, found, err := h.receipts.FindBooking(ctx, cmd.TenantID, cmd.SupplierID, goodsreceipt.RefKey(cmd.SupplierRef), keys)
 	if err != nil {
 		return fmt.Errorf("post goods receipt: %w", err)
 	}

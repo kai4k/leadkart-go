@@ -63,31 +63,37 @@ func (r JobWorkReader) Balances(ctx context.Context, tenantID tenant.ID, jobWork
 
 // Itc04 builds the return of goods sent to and received from job workers for a period: table 4 (sent)
 // and table 5A (received back), one row per challan line.
-func (r JobWorkReader) Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time) (query.Itc04, error) {
+func (r JobWorkReader) Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time, limit int) (query.Itc04, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return query.Itc04{}, err
 	}
 	out := query.Itc04{From: from, To: to, Sent: []query.Itc04Sent{}, Received: []query.Itc04Received{}}
+	// one row more than the bound: a period that does not fit is refused, never cut
+	probe := int32(limit + 1) //nolint:gosec // bounded by query.MaxItc04Rows
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		sent, qerr := q.Itc04Sent(ctx, db.Itc04SentParams{TenantID: tid, FromDate: pgconv.PgDate(from), ToDate: pgconv.PgDate(to)})
+		sent, qerr := q.Itc04Sent(ctx, db.Itc04SentParams{TenantID: tid, FromDate: pgconv.PgDate(from), ToDate: pgconv.PgDate(to), RowLimit: probe})
 		if qerr != nil {
 			return qerr
 		}
 		for _, x := range sent {
 			out.Sent = append(out.Sent, query.Itc04Sent{ChallanNo: docnumber.Format(docnumber.KindJobWork, x.NumberSeq), ChallanDate: pgconv.TimeFromPgDate(x.ChallanDate),
 				GSTIN: derefText(x.JobWorkerGstin), StateCode: x.JobWorkerState, JobWorker: x.JobWorkerName, LineNo: int(x.LineNo), Description: x.Description,
-				HSN: x.Hsn, UQC: x.Uqc, Qty: x.QtySent, ValuePaise: x.ValuePaise})
+				HSN: x.Hsn, UQC: x.Uqc, Qty: x.QtySent, ValuePaise: x.ValuePaise, GSTRateBps: int(x.GstRateBps), GoodsType: x.GoodsType})
 		}
-		back, qerr := q.Itc04ReceivedRows(ctx, db.Itc04ReceivedRowsParams{TenantID: tid, FromDate: pgconv.PgDate(from), ToDate: pgconv.PgDate(to)})
+		back, qerr := q.Itc04ReceivedRows(ctx, db.Itc04ReceivedRowsParams{TenantID: tid, FromDate: pgconv.PgDate(from), ToDate: pgconv.PgDate(to), RowLimit: probe})
 		for _, x := range back {
 			out.Received = append(out.Received, query.Itc04Received{ChallanNo: docnumber.Format(docnumber.KindJobWork, x.NumberSeq), ChallanDate: pgconv.TimeFromPgDate(x.ChallanDate),
 				GSTIN: derefText(x.JobWorkerGstin), StateCode: x.JobWorkerState, JobWorker: x.JobWorkerName, ReceiptNo: int(x.ReceiptNo),
-				ReceivedOn: pgconv.TimeFromPg(x.ReceivedOn), ReceiptRef: x.ChallanRef, LineNo: int(x.LineNo), Description: x.Description,
-				HSN: x.Hsn, UQC: x.Uqc, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed})
+				ReceivedOn: pgconv.TimeFromPg(x.ReceivedOn), ReceiptRef: x.ChallanRef, JobWorkerChallanDate: pgconv.TimeFromPg(x.JwChallanDate),
+				NatureOfJobWork: x.NatureOfJobWork, LineNo: int(x.LineNo), Description: x.Description,
+				HSN: x.Hsn, UQC: x.Uqc, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed, QtyLost: x.QtyLost})
 		}
 		return qerr
 	})
+	if err == nil && (len(out.Sent) > limit || len(out.Received) > limit) {
+		return query.Itc04{}, query.ErrTooManyRows
+	}
 	return out, err
 }
 

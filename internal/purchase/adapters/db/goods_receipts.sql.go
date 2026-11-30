@@ -142,17 +142,18 @@ func (q *Queries) InsertGoodsReceipt(ctx context.Context, arg InsertGoodsReceipt
 }
 
 const insertGoodsReceiptKey = `-- name: InsertGoodsReceiptKey :exec
-INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key, goods_receipt_id, number_seq)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key, goods_receipt_id, number_seq, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertGoodsReceiptKeyParams struct {
-	TenantID       pgtype.UUID
-	SupplierID     pgtype.UUID
-	RefKey         string
-	LineKey        string
-	GoodsReceiptID pgtype.UUID
-	NumberSeq      int64
+	TenantID              pgtype.UUID
+	SupplierID            pgtype.UUID
+	RefKey                string
+	LineKey               string
+	GoodsReceiptID        pgtype.UUID
+	NumberSeq             int64
+	CreatedByMembershipID pgtype.UUID
 }
 
 // One delivered line of a receipt; the primary key (tenant, supplier, challan, line) is the duplicate guard.
@@ -164,6 +165,7 @@ func (q *Queries) InsertGoodsReceiptKey(ctx context.Context, arg InsertGoodsRece
 		arg.LineKey,
 		arg.GoodsReceiptID,
 		arg.NumberSeq,
+		arg.CreatedByMembershipID,
 	)
 	return err
 }

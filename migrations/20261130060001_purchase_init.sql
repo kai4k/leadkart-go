@@ -136,6 +136,7 @@ CREATE TABLE purchase.goods_receipts (
     UNIQUE (tenant_id, number_seq)
 );
 CREATE INDEX idx_purchase_grn_tenant_created ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC);
+CREATE INDEX idx_purchase_grn_tenant_supplier_created ON purchase.goods_receipts (tenant_id, supplier_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_grn_po ON purchase.goods_receipts (tenant_id, purchase_order_id) WHERE purchase_order_id IS NOT NULL;
 -- receipts pending for bill: a small slice of the history, listed newest first
 CREATE INDEX idx_purchase_grn_to_bill ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC) WHERE billing IN ('unbilled','part_billed');
@@ -153,6 +154,7 @@ CREATE TABLE purchase.goods_receipt_keys (
     line_key         text   NOT NULL CHECK (length(line_key) BETWEEN 1 AND 300),
     goods_receipt_id uuid   NOT NULL REFERENCES purchase.goods_receipts (id),
     number_seq       bigint NOT NULL CHECK (number_seq > 0),
+    created_by_membership_id uuid NOT NULL,
     PRIMARY KEY (tenant_id, supplier_id, ref_key, line_key)
 );
 
@@ -265,6 +267,8 @@ CREATE TABLE purchase.jobwork_challans (
 CREATE INDEX idx_purchase_jw_tenant_created ON purchase.jobwork_challans (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_jw_tenant_worker_date ON purchase.jobwork_challans (tenant_id, job_worker_id, challan_date, id);
 CREATE INDEX idx_purchase_jw_tenant_date ON purchase.jobwork_challans (tenant_id, challan_date, id);
+-- ITC-04 table 5A: the challans a receipt of the period can be on (changed since the period began)
+CREATE INDEX idx_purchase_jw_tenant_updated ON purchase.jobwork_challans (tenant_id, updated_at);
 
 DO $$
 DECLARE t text;

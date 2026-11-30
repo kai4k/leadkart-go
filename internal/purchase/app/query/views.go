@@ -5,6 +5,7 @@ package query
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -278,6 +279,11 @@ type Itc04Sent struct {
 	UQC         string
 	Qty         int64
 	ValuePaise  int64
+	// GSTRateBps and GoodsType are stamped from the material master; Rates are the rate of each head
+	// between the job worker's state and the company's (CGST + SGST within one state, IGST otherwise).
+	GSTRateBps int
+	GoodsType  string
+	Rates      gsttax.Rates
 }
 
 // Itc04Received is one row of ITC-04 table 5A: goods received back from a job worker.
@@ -290,12 +296,16 @@ type Itc04Received struct {
 	ReceiptNo   int
 	ReceivedOn  time.Time
 	ReceiptRef  string
-	LineNo      int
-	Description string
-	HSN         string
-	UQC         string
-	QtyReturned int64
-	QtyConsumed int64
+	// JobWorkerChallanDate is the date of the job worker's challan; NatureOfJobWork what it did.
+	JobWorkerChallanDate time.Time
+	NatureOfJobWork      string
+	LineNo               int
+	Description          string
+	HSN                  string
+	UQC                  string
+	QtyReturned          int64
+	QtyConsumed          int64
+	QtyLost              int64
 }
 
 // Itc04 is the return of goods sent to and received from job workers for a period.

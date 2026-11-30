@@ -2,9 +2,8 @@ package ports
 
 import (
 	"context"
-	"encoding/csv"
 	"net/http"
-	"strconv"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -103,12 +102,19 @@ func (s server) receiveJobWork(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var jwDate time.Time
+	if req.ChallanDate != "" {
+		if jwDate, ok = dateField(w, "challan_date", req.ChallanDate); !ok {
+			return
+		}
+	}
 	lines := make([]jobwork.ReceiptLine, 0, len(req.Lines))
 	for _, l := range req.Lines {
-		lines = append(lines, jobwork.ReceiptLine{LineNo: l.LineNo, QtyReturned: l.QtyReturned, QtyConsumed: l.QtyConsumed})
+		lines = append(lines, jobwork.ReceiptLine{LineNo: l.LineNo, QtyReturned: l.QtyReturned, QtyConsumed: l.QtyConsumed, QtyLost: l.QtyLost})
 	}
 	_, err := s.a.Commands.ReceiveJobWork.Handle(r.Context(), command.ReceiveJobWorkCommand{TenantID: tid, Actor: actor, ChallanID: jobwork.ID(id),
-		ReceivedOn: on, ChallanRef: req.ChallanRef, Lines: lines, FGDescription: req.FGDescription, FGQty: req.FGQty, GRNID: req.GRNID})
+		ReceivedOn: on, ChallanRef: req.ChallanRef, ChallanDate: jwDate, NatureOfJobWork: req.NatureOfJobWork, Lines: lines,
+		FGDescription: req.FGDescription, FGQty: req.FGQty, GRNID: req.GRNID})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.JobWork.Read, "receive job work", err, func(ctx context.Context) (ChallanDto, error) {
 		return s.readChallan(ctx, tid, id)
 	})
@@ -172,9 +178,13 @@ func (s server) itc04(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	format := q.Get("format")
+	format, table := q.Get("format"), q.Get("table")
 	if format != "" && format != "json" && format != "csv" {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "format must be json or csv")
+		return
+	}
+	if format == "csv" && table != itc04Table4 && table != itc04Table5A {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "a csv export names its table: table=4 or table=5A")
 		return
 	}
 	v, err := s.a.Queries.Itc04.Handle(r.Context(), query.Itc04Query{TenantID: tid, From: from, To: to})
@@ -187,25 +197,5 @@ func (s server) itc04(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, dto)
 		return
 	}
-	writeItc04CSV(w, dto)
-}
-
-// itc04Header is the column row of the CSV: the first column names the ITC-04 table of the row.
-var itc04Header = []string{"table", "job_worker_gstin", "job_worker_state_code", "job_worker", "challan_no", "challan_date",
-	"receipt_no", "receipt_date", "receipt_ref", "description", "hsn", "uqc", "quantity", "taxable_value_paise", "quantity_consumed"}
-
-func writeItc04CSV(w http.ResponseWriter, d Itc04Dto) {
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="itc-04-`+d.From+`-to-`+d.To+`.csv"`)
-	cw := csv.NewWriter(w)
-	_ = cw.Write(itc04Header)
-	for _, x := range d.Sent {
-		_ = cw.Write([]string{"4", x.GSTIN, x.StateCode, x.JobWorker, x.ChallanNo, x.ChallanDate, "", "", "", x.Description, x.HSN, x.UQC,
-			strconv.FormatInt(x.Qty, 10), strconv.FormatInt(x.ValuePaise, 10), ""})
-	}
-	for _, x := range d.Received {
-		_ = cw.Write([]string{"5A", x.GSTIN, x.StateCode, x.JobWorker, x.ChallanNo, x.ChallanDate, strconv.Itoa(x.ReceiptNo), x.ReceivedOn, x.ReceiptRef,
-			x.Description, x.HSN, x.UQC, strconv.FormatInt(x.QtyReturned, 10), "", strconv.FormatInt(x.QtyConsumed, 10)})
-	}
-	cw.Flush()
+	writeItc04CSV(w, dto, table)
 }

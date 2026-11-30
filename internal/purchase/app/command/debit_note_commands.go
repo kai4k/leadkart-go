@@ -178,7 +178,7 @@ func (h IssueDebitNoteHandler) goodsLine(ctx context.Context, cmd IssueDebitNote
 	if l.BatchID == "" {
 		return debitnote.LineInput{}, fmt.Errorf("%w: a goods return names its batch", debitnote.ErrInvalid)
 	}
-	g, err := h.receipts.LatestWithBatch(ctx, cmd.TenantID, cmd.SupplierID, l.BatchID)
+	g, err := h.receipts.FindLatestWithBatch(ctx, cmd.TenantID, cmd.SupplierID, l.BatchID)
 	if errors.Is(err, goodsreceipt.ErrNotFound) {
 		return debitnote.LineInput{}, ErrBatchNotOfSupplier
 	}

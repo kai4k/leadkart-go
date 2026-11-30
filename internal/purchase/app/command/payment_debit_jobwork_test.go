@@ -217,7 +217,7 @@ func (w *world) sendHandler() command.SendJobWorkHandler {
 }
 
 func (w *world) receiveBackHandler() command.ReceiveJobWorkHandler {
-	return command.NewReceiveJobWorkHandler(w.uow, w.challans, w.materials, clock, newID)
+	return command.NewReceiveJobWorkHandler(w.uow, w.challans, w.materials, w.receipts, clock, newID)
 }
 
 func TestSendJobWorkHandler_MaterialLeavesStockAndTheChallanKeepsTheBalance(t *testing.T) {
@@ -274,4 +274,32 @@ func TestReceiveJobWorkHandler_ReturnedMaterialComesBackConsumedDoesNot(t *testi
 	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
 		Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 1}}})
 	require.ErrorIs(t, err, jobwork.ErrClosed)
+}
+
+// PUR-I9: a challan line carries the GST rate and the type of goods; a receipt carries the nature of the
+// job work and losses come off the balance (not back into stock). PUR-M10: a goods receipt named on it
+// must be the job worker's.
+func TestReceiveJobWorkHandler_ITC04FactsAndTheReceiptLink(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	worker := w.manufacturer(gstinKA)
+	carton := w.carton(1000)
+	sent, err := w.sendHandler().Handle(t.Context(), command.SendJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, JobWorkerID: worker.String(),
+		ChallanDate: fixedNow, Lines: []command.JobWorkLine{{MaterialID: carton.String(), QtySent: 400, ValuePaise: 80000}}})
+	require.NoError(t, err)
+	c := w.challans.Challans[sent.ChallanID]
+	require.Equal(t, 1200, c.Lines()[0].GSTRateBps, "the GST rate is stamped for ITC-04")
+	require.Equal(t, jobwork.GoodsInputs, c.Lines()[0].GoodsType)
+
+	h := w.receiveBackHandler()
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
+		ChallanRef: "JWC-2", NatureOfJobWork: "packing", GRNID: newID(), Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyLost: 5}}})
+	require.ErrorIs(t, err, command.ErrReceiptNotOfJobWorker)
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
+		ChallanRef: "JWC-2", NatureOfJobWork: "packing", Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 20, QtyLost: 5}}})
+	require.NoError(t, err)
+	c = w.challans.Challans[sent.ChallanID]
+	require.EqualValues(t, 375, c.Lines()[0].Balance())
+	require.Equal(t, "packing", c.Receipts()[0].NatureOfJobWork)
+	require.EqualValues(t, 620, w.materials.Materials[carton].OnHand(), "lost material does not come back")
 }

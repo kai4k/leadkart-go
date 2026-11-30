@@ -53,8 +53,8 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: InsertGoodsReceiptKey :exec
 -- One delivered line of a receipt; the primary key (tenant, supplier, challan, line) is the duplicate guard.
-INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key, goods_receipt_id, number_seq)
-VALUES ($1, $2, $3, $4, $5, $6);
+INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key, goods_receipt_id, number_seq, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: GoodsReceiptKeyBookedBy :one
 -- The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).

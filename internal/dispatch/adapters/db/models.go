@@ -894,12 +894,13 @@ type PurchaseGoodsReceipt struct {
 }
 
 type PurchaseGoodsReceiptKey struct {
-	TenantID       pgtype.UUID
-	SupplierID     pgtype.UUID
-	RefKey         string
-	LineKey        string
-	GoodsReceiptID pgtype.UUID
-	NumberSeq      int64
+	TenantID              pgtype.UUID
+	SupplierID            pgtype.UUID
+	RefKey                string
+	LineKey               string
+	GoodsReceiptID        pgtype.UUID
+	NumberSeq             int64
+	CreatedByMembershipID pgtype.UUID
 }
 
 type PurchaseJobworkChallan struct {

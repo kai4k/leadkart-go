@@ -589,29 +589,36 @@ type ChallanLineDto struct {
 	Description string `json:"description"`
 	HSN         string `json:"hsn"`
 	UQC         string `json:"uqc"`
+	GSTRateBps  int    `json:"gst_rate_bps"`
+	GoodsType   string `json:"goods_type"`
 	QtySent     int64  `json:"qty_sent"`
 	ValuePaise  int64  `json:"value_paise"`
 	QtyReturned int64  `json:"qty_returned"`
 	QtyConsumed int64  `json:"qty_consumed"`
+	QtyLost     int64  `json:"qty_lost"`
 	Balance     int64  `json:"balance"`
 }
 
-// ChallanReceiptLineDto is the part of a challan line a receipt takes back or books as consumed.
+// ChallanReceiptLineDto is the part of a challan line a receipt takes back, books as consumed, or books
+// as lost or wasted (ITC-04 table 5A).
 type ChallanReceiptLineDto struct {
 	LineNo      int   `json:"line_no"`
 	QtyReturned int64 `json:"qty_returned"`
 	QtyConsumed int64 `json:"qty_consumed"`
+	QtyLost     int64 `json:"qty_lost"`
 }
 
 // ChallanReceiptDto is one receipt against a challan.
 type ChallanReceiptDto struct {
-	ReceiptNo     int                     `json:"receipt_no"`
-	ReceivedOn    string                  `json:"received_on"`
-	ChallanRef    string                  `json:"challan_ref"`
-	Lines         []ChallanReceiptLineDto `json:"lines"`
-	FGDescription string                  `json:"fg_description"`
-	FGQty         int64                   `json:"fg_qty"`
-	GRNID         string                  `json:"grn_id,omitzero"`
+	ReceiptNo       int                     `json:"receipt_no"`
+	ReceivedOn      string                  `json:"received_on"`
+	ChallanRef      string                  `json:"challan_ref"`
+	ChallanDate     string                  `json:"challan_date"`
+	NatureOfJobWork string                  `json:"nature_of_job_work"`
+	Lines           []ChallanReceiptLineDto `json:"lines"`
+	FGDescription   string                  `json:"fg_description"`
+	FGQty           int64                   `json:"fg_qty"`
+	GRNID           string                  `json:"grn_id,omitzero"`
 }
 
 // ChallanDto is the wire shape of a job-work challan.
@@ -661,12 +668,16 @@ type ChallanRequest struct {
 
 // ChallanReceiptRequest is the body of POST /job-work/{id}/receipts.
 type ChallanReceiptRequest struct {
-	ReceivedOn    string                  `json:"received_on"`
-	ChallanRef    string                  `json:"challan_ref"`
-	Lines         []ChallanReceiptLineDto `json:"lines"`
-	FGDescription string                  `json:"fg_description"`
-	FGQty         int64                   `json:"fg_qty"`
-	GRNID         string                  `json:"grn_id"`
+	ReceivedOn string `json:"received_on"`
+	ChallanRef string `json:"challan_ref"`
+	// ChallanDate is the job worker's challan date (YYYY-MM-DD; absent = received_on); NatureOfJobWork
+	// what it did (ITC-04 table 5A).
+	ChallanDate     string                  `json:"challan_date,omitzero"`
+	NatureOfJobWork string                  `json:"nature_of_job_work,omitzero"`
+	Lines           []ChallanReceiptLineDto `json:"lines"`
+	FGDescription   string                  `json:"fg_description"`
+	FGQty           int64                   `json:"fg_qty"`
+	GRNID           string                  `json:"grn_id"`
 }
 
 // BalanceDto is what one job worker holds of one material.
@@ -701,6 +712,13 @@ type Itc04SentDto struct {
 	UQC         string `json:"uqc"`
 	Qty         int64  `json:"qty"`
 	ValuePaise  int64  `json:"value_paise"`
+	GSTRateBps  int    `json:"gst_rate_bps"`
+	// GoodsType is inputs or capital_goods; the rates are each head's rate in basis points.
+	GoodsType string `json:"goods_type"`
+	IGSTBps   int    `json:"igst_rate_bps"`
+	CGSTBps   int    `json:"cgst_rate_bps"`
+	SGSTBps   int    `json:"sgst_rate_bps"`
+	CessBps   int    `json:"cess_rate_bps"`
 }
 
 // Itc04ReceivedDto is one row of ITC-04 table 5A (goods received back from a job worker).
@@ -713,12 +731,16 @@ type Itc04ReceivedDto struct {
 	ReceiptNo   int    `json:"receipt_no"`
 	ReceivedOn  string `json:"received_on"`
 	ReceiptRef  string `json:"receipt_ref"`
-	LineNo      int    `json:"line_no"`
-	Description string `json:"description"`
-	HSN         string `json:"hsn"`
-	UQC         string `json:"uqc"`
-	QtyReturned int64  `json:"qty_returned"`
-	QtyConsumed int64  `json:"qty_consumed"`
+	// JobWorkerChallanDate is the date of the job worker's challan (receipt_ref).
+	JobWorkerChallanDate string `json:"job_worker_challan_date"`
+	NatureOfJobWork      string `json:"nature_of_job_work"`
+	LineNo               int    `json:"line_no"`
+	Description          string `json:"description"`
+	HSN                  string `json:"hsn"`
+	UQC                  string `json:"uqc"`
+	QtyReturned          int64  `json:"qty_returned"`
+	QtyConsumed          int64  `json:"qty_consumed"`
+	QtyLost              int64  `json:"qty_lost"`
 }
 
 // Itc04Dto is the return of goods sent to and received from job workers for a period.

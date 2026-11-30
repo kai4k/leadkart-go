@@ -221,16 +221,18 @@ func challanDto(v query.ChallanView) ChallanDto {
 	c := v.Challan
 	lines := make([]ChallanLineDto, 0, len(c.Lines()))
 	for _, l := range c.Lines() {
-		lines = append(lines, ChallanLineDto{LineNo: l.LineNo, MaterialID: l.MaterialID, Description: l.Description, HSN: l.HSN, UQC: l.UQC, QtySent: l.QtySent,
-			ValuePaise: l.ValuePaise, QtyReturned: l.QtyReturned, QtyConsumed: l.QtyConsumed, Balance: l.Balance()})
+		lines = append(lines, ChallanLineDto{LineNo: l.LineNo, MaterialID: l.MaterialID, Description: l.Description, HSN: l.HSN, UQC: l.UQC,
+			GSTRateBps: l.GSTRateBps, GoodsType: string(l.GoodsType), QtySent: l.QtySent, ValuePaise: l.ValuePaise, QtyReturned: l.QtyReturned,
+			QtyConsumed: l.QtyConsumed, QtyLost: l.QtyLost, Balance: l.Balance()})
 	}
 	receipts := make([]ChallanReceiptDto, 0, len(c.Receipts()))
 	for _, r := range c.Receipts() {
 		rl := make([]ChallanReceiptLineDto, 0, len(r.Lines))
 		for _, x := range r.Lines {
-			rl = append(rl, ChallanReceiptLineDto{LineNo: x.LineNo, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed})
+			rl = append(rl, ChallanReceiptLineDto{LineNo: x.LineNo, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed, QtyLost: x.QtyLost})
 		}
-		receipts = append(receipts, ChallanReceiptDto{ReceiptNo: r.ReceiptNo, ReceivedOn: day(r.ReceivedOn), ChallanRef: r.ChallanRef, Lines: rl,
+		receipts = append(receipts, ChallanReceiptDto{ReceiptNo: r.ReceiptNo, ReceivedOn: day(r.ReceivedOn), ChallanRef: r.ChallanRef,
+			ChallanDate: day(r.ChallanDate), NatureOfJobWork: r.NatureOfJobWork, Lines: rl,
 			FGDescription: r.FGDescription, FGQty: r.FGQty, GRNID: r.GRNID})
 	}
 	return ChallanDto{ID: c.ID().String(), Number: number(docnumber.KindJobWork, c.NumberSeq()), JobWorkerID: c.JobWorkerID(), JobWorkerName: v.JobWorkerName,
@@ -252,12 +254,14 @@ func itc04Dto(v query.Itc04) Itc04Dto {
 	out := Itc04Dto{From: day(v.From), To: day(v.To), Sent: make([]Itc04SentDto, 0, len(v.Sent)), Received: make([]Itc04ReceivedDto, 0, len(v.Received))}
 	for _, s := range v.Sent {
 		out.Sent = append(out.Sent, Itc04SentDto{ChallanNo: s.ChallanNo, ChallanDate: day(s.ChallanDate), GSTIN: s.GSTIN, StateCode: s.StateCode, JobWorker: s.JobWorker,
-			LineNo: s.LineNo, Description: s.Description, HSN: s.HSN, UQC: s.UQC, Qty: s.Qty, ValuePaise: s.ValuePaise})
+			LineNo: s.LineNo, Description: s.Description, HSN: s.HSN, UQC: s.UQC, Qty: s.Qty, ValuePaise: s.ValuePaise, GSTRateBps: s.GSTRateBps,
+			GoodsType: s.GoodsType, IGSTBps: s.Rates.IGSTBps, CGSTBps: s.Rates.CGSTBps, SGSTBps: s.Rates.SGSTBps})
 	}
 	for _, r := range v.Received {
 		out.Received = append(out.Received, Itc04ReceivedDto{ChallanNo: r.ChallanNo, ChallanDate: day(r.ChallanDate), GSTIN: r.GSTIN, StateCode: r.StateCode, JobWorker: r.JobWorker,
-			ReceiptNo: r.ReceiptNo, ReceivedOn: day(r.ReceivedOn), ReceiptRef: r.ReceiptRef, LineNo: r.LineNo, Description: r.Description, HSN: r.HSN, UQC: r.UQC,
-			QtyReturned: r.QtyReturned, QtyConsumed: r.QtyConsumed})
+			ReceiptNo: r.ReceiptNo, ReceivedOn: day(r.ReceivedOn), ReceiptRef: r.ReceiptRef, JobWorkerChallanDate: day(r.JobWorkerChallanDate),
+			NatureOfJobWork: r.NatureOfJobWork, LineNo: r.LineNo, Description: r.Description, HSN: r.HSN, UQC: r.UQC,
+			QtyReturned: r.QtyReturned, QtyConsumed: r.QtyConsumed, QtyLost: r.QtyLost})
 	}
 	return out
 }

@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -120,8 +122,9 @@ func (h SendJobWorkHandler) issue(ctx context.Context, cmd SendJobWorkCommand, n
 		if err != nil {
 			return nil, err
 		}
+		// the GST rate and the type of goods (packing material is an input) are stamped for ITC-04 table 4
 		out[i] = jobwork.LineInput{MaterialID: l.MaterialID, Description: facts.Name, HSN: facts.HSN, UQC: strings.ToUpper(facts.Unit),
-			QtySent: l.QtySent, ValuePaise: l.ValuePaise}
+			GSTRateBps: facts.GSTRateBps, GoodsType: jobwork.GoodsInputs, QtySent: l.QtySent, ValuePaise: l.ValuePaise}
 	}
 	return out, nil
 }
@@ -130,16 +133,23 @@ func (h SendJobWorkHandler) issue(ctx context.Context, cmd SendJobWorkCommand, n
 
 // ReceiveJobWorkCommand is the input of POST /job-work/{id}/receipts.
 type ReceiveJobWorkCommand struct {
-	TenantID      tenant.ID
-	Actor         membership.ID
-	ChallanID     jobwork.ID
-	ReceivedOn    time.Time
-	ChallanRef    string
-	Lines         []jobwork.ReceiptLine
-	FGDescription string
-	FGQty         int64
-	GRNID         string
+	TenantID   tenant.ID
+	Actor      membership.ID
+	ChallanID  jobwork.ID
+	ReceivedOn time.Time
+	ChallanRef string
+	// ChallanDate is the job worker's challan date (zero takes ReceivedOn); NatureOfJobWork what it did.
+	ChallanDate     time.Time
+	NatureOfJobWork string
+	Lines           []jobwork.ReceiptLine
+	FGDescription   string
+	FGQty           int64
+	// GRNID is the goods receipt that took the finished goods in, if any: one of the job worker's.
+	GRNID string
 }
+
+// ErrReceiptNotOfJobWorker — the goods receipt named on a job-work receipt is not the job worker's (422 receipt_mismatch).
+var ErrReceiptNotOfJobWorker = errors.New("purchase: the goods receipt is not the job worker's")
 
 // ReceiveJobWorkResult is empty: the answer is the resource, read by the caller (ADR 0074).
 type ReceiveJobWorkResult struct{}
@@ -150,22 +160,42 @@ type ReceiveJobWorkHandler struct {
 	uow       pg.TenantUnitOfWork
 	challans  jobwork.Repository
 	materials material.Repository
+	receipts  goodsreceipt.Repository
 	now       func() time.Time
 	newMoveID func() string
 }
 
 // NewReceiveJobWorkHandler wires the handler; newMoveID is required, now nil → time.Now.
-func NewReceiveJobWorkHandler(uow pg.TenantUnitOfWork, challans jobwork.Repository, materials material.Repository, now func() time.Time, newMoveID func() string) ReceiveJobWorkHandler {
+func NewReceiveJobWorkHandler(uow pg.TenantUnitOfWork, challans jobwork.Repository, materials material.Repository, receipts goodsreceipt.Repository, now func() time.Time, newMoveID func() string) ReceiveJobWorkHandler {
 	if newMoveID == nil {
 		panic("command: NewReceiveJobWorkHandler newMoveID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ReceiveJobWorkHandler{uow: uow, challans: challans, materials: materials, now: now, newMoveID: newMoveID}
+	return ReceiveJobWorkHandler{uow: uow, challans: challans, materials: materials, receipts: receipts, now: now, newMoveID: newMoveID}
 }
 
-// Handle books the receipt. Refusals: jobwork.ErrNotFound / ErrClosed / ErrOverReceived / ErrInvalid.
+// checkReceipt refuses a goods receipt link that does not exist or is not the job worker's (PUR-M10).
+func (h ReceiveJobWorkHandler) checkReceipt(ctx context.Context, tenantID tenant.ID, grnID, jobWorkerID string) error {
+	if grnID == "" {
+		return nil
+	}
+	g, err := h.receipts.GetByID(ctx, tenantID, goodsreceipt.ID(grnID))
+	if errors.Is(err, goodsreceipt.ErrNotFound) {
+		return ErrReceiptNotOfJobWorker
+	}
+	if err != nil {
+		return fmt.Errorf("receive job work: %w", err)
+	}
+	if g.SupplierID() != jobWorkerID {
+		return ErrReceiptNotOfJobWorker
+	}
+	return nil
+}
+
+// Handle books the receipt. Refusals: jobwork.ErrNotFound / ErrClosed / ErrOverReceived / ErrInvalid,
+// ErrReceiptNotOfJobWorker.
 func (h ReceiveJobWorkHandler) Handle(ctx context.Context, cmd ReceiveJobWorkCommand) (ReceiveJobWorkResult, error) {
 	if err := requireTenant("receive job work", cmd.TenantID); err != nil {
 		return ReceiveJobWorkResult{}, err
@@ -175,8 +205,11 @@ func (h ReceiveJobWorkHandler) Handle(ctx context.Context, cmd ReceiveJobWorkCom
 		back := map[string]int64{} // material id → returned quantity
 		var number int64
 		err := h.challans.UpdateByID(ctx, cmd.TenantID, cmd.ChallanID, func(c *jobwork.Challan) (bool, error) {
-			if err := c.ReceiveBack(jobwork.ReceiptInput{ReceivedOn: cmd.ReceivedOn, ChallanRef: cmd.ChallanRef, Lines: cmd.Lines,
-				FGDescription: cmd.FGDescription, FGQty: cmd.FGQty, GRNID: cmd.GRNID}, now); err != nil {
+			if err := h.checkReceipt(ctx, cmd.TenantID, cmd.GRNID, c.JobWorkerID()); err != nil {
+				return false, err
+			}
+			if err := c.ReceiveBack(jobwork.ReceiptInput{ReceivedOn: cmd.ReceivedOn, ChallanRef: cmd.ChallanRef, ChallanDate: cmd.ChallanDate,
+				NatureOfJobWork: cmd.NatureOfJobWork, Lines: cmd.Lines, FGDescription: cmd.FGDescription, FGQty: cmd.FGQty, GRNID: cmd.GRNID}, now); err != nil {
 				return false, err
 			}
 			number = c.NumberSeq()
