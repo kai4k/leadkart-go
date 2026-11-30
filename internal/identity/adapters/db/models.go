@@ -326,6 +326,8 @@ type IdentityPerson struct {
 	PasswordResetFailedAttempts int32
 	// When the pending password reset was requested (its email sent); a repeat inside person.PasswordResetResendInterval sends nothing. NULL when no reset is pending.
 	PasswordResetRequestedAt pgtype.Timestamptz
+	// The refresh-token family of the person's one signed-in device (one device at a time); an access token of any other family is refused with session_replaced. NULL until the first sign-in.
+	CurrentSessionID pgtype.UUID
 }
 
 // A person's saved look (palette, mode, dock, density, transparency). One row per person across all companies; never deleted.

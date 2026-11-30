@@ -124,7 +124,26 @@ func TestCheckSuperAdminPassword(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "min_length") || strings.Contains(err.Error(), "Ab1!cde") {
 		t.Fatalf("7 characters: error %v must list min_length and not the password", err)
 	}
-	if err := checkSuperAdminPassword("Ab1!cdef"); err != nil {
+	if err := checkSuperAdminPassword("Tq7!mzRw"); err != nil {
 		t.Fatalf("8 characters with four classes must pass: %v", err)
+	}
+	// "Ab1!cdef" is the alphabet run behind decorations inside (review PSR-M2).
+	if err := checkSuperAdminPassword("Ab1!cdef"); err == nil || !strings.Contains(err.Error(), "breach") {
+		t.Fatalf("Ab1!cdef: %v, want the common-password refusal", err)
+	}
+	// A password built on the operator's own name or email (context-specific words).
+	if err := checkSuperAdminPassword("Platform@2026", "ops@leadkart.in", "Platform", "SuperAdmin"); err == nil || !strings.Contains(err.Error(), "breach") {
+		t.Fatalf("Platform@2026 for Platform SuperAdmin: %v, want the refusal", err)
+	}
+	if err := checkSuperAdminPassword("LeadKart!Dev2026", "superadmin@leadkart.local", "Platform", "SuperAdmin"); err != nil {
+		t.Fatalf("the documented dev password with the default names must pass: %v", err)
+	}
+	// The breached and common password block of every other password set (ADR 0068 D13
+	// addendum): a composition-passing common password is refused, without naming it.
+	for _, common := range []string{"Welcome@123", "Admin@2026", "P@ssw0rd1!"} {
+		err := checkSuperAdminPassword(common)
+		if err == nil || strings.Contains(err.Error(), common) || !strings.Contains(err.Error(), "breach") {
+			t.Fatalf("%q: error %v, want the breached-password refusal without the password", common, err)
+		}
 	}
 }

@@ -41,20 +41,19 @@ func chainClaims(tenant, person string) *jwt.Claims {
 // it never matters inside a test, so the number of requests a route admits is
 // exactly its configured burst.
 //
-// The two routes that name an account have a pair limit (Login, PasswordResetRequest)
-// and a per-client ceiling (the *Client twins). Every request of the routes below
-// carries the same body, so it is one account for the pair limit, which trips first.
+// The two routes that name an account (Login, PasswordResetRequest) are limited per
+// person; every request below that carries the same body is one person. Refresh and
+// PasswordReset are limited per session / person by their handlers, so the chain does
+// not count them at all.
 func distinctBursts() config.RateLimitConfig {
 	slow := func(burst int) config.RouteLimit { return config.RouteLimit{PerMinute: 0.0001, Burst: burst} }
 	return config.RateLimitConfig{
-		Login:                      slow(2),
-		LoginClient:                slow(9),
-		Refresh:                    slow(3),
-		PasswordResetRequest:       slow(4),
-		PasswordResetRequestClient: slow(10),
-		PasswordReset:              slow(5),
-		EmailChangeConfirm:         slow(6),
-		TenantRegistration:         slow(7),
+		Login:                slow(2),
+		Refresh:              slow(3),
+		PasswordResetRequest: slow(4),
+		PasswordReset:        slow(5),
+		EmailChangeConfirm:   slow(6),
+		TenantRegistration:   slow(7),
 	}
 }
 
@@ -118,18 +117,14 @@ func (c builtChain) send(t *testing.T, method, path, remote, xff, bearer, comman
 	return w
 }
 
-// A route admits exactly its configured burst per client, and the first refusal
-// is 429 with Retry-After. A swapped pair of routes, a dropped RouteRateLimits
+// A per-address route admits exactly its configured burst per client, and the first
+// refusal is 429 with Retry-After. A swapped pair of routes, a dropped RouteRateLimits
 // option or a changed per-route number changes the count.
-func TestPublicChain_EachCredentialRouteAdmitsExactlyItsOwnBurst(t *testing.T) {
+func TestPublicChain_EachAddressLimitedRouteAdmitsExactlyItsOwnBurst(t *testing.T) {
 	t.Parallel()
 	want := map[string]int{
-		"/api/v1/auth/login":                  2,
-		"/api/v1/auth/refresh":                3,
-		"/api/v1/auth/request-password-reset": 4,
-		"/api/v1/auth/reset-password":         5,
-		"/api/v1/auth/confirm-email-change":   6,
-		"/api/v1/tenants":                     7,
+		"/api/v1/auth/confirm-email-change": 6,
+		"/api/v1/tenants":                   7,
 	}
 	for path, burst := range want {
 		t.Run(path, func(t *testing.T) {
@@ -149,6 +144,40 @@ func TestPublicChain_EachCredentialRouteAdmitsExactlyItsOwnBurst(t *testing.T) {
 				t.Fatalf("another client = %d, want 200", w.Code)
 			}
 		})
+	}
+}
+
+// Owner decision 2026-11-29: no per-address limit counts the four credential routes,
+// the global anonymous one included. Under the production limits, 200 people behind one
+// office address each sign in and ask for a reset, and 200 refreshes and reset
+// confirmations pass the chain (their handlers limit them per session / person).
+func TestPublicChain_TheCredentialRoutesMeetNoAddressLimit(t *testing.T) {
+	t.Parallel()
+	c := newChainFrom(t, chainConfig("none"), nil)
+	const office = "203.0.113.5:4000"
+	for i := range 200 {
+		rep := loginAs("rep" + strconv.Itoa(i) + "@example.com")
+		for _, path := range []string{"/api/v1/auth/login", "/api/v1/auth/request-password-reset"} {
+			if w := c.send(t, http.MethodPost, path, office, "", "", "", rep); w.Code != http.StatusOK {
+				t.Fatalf("rep %d on %s = %d, want it through to the handler", i, path, w.Code)
+			}
+		}
+		for _, path := range []string{"/api/v1/auth/refresh", "/api/v1/auth/reset-password"} {
+			if w := c.do(t, http.MethodPost, path, office, "", "", ""); w.Code != http.StatusOK {
+				t.Fatalf("request %d on %s = %d, want it through to the handler", i, path, w.Code)
+			}
+		}
+	}
+	// The global anonymous limiter still holds every other anonymous route.
+	refused := false
+	for range 200 {
+		if w := c.do(t, http.MethodGet, "/api/v1/anything-else", office, "", "", ""); w.Code == http.StatusTooManyRequests {
+			refused = true
+			break
+		}
+	}
+	if !refused {
+		t.Fatal("the global per-address limiter no longer holds the other anonymous routes")
 	}
 }
 
@@ -188,30 +217,31 @@ func TestPublicChain_ResetRequestOverTheLimitAdvertisesTheResendPause(t *testing
 // user cannot reach another's bucket by writing a hop to the left.
 func TestPublicChain_TheTrustedProxyListIsWired(t *testing.T) {
 	t.Parallel()
-	const login = "/api/v1/auth/login"
+	const route = "/api/v1/auth/confirm-email-change" // per address, burst 6
+	const burst = 6
 	c := newChain(t, "10.0.0.0/8", nil)
-	for i := range 2 {
-		if w := c.do(t, http.MethodPost, login, "10.0.0.5:4000", "198.51.100.1", "", ""); w.Code != http.StatusOK {
+	for i := range burst {
+		if w := c.do(t, http.MethodPost, route, "10.0.0.5:4000", "198.51.100.1", "", ""); w.Code != http.StatusOK {
 			t.Fatalf("user A request %d = %d", i+1, w.Code)
 		}
 	}
-	if w := c.do(t, http.MethodPost, login, "10.0.0.5:4000", "198.51.100.1", "", ""); w.Code != http.StatusTooManyRequests {
+	if w := c.do(t, http.MethodPost, route, "10.0.0.5:4000", "198.51.100.1", "", ""); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("user A over the burst = %d, want 429", w.Code)
 	}
-	if w := c.do(t, http.MethodPost, login, "10.0.0.5:4000", "198.51.100.2", "", ""); w.Code != http.StatusOK {
+	if w := c.do(t, http.MethodPost, route, "10.0.0.5:4000", "198.51.100.2", "", ""); w.Code != http.StatusOK {
 		t.Fatalf("user B behind the same BFF = %d, want 200 (own bucket)", w.Code)
 	}
 	// A hop the client wrote itself, left of the one the BFF appended, moves nothing.
-	if w := c.do(t, http.MethodPost, login, "10.0.0.5:4000", "garbage, 198.51.100.1", "", ""); w.Code != http.StatusTooManyRequests {
+	if w := c.do(t, http.MethodPost, route, "10.0.0.5:4000", "garbage, 198.51.100.1", "", ""); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("user A with junk written to the left = %d, want 429 (still A's bucket)", w.Code)
 	}
 	// An untrusted peer's header is not believed.
-	for i := range 2 {
-		if w := c.do(t, http.MethodPost, login, "203.0.113.9:4000", "198.51.100.77", "", ""); w.Code != http.StatusOK {
+	for i := range burst {
+		if w := c.do(t, http.MethodPost, route, "203.0.113.9:4000", "198.51.100.77", "", ""); w.Code != http.StatusOK {
 			t.Fatalf("untrusted peer request %d = %d", i+1, w.Code)
 		}
 	}
-	if w := c.do(t, http.MethodPost, login, "203.0.113.9:4000", "198.51.100.78", "", ""); w.Code != http.StatusTooManyRequests {
+	if w := c.do(t, http.MethodPost, route, "203.0.113.9:4000", "198.51.100.78", "", ""); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("untrusted peer rotating its header = %d, want 429 (keyed by its socket address)", w.Code)
 	}
 }
@@ -221,10 +251,10 @@ func TestPublicChain_TheTrustedProxyListIsWired(t *testing.T) {
 func TestPublicChain_ATrustedPeerWithoutAHeaderIsKeyedByThePeer(t *testing.T) {
 	t.Parallel()
 	c := newChain(t, "10.0.0.0/8", nil)
-	for range 2 {
-		c.do(t, http.MethodPost, "/api/v1/auth/login", "10.0.0.5:4000", "", "", "")
+	for range 6 {
+		c.do(t, http.MethodPost, "/api/v1/auth/confirm-email-change", "10.0.0.5:4000", "", "", "")
 	}
-	if w := c.do(t, http.MethodPost, "/api/v1/auth/login", "10.0.0.5:4000", "", "", ""); w.Code != http.StatusTooManyRequests {
+	if w := c.do(t, http.MethodPost, "/api/v1/auth/confirm-email-change", "10.0.0.5:4000", "", "", ""); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("= %d, want 429 on the shared peer bucket", w.Code)
 	}
 }
@@ -285,65 +315,35 @@ func loginAs(addr string) string {
 	return `{"email":` + strconv.Quote(addr) + `,"password":"Wrong-Password-1!"}`
 }
 
-// Owner decision 2026-11-29: sign-in and the reset request are limited per (client,
-// account) under a per-client ceiling. Colleagues behind one office address each have
-// their own bucket; one account from another address has its own too.
-func TestPublicChain_AccountRoutesCountEachClientAndAccount(t *testing.T) {
+// Owner decision 2026-11-29: sign-in and the reset request are limited per person, from
+// every address together. Colleagues behind one office address each have their own
+// bucket; one person's tries from many addresses share one.
+func TestPublicChain_AccountRoutesCountEachPersonFromEveryAddress(t *testing.T) {
 	t.Parallel()
-	for path, pair := range map[string]int{"/api/v1/auth/login": 2, "/api/v1/auth/request-password-reset": 4} {
+	for path, burst := range map[string]int{"/api/v1/auth/login": 2, "/api/v1/auth/request-password-reset": 4} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			c := newChain(t, "10.0.0.0/8", nil)
-			const office, home = "198.51.100.1", "198.51.100.2"
-			for i := 1; i <= pair; i++ {
-				if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", office, "", "", loginAs("alice@example.com")); w.Code != http.StatusOK {
+			const office = "198.51.100.1"
+			for i := 1; i <= burst; i++ {
+				from := "198.51.100." + strconv.Itoa(10+i) // a new address each try
+				if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", from, "", "", loginAs("alice@example.com")); w.Code != http.StatusOK {
 					t.Fatalf("alice try %d = %d, want 200", i, w.Code)
 				}
 			}
 			if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", office, "", "", loginAs("Alice@Example.com")); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
-				t.Fatalf("alice over her pair = %d, want 429 with Retry-After", w.Code)
+				t.Fatalf("alice over her burst from yet another address = %d, want 429 with Retry-After", w.Code)
 			}
 			if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", office, "", "", loginAs("bob@example.com")); w.Code != http.StatusOK {
-				t.Fatalf("bob behind the same office address = %d, want 200 (own pair)", w.Code)
-			}
-			if w := c.send(t, http.MethodPost, path, "10.0.0.5:4000", home, "", "", loginAs("alice@example.com")); w.Code != http.StatusOK {
-				t.Fatalf("alice from another address = %d, want 200 (own pair)", w.Code)
+				t.Fatalf("bob behind the same office address = %d, want 200 (own bucket)", w.Code)
 			}
 		})
 	}
 }
 
-// Many accounts from one address meet the per-client ceiling (credential stuffing); a
-// body that names no account is counted by the ceiling alone.
-func TestPublicChain_AccountRoutesHaveAPerClientCeiling(t *testing.T) {
-	t.Parallel()
-	for path, ceiling := range map[string]int{"/api/v1/auth/login": 9, "/api/v1/auth/request-password-reset": 10} {
-		for name, body := range map[string]func(i int) string{
-			"many accounts":  func(i int) string { return loginAs("user" + strconv.Itoa(i) + "@example.com") },
-			"malformed body": func(int) string { return `not json` },
-		} {
-			t.Run(path+" "+name, func(t *testing.T) {
-				t.Parallel()
-				c := newChain(t, "none", nil)
-				for i := range ceiling {
-					if w := c.send(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "", body(i)); w.Code != http.StatusOK {
-						t.Fatalf("request %d of %d = %d, want 200", i+1, ceiling, w.Code)
-					}
-				}
-				if w := c.send(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "", body(ceiling)); w.Code != http.StatusTooManyRequests {
-					t.Fatalf("request %d = %d, want 429 from the ceiling", ceiling+1, w.Code)
-				}
-				if w := c.send(t, http.MethodPost, path, "203.0.113.6:4000", "", "", "", body(ceiling)); w.Code != http.StatusOK {
-					t.Fatalf("another address = %d, want 200", w.Code)
-				}
-			})
-		}
-	}
-}
-
-// Under the production limits one person's wrong passwords from one address meet the
-// lockout before the limiter: MaxFailedLogins + 2 tries pass the chain, for a known
-// and an unknown account alike, before the first 429.
+// Under the production limits one person's wrong passwords meet the lockout before the
+// limiter: MaxFailedLogins + 2 tries pass the chain, for a known and an unknown account
+// alike, from any mix of addresses, before the first 429.
 func TestPublicChain_TheProductionSignInLimitLetsAPersonReachTheLockout(t *testing.T) {
 	t.Parallel()
 	c := newChainFrom(t, chainConfig("none"), nil)
@@ -352,17 +352,18 @@ func TestPublicChain_TheProductionSignInLimitLetsAPersonReachTheLockout(t *testi
 	}
 	for _, addr := range []string{"known@example.com", "nobody-ever@example.com"} {
 		for i := 1; i <= person.MaxFailedLogins+2; i++ {
-			if w := c.send(t, http.MethodPost, "/api/v1/auth/login", "203.0.113.5:4000", "", "", "", loginAs(addr)); w.Code != http.StatusOK {
+			from := "203.0.113." + strconv.Itoa(i) + ":4000"
+			if w := c.send(t, http.MethodPost, "/api/v1/auth/login", from, "", "", "", loginAs(addr)); w.Code != http.StatusOK {
 				t.Fatalf("%s try %d = %d, want it through to the handler", addr, i, w.Code)
 			}
 		}
-		if w := c.send(t, http.MethodPost, "/api/v1/auth/login", "203.0.113.5:4000", "", "", "", loginAs(addr)); w.Code != http.StatusTooManyRequests {
+		if w := c.send(t, http.MethodPost, "/api/v1/auth/login", "203.0.113.99:4000", "", "", "", loginAs(addr)); w.Code != http.StatusTooManyRequests {
 			t.Fatalf("%s try %d = %d, want 429", addr, person.MaxFailedLogins+3, w.Code)
 		}
 	}
 }
 
-// The pair limit's account key derives from the server secret; with none the chain
+// The person limit's account key derives from the server secret; with none the chain
 // does not build (no unkeyed or plain email key is ever used instead).
 func TestBuildPublicChain_RefusesToKeyAccountsWithoutAServerSecret(t *testing.T) {
 	t.Parallel()

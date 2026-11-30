@@ -66,6 +66,16 @@ var ErrExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "token expir
 // revoked with [RevokeReasonAbsoluteTTL] as a side effect.
 var ErrSessionExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "session reached its absolute lifetime")
 
+// ErrSessionReplaced accompanies [ErrRevoked] (both match errors.Is) when the family
+// was revoked because its person signed in on another device (one device at a time,
+// owner decision 2026-11-29; reason [RevokeReasonSessionReplaced]). The refresh answer
+// names it, so the device that was signed out can say why.
+var ErrSessionReplaced = errs.New(errs.KindUnauthenticated, "refreshtoken", "the person signed in on another device")
+
+// RevokeReasonSessionReplaced is the revocation reason of a family whose person signed
+// in on another device: the newer sign-in is the person's one session.
+const RevokeReasonSessionReplaced = "session_replaced"
+
 // RevokeReasonAbsoluteTTL is the revocation reason of a family that outlived its
 // absolute lifetime.
 const RevokeReasonAbsoluteTTL = "absolute_ttl"
@@ -351,6 +361,9 @@ type RotationParams struct {
 func (f *Family) RotateWithGrace(rp RotationParams) (RotationOutcome, error) {
 	presentedHash, candidateSuccessor, ttl, graceWindow := rp.Presented, rp.Candidate, rp.TTL, rp.GraceWindow
 	if f.IsRevoked() {
+		if f.revokeReason == RevokeReasonSessionReplaced {
+			return 0, fmt.Errorf("%w (%w)", ErrRevoked, ErrSessionReplaced)
+		}
 		return 0, fmt.Errorf("%w", ErrRevoked)
 	}
 	if candidateSuccessor.IsZero() {

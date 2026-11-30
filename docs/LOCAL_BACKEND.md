@@ -28,13 +28,10 @@ LEADKART_HTTP__TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16,127.0.0.1/32,::1/128
 # Relaxed limits so Playwright runs from one address do not throttle themselves (section 6).
 LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE=600
 LEADKART_RATE_LIMIT__LOGIN__BURST=200
-LEADKART_RATE_LIMIT__LOGIN_CLIENT__PER_MINUTE=600
-LEADKART_RATE_LIMIT__LOGIN_CLIENT__BURST=200
 LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE=1200
 LEADKART_RATE_LIMIT__REFRESH__BURST=200
 LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE=60
 LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST=30
-LEADKART_ARGON2__MAX_PER_CLIENT=8
 LEADKART_ARGON2__QUEUE_TIMEOUT=10s
 # Idle timeout: a session not refreshed for this long ends (default 24h, the owner's ruling
 # of 2026-11-21; the web refreshes whenever its 10-minute access token runs out, so only a
@@ -231,25 +228,31 @@ works against this stack; it registers its own throwaway tenant each time.
 Everything from one machine is one client address (the BFF sends the browser's address, and
 local browsers are all `127.0.0.1` or `::1`), so parallel workers share every per-client budget.
 The `.env` block in section 1 relaxes what can be relaxed, with values that pass validation
-(rate: `PER_MINUTE` finite and above 0, `BURST` 1..1000; Argon2: `MAX_PER_CLIENT` 1..16,
-`QUEUE_TIMEOUT` 100ms..30s):
+(rate: `PER_MINUTE` finite and above 0, `BURST` 1..1000; Argon2: `QUEUE_TIMEOUT`
+100ms..30s). The Argon2 gate no longer bounds a client address (it bounds one check per
+person, `MAX_PER_PERSON`, default 1), so parallel workers signing in different personas from
+one machine share only the process-wide slots; a `LEADKART_ARGON2__MAX_PER_CLIENT` line left
+in an older `docker/.env` is ignored, delete it:
 
 | Setting | Default | Local value | Why |
 |---|---|---|---|
-| `LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE` / `BURST` | 6 / 12 (per address and account) | 600 / 200 | a test signs one persona in many times |
-| `LEADKART_RATE_LIMIT__LOGIN_CLIENT__PER_MINUTE` / `BURST` | 300 / 60 (per address, every account) | 600 / 200 | every test signs in, from one address |
-| `LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE` / `BURST` | 300 / 60 | 1200 / 200 | silent refresh |
+| `LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE` / `BURST` | 6 / 12 (per person, any address) | 600 / 200 | a test signs one persona in many times |
+| `LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE` / `BURST` | 30 / 20 (per session) | 1200 / 200 | silent refresh |
 | `LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE` / `BURST` | 5 / 5 (per person) | 60 / 30 | the persona set-up rotates passwords |
-| `LEADKART_ARGON2__MAX_PER_CLIENT` | 2 slots (+ up to 8 waiting) | 8 | parallel workers sign in at once |
 | `LEADKART_ARGON2__QUEUE_TIMEOUT` | 2s | 10s | a waiting sign-in is served instead of `503 service_busy` |
 
 Effect observed with these values: 40 consecutive logins from the host all answered `200`.
-Sign-in counts per (address, account) under a per-address ceiling (ADR 0068 D11 addendum),
-so relax `LOGIN` and `LOGIN_CLIENT` together: a `docker/.env` that relaxes only `LOGIN` still
-boots, but every sign-in from the host then meets the default ceiling (300 a minute, burst 60).
+Sign-in, the reset request and reset-password count per person, refresh per session, and no
+per-address limit counts these four routes (owner decision 2026-11-29, ADR 0068 D11
+addendum 2), so the host's single address no longer throttles a test run that signs in many
+personas. A `LEADKART_RATE_LIMIT__LOGIN_CLIENT__*` or `__PASSWORD_RESET_REQUEST_CLIENT__*`
+line left in an older `docker/.env` is ignored; delete it.
 With the defaults, ten wrong passwords for one persona reach the `423` lock before any `429`.
-The api refuses to boot when either login bucket's burst is under 12 or it cannot refill its
+The api refuses to boot when the login bucket's burst is under 12 or it cannot refill its
 burst within the 15-minute lock (`PER_MINUTE` × 15 ≥ `BURST`).
+One device at a time (ADR 0068 D15): a persona's sign-in ends that persona's other session, so
+two browser contexts signed in as the same persona sign each other out; a test that needs two
+views of one persona opens two pages of ONE context (the same device).
 Other per-route limits (password reset request,
 reset, email-change confirm, tenant registration) keep their defaults; the same
 `LEADKART_RATE_LIMIT__<ROUTE>__PER_MINUTE` / `__BURST` variables are passed through for
@@ -340,6 +343,6 @@ free again after `docker:down`.
 | login answers `403 tenant_not_active` (right password) | owner ruling 2026-11-21: only an ACTIVE company's members sign in. The company is `pending`; a refresh answers `401 refresh_rejected` with `reason: tenant_not_active`. A company registered through `POST /tenants` is created active, so the persona flow in section 5 signs in as before. **A dev database created before this change holds tenants registered as `pending`**: migration `20261121000002_identity_pending_tenants_active` activates them on the next `task docker:up:full` (the `migrate` service), so nothing to do; if you stopped before migrating, run it, or `POST /tenants/{id}/activate` as the SuperAdmin | activate the company (`POST /tenants/{id}/activate`), as the SuperAdmin |
 | `POST /tenants/{id}/activate` answers 200 (the tenant, unchanged) for a company you just registered | it is already active (registration creates it active): activating an active company changes nothing, no event | none |
 | login answers `429` | the per-route or the global (10/s, burst 60) limit | section 6 |
-| login answers `503 service_busy` | the Argon2 gate: a wait ran out or a client's line of 8 was full | raise `MAX_PER_CLIENT` / `QUEUE_TIMEOUT` (section 6) |
+| login answers `503 service_busy` | the Argon2 gate: a wait ran out, or one persona's line of 8 was full (many parallel sign-ins of the SAME persona) | raise `QUEUE_TIMEOUT` (section 6), or sign the persona in once and reuse the session |
 | every user is throttled together | trusted proxies unset or not matching: all clients share the gateway address | section 2: check `trusted proxies in effect` in the api log and the WARN about an unusable header |
 | `jq: command not found` | not installed on this machine | the commands here use `sed` only |

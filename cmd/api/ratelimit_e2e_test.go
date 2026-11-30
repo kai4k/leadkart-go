@@ -36,12 +36,12 @@ func TestE2E_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
 		Logger: silentLogger(), IdempotencyStore: idempotency.NewPostgresStore(f.Pool), Now: time.Now,
 		IPRateLimit:     httpmw.LimiterConfig{RatePerSecond: 100, Burst: 100},
 		TrustedProxies:  trusted,
-		RouteRateLimits: httpmw.RouteRateLimits{"POST /api/v1/auth/login": {RatePerSecond: 0.001, Burst: 3}},
+		RouteRateLimits: httpmw.RouteRateLimits{"POST /api/v1/auth/confirm-email-change": {RatePerSecond: 0.001, Burst: 3}},
 	})
 	srv := httptest.NewServer(chain(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })))
 	t.Cleanup(srv.Close)
 	post := func(client string) int {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/auth/login", strings.NewReader(`{}`))
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/auth/confirm-email-change", strings.NewReader(`{}`))
 		req.Header.Set("X-Forwarded-For", client)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {

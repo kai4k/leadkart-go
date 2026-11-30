@@ -549,6 +549,58 @@ Two platform reads named a company by id only, so the web read the whole company
 | `GET /platform/persons/{personId}/memberships` | Each membership (`UserDto`) has `tenant_display_name` and `tenant_slug` beside `tenant_id`. Both are omitted when the company is not found (never for a real membership). On every other route returning a `UserDto` they stay absent. | `200` (unchanged) | Read the company name off the row (the "Open company" entry posts `tenant_slug`); drop the whole-directory read. |
 | `GET /platform/audit/access` | Each entry (`PlatformAccessDto`) has `tenant_display_name` beside `tenant_id`; omitted when the company is unknown. The `tenant` filter is unchanged. | `200` (unchanged) | Read the name off the row; the company filter picks a company through `GET /platform/tenants?q=`. |
 
+## 4ac. The credential routes are limited per person, never per address (branch `feat/person-level-signin`, after 4ab; owner decision 2026-11-29)
+
+Supersedes the per-address parts of 4z. The owner: "I do not want this limit [per network address]. Do this check on person level." No per-address limit counts sign-in, the reset request, refresh or reset-password any more, the global anonymous per-address limiter included, so an office or a carrier's shared address signs in any number of people (ADR 0068 D11 addendum 2). The `429` is the same `rate_limited` body with `Retry-After`; no answer changes shape.
+
+| Route | Limit now | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/login` | Per person (the keyed hash of the email, as in 4z), from every address together: 12 tries in a row, then 6 a minute; ten wrong passwords always reach `423` first. | `429` only for one person's own tries | Nothing. Many personas signing in from one test host no longer meet a `429`. |
+| `POST /auth/request-password-reset` | Per person: 5 a minute, burst 5 (resend pause at most 12 s), plus the one-email-a-minute rule of 4aa. | `204`, `429` | Nothing. |
+| `POST /auth/refresh` | Per session (the refresh-token family the token belongs to): 30 a minute, burst 20. | `429 rate_limited` + `Retry-After` (new on this route) | Treat a `429` from refresh like the proxy's other `429`s: keep the session, retry after `Retry-After`; never clear the session on it. |
+| `POST /auth/reset-password` | Per person (the one a live reset token names): 10 a minute, burst 10, before any password work. A token that names no live reset is refused as before and spends nothing. | `429` (as before, now per person) | Nothing. |
+
+`LEADKART_RATE_LIMIT__LOGIN_CLIENT__*` and `__PASSWORD_RESET_REQUEST_CLIENT__*` no longer exist (pre-launch, no shim); remove them from a local `docker/.env`.
+
+## 4ad. One device at a time (branch `feat/person-level-signin`, after 4ac; owner decision 2026-11-29)
+
+The owner: "1 person can login from 1 device at a time only. If he tries to sign in from other device sign out from other one." A successful sign-in ends every other session of that person at once (ADR 0068 D15). Tabs of one browser share the BFF's cookies, so they are one device and are unaffected.
+
+| Route / where | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/login` | A `200` also ends the person's other session: its refresh family is revoked (reason `session_replaced`) and its access tokens stop working immediately. | `200` (unchanged shape) | Nothing on the device that signed in. |
+| Any authenticated route | An access token of a session a later sign-in ended answers `401` with `error: "session_replaced"` and `WWW-Authenticate: Bearer realm="leadkart"`, on its very next request (not when it expires). Distinct from `stale_token` (refresh and carry on) and `unauthenticated`. A token without `family_id` is `401 unauthenticated`. | `401 session_replaced` (new code) | Do NOT refresh on it (the refresh is refused too): clear the session and send the person to sign-in with the message "You were signed out because you signed in on another device." Same handling in SSR loads and in the proxy. |
+| `POST /auth/refresh` | A refresh token of an ended session answers `401 refresh_rejected` with `reason: "session_replaced"`. | `401` with the new `reason` | Clear the session; same message as above. |
+| `POST /platform/impersonation/sessions` | The scoped token carries the operator's own `family_id`: when the operator signs in on another device, the impersonation token answers `401 session_replaced` too. | unchanged | Nothing new: the same `session_replaced` handling. |
+| Tests | Two browser contexts signed in as one person sign each other out. | — | A test that needs two views of one person uses two pages of ONE context (one device), or two people. |
+
+Events: `identity.person_session_started.v1` (new, platform-scoped: `person_id`, `session_id`, `previous_session_id`); each ended device also gets the existing `identity.refresh_token_family_revoked.v1` with `reason: "session_replaced"`.
+
+## 4ae. The breached and common password block at every password set (branch `feat/person-level-signin`, after 4ad; ADR 0068 D13 addendum)
+
+The compensating control for 4ac (no per-address limit means password spraying is bounded per person only). NIST SP 800-63B §5.1.1.2: every password set refuses a breached or common password, now including the administrator-chosen temporary passwords. A password is refused when it is a listed password, or a listed common word (password, welcome, admin, pharma, leadkart, india, common names and places...) behind a trailing run of digits and symbols or in leetspeak (`Welcome@123`, `Pharma@123`, `P@ssw0rd1!`), or a repeated character or an alphabet / keyboard run (`Aaaaaaa1!`, `Abcdefg1!`). No network call.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /users` (create a member) | The temporary password is checked against the list. | `422 password_breached` (new on this route) | Show the existing `password_breached` copy on the initial-password field. |
+| `POST /tenants` (operator registration) | The first admin's temporary password is checked against the list. | `422 password_breached` (new on this route) | Same. |
+| `POST /auth/change-password`, `POST /auth/reset-password` | The list is stronger (the decoration and leetspeak rules). | `422 password_breached` (unchanged code) | Nothing. Test passwords like `Password@123` are now refused. |
+
+Login never consults the list: a weak stored password still signs in and is replaced at the next set.
+
+## 4af. Security review fixes of the person-level sign-in (branch `feat/person-level-signin`, after 4ae; review PSR, owner decision 2026-11-29 "Edge guard at launch")
+
+No new route or response shape. The edge (ingress or WAF) in front of the WEB origin is the only volumetric bound on sign-in and a blocking launch gate (production checklist L1); it covers the BFF's form actions `POST /signin`, `POST /forgot-password`, `POST /reset-password`, `POST /must-change-password`, `POST /settings/account/security?/changePassword`, plus a general per-address rate on every path, because the BFF's refresh runs on ANY request carrying an `lk_refresh` cookie. Never put an address limit between the BFF and Go.
+
+| Route | What changed | Answers | Web must do |
+|---|---|---|---|
+| `POST /auth/logout`, `DELETE /auth/sessions/{familyId}` (this device), `DELETE /auth/sessions` (everything) | The person's current session ends with the revoke: the signed-out access token answers `401 session_replaced` on its very next request, not at its expiry. `DELETE /auth/sessions` with `except_current: true` keeps this device. | unchanged (`204` / `200`) | After a sign-out, do not reuse the access cookie: clear it (the BFF already does). A call made with it answers `401 session_replaced`; handle it like any `session_replaced`. |
+| `POST /auth/refresh` | The per-session budget (30 a minute, burst 20) is keyed by the session's person (one device at a time, so the same budget). | unchanged | Nothing. |
+| `POST /auth/refresh`, `POST /auth/reset-password`, `POST /auth/logout`, `POST /auth/confirm-email-change` | A token longer than 128 characters (every minted one is 43) is refused as unknown before it is hashed. | the route's unknown-token answer | Nothing. |
+| Every password set (`POST /users`, `POST /tenants`, change, reset) | The list also refuses decorations in front or inside and a doubled word (`@123Password`, `Pass@word1`, `PasswordPassword1!`), and a password built on the person's own first or last name or email (`Aman@2026` for Aman). | `422 password_breached` | Show the `password_breached` copy on the password field (create user: `password`; register tenant: `admin_password`). |
+
+Events: `identity.person_session_ended.v1` (new, platform-scoped: `person_id`, `session_id`). Metrics: `leadkart.identity.argon2.in_use`, `.waiting`, `.busy`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

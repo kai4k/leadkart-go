@@ -217,6 +217,46 @@ func TestPersonRepository_UpdateByID_PasswordResetRequestedAtRoundTrip(t *testin
 	}
 }
 
+// SQL-contract: the person's one current session (current_session_id; one device at a
+// time) is written by StartSession, read back by every load (the login's email lookup
+// included), and replaced by the next start; a new person has none (NULL).
+//
+// arch-test:parallel-safe — shared pgtest container; the test owns its person (a
+// unique email) and touches no other row. No TruncateAll, no cross-tenant scan, no
+// process-global mutation.
+func TestPersonRepository_UpdateByID_CurrentSessionRoundTrip(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
+	ctx := t.Context()
+
+	p := newPerson(t, "one-device@example.test")
+	if err := repo.Add(ctx, p); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if got, err := repo.GetByID(ctx, p.ID()); err != nil || !got.CurrentSession().IsZero() {
+		t.Fatalf("a new person: session %q (%v), want none", got.CurrentSession(), err)
+	}
+	for _, s := range []person.SessionID{"0190a000-0000-7000-8000-00000000f0a1", "0190a000-0000-7000-8000-00000000f0a2"} {
+		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+			return true, p2.StartSession(s, testNow)
+		}); err != nil {
+			t.Fatalf("StartSession %s: %v", s, err)
+		}
+		byID, err := repo.GetByID(ctx, p.ID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		byEmail, err := repo.GetByEmail(ctx, p.Email())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if byID.CurrentSession() != s || byEmail.CurrentSession() != s {
+			t.Fatalf("read back %q / %q, want %q", byID.CurrentSession(), byEmail.CurrentSession(), s)
+		}
+	}
+}
+
 // SQL-contract: password_hash (long Argon2id PHC text) + security_stamp
 // (UUID) survive UPDATE → SELECT round-trip via the pgx driver. The
 // in-memory fake covers stamp rotation logic; this test pins down the

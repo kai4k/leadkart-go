@@ -2,6 +2,8 @@ package command
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -543,6 +545,9 @@ func (h LoginHandler) openSession(ctx context.Context, v verifiedLogin, membersh
 		if err := h.families.Add(ctx, family); err != nil {
 			return fmt.Errorf("login: persist family: %w", err)
 		}
+		if err := h.replaceSession(ctx, id, family.ID()); err != nil {
+			return err
+		}
 		stamp, mustChange = cur.SecurityStamp().String(), cur.MustChangePassword()
 		return nil
 	})
@@ -560,6 +565,33 @@ func (h LoginHandler) openSession(ctx context.Context, v verifiedLogin, membersh
 		return "", false, err
 	}
 	return stamp, mustChange, nil
+}
+
+// replaceSession makes the new family the person's one session and ends every other
+// one (owner decision 2026-11-29: "1 person can login from 1 device at a time only. If
+// he tries to sign in from other device sign out from other one."). In the session
+// transaction, after the family insert: the person row (already locked by the clear,
+// NO KEY UPDATE) records the session, which evicts the cached session guard after the
+// commit, so every access token of the other sessions answers 401 session_replaced on
+// its very next request; then their refresh families are revoked (reason
+// session_replaced, one outbox event and audit row each). Lock order person → family
+// rows, as the credential changes take them. Two sign-ins of one person serialise on
+// the clear's person lock, so the one that commits last is the one session left: the
+// last sign-in wins, deterministically.
+func (h LoginHandler) replaceSession(ctx context.Context, id person.ID, session refreshtoken.FamilyID) error {
+	now := h.now()
+	if err := h.persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
+		if err := p.StartSession(person.SessionID(session), now); err != nil {
+			return false, err
+		}
+		return true, nil
+	}); err != nil {
+		return fmt.Errorf("login: start session: %w", err)
+	}
+	if err := revokeFamilies(ctx, h.families, id, session, refreshtoken.RevokeReasonSessionReplaced, now); err != nil {
+		return fmt.Errorf("login: end the other sessions: %w", err)
+	}
+	return nil
 }
 
 // clearAttempt is the first step of the session transaction: the right password
@@ -716,8 +748,10 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 		return verifiedLogin{}, fmt.Errorf("login: resolve auth routing: %w", err)
 	}
 
-	// The attempt's slot, before anything is written (see acquireSlot).
-	release, err := h.acquireSlot(ctx)
+	// The attempt's slot, before anything is written (see acquireSlot). The gate bounds
+	// password work per person, never per address (owner decision 2026-11-29): the key is
+	// the canonical email, the same derivation for every address, known or not.
+	release, err := h.acquireSlot(argon2.WithPerson(ctx, SignInPersonKey(cmd.Email)))
 	if err != nil {
 		return verifiedLogin{}, verifyRefusalOrWrap(ctx, err)
 	}
@@ -805,6 +839,15 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		return verifiedLogin{}, refusedAttempt(out)
 	}
 	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash, attempt: out}, nil
+}
+
+// SignInPersonKey is the password-work gate's key of a sign-in ([argon2.WithPerson]): a
+// SHA-256 of the canonical email, so the gate's in-memory map (held only while the
+// attempt is in flight, never logged) never holds an address. Spellings of one address
+// are one key; an unknown address gets one the same way.
+func SignInPersonKey(e email.Address) string {
+	sum := sha256.Sum256([]byte(e.String()))
+	return "signin:" + hex.EncodeToString(sum[:])
 }
 
 // refusedAttempt is the answer of a registered attempt that opens no session: what a

@@ -120,7 +120,7 @@ func TestE2E_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
 
 	// Writes land in the scoped tenant.
 	created := f.doWithHeaders(t, http.MethodPost, "/api/v1/users", op,
-		ports.CreateUserRequest{Email: "scoped-new@e2e.test", Password: "Scoped-User-2026!", FirstName: "Scoped", LastName: "User"}, scopeHdr(a.TenantID))
+		ports.CreateUserRequest{Email: "scoped-new@e2e.test", Password: "Tulip-Fog-2026!x", FirstName: "Scoped", LastName: "User"}, scopeHdr(a.TenantID))
 	if created.status != http.StatusCreated {
 		t.Fatalf("operator create in A: %d %s", created.status, created.body)
 	}

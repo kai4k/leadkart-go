@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -52,6 +53,18 @@ type ConfirmPasswordResetHandler struct {
 	breachChecker passwordpolicy.Checker
 	now           func() time.Time
 	gate          *argon2.Gate
+	// attempts is the per-person budget of confirmations (nil = unlimited, tests only).
+	attempts AttemptLimiter
+}
+
+// WithAttemptLimiter returns the handler confirming at most as often as l allows, per
+// person: the person a live reset token names (owner decision 2026-11-29: the
+// credential routes meet no per-address limit). It is spent once the token matched a
+// live reset and before any password work; a refusal changes nothing and answers
+// [TooManyAttemptsError]. A token that names no live reset spends nothing.
+func (h ConfirmPasswordResetHandler) WithAttemptLimiter(l AttemptLimiter) ConfirmPasswordResetHandler {
+	h.attempts = l
+	return h
 }
 
 // NewConfirmPasswordResetHandler wires the handler. `now` is the
@@ -123,40 +136,13 @@ func (h ConfirmPasswordResetHandler) Handle(ctx context.Context, cmd ConfirmPass
 		return ErrNewPasswordRequired
 	}
 
-	hashHex := hashResetToken(cmd.RawToken)
-	tokenHash, err := person.NewPasswordResetTokenHash(hashHex)
-	if err != nil {
-		// Hash format-rejection — should never happen because we
-		// produced the hex ourselves. Treat as token invalid (not a
-		// 5xx) so callers see the same shape regardless of arm.
-		return ErrResetTokenInvalid
-	}
-
-	p, err := h.persons.GetByPasswordResetTokenHash(ctx, tokenHash)
-	switch {
-	case errors.Is(err, person.ErrNotFound):
-		return ErrResetTokenInvalid
-	case err != nil:
-		return fmt.Errorf("confirm_password_reset: lookup: %w", err)
-	}
-
-	if !p.MaySignIn() {
-		return ErrResetTokenInvalid
-	}
 	now := h.now()
-	pending := p.PendingPasswordReset()
-	if pending.IsZero() || !pending.Hash().Equal(tokenHash) {
-		return ErrResetTokenInvalid
+	p, tokenHash, err := h.liveReset(ctx, cmd.RawToken, now)
+	if err != nil {
+		return err
 	}
-	if !now.UTC().Before(pending.ExpiresAt()) {
-		// Dead before any password work. The clear is persisted so the row stops
-		// matching; a failure to persist is an infrastructure error, not an answer.
-		if err := h.persons.UpdateByID(ctx, p.ID(), func(loaded *person.Person) (bool, error) {
-			return loaded.ExpirePasswordReset(tokenHash, now), nil
-		}); err != nil {
-			return fmt.Errorf("confirm_password_reset: clear expired token: %w", err)
-		}
-		return ErrResetTokenInvalid
+	if err := spendAttempt(h.attempts, p.ID().String()); err != nil {
+		return err
 	}
 	// The token matched a live pending reset: from here on this is authenticated work
 	// (the holder proved they received the emailed token), which keeps a share of the
@@ -171,15 +157,65 @@ func (h ConfirmPasswordResetHandler) Handle(ctx context.Context, cmd ConfirmPass
 		return h.refuse(ctx, p.ID(), tokenHash, now, err)
 	}
 
-	breached, err := h.breachChecker.IsBreached(ctx, cmd.NewPassword)
-	if err != nil {
-		return fmt.Errorf("confirm_password_reset: breach check: %w", err)
+	return h.complete(ctx, p, tokenHash, cmd.NewPassword, now)
+}
+
+// liveReset resolves the person whose pending reset the presented token is and checks
+// the token's own state FIRST (steps 2-5): no such token, a person who may not sign in,
+// or a token that is not the pending one answer [ErrResetTokenInvalid]; an expired one
+// is cleared (persisted) and answers the same. No password work happens here.
+func (h ConfirmPasswordResetHandler) liveReset(ctx context.Context, rawToken string, now time.Time) (*person.Person, person.PasswordResetTokenHash, error) {
+	if len(rawToken) > refreshmint.MaxPresentedLen {
+		return nil, person.PasswordResetTokenHash{}, ErrResetTokenInvalid // longer than any minted token: unknown, unhashed
 	}
-	if breached {
-		return h.refuse(ctx, p.ID(), tokenHash, now, ErrPasswordBreached)
+	tokenHash, err := person.NewPasswordResetTokenHash(hashResetToken(rawToken))
+	if err != nil {
+		// Hash format-rejection — should never happen because we
+		// produced the hex ourselves. Treat as token invalid (not a
+		// 5xx) so callers see the same shape regardless of arm.
+		return nil, tokenHash, ErrResetTokenInvalid
 	}
 
-	newHashStr, err := h.gate.Hash(ctx, cmd.NewPassword)
+	p, err := h.persons.GetByPasswordResetTokenHash(ctx, tokenHash)
+	switch {
+	case errors.Is(err, person.ErrNotFound):
+		return nil, tokenHash, ErrResetTokenInvalid
+	case err != nil:
+		return nil, tokenHash, fmt.Errorf("confirm_password_reset: lookup: %w", err)
+	}
+
+	if !p.MaySignIn() {
+		return nil, tokenHash, ErrResetTokenInvalid
+	}
+	pending := p.PendingPasswordReset()
+	if pending.IsZero() || !pending.Hash().Equal(tokenHash) {
+		return nil, tokenHash, ErrResetTokenInvalid
+	}
+	if !now.UTC().Before(pending.ExpiresAt()) {
+		// Dead before any password work. The clear is persisted so the row stops
+		// matching; a failure to persist is an infrastructure error, not an answer.
+		if err := h.persons.UpdateByID(ctx, p.ID(), func(loaded *person.Person) (bool, error) {
+			return loaded.ExpirePasswordReset(tokenHash, now), nil
+		}); err != nil {
+			return nil, tokenHash, fmt.Errorf("confirm_password_reset: clear expired token: %w", err)
+		}
+		return nil, tokenHash, ErrResetTokenInvalid
+	}
+	return p, tokenHash, nil
+}
+
+// complete runs steps 7-9 for a live token whose new password passed the policy: the
+// breach check (a refusal counts like a policy refusal), the hash, and the write that
+// consumes the token and revokes every refresh family of the person.
+func (h ConfirmPasswordResetHandler) complete(ctx context.Context, p *person.Person, tokenHash person.PasswordResetTokenHash, newPassword string, now time.Time) error {
+	if err := refuseBreached(ctx, h.breachChecker, newPassword, p.Email().String(), p.FirstName(), p.LastName()); err != nil {
+		if errors.Is(err, ErrPasswordBreached) {
+			return h.refuse(ctx, p.ID(), tokenHash, now, ErrPasswordBreached)
+		}
+		return fmt.Errorf("confirm_password_reset: %w", err)
+	}
+
+	newHashStr, err := h.gate.Hash(ctx, newPassword)
 	if err != nil {
 		return fmt.Errorf("confirm_password_reset: hash new: %w", err)
 	}
@@ -197,7 +233,7 @@ func (h ConfirmPasswordResetHandler) Handle(ctx context.Context, cmd ConfirmPass
 		}); err != nil {
 			return err
 		}
-		return revokeAllFamilies(ctx, h.families, p.ID(), "password_reset", now)
+		return revokeFamilies(ctx, h.families, p.ID(), "", "password_reset", now)
 	}); err != nil {
 		// Domain-layer rejections (token mismatch, expired, no pending
 		// reset) collapse to ErrResetTokenInvalid per the same

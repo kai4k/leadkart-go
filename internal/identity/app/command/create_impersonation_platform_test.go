@@ -35,6 +35,7 @@ func TestCreateImpersonationSession_RefusesThePlatformTenant(t *testing.T) {
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "11111111-1111-1111-1111-111111111111",
 		OperatorSecurityStamp: "stamp-current",
+		OperatorSessionID:     operatorSession,
 		TargetTenantID:        tn.ID(),
 		Reason:                "investigate-stuck-onboarding-ticket",
 		Duration:              30 * time.Minute,

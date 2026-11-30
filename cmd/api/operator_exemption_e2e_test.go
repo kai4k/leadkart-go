@@ -213,7 +213,7 @@ func (f e2eFixture) mintMemberToken(t *testing.T, plat registeredTenant, m creat
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID: m.personID, TenantID: plat.TenantID, TenantSlug: tenant.PlatformSlug,
 		MembershipID: m.membershipID, SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, m.personID),
-		IsPlatform: true, Permissions: perms,
+		IsPlatform: true, Permissions: perms, FamilyID: identitytest.CurrentSession(t, f.Pool, m.personID),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

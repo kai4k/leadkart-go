@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -60,7 +61,7 @@ func b2NewRegisterHandler(d b2RegisterDeps) command.RegisterTenantHandler {
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) },
-	)
+	).WithBreachChecker(passwordpolicy.Noop{})
 }
 
 // b2RegisterCmd builds a valid command; callers override fields per test.

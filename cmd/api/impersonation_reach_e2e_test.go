@@ -126,14 +126,21 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 
 	// State is unchanged: the password still logs in, the tenant is not suspended
 	// or deleted, the owner's refresh session is intact, the session still lives.
-	if lr := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: tenantA.Email, Password: tenantA.Password, DeviceLabel: "e2e"}); lr.status != http.StatusOK {
-		t.Errorf("the old password must still log in: %d %s", lr.status, lr.body)
-	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/"+tenantA.TenantID, tenantA.AccessToken, nil); r.status != http.StatusOK {
-		t.Errorf("the tenant must be untouched: %d %s", r.status, r.body)
-	}
+	// The owner's session was untouched by the session's attempts (checked before the
+	// sign-in below, which, one device at a time, replaces it).
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", tenantA.AccessToken, nil); r.status != http.StatusOK {
 		t.Errorf("the owner's token and sessions must be untouched: %d %s", r.status, r.body)
+	}
+	lr := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: tenantA.Email, Password: tenantA.Password, DeviceLabel: "e2e"})
+	if lr.status != http.StatusOK {
+		t.Fatalf("the old password must still log in: %d %s", lr.status, lr.body)
+	}
+	var owner ports.LoginResponse
+	if err := json.Unmarshal(lr.body, &owner); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/"+tenantA.TenantID, owner.AccessToken, nil); r.status != http.StatusOK {
+		t.Errorf("the tenant must be untouched: %d %s", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users", tok, nil); r.status != http.StatusOK {
 		t.Errorf("the session must still be alive after the refused end attempt: %d %s", r.status, r.body)

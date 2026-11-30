@@ -46,12 +46,12 @@ func (o *orderedGate) start(wg *sync.WaitGroup, ctx context.Context, pw string, 
 	wg.Go(func() { res <- o.Verify(ctx, pw, "s") })
 }
 
-// A client's excess operations wait for its running ones instead of failing: with a
+// A person's excess operations wait for its running ones instead of failing: with a
 // share of two, the third and the fourth queue and then run, in arrival order.
-func TestGate_ExcessOperationsOfOneClientWaitTheirTurnInOrder(t *testing.T) {
+func TestGate_ExcessOperationsOfOnePersonWaitTheirTurnInOrder(t *testing.T) {
 	t.Parallel()
-	o := newOrderedGate(8, 30*time.Second, WithPerClient(2))
-	ctx := WithClient(t.Context(), "198.51.100.1")
+	o := newOrderedGate(8, 30*time.Second, WithPerPerson(2))
+	ctx := WithPerson(t.Context(), "198.51.100.1")
 	res := make(chan error, 8)
 	var wg sync.WaitGroup
 	o.start(&wg, ctx, "p1", res)
@@ -80,18 +80,18 @@ func TestGate_ExcessOperationsOfOneClientWaitTheirTurnInOrder(t *testing.T) {
 			t.Fatalf("an operation failed: %v", err)
 		}
 	}
-	if n := o.trackedClients(); n != 0 {
-		t.Fatalf("%d client keys tracked after everything finished", n)
+	if n := o.trackedPeople(); n != 0 {
+		t.Fatalf("%d person keys tracked after everything finished", n)
 	}
 }
 
-// At most 8 operations wait per client: 2 running + 8 waiting are served, the 11th is
+// At most 8 operations wait per person: 2 running + 8 waiting are served, the 11th is
 // refused at once (the queue timeout is 30 s: a wait would hang the test). Another
-// client is served meanwhile.
-func TestGate_AClientBeyondTheWaitingBoundIsRefusedAtOnce(t *testing.T) {
+// person is served meanwhile.
+func TestGate_APersonBeyondTheWaitingBoundIsRefusedAtOnce(t *testing.T) {
 	t.Parallel()
-	o := newOrderedGate(16, 30*time.Second, WithPerClient(2))
-	ctx := WithClient(t.Context(), "A")
+	o := newOrderedGate(16, 30*time.Second, WithPerPerson(2))
+	ctx := WithPerson(t.Context(), "A")
 	res := make(chan error, 16)
 	var wg sync.WaitGroup
 	names := []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10"}
@@ -102,18 +102,18 @@ func TestGate_AClientBeyondTheWaitingBoundIsRefusedAtOnce(t *testing.T) {
 		}
 	}
 	if err := o.Verify(ctx, "a11", "s"); !errors.Is(err, ErrBusy) {
-		t.Fatalf("the 11th operation of one client = %v, want ErrBusy", err)
+		t.Fatalf("the 11th operation of one person = %v, want ErrBusy", err)
 	}
 	if got := o.waiting("A"); got != 8 {
 		t.Fatalf("%d waiting, want 8", got)
 	}
-	// Another client is not affected by A's queue.
+	// Another person is not affected by A's queue.
 	bres := make(chan error, 1)
-	o.start(&wg, WithClient(t.Context(), "B"), "b1", bres)
+	o.start(&wg, WithPerson(t.Context(), "B"), "b1", bres)
 	waitFor(t, "b1 entered", func() bool { return o.calls.Load() >= 3 })
 	o.let("b1")
 	if err := <-bres; err != nil {
-		t.Fatalf("client B: %v", err)
+		t.Fatalf("person B: %v", err)
 	}
 	for _, n := range names {
 		o.let(n)
@@ -125,8 +125,8 @@ func TestGate_AClientBeyondTheWaitingBoundIsRefusedAtOnce(t *testing.T) {
 			t.Fatalf("a queued operation failed: %v", err)
 		}
 	}
-	if n := o.trackedClients(); n != 0 {
-		t.Fatalf("%d client keys tracked", n)
+	if n := o.trackedPeople(); n != 0 {
+		t.Fatalf("%d person keys tracked", n)
 	}
 }
 
@@ -134,8 +134,8 @@ func TestGate_AClientBeyondTheWaitingBoundIsRefusedAtOnce(t *testing.T) {
 // can be taken by the next caller.
 func TestGate_AWaiterWhoseContextEndsFreesItsPlace(t *testing.T) {
 	t.Parallel()
-	o := newOrderedGate(16, 30*time.Second, WithPerClient(1))
-	ctx := WithClient(t.Context(), "A")
+	o := newOrderedGate(16, 30*time.Second, WithPerPerson(1))
+	ctx := WithPerson(t.Context(), "A")
 	res := make(chan error, 16)
 	var wg sync.WaitGroup
 	o.start(&wg, ctx, "run", res)
@@ -164,8 +164,8 @@ func TestGate_AWaiterWhoseContextEndsFreesItsPlace(t *testing.T) {
 	o.let("run")
 	o.let("late")
 	wg.Wait()
-	if n := o.trackedClients(); n != 0 {
-		t.Fatalf("%d client keys tracked after everyone left", n)
+	if n := o.trackedPeople(); n != 0 {
+		t.Fatalf("%d person keys tracked after everyone left", n)
 	}
 }
 
@@ -173,8 +173,8 @@ func TestGate_AWaiterWhoseContextEndsFreesItsPlace(t *testing.T) {
 // NO password work; the operations that were running are unaffected.
 func TestGate_AWaiterThatTimesOutIsRefusedWithoutWork(t *testing.T) {
 	t.Parallel()
-	o := newOrderedGate(8, 30*time.Millisecond, WithPerClient(2))
-	ctx := WithClient(t.Context(), "A")
+	o := newOrderedGate(8, 30*time.Millisecond, WithPerPerson(2))
+	ctx := WithPerson(t.Context(), "A")
 	res := make(chan error, 4)
 	var wg sync.WaitGroup
 	o.start(&wg, ctx, "p1", res)
@@ -193,7 +193,7 @@ func TestGate_AWaiterThatTimesOutIsRefusedWithoutWork(t *testing.T) {
 	o.let("p1")
 	o.let("p2")
 	wg.Wait()
-	if n := o.trackedClients(); n != 0 {
-		t.Fatalf("%d client keys tracked", n)
+	if n := o.trackedPeople(); n != 0 {
+		t.Fatalf("%d person keys tracked", n)
 	}
 }

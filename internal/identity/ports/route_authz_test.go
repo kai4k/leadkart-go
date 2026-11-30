@@ -54,7 +54,7 @@ func azClaims(perms ...string) *jwt.Claims {
 	// Rank 10 (Administrator tier): identity.users.create is satisfied only at that tier
 	// or above (owner ruling 2026-11-21); the route table below is about permissions.
 	adminRank := 10
-	c := &jwt.Claims{TenantID: azTenant, TenantSlug: "acme", MembershipID: azSelf, SecurityStamp: "stamp", Rank: &adminRank, Permissions: perms}
+	c := &jwt.Claims{TenantID: azTenant, TenantSlug: "acme", MembershipID: azSelf, SecurityStamp: "stamp", FamilyID: "0190a000-0000-7000-8000-0000000000f1", Rank: &adminRank, Permissions: perms}
 	c.Subject = "0190a000-0000-7000-8000-0000000000ff"
 	return c
 }

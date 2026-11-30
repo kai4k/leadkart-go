@@ -59,6 +59,13 @@ var ErrRefreshRejected = errors.New("refresh: rejected")
 // token does not know, and it is the only refusal the answer names.
 var ErrSessionExpired = errors.New("refresh: session reached its absolute lifetime")
 
+// ErrSessionReplaced accompanies [ErrRefreshRejected] (both match errors.Is) when the
+// refused token's session is no longer the person's one session: they signed in on
+// another device, which ended this one (one device at a time, owner decision
+// 2026-11-29). The BFF maps it to "You were signed out because you signed in on
+// another device". It is only given for a token the caller already holds.
+var ErrSessionReplaced = errors.New("refresh: the person signed in on another device")
+
 // idleLifetime is the lifetime of one refresh token: the idle lifetime
 // (Refresh.SlidingTTL), never more than the absolute one. An unset (or too long)
 // idle lifetime means the absolute lifetime alone bounds the session; the host
@@ -106,6 +113,20 @@ type RefreshHandler struct {
 	// meter provider.
 	log          *slog.Logger
 	graceReplays metric.Int64Counter
+
+	// attempts is the per-session budget of refreshes (nil = unlimited, tests only).
+	attempts AttemptLimiter
+}
+
+// WithAttemptLimiter returns the handler refreshing a session at most as often as l
+// allows, keyed by the person whose family the presented token belongs to (one device
+// at a time, so that is the session; review PSR-M1) (owner decision
+// 2026-11-29: the credential routes meet no per-address limit). A refused refresh
+// rotates nothing and answers [TooManyAttemptsError]; a token that names no session
+// spends nothing.
+func (h RefreshHandler) WithAttemptLimiter(l AttemptLimiter) RefreshHandler {
+	h.attempts = l
+	return h
 }
 
 // WithLogger returns the handler logging every grace replay (a WARN for a refused
@@ -187,18 +208,10 @@ func NewRefreshHandler(
 //  5. Resolve Person + Tenant + Membership for the new JWT claims.
 //  6. Issue JWT.
 func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (RefreshResult, error) {
-	presentedHash, err := refreshtoken.NewTokenHash(refreshmint.HashOf(cmd.RefreshTokenPlain))
+	// 1-2. Hash the presented token, look up its family and spend the session's budget.
+	presentedHash, family, err := h.presentedFamily(ctx, cmd.RefreshTokenPlain)
 	if err != nil {
-		return RefreshResult{}, ErrRefreshRejected
-	}
-
-	// 2. Look up family by token hash.
-	family, err := h.families.GetByTokenHash(ctx, presentedHash)
-	if err != nil {
-		if errors.Is(err, refreshtoken.ErrNotFound) {
-			return RefreshResult{}, ErrRefreshRejected
-		}
-		return RefreshResult{}, fmt.Errorf("refresh: lookup family: %w", err)
+		return RefreshResult{}, err
 	}
 
 	// 3. Derive the successor. Deterministic (HMAC of family id and presented
@@ -257,25 +270,19 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 	}
 	h.recordGrace(ctx, family.ID(), graceOutcome)
 	if rotateErr != nil {
-		if errors.Is(rotateErr, refreshtoken.ErrSessionExpired) {
+		switch {
+		case errors.Is(rotateErr, refreshtoken.ErrSessionExpired):
 			return RefreshResult{}, fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrSessionExpired)
+		case errors.Is(rotateErr, refreshtoken.ErrSessionReplaced):
+			return RefreshResult{}, refreshReplaced()
 		}
 		return RefreshResult{}, ErrRefreshRejected
 	}
 
 	// 5. Resolve Person + Tenant + Membership for new JWT.
-	p, err := h.persons.GetByID(ctx, family.PersonID())
+	p, err := h.personForSession(ctx, family, now)
 	if err != nil {
-		return RefreshResult{}, fmt.Errorf("refresh: resolve person: %w", err)
-	}
-	if !p.MaySignIn() {
-		// Person was deactivated or globally suspended AFTER family
-		// creation (a suspension's cascade may lag the next refresh): kill the
-		// family + reject, so the silent refresh never mints a token for them.
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke("person-no-longer-active", now)
-		})
-		return RefreshResult{}, ErrRefreshRejected
+		return RefreshResult{}, err
 	}
 
 	tn, err := h.usableTenant(ctx, family, now)
@@ -327,6 +334,9 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		return RefreshResult{}, fmt.Errorf("refresh: re-read family: %w", err)
 	}
 	if current.IsRevoked() {
+		if current.RevokeReason() == refreshtoken.RevokeReasonSessionReplaced {
+			return RefreshResult{}, refreshReplaced()
+		}
 		return RefreshResult{}, ErrRefreshRejected
 	}
 
@@ -359,6 +369,67 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		MembershipID:         m.ID(),
 		MustChangePassword:   p.MustChangePassword(),
 	}, nil
+}
+
+// refreshReplaced is the refusal of a session a sign-in on another device ended.
+func refreshReplaced() error {
+	return fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrSessionReplaced)
+}
+
+// personForSession reads the family's person after the rotation and refuses (revoking
+// the family) a person who may not sign in any more, or a family that is not the
+// person's one current session: a sign-in on another device committed meanwhile (its
+// own revocation of this family may not be visible yet), or the session predates the
+// person's current-session record. A session that is not current never gets a token,
+// whose every request would be refused anyway.
+func (h RefreshHandler) personForSession(ctx context.Context, family *refreshtoken.Family, now time.Time) (*person.Person, error) {
+	p, err := h.persons.GetByID(ctx, family.PersonID())
+	if err != nil {
+		return nil, fmt.Errorf("refresh: resolve person: %w", err)
+	}
+	if !p.MaySignIn() {
+		// Person was deactivated or globally suspended AFTER family
+		// creation (a suspension's cascade may lag the next refresh): kill the
+		// family + reject, so the silent refresh never mints a token for them.
+		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
+			return true, f.Revoke("person-no-longer-active", now)
+		})
+		return nil, ErrRefreshRejected
+	}
+	if p.CurrentSession() != person.SessionID(family.ID()) {
+		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
+			return true, f.Revoke(refreshtoken.RevokeReasonSessionReplaced, now)
+		})
+		return nil, refreshReplaced()
+	}
+	return p, nil
+}
+
+// presentedFamily hashes the presented plaintext, looks its family up by that hash and
+// spends one attempt of that session's (its person's) budget. A token that names no family is
+// [ErrRefreshRejected] and spends nothing.
+func (h RefreshHandler) presentedFamily(ctx context.Context, plain string) (refreshtoken.TokenHash, *refreshtoken.Family, error) {
+	if len(plain) > refreshmint.MaxPresentedLen {
+		return refreshtoken.TokenHash{}, nil, ErrRefreshRejected // longer than any minted token: unknown, unhashed
+	}
+	presentedHash, err := refreshtoken.NewTokenHash(refreshmint.HashOf(plain))
+	if err != nil {
+		return refreshtoken.TokenHash{}, nil, ErrRefreshRejected
+	}
+	family, err := h.families.GetByTokenHash(ctx, presentedHash)
+	if err != nil {
+		if errors.Is(err, refreshtoken.ErrNotFound) {
+			return refreshtoken.TokenHash{}, nil, ErrRefreshRejected
+		}
+		return refreshtoken.TokenHash{}, nil, fmt.Errorf("refresh: lookup family: %w", err)
+	}
+	// Keyed by the person (one device at a time: the person IS the session), not the
+	// family id, so the limiter's keys are bounded by the number of people: refresh
+	// tokens kept from revoked families cannot fill its key table (review PSR-M1).
+	if err := spendAttempt(h.attempts, family.PersonID().String()); err != nil {
+		return refreshtoken.TokenHash{}, nil, err
+	}
+	return presentedHash, family, nil
 }
 
 // usableTenant loads the family's tenant and ends the session of a member of a

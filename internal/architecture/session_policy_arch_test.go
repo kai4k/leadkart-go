@@ -75,7 +75,9 @@ func (v tokenFake) Verify(tok string) (*jwt.Claims, error) {
 // liveValidator vouches for every stamp and every impersonation session.
 type liveValidator struct{}
 
-func (liveValidator) IsFresh(context.Context, string, string) (bool, error) { return true, nil }
+func (liveValidator) IsFresh(context.Context, string, string, string) (bool, bool, error) {
+	return true, true, nil
+}
 
 // IsSessionLive makes liveValidator a authn.SessionValidator: every session is live.
 func (liveValidator) IsSessionLive(context.Context, string, string, tenant.ID) (bool, error) {
@@ -135,6 +137,7 @@ func tenantClaims() *jwt.Claims {
 	c := &jwt.Claims{
 		TenantID: "0190a000-0000-7000-8000-000000000001", TenantSlug: "acme",
 		MembershipID: "0190a000-0000-7000-8000-0000000000aa", SecurityStamp: "stamp",
+		FamilyID: "0190a000-0000-7000-8000-0000000000f1",
 	}
 	c.Subject = "0190a000-0000-7000-8000-0000000000ff"
 	return c

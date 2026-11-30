@@ -1,6 +1,7 @@
 package httpmw
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -90,12 +91,18 @@ type PublicChainConfig struct {
 	// none.
 	RouteRateLimits RouteRateLimits
 
-	// AccountRateLimits are the per-(client, account) buckets of the credential routes
-	// whose body names an account, applied after the route's per-client ceiling (its
-	// RouteRateLimits entry, which every account route must have); AccountKeyer reads
-	// the account. Set both or neither. Empty = none.
+	// AccountRateLimits are the per-person buckets of the credential routes whose body
+	// names an account; AccountKeyer reads the account. Set both or neither. Empty =
+	// none. An account route is limited per person only: no per-address limiter counts
+	// it (the global one skips it, and it may have no RouteRateLimits entry).
 	AccountRateLimits AccountRateLimits
 	AccountKeyer      AccountKeyer
+
+	// PersonLimitedRoutes are further exact "METHOD /path" routes whose handler limits
+	// them per person (POST /auth/refresh per session, POST /auth/reset-password per
+	// person, both named by the token the request carries). Like the account routes, no
+	// per-address limiter counts them, and they may have no RouteRateLimits entry.
+	PersonLimitedRoutes []string
 
 	// MemberKey names the signed-in member behind a request ("" when anonymous or the
 	// token does not verify). When it returns one, the GLOBAL limiter keys the request by
@@ -126,9 +133,10 @@ func (c PublicChainConfig) limiterClock() func() time.Time {
 //	RequestLog        — start/end structured log line
 //	Recover           — catch panics → 500
 //	BodyLimit         — 1 MiB request-body cap (OWASP API4)
-//	IPRateLimit       — per-client-IP token bucket (trusted-proxy aware)
+//	IPRateLimit       — per-client-IP token bucket (trusted-proxy aware); skips the
+//	                    person-limited routes
 //	RouteRateLimit    — tighter per-route, per-client buckets (when configured)
-//	AccountRateLimit  — per-(client, account) buckets of the routes that name an account
+//	AccountRateLimit  — per-person buckets of the routes that name an account
 //	RefuseUnreadableQuery — 400 for a query string holding U+0000 or non-UTF-8 bytes
 //	Idempotency       — X-Command-Id replay protection
 //	(per-route auth + handler — wired by ports.AddRoutes)
@@ -156,26 +164,19 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	if (len(cfg.AccountRateLimits) > 0) != (cfg.AccountKeyer != nil) {
 		panic("httpmw: PublicChain AccountRateLimits and AccountKeyer go together")
 	}
-	for route := range cfg.AccountRateLimits {
-		// Without a ceiling, made-up accounts would each get a fresh pair bucket and one
-		// source would meet no per-route limit at all.
-		if _, ok := cfg.RouteRateLimits[route]; !ok {
-			panic("httpmw: PublicChain account route " + route + " needs a per-client ceiling in RouteRateLimits")
+	personRoutes := personLimitedRoutes(cfg)
+	for route := range personRoutes {
+		// Owner decision 2026-11-29: the credential routes are limited per person, never
+		// per network address.
+		if _, ok := cfg.RouteRateLimits[route]; ok {
+			panic(fmt.Errorf("httpmw: PublicChain person-limited route %s may have no per-address limit in RouteRateLimits", route))
 		}
 	}
 
 	keyer := ClientIPKeyer(cfg.TrustedProxies)
-	globalKeyer := keyer
-	if cfg.MemberKey != nil {
-		globalKeyer = func(r *http.Request) LimiterKey {
-			if m := cfg.MemberKey(r); m != "" {
-				return LimiterKey("member:" + m)
-			}
-			return keyer(r)
-		}
-	}
+	addressKeyer, globalKeyer := globalKeyers(cfg, keyer, personRoutes)
 	ipLimiter := newRateLimiter(cfg.IPRateLimit, globalKeyer, cfg.limiterClock())
-	addrCeiling := signedInAddressCeiling(cfg, keyer)
+	addrCeiling := signedInAddressCeiling(cfg, addressKeyer)
 
 	idemKeyer := cfg.IdempotencyKeyer
 	if idemKeyer == nil {
@@ -205,7 +206,7 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		mws = append(mws, routeRateLimit(scaledRouteLimits(cfg.RouteRateLimits, IPv6BlockRateMultiplier), ClientBlockKeyer(cfg.TrustedProxies), cfg.limiterClock()))
 	}
 	if len(cfg.AccountRateLimits) > 0 {
-		mws = append(mws, accountRateLimit(cfg.AccountRateLimits, keyer, cfg.AccountKeyer, cfg.Logger, otel.Meter("leadkart/httpmw"), cfg.limiterClock()))
+		mws = append(mws, accountRateLimit(cfg.AccountRateLimits, cfg.AccountKeyer, cfg.Logger, otel.Meter("leadkart/httpmw"), cfg.limiterClock()))
 	}
 	// After the rate limiters (a flood of bad queries is still counted), before
 	// anything that reads the query.
@@ -232,6 +233,45 @@ func signedInAddressCeiling(cfg PublicChainConfig, keyer LimiterKeyer) *RateLimi
 		}
 		return keyer(r)
 	}, cfg.limiterClock())
+}
+
+// globalKeyers returns the keyer of the signed-in address ceiling (the client address)
+// and of the global limiter (the signed-in member when [PublicChainConfig.MemberKey]
+// names one, else the client address). Both skip the person-limited routes ("" = not
+// limited): those meet no per-address bucket.
+func globalKeyers(cfg PublicChainConfig, keyer LimiterKeyer, personRoutes map[string]struct{}) (address, global LimiterKeyer) {
+	address = func(r *http.Request) LimiterKey {
+		if _, ok := personRoutes[r.Method+" "+r.URL.Path]; ok {
+			return ""
+		}
+		return keyer(r)
+	}
+	if cfg.MemberKey == nil {
+		return address, address
+	}
+	return address, func(r *http.Request) LimiterKey {
+		k := address(r)
+		if k == "" {
+			return ""
+		}
+		if m := cfg.MemberKey(r); m != "" {
+			return LimiterKey("member:" + m)
+		}
+		return k
+	}
+}
+
+// personLimitedRoutes is the set of routes no per-address limiter counts: the account
+// routes and [PublicChainConfig.PersonLimitedRoutes].
+func personLimitedRoutes(cfg PublicChainConfig) map[string]struct{} {
+	out := make(map[string]struct{}, len(cfg.AccountRateLimits)+len(cfg.PersonLimitedRoutes))
+	for route := range cfg.AccountRateLimits {
+		out[route] = struct{}{}
+	}
+	for _, route := range cfg.PersonLimitedRoutes {
+		out[route] = struct{}{}
+	}
+	return out
 }
 
 // scaledRouteLimits returns routes with every bucket's rate and burst multiplied by

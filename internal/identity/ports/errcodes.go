@@ -62,6 +62,14 @@ const (
 	// Refresh.SlidingTTL. The web shows "your session ended, sign in again".
 	RefreshReasonSessionExpired = "session_expired"
 
+	// RefreshReasonSessionReplaced is the `reason` of a refresh_rejected answer for a
+	// session that a sign-in on another device ended (one device at a time, owner
+	// decision 2026-11-29). The same code authn answers on any authenticated route for
+	// an access token of that session (401 `session_replaced`). The web clears the
+	// session and says "You were signed out because you signed in on another device".
+	// Only given for a refresh token the caller already holds.
+	RefreshReasonSessionReplaced = "session_replaced"
+
 	// RefreshReasonTenantSuspended is the `reason` of a refresh_rejected answer for a
 	// session of a suspended company: its members hold no session until the tenant is
 	// reactivated (and then sign in again). It is only given for a refresh token the

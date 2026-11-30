@@ -264,11 +264,9 @@ func TestValidate_TrustedProxies(t *testing.T) {
 func TestValidate_RateLimitRoutesNeedPositiveRateAndBurst(t *testing.T) {
 	t.Parallel()
 	set := map[string]func(*config.RateLimitConfig, config.RouteLimit){
-		"login":                         func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
-		"login_client":                  func(r *config.RateLimitConfig, l config.RouteLimit) { r.LoginClient = l },
-		"refresh":                       func(r *config.RateLimitConfig, l config.RouteLimit) { r.Refresh = l },
-		"password_reset_request":        func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordResetRequest = l },
-		"password_reset_request_client": func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordResetRequestClient = l },
+		"login":                  func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
+		"refresh":                func(r *config.RateLimitConfig, l config.RouteLimit) { r.Refresh = l },
+		"password_reset_request": func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordResetRequest = l },
 		"password_reset":         func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordReset = l },
 		"email_change_confirm":   func(r *config.RateLimitConfig, l config.RouteLimit) { r.EmailChangeConfirm = l },
 		"tenant_registration":    func(r *config.RateLimitConfig, l config.RouteLimit) { r.TenantRegistration = l },
@@ -357,58 +355,48 @@ func TestValidate_RateLimitRejectsNonFiniteRatesAndHugeBursts(t *testing.T) {
 	}
 }
 
-// Both sign-in buckets one person's attempts from one address meet (the pair limit and
-// the per-address ceiling) must let them reach the account lockout's 423 before any
-// 429: each burst covers MaxFailedLogins wrong passwords plus two more answers.
-func TestValidate_TheSignInLimitsReachTheLockout(t *testing.T) {
+// The per-person sign-in bucket must let a person's wrong passwords reach the account
+// lockout's 423 before any 429: its burst covers MaxFailedLogins wrong passwords plus two
+// more answers.
+func TestValidate_TheSignInLimitReachesTheLockout(t *testing.T) {
 	t.Parallel()
-	for name, set := range map[string]func(*config.RateLimitConfig, int){
-		"login":        func(r *config.RateLimitConfig, b int) { r.Login.Burst = b },
-		"login_client": func(r *config.RateLimitConfig, b int) { r.LoginClient.Burst = b },
-	} {
-		c := validBaseConfig()
-		set(&c.RateLimit, config.MinLoginPairBurst-1)
-		err := config.Validate(c)
-		if err == nil || !strings.Contains(err.Error(), "RateLimit."+name+" ") || !strings.Contains(err.Error(), "lockout") {
-			t.Errorf("%s burst %d: err = %v, want a RateLimit.%s lockout error", name, config.MinLoginPairBurst-1, err, name)
-		}
-		set(&c.RateLimit, config.MinLoginPairBurst)
-		if err := config.Validate(c); err != nil {
-			t.Errorf("%s burst %d: %v", name, config.MinLoginPairBurst, err)
-		}
+	c := validBaseConfig()
+	c.RateLimit.Login.Burst = config.MinLoginBurst - 1
+	err := config.Validate(c)
+	if err == nil || !strings.Contains(err.Error(), "RateLimit.login ") || !strings.Contains(err.Error(), "lockout") {
+		t.Errorf("login burst %d: err = %v, want a RateLimit.login lockout error", config.MinLoginBurst-1, err)
+	}
+	c.RateLimit.Login.Burst = config.MinLoginBurst
+	if err := config.Validate(c); err != nil {
+		t.Errorf("login burst %d: %v", config.MinLoginBurst, err)
 	}
 }
 
-// Both sign-in buckets must also be full again by the time the account lock lifts: a
-// person who waits out the 15-minute lock is not then met by a 429 because the bucket
-// they emptied reaching it has barely refilled (PerMinute x lockout >= Burst).
-func TestValidate_TheSignInLimitsRefillWithinTheLockout(t *testing.T) {
+// The sign-in bucket must also be full again by the time the account lock lifts: a person
+// who waits out the 15-minute lock is not then met by a 429 because the bucket they
+// emptied reaching it has barely refilled (PerMinute x lockout >= Burst).
+func TestValidate_TheSignInLimitRefillsWithinTheLockout(t *testing.T) {
 	t.Parallel()
 	minutes := config.LoginLockoutDuration.Minutes()
-	for name, set := range map[string]func(*config.RateLimitConfig, config.RouteLimit){
-		"login":        func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
-		"login_client": func(r *config.RateLimitConfig, l config.RouteLimit) { r.LoginClient = l },
-	} {
-		c := validBaseConfig()
-		set(&c.RateLimit, config.RouteLimit{PerMinute: 0.01, Burst: config.MinLoginPairBurst})
-		err := config.Validate(c)
-		if err == nil || !strings.Contains(err.Error(), "RateLimit."+name+" ") || !strings.Contains(err.Error(), "lockout") {
-			t.Errorf("%s 0.01/min burst %d: err = %v, want a RateLimit.%s lockout refill error", name, config.MinLoginPairBurst, err, name)
-		}
-		set(&c.RateLimit, config.RouteLimit{PerMinute: 40 / minutes, Burst: 41})
-		if err := config.Validate(c); err == nil {
-			t.Errorf("%s refilling 40 of a 41 burst within the lockout passed", name)
-		}
-		set(&c.RateLimit, config.RouteLimit{PerMinute: float64(config.MinLoginPairBurst) / minutes, Burst: config.MinLoginPairBurst})
-		if err := config.Validate(c); err != nil {
-			t.Errorf("%s refilling exactly its burst within the lockout: %v", name, err)
-		}
+	c := validBaseConfig()
+	c.RateLimit.Login = config.RouteLimit{PerMinute: 0.01, Burst: config.MinLoginBurst}
+	err := config.Validate(c)
+	if err == nil || !strings.Contains(err.Error(), "RateLimit.login ") || !strings.Contains(err.Error(), "lockout") {
+		t.Errorf("login 0.01/min burst %d: err = %v, want a RateLimit.login lockout refill error", config.MinLoginBurst, err)
+	}
+	c.RateLimit.Login = config.RouteLimit{PerMinute: 40 / minutes, Burst: 41}
+	if err := config.Validate(c); err == nil {
+		t.Error("login refilling 40 of a 41 burst within the lockout passed")
+	}
+	c.RateLimit.Login = config.RouteLimit{PerMinute: float64(config.MinLoginBurst) / minutes, Burst: config.MinLoginBurst}
+	if err := config.Validate(c); err != nil {
+		t.Errorf("login refilling exactly its burst within the lockout: %v", err)
 	}
 }
 
-// A local runbook that relaxed only the pair limit (LOGIN 600 / 200, as docs/LOCAL_BACKEND.md
-// did before the ceiling existed) still boots: a ceiling below its pair is moot, not unsafe.
-func TestValidate_ARelaxedPairOverTheDefaultCeilingStillBoots(t *testing.T) {
+// The local runbook's relaxed sign-in bucket (LOGIN 600 / 200, docs/LOCAL_BACKEND.md)
+// boots.
+func TestValidate_TheLocalRunbooksRelaxedSignInLimitBoots(t *testing.T) {
 	t.Parallel()
 	c := validBaseConfig()
 	c.RateLimit.Login = config.RouteLimit{PerMinute: 600, Burst: 200}
@@ -420,18 +408,18 @@ func TestValidate_ARelaxedPairOverTheDefaultCeilingStillBoots(t *testing.T) {
 func TestValidate_Argon2Bounds(t *testing.T) {
 	t.Parallel()
 	for _, bad := range []config.Argon2Config{
-		{MaxConcurrent: 0, QueueTimeout: time.Second, MaxPerClient: 1},
-		{MaxConcurrent: -1, QueueTimeout: time.Second, MaxPerClient: 1},
-		{MaxConcurrent: 65, QueueTimeout: time.Second, MaxPerClient: 1},
-		{MaxConcurrent: 16, QueueTimeout: 0, MaxPerClient: 2},
-		{MaxConcurrent: 16, QueueTimeout: 99 * time.Millisecond, MaxPerClient: 2},
-		{MaxConcurrent: 16, QueueTimeout: 31 * time.Second, MaxPerClient: 2},
-		// Fix round 12: the per-client cap and the reserved share.
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 0},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 17},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 2, ReservedAuthenticated: -1},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 2, ReservedAuthenticated: 16},
-		{MaxConcurrent: 1, QueueTimeout: time.Second, MaxPerClient: 1, ReservedAuthenticated: 1},
+		{MaxConcurrent: 0, QueueTimeout: time.Second, MaxPerPerson: 1},
+		{MaxConcurrent: -1, QueueTimeout: time.Second, MaxPerPerson: 1},
+		{MaxConcurrent: 65, QueueTimeout: time.Second, MaxPerPerson: 1},
+		{MaxConcurrent: 16, QueueTimeout: 0, MaxPerPerson: 2},
+		{MaxConcurrent: 16, QueueTimeout: 99 * time.Millisecond, MaxPerPerson: 2},
+		{MaxConcurrent: 16, QueueTimeout: 31 * time.Second, MaxPerPerson: 2},
+		// The per-person cap (fix round 12's per-client cap, re-keyed 2026-11-29) and the reserved share.
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 0},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 17},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 2, ReservedAuthenticated: -1},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 2, ReservedAuthenticated: 16},
+		{MaxConcurrent: 1, QueueTimeout: time.Second, MaxPerPerson: 1, ReservedAuthenticated: 1},
 	} {
 		c := validBaseConfig()
 		c.Argon2 = bad
@@ -440,9 +428,9 @@ func TestValidate_Argon2Bounds(t *testing.T) {
 		}
 	}
 	for _, ok := range []config.Argon2Config{
-		{MaxConcurrent: 1, QueueTimeout: 100 * time.Millisecond, MaxPerClient: 1},
-		{MaxConcurrent: 64, QueueTimeout: 30 * time.Second, MaxPerClient: 64, ReservedAuthenticated: 63},
-		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerClient: 2, ReservedAuthenticated: 0},
+		{MaxConcurrent: 1, QueueTimeout: 100 * time.Millisecond, MaxPerPerson: 1},
+		{MaxConcurrent: 64, QueueTimeout: 30 * time.Second, MaxPerPerson: 64, ReservedAuthenticated: 63},
+		{MaxConcurrent: 16, QueueTimeout: time.Second, MaxPerPerson: 2, ReservedAuthenticated: 0},
 	} {
 		c := validBaseConfig()
 		c.Argon2 = ok

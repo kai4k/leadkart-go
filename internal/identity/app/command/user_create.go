@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -85,6 +86,15 @@ type CreateUserHandler struct {
 	lock            AuthorityLocker
 	roles           role.Repository
 	history         membership.ReportingHistory
+	breachChecker   passwordpolicy.Checker
+}
+
+// WithBreachChecker returns the handler refusing a temporary password that is a
+// breached or common one (NIST SP 800-63B §5.1.1.2; ADR 0068 D13 addendum). Required:
+// without it the handler sets no password (fail closed).
+func (h CreateUserHandler) WithBreachChecker(c passwordpolicy.Checker) CreateUserHandler {
+	h.breachChecker = c
+	return h
 }
 
 // NewCreateUserHandler wires the handler against interfaces only. `now`
@@ -173,6 +183,9 @@ func (h CreateUserHandler) Handle(
 	}
 	if err := tn.Settings().EffectivePasswordPolicy().Check(cmd.Password); err != nil {
 		return CreateUserResult{}, err
+	}
+	if err := refuseBreached(ctx, h.breachChecker, cmd.Password, cmd.Email.String(), cmd.FirstName, cmd.LastName); err != nil {
+		return CreateUserResult{}, fmt.Errorf("create user: %w", err)
 	}
 	pwd, err := h.hashPassword(ctx, cmd.Password)
 	if err != nil {

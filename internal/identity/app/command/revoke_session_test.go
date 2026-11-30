@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -51,7 +52,7 @@ func TestRevokeSession_Succeeds(t *testing.T) {
 	f := newFamily(t, pid, "iphone-15")
 	_ = repo.Add(t.Context(), f) // arch-test:ignore-err - test fixture setup
 
-	h := command.NewRevokeSessionHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeSessionHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 	err := h.Handle(t.Context(), command.RevokeSessionCommand{
 		PersonID: pid,
 		FamilyID: f.ID(),
@@ -76,7 +77,7 @@ func TestRevokeSession_CrossPerson_ReturnsNotFound(t *testing.T) {
 	f := newFamily(t, owner, "iphone-15")
 	_ = repo.Add(t.Context(), f) // arch-test:ignore-err - test fixture setup
 
-	h := command.NewRevokeSessionHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeSessionHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 	err := h.Handle(t.Context(), command.RevokeSessionCommand{
 		PersonID: attacker,
 		FamilyID: f.ID(),
@@ -99,7 +100,7 @@ func TestRevokeSession_AlreadyRevoked_IsIdempotent(t *testing.T) {
 	}
 	_ = repo.Add(t.Context(), f) // arch-test:ignore-err - test fixture setup
 
-	h := command.NewRevokeSessionHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeSessionHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 	err := h.Handle(t.Context(), command.RevokeSessionCommand{
 		PersonID: pid,
 		FamilyID: f.ID(),
@@ -115,7 +116,7 @@ func TestRevokeSession_AlreadyRevoked_IsIdempotent(t *testing.T) {
 func TestRevokeSession_NotFound_ReturnsErrSessionNotFound(t *testing.T) {
 	t.Parallel()
 	repo := newFakeFamilyRepo()
-	h := command.NewRevokeSessionHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeSessionHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 	err := h.Handle(t.Context(), command.RevokeSessionCommand{
 		PersonID: person.ID("p1"),
 		FamilyID: refreshtoken.FamilyID("99999999-9999-9999-9999-999999999999"),
@@ -128,7 +129,7 @@ func TestRevokeSession_NotFound_ReturnsErrSessionNotFound(t *testing.T) {
 func TestRevokeSession_RejectsZeroPersonOrFamily(t *testing.T) {
 	t.Parallel()
 	repo := newFakeFamilyRepo()
-	h := command.NewRevokeSessionHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeSessionHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 
 	if err := h.Handle(t.Context(), command.RevokeSessionCommand{}); err == nil {
 		t.Error("expected error on zero person + family")
@@ -146,7 +147,7 @@ func TestRevokeAllSessions_RevokesAll(t *testing.T) {
 	_ = repo.Add(t.Context(), f1) // arch-test:ignore-err - test fixture setup
 	_ = repo.Add(t.Context(), f2) // arch-test:ignore-err - test fixture setup
 
-	h := command.NewRevokeAllSessionsHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeAllSessionsHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 	out, err := h.Handle(t.Context(), command.RevokeAllSessionsCommand{
 		PersonID: pid,
 	})
@@ -170,7 +171,7 @@ func TestRevokeAllSessions_ExceptKeepsOneAlive(t *testing.T) {
 	_ = repo.Add(t.Context(), current) // arch-test:ignore-err - test fixture setup
 	_ = repo.Add(t.Context(), other)   // arch-test:ignore-err - test fixture setup
 
-	h := command.NewRevokeAllSessionsHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeAllSessionsHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 	out, err := h.Handle(t.Context(), command.RevokeAllSessionsCommand{
 		PersonID:       pid,
 		ExceptFamilyID: current.ID(),
@@ -192,7 +193,7 @@ func TestRevokeAllSessions_ExceptKeepsOneAlive(t *testing.T) {
 func TestRevokeAllSessions_ZeroSessions_ReturnsZero(t *testing.T) {
 	t.Parallel()
 	repo := newFakeFamilyRepo()
-	h := command.NewRevokeAllSessionsHandler(repo, func() time.Time { return revokeNow })
+	h := command.NewRevokeAllSessionsHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
 	out, err := h.Handle(t.Context(), command.RevokeAllSessionsCommand{
 		PersonID: person.ID("p-no-sessions"),
 	})
@@ -211,7 +212,7 @@ func TestNewRevokeSessionHandler_PanicsOnNilRepo(t *testing.T) {
 			t.Error("expected panic on nil families repo")
 		}
 	}()
-	_ = command.NewRevokeSessionHandler(nil, nil) // arch-test:ignore-err - test fixture setup
+	_ = command.NewRevokeSessionHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) // arch-test:ignore-err - test fixture setup
 }
 
 func TestNewRevokeAllSessionsHandler_PanicsOnNilRepo(t *testing.T) {
@@ -221,7 +222,7 @@ func TestNewRevokeAllSessionsHandler_PanicsOnNilRepo(t *testing.T) {
 			t.Error("expected panic on nil families repo")
 		}
 	}()
-	_ = command.NewRevokeAllSessionsHandler(nil, nil) // arch-test:ignore-err - test fixture setup
+	_ = command.NewRevokeAllSessionsHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) // arch-test:ignore-err - test fixture setup
 }
 
 func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, deviceLabel string) *refreshtoken.Family {

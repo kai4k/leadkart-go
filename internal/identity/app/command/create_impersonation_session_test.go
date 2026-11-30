@@ -89,6 +89,7 @@ func TestCreateImpersonationSession_RejectsMissingInputs(t *testing.T) {
 			name: "missing operator id",
 			cmd: command.CreateImpersonationSessionCommand{
 				OperatorSecurityStamp: "stamp",
+				OperatorSessionID:     operatorSession,
 				TargetTenantID:        tenant.ID("11111111-1111-1111-1111-111111111111"),
 				Reason:                "operator-investigating-issue",
 			},
@@ -106,6 +107,7 @@ func TestCreateImpersonationSession_RejectsMissingInputs(t *testing.T) {
 			cmd: command.CreateImpersonationSessionCommand{
 				OperatorID:            "op-1",
 				OperatorSecurityStamp: "stamp",
+				OperatorSessionID:     operatorSession,
 				Reason:                "operator-investigating-issue",
 			},
 		},
@@ -134,6 +136,7 @@ func TestCreateImpersonationSession_TargetTenantNotFound_ReturnsErrImpersonation
 	_, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "op-1",
 		OperatorSecurityStamp: "stamp",
+		OperatorSessionID:     operatorSession,
 		TargetTenantID:        tenant.ID("99999999-9999-9999-9999-999999999999"),
 		Reason:                "operator-investigating-issue",
 	})
@@ -167,6 +170,7 @@ func TestCreateImpersonationSession_RefusesACompanyThatIsNotActive(t *testing.T)
 			res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 				OperatorID:            "11111111-1111-1111-1111-111111111111",
 				OperatorSecurityStamp: "stamp-current",
+				OperatorSessionID:     operatorSession,
 				TargetTenantID:        tn.ID(),
 				Reason:                "investigate-stuck-onboarding-ticket",
 				Duration:              30 * time.Minute,
@@ -200,6 +204,7 @@ func TestCreateImpersonationSession_HappyPath_MintsScopedToken(t *testing.T) {
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "11111111-1111-1111-1111-111111111111",
 		OperatorSecurityStamp: "stamp-current",
+		OperatorSessionID:     operatorSession,
 		TargetTenantID:        tn.ID(),
 		Reason:                "investigate-stuck-onboarding-ticket",
 		Duration:              30 * time.Minute,
@@ -235,6 +240,31 @@ func TestCreateImpersonationSession_HappyPath_MintsScopedToken(t *testing.T) {
 	if !claims.IsImpersonation() {
 		t.Error("scoped impersonation token missing act claim — required per RFC 8693 §4.1")
 	}
+	// One device at a time: the scoped token lives inside the operator's own device
+	// session and dies with it.
+	if claims.FamilyID != operatorSession {
+		t.Errorf("family_id = %q, want the operator's session %q", claims.FamilyID, operatorSession)
+	}
+}
+
+// operatorSession is the family_id of the operator's own (device) session.
+const operatorSession = "0190a000-0000-7000-8000-0000000000f1"
+
+// A session cannot be opened without naming the operator's device session: the scoped
+// token would belong to no device and outlive the operator's sign-out elsewhere.
+func TestCreateImpersonationSession_RequiresTheOperatorsSession(t *testing.T) {
+	t.Parallel()
+	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	h := command.NewCreateImpersonationSessionHandler(store, newFakeTenantRepo(), newImpersonationIssuer(t), func() time.Time { return testNow })
+	_, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
+		OperatorID:            "11111111-1111-1111-1111-111111111111",
+		OperatorSecurityStamp: "stamp-current",
+		TargetTenantID:        tenant.ID("0190a000-0000-7000-8000-0000000000e1"),
+		Reason:                "investigate-stuck-onboarding-ticket",
+	})
+	if err == nil || !strings.Contains(err.Error(), "session") {
+		t.Fatalf("err = %v, want the operator session required", err)
+	}
 }
 
 // TestCreateImpersonationSession_ResultNamesTheTenant — the web names the company
@@ -253,6 +283,7 @@ func TestCreateImpersonationSession_ResultNamesTheTenant(t *testing.T) {
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "11111111-1111-1111-1111-111111111111",
 		OperatorSecurityStamp: "stamp-current",
+		OperatorSessionID:     operatorSession,
 		TargetTenantID:        tn.ID(),
 		Reason:                "investigate-stuck-onboarding-ticket",
 	})

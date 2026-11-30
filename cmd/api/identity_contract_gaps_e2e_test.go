@@ -394,34 +394,43 @@ func TestE2E_I1_SignOutOtherDevicesKeepsThisOne(t *testing.T) {
 	if famPhone == "" || famPhone == famLaptop || famLaptop == famTablet {
 		t.Fatalf("each login must carry its own family_id, got %q %q %q", famPhone, famLaptop, famTablet)
 	}
-	if got := f.sessionIDs(t, phone); len(got) != 3 {
-		t.Fatalf("sessions before = %v, want 3", got)
+	// One device at a time (ADR 0068 D15): each sign-in ended the one before it, so the tablet's is the one session
+	// and the other two devices are already signed out.
+	for name, tok := range map[string]string{"phone": phone, "laptop": laptop} {
+		if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", tok, nil); r.status != http.StatusUnauthorized || errCodeOf(r) != "session_replaced" {
+			t.Fatalf("the %s after the tablet signed in: %d %s, want 401 session_replaced", name, r.status, r.body)
+		}
+	}
+	if got := f.sessionIDs(t, tablet); len(got) != 1 || got[0] != famTablet {
+		t.Fatalf("sessions = %v, want only the tablet's %s", got, famTablet)
 	}
 
 	// a body that does not parse must not read as "everything"
-	if r := f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", phone, rawBody(`{"except_current":"true"}`)); r.status != http.StatusBadRequest {
+	if r := f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", tablet, rawBody(`{"except_current":"true"}`)); r.status != http.StatusBadRequest {
 		t.Fatalf("a malformed body: %d %s, want 400", r.status, r.body)
 	}
-	if got := f.sessionIDs(t, phone); len(got) != 3 {
+	if got := f.sessionIDs(t, tablet); len(got) != 1 {
 		t.Fatalf("a refused call revoked sessions: %v", got)
 	}
 
-	r := f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", phone, ports.RevokeAllSessionsRequest{ExceptCurrent: true})
+	// "sign out my other devices" keeps this one; with one device there is no other to end
+	r := f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", tablet, ports.RevokeAllSessionsRequest{ExceptCurrent: true})
 	var out ports.RevokeAllSessionsResponse
-	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.RevokedCount != 2 {
-		t.Fatalf("except current: %d %s, want 200 revoked_count 2 (the kept session is not counted)", r.status, r.body)
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.RevokedCount != 0 {
+		t.Fatalf("except current: %d %s, want 200 revoked_count 0 (the kept session is not counted)", r.status, r.body)
 	}
-	got := f.sessionIDs(t, phone)
-	if len(got) != 1 || got[0] != famPhone {
-		t.Fatalf("sessions after = %v, want only this device's %s", got, famPhone)
+	got := f.sessionIDs(t, tablet)
+	if len(got) != 1 || got[0] != famTablet {
+		t.Fatalf("sessions after = %v, want only this device's %s", got, famTablet)
 	}
 	// without the flag it is everything, this device included (unchanged behaviour)
-	r = f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", phone, nil)
+	r = f.authedJSON(t, http.MethodDelete, "/api/v1/auth/sessions", tablet, nil)
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.RevokedCount != 1 {
 		t.Fatalf("revoke all: %d %s, want 200 revoked_count 1", r.status, r.body)
 	}
-	if got := f.sessionIDs(t, phone); len(got) != 0 {
-		t.Fatalf("sessions after revoke-all = %v, want none", got)
+	// This device included: its access token is refused at once (review PSR-M3).
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", tablet, nil); r.status != http.StatusUnauthorized || errCodeOf(r) != "session_replaced" {
+		t.Fatalf("this device after revoke-all: %d %s, want 401 session_replaced", r.status, r.body)
 	}
 }
 

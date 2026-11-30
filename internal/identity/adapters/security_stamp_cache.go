@@ -17,12 +17,21 @@ type PersonStampReader interface {
 	GetByID(ctx context.Context, id person.ID) (*person.Person, error)
 }
 
+// SessionGuard is what every authenticated request checks its token against, read
+// in ONE cache entry so the second check costs no second round trip: the person's
+// security stamp and their one current session (one device at a time, owner decision
+// 2026-11-29: the refresh-token family of the last sign-in; "" before the first).
+type SessionGuard struct {
+	Stamp   string `json:"stamp"`
+	Session string `json:"session"`
+}
+
 // SecurityStampCache is the typed cache facade for the
-// PersonID → SecurityStamp hot path (every authenticated request).
+// PersonID → [SessionGuard] hot path (every authenticated request).
 // TTL: 30 s ([cache.SecurityStampTTL]) — defense-in-depth against stale
 // tokens when the cascade subscriber hasn't invalidated the key yet.
 type SecurityStampCache struct {
-	facade *cache.Facade[person.ID, string]
+	facade *cache.Facade[person.ID, SessionGuard]
 }
 
 // NewSecurityStampCache wires the facade. Reader is consulted only on miss
@@ -38,16 +47,16 @@ func NewSecurityStampCache(hybrid *cache.HybridCache, persons PersonStampReader)
 	if persons == nil {
 		panic("adapters: NewSecurityStampCache persons reader required")
 	}
-	facade := cache.NewFacade[person.ID, string](
+	facade := cache.NewFacade[person.ID, SessionGuard](
 		hybrid,
-		"identity.security_stamp",
+		"identity.session_guard",
 		securityStampKey,
-		func(ctx context.Context, id person.ID) (string, error) {
+		func(ctx context.Context, id person.ID) (SessionGuard, error) {
 			p, err := persons.GetByID(ctx, id)
 			if err != nil {
-				return "", err
+				return SessionGuard{}, err
 			}
-			return p.SecurityStamp().String(), nil
+			return SessionGuard{Stamp: p.SecurityStamp().String(), Session: p.CurrentSession().String()}, nil
 		},
 		cache.WithTTL(cache.SecurityStampTTL()),
 		cache.WithOmitL1(),
@@ -55,20 +64,23 @@ func NewSecurityStampCache(hybrid *cache.HybridCache, persons PersonStampReader)
 	return &SecurityStampCache{facade: facade}
 }
 
-// securityStampKey produces the Redis key, namespaced under `identity:`.
+// securityStampKey produces the Redis key, namespaced under `identity:`. The key
+// names the value's shape (a [SessionGuard]), so an entry written by an earlier build
+// (a bare stamp string) is never decoded as one.
 func securityStampKey(id person.ID) string {
-	return fmt.Sprintf("identity:security_stamp:person=%s", id)
+	return fmt.Sprintf("identity:session_guard:person=%s", id)
 }
 
-// Get returns the current SecurityStamp for the PersonID, populating from
+// Get returns the current [SessionGuard] for the PersonID, populating from
 // the read-through factory on miss.
-func (c *SecurityStampCache) Get(ctx context.Context, id person.ID) (string, error) {
+func (c *SecurityStampCache) Get(ctx context.Context, id person.ID) (SessionGuard, error) {
 	return c.facade.Get(ctx, id)
 }
 
-// Invalidate evicts the cached stamp. Called by cascade subscribers
-// (PasswordChanged, EmailChanged, GloballySuspended,
-// GlobalSuspensionLifted) to close the eventual-consistency window.
+// Invalidate evicts the cached guard. Called after a committed write that rotated the
+// stamp or started a session (the person repository) and by the cascade subscribers
+// (PasswordChanged, EmailChanged, GloballySuspended, SessionStarted, ...) to close the
+// eventual-consistency window.
 func (c *SecurityStampCache) Invalidate(ctx context.Context, id person.ID) error {
 	return c.facade.Invalidate(ctx, id)
 }
@@ -88,22 +100,25 @@ func NewSecurityStampValidator(c *SecurityStampCache) *SecurityStampValidator {
 	return &SecurityStampValidator{cache: c}
 }
 
-// IsFresh reports whether claimStamp matches the stored stamp.
-// Returns (false, nil) for stale, (true, nil) for fresh, or (_, err)
+// IsFresh reports, from ONE cached read, whether claimStamp matches the stored stamp
+// and whether claimSession (the token's family_id) is the person's one current session.
+// A token that names no session, or a person with none, is never current (fail closed).
+// Returns (false, false, nil) for an empty personID without a lookup, and (_, _, err)
 // for lookup failures (caller treats as 401 per "fail closed on auth").
 func (v *SecurityStampValidator) IsFresh(
 	ctx context.Context,
 	personID string,
 	claimStamp string,
-) (bool, error) {
+	claimSession string,
+) (stampFresh, sessionCurrent bool, err error) {
 	if personID == "" {
-		return false, nil
+		return false, false, nil
 	}
 	stored, err := v.cache.Get(ctx, person.ID(personID))
 	if err != nil {
-		return false, fmt.Errorf("security stamp validate: %w", err)
+		return false, false, fmt.Errorf("security stamp validate: %w", err)
 	}
-	return stored == claimStamp, nil
+	return stored.Stamp == claimStamp, claimSession != "" && stored.Session == claimSession, nil
 }
 
 // WithImpersonationSessions gives the validator the impersonation session store

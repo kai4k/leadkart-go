@@ -16,8 +16,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 )
 
-// A full pair map lets new pairs through (fail open), so the pair tier silently stops
-// applying: every such request is counted on leadkart.http.account_limit_capped with its
+// A full person map lets new people through (fail open), so the per-person limit silently
+// stops applying to them: every such request is counted on leadkart.http.account_limit_capped with its
 // route, and a WARN names the route at most once a minute. Neither carries the email
 // nor its stand-in (review LLR-M5).
 func TestAccountRateLimit_AFullPairMapIsCountedAndLoggedWithoutTheEmail(t *testing.T) {
@@ -29,7 +29,7 @@ func TestAccountRateLimit_AFullPairMapIsCountedAndLoggedWithoutTheEmail(t *testi
 	pseudo := email.NewPseudonymizer([]byte("server-secret-server-secret-1234"), "leadkart/test/v1")
 	mw := accountRateLimit(
 		AccountRateLimits{"POST /login": {RatePerSecond: 0.0001, Burst: 1, MaxKeys: 1}},
-		ClientIPKeyer(nil), JSONEmailAccount(pseudo),
+		JSONEmailAccount(pseudo),
 		slog.New(slog.NewTextHandler(&buf, nil)), provider.Meter("test"), clk.now)
 	h := mw(okHandler())
 	send := func(addr string) int {

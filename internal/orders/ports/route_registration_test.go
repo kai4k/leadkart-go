@@ -22,7 +22,9 @@ func (stubVerifier) Verify(string) (*jwt.Claims, error) { return nil, errStubNot
 
 type stubStampValidator struct{}
 
-func (stubStampValidator) IsFresh(_ context.Context, _, _ string) (bool, error) { return true, nil }
+func (stubStampValidator) IsFresh(_ context.Context, _, _, _ string) (bool, bool, error) {
+	return true, true, nil
+}
 
 // TestArch_RouteRegistration_NoConflicts asserts Orders route registration
 // completes without a Go 1.22 ServeMux pattern-overlap panic.

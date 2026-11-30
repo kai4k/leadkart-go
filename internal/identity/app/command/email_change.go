@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -157,8 +158,8 @@ func NewConfirmEmailChangeHandler(persons person.Repository, now func() time.Tim
 
 // Handle runs the confirm flow.
 func (h ConfirmEmailChangeHandler) Handle(ctx context.Context, cmd ConfirmEmailChangeCommand) error {
-	if cmd.RawToken == "" {
-		return ErrEmailChangeTokenInvalid
+	if cmd.RawToken == "" || len(cmd.RawToken) > refreshmint.MaxPresentedLen {
+		return ErrEmailChangeTokenInvalid // empty, or longer than any minted token: unknown, unhashed
 	}
 	hashHex := hashEmailChangeToken(cmd.RawToken)
 	tokenHash, err := person.NewEmailChangeTokenHash(hashHex)

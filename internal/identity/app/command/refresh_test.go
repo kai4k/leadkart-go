@@ -211,6 +211,16 @@ func seedFamilyForPersonTTL(t *testing.T, rig *refreshRig, p *person.Person, tn 
 	if err := rig.families.Add(t.Context(), fam); err != nil {
 		t.Fatalf("families.Add: %v", err)
 	}
+	// Like the login: the family is the person's one session (one device at a time).
+	// A person who may not sign in holds none (refresh refuses them before it looks).
+	if err := rig.persons.UpdateByID(t.Context(), p.ID(), func(loaded *person.Person) (bool, error) {
+		if !loaded.MaySignIn() {
+			return false, nil
+		}
+		return true, loaded.StartSession(person.SessionID(fam.ID()), testNow)
+	}); err != nil {
+		t.Fatalf("start the session: %v", err)
+	}
 	return pair.Plaintext
 }
 

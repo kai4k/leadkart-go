@@ -34,6 +34,26 @@ func GetSecurityStamp(t testing.TB, pool *pgxpool.Pool, personID string) string 
 	return stamp
 }
 
+// CurrentSession returns the person's one current session (the refresh-token family of
+// their last sign-in; one device at a time), for E2E fixtures that mint an access token
+// by hand: the token's family_id must name it or every authenticated route answers 401.
+// A person who has never signed in is given one (a fresh id, as if they had signed in
+// on a device with no refresh family in play), so a hand-minted token of a fixture
+// person passes the session check. Call it before the person's first request: the
+// session guard is cached for 30 s.
+func CurrentSession(t testing.TB, pool *pgxpool.Pool, personID string) string {
+	t.Helper()
+	var session string
+	const q = `UPDATE identity.persons
+	           SET    current_session_id = COALESCE(current_session_id, gen_random_uuid())
+	           WHERE  id = $1
+	           RETURNING current_session_id::text`
+	if err := pool.QueryRow(t.Context(), q, personID).Scan(&session); err != nil {
+		t.Fatalf("identitytest.CurrentSession(%s): %v", personID, err)
+	}
+	return session
+}
+
 // ClearMustChangePassword clears the forced-password-change flag of the person
 // with this email, without touching the credential or the security stamp. Since
 // the API enforces the flag (plan D8), a person created with a temporary password

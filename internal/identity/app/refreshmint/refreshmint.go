@@ -29,6 +29,13 @@ import (
 // 32 bytes = 256 bits — the RFC 9700-recommended minimum entropy.
 const PlaintextLen = 32
 
+// MaxPresentedLen bounds a presented opaque token (refresh, password reset, email
+// change) before it is hashed. Every token this service mints is 43 characters
+// (base64url of 32 bytes), so a longer one names nothing and is refused as unknown
+// without hashing up to the 1 MiB body cap (review PSR-M4). The margin is room for
+// a longer token in a future version, never for a client's padding.
+const MaxPresentedLen = 128
+
 // Pair is the ⟨plaintext, hash⟩ tuple a single mint produces.
 //
 // Plaintext is the URL-safe base64-encoded random string returned to

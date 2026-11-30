@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // ErrBusy is returned when a password operation could not start within the
-// queue timeout because every slot of the [Gate] was taken, or because the client
-// already has its share of operations running and a full line of its own waiting.
+// queue timeout because every slot of the [Gate] was taken, or because the person
+// already has their share of operations running and a full line of their own waiting.
 // The HTTP layer maps it to 503 + Retry-After, the same answer on every login branch.
 var ErrBusy = errors.New("argon2: too many concurrent password operations")
 
@@ -32,6 +36,7 @@ type ctxKey int
 const (
 	classKey ctxKey = iota
 	clientKey
+	personKey
 )
 
 // WithAuthenticated marks ctx as asking for [Authenticated] work. Handlers call
@@ -41,15 +46,27 @@ func WithAuthenticated(ctx context.Context) context.Context {
 	return context.WithValue(ctx, classKey, Authenticated)
 }
 
-// WithClient names the client the work is done for (the same key the rate limiters
-// use: the address, IPv6 masked to its /64). The gate allows each client key a
-// bounded number of operations at once. A context without a client (a worker, a
-// command-line tool, a test) is not limited per client.
+// WithClient names the client the request comes from (the address, IPv6 masked to
+// its /64). The gate does NOT bound work by it (owner decision 2026-11-29: no
+// per-address limit on sign-in); it is the request's name for the caller that the
+// refresh grace replay binds a consumed token to ([ClientFrom]).
 func WithClient(ctx context.Context, key string) context.Context {
 	if key == "" {
 		return ctx
 	}
 	return context.WithValue(ctx, clientKey, key)
+}
+
+// WithPerson names whose credential the work checks: for a login, a key of the
+// canonical email (the same for an unknown, a known or a malformed address, so the
+// bound says nothing about which exist). The gate allows each person a bounded number
+// of operations at once (see [WithPerPerson]); a context without a person (a worker,
+// a command-line tool, the other password commands) is bounded by the pool alone.
+func WithPerson(ctx context.Context, key string) context.Context {
+	if key == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, personKey, key)
 }
 
 // ClientFrom returns the client key [WithClient] stored in ctx ("" when there is
@@ -71,6 +88,11 @@ func clientOf(ctx context.Context) string {
 	return k
 }
 
+func personOf(ctx context.Context) string {
+	k, _ := ctx.Value(personKey).(string)
+	return k
+}
+
 // Gate bounds how many Argon2id operations run at once in this process.
 //
 // Each hash or verify allocates [Memory] KiB (about 19 MiB) for its whole
@@ -80,15 +102,16 @@ func clientOf(ctx context.Context) string {
 // that cannot get a slot within queueTimeout (or whose request context ends
 // first) gets [ErrBusy] / the context error and does no work.
 //
-// Two more bounds keep one source from starving everyone (fix rounds 12 and 13).
-// Per client: a client key (the limiters' key) holds at most perClient SLOTS at
-// once. Its further operations do not fail: they wait in a per-client FIFO line,
-// at most maxWaiting places long, within the same queue timeout and never past the
-// request's context, because an office of reps behind one NAT address that all sign
-// in at the start of the day will overlap and a refused sign-in is a visible
-// failure. A client whose line is full is refused at once with [ErrBusy] before it
-// takes a place, so one source cannot also fill the queue. Per class: anonymous work
-// can use at most size-reserved slots, so authenticated work always finds one.
+// Two more bounds keep one source from starving everyone. Per person (owner decision
+// 2026-11-29, which replaced the per-address bound of fix rounds 12 and 13: no
+// per-address limit on sign-in, so an office or a carrier's shared address is never
+// one queue): a person key ([WithPerson]) holds at most perPerson SLOTS at once. Its
+// further operations do not fail at once: they wait in a per-person FIFO line, at
+// most maxWaiting places long, within the same queue timeout and never past the
+// request's context. A person whose line is full is refused at once with [ErrBusy]
+// before it takes a place. Per class: anonymous work can use at most size-reserved
+// slots, so authenticated work always finds one. Everyone else waits for the pool:
+// many people from one address simply share it with everyone, in arrival order.
 //
 // A nil *Gate runs without a bound; it exists for tests and command-line tools.
 // Production wiring (cmd/api) passes the configured one to every handler that
@@ -98,11 +121,16 @@ type Gate struct {
 	slots        chan struct{}
 	anon         chan struct{} // nil when nothing is reserved
 	queueTimeout time.Duration
-	perClient    int // 0 = unlimited
-	maxWaiting   int // places in one client's line
+	perPerson    int // 0 = unlimited
+	maxWaiting   int // places in one person's line
 
-	mu      sync.Mutex
-	clients map[string]*clientState // client keys with an operation running or waiting; deleted at zero
+	mu     sync.Mutex
+	people map[string]*personState // person keys with an operation running or waiting; deleted at zero
+
+	// waitingNow counts the operations inside Acquire that hold no slot yet (the
+	// queue); busy counts the refusals (each a 503). See [WithMeter].
+	waitingNow atomic.Int64
+	busy       metric.Int64Counter
 
 	// hash and verify are the work under the gate; tests swap them for blocking
 	// fakes so the bound is observed with barriers, not stopwatches.
@@ -113,24 +141,63 @@ type Gate struct {
 // GateOption tunes a [Gate].
 type GateOption func(*Gate)
 
-// DefaultMaxWaiting is the length of one client's line when [WithMaxWaiting] is not
-// given (default pending the owner's confirmation).
+// DefaultMaxWaiting is the length of one person's line when [WithMaxWaiting] is not
+// given.
 const DefaultMaxWaiting = 8
 
-// WithPerClient bounds the slots one client key holds at once; its further
+// WithPerPerson bounds the slots one person key holds at once; their further
 // operations wait their turn (see [WithMaxWaiting]).
-func WithPerClient(n int) GateOption {
-	return func(g *Gate) { g.perClient = n }
+func WithPerPerson(n int) GateOption {
+	return func(g *Gate) { g.perPerson = n }
 }
 
-// WithMaxWaiting sets how many operations of one client key may wait behind its
+// WithMaxWaiting sets how many operations of one person key may wait behind their
 // running ones; the next is refused at once. 0 means no waiting.
 func WithMaxWaiting(n int) GateOption {
 	return func(g *Gate) { g.maxWaiting = n }
 }
 
-// clientState is the bookkeeping of one client key.
-type clientState struct {
+// WithMeter reports the gate through m (review PSR-I1, the production checklist's
+// launch-gate monitoring): leadkart.identity.argon2.in_use (slots held),
+// leadkart.identity.argon2.waiting (checks queued for a slot or in a person's line)
+// and leadkart.identity.argon2.busy (refusals, each a 503 service_busy, by class). A
+// sign-in flood shows as a rising queue and refusals before it shows as an outage.
+// An instrument that cannot be created is skipped: metrics never fail the gate.
+func WithMeter(m metric.Meter) GateOption {
+	return func(g *Gate) {
+		if busy, err := m.Int64Counter("leadkart.identity.argon2.busy",
+			metric.WithDescription("Password checks refused because the gate stayed full for the queue timeout or the person's line was full (each answered 503 service_busy), by class.")); err == nil {
+			g.busy = busy
+		}
+		inUse, err1 := m.Int64ObservableGauge("leadkart.identity.argon2.in_use",
+			metric.WithDescription("Argon2id slots held right now (out of LEADKART_ARGON2__MAX_CONCURRENT)."))
+		waiting, err2 := m.Int64ObservableGauge("leadkart.identity.argon2.waiting",
+			metric.WithDescription("Password checks waiting for a slot or in a person's line right now."))
+		if err1 != nil || err2 != nil {
+			return
+		}
+		_, _ = m.RegisterCallback(func(_ context.Context, o metric.Observer) error { // arch-test:ignore-err - metrics never fail the gate
+			o.ObserveInt64(inUse, int64(len(g.slots)))
+			o.ObserveInt64(waiting, g.waitingNow.Load())
+			return nil
+		}, inUse, waiting)
+	}
+}
+
+// refused counts a refusal of class when it is [ErrBusy] and returns err.
+func (g *Gate) refused(ctx context.Context, class Class, err error) error {
+	if g.busy != nil && errors.Is(err, ErrBusy) {
+		name := "anonymous"
+		if class == Authenticated {
+			name = "authenticated"
+		}
+		g.busy.Add(ctx, 1, metric.WithAttributes(attribute.String("class", name)))
+	}
+	return err
+}
+
+// personState is the bookkeeping of one person key.
+type personState struct {
 	running int       // slots held (a grant to a waiter keeps the count)
 	waiters []*waiter // FIFO
 }
@@ -160,7 +227,7 @@ func NewGate(size int, queueTimeout time.Duration, opts ...GateOption) *Gate {
 	if queueTimeout <= 0 {
 		panic("argon2: NewGate queueTimeout must be positive")
 	}
-	g := &Gate{slots: make(chan struct{}, size), queueTimeout: queueTimeout, clients: map[string]*clientState{}, maxWaiting: DefaultMaxWaiting, hash: Hash, verify: Verify} // arch-test:bounded-justified size is the configured slot count (1..64, validated by config.Validate); the channel is the semaphore itself
+	g := &Gate{slots: make(chan struct{}, size), queueTimeout: queueTimeout, people: map[string]*personState{}, maxWaiting: DefaultMaxWaiting, hash: Hash, verify: Verify} // arch-test:bounded-justified size is the configured slot count (1..64, validated by config.Validate); the channel is the semaphore itself
 	for _, o := range opts {
 		o(g)
 	}
@@ -180,11 +247,11 @@ func (g *Gate) Size() int {
 
 // Acquire takes a slot, waiting at most the queue timeout and never past ctx, and
 // returns the function that gives it back. Hash and Verify use it; it is exported
-// so a wiring test can saturate the real gate. The client and class come from ctx
-// ([WithClient], [WithAuthenticated]).
+// so a wiring test can saturate the real gate. The person and class come from ctx
+// ([WithPerson], [WithAuthenticated]).
 //
-// A client at its slot cap waits in its own line first (a full line is refused at
-// once); then the class's place and a slot are taken. One timer covers all of it.
+// A person at their slot cap waits in their own line first (a full line is refused
+// at once); then the class's place and a slot are taken. One timer covers all of it.
 func (g *Gate) Acquire(ctx context.Context) (release func(), err error) {
 	if g == nil {
 		return func() {}, nil
@@ -192,41 +259,44 @@ func (g *Gate) Acquire(ctx context.Context) (release func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	g.waitingNow.Add(1)
+	defer g.waitingNow.Add(-1)
 	timer := time.NewTimer(g.queueTimeout)
 	defer timer.Stop()
-	dropClient, err := g.admitClient(ctx, clientOf(ctx), timer)
+	class := classOf(ctx)
+	dropPerson, err := g.admitPerson(ctx, personOf(ctx), timer)
 	if err != nil {
-		return nil, err
+		return nil, g.refused(ctx, class, err)
 	}
-	dropSlots, err := g.takeSlots(ctx, classOf(ctx), timer)
+	dropSlots, err := g.takeSlots(ctx, class, timer)
 	if err != nil {
-		dropClient()
-		return nil, err
+		dropPerson()
+		return nil, g.refused(ctx, class, err)
 	}
 	return func() {
 		dropSlots()
-		dropClient()
+		dropPerson()
 	}, nil
 }
 
-// admitClient gives the client one of its slots, waiting in its FIFO line when it
-// holds the cap, or refuses when the line is full. The map holds only clients with
-// an operation running or waiting: an entry is deleted when both are gone, so
+// admitPerson gives the person one of their slots, waiting in their FIFO line when
+// they hold the cap, or refuses when the line is full. The map holds only people
+// with an operation running or waiting: an entry is deleted when both are gone, so
 // memory is bounded by the requests in flight (and each line by maxWaiting).
-func (g *Gate) admitClient(ctx context.Context, key string, timer *time.Timer) (drop func(), err error) {
-	if g.perClient <= 0 || key == "" {
+func (g *Gate) admitPerson(ctx context.Context, key string, timer *time.Timer) (drop func(), err error) {
+	if g.perPerson <= 0 || key == "" {
 		return func() {}, nil
 	}
 	g.mu.Lock()
-	st := g.clients[key]
+	st := g.people[key]
 	if st == nil {
-		st = &clientState{}
-		g.clients[key] = st
+		st = &personState{}
+		g.people[key] = st
 	}
-	if st.running < g.perClient {
+	if st.running < g.perPerson {
 		st.running++
 		g.mu.Unlock()
-		return func() { g.dropClient(key) }, nil
+		return func() { g.dropPerson(key) }, nil
 	}
 	if len(st.waiters) >= g.maxWaiting {
 		g.mu.Unlock()
@@ -239,7 +309,7 @@ func (g *Gate) admitClient(ctx context.Context, key string, timer *time.Timer) (
 	var cause error
 	select {
 	case <-w.ready:
-		return func() { g.dropClient(key) }, nil
+		return func() { g.dropPerson(key) }, nil
 	case <-timer.C:
 		cause = ErrBusy
 	case <-ctx.Done():
@@ -248,10 +318,10 @@ func (g *Gate) admitClient(ctx context.Context, key string, timer *time.Timer) (
 	g.mu.Lock()
 	if w.granted { // the hand-over won the race: we hold a slot, pass it on
 		g.mu.Unlock()
-		g.dropClient(key)
+		g.dropPerson(key)
 		return nil, cause
 	}
-	st = g.clients[key]
+	st = g.people[key]
 	for i, x := range st.waiters {
 		if x == w {
 			st.waiters = append(st.waiters[:i], st.waiters[i+1:]...)
@@ -263,12 +333,12 @@ func (g *Gate) admitClient(ctx context.Context, key string, timer *time.Timer) (
 	return nil, cause
 }
 
-// dropClient gives a slot back: to the first waiter of the key when there is one
+// dropPerson gives a slot back: to the first waiter of the key when there is one
 // (the count stays), else it lowers the count.
-func (g *Gate) dropClient(key string) {
+func (g *Gate) dropPerson(key string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.clients[key]
+	st := g.people[key]
 	if len(st.waiters) > 0 {
 		w := st.waiters[0]
 		st.waiters = st.waiters[1:]
@@ -280,24 +350,24 @@ func (g *Gate) dropClient(key string) {
 	g.forgetIfIdle(key, st)
 }
 
-func (g *Gate) forgetIfIdle(key string, st *clientState) {
+func (g *Gate) forgetIfIdle(key string, st *personState) {
 	if st.running == 0 && len(st.waiters) == 0 {
-		delete(g.clients, key)
+		delete(g.people, key)
 	}
 }
 
-// trackedClients is the number of client keys with an operation running or waiting.
-func (g *Gate) trackedClients() int {
+// trackedPeople is the number of person keys with an operation running or waiting.
+func (g *Gate) trackedPeople() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return len(g.clients)
+	return len(g.people)
 }
 
 // waiting is the number of operations of key queued behind its running ones.
 func (g *Gate) waiting(key string) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if st := g.clients[key]; st != nil {
+	if st := g.people[key]; st != nil {
 		return len(st.waiters)
 	}
 	return 0

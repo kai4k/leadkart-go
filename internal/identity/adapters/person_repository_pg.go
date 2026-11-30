@@ -157,7 +157,7 @@ func (r *PersonRepository) UpdateByID(
 		if err != nil {
 			return err
 		}
-		stampBefore := p.SecurityStamp()
+		stampBefore, sessionBefore := p.SecurityStamp(), p.CurrentSession()
 		shouldPersist, err := updateFn(p)
 		if err != nil {
 			return err
@@ -168,7 +168,9 @@ func (r *PersonRepository) UpdateByID(
 		if err := persistPerson(ctx, q, p); err != nil {
 			return err
 		}
-		if p.SecurityStamp() != stampBefore {
+		// The cached guard holds both: a rotated stamp or a new current session (one
+		// device at a time) must reach every API instance at once.
+		if p.SecurityStamp() != stampBefore || p.CurrentSession() != sessionBefore {
 			r.evictStampOnCommit(ctx, id)
 		}
 		return drainPersonEvents(ctx, tx, p)
@@ -437,6 +439,9 @@ func insertPersonRow(ctx context.Context, q *db.Queries, p *person.Person) error
 	}
 	applyPendingResetTo(&params, p.PendingPasswordReset())
 	applyPendingEmailChangeTo(&params, p.PendingEmailChange())
+	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
+		return err
+	}
 	if err := q.InsertPerson(ctx, params); err != nil {
 		if isUniqueViolation(err) {
 			return person.ErrEmailTaken
@@ -520,6 +525,9 @@ func persistPerson(ctx context.Context, q *db.Queries, p *person.Person) error {
 	}
 	applyPendingResetToUpdate(&params, p.PendingPasswordReset())
 	applyPendingEmailChangeToUpdate(&params, p.PendingEmailChange())
+	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
+		return err
+	}
 	if err := q.UpdatePerson(ctx, params); err != nil {
 		return fmt.Errorf("person repo: update: %w", err)
 	}
@@ -575,6 +583,7 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 		FailedLoginCount:       int(row.FailedLoginCount),
 		LockedUntil:            pgconv.TimeFromPg(row.LockedUntil),
 		LastFailedLoginAt:      pgconv.TimeFromPg(row.LastFailedLoginAt),
+		CurrentSession:         sessionFromPg(row.CurrentSessionID),
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
 	}
 	if row.PasswordResetTokenHash != nil {
@@ -601,6 +610,27 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 		snap.PendingEmailChangeExpiresAt = pgconv.TimeFromPg(row.PendingEmailChangeExpiresAt)
 	}
 	return person.UnmarshalFromDB(snap), nil
+}
+
+// sessionToPg maps the person's current session (a refresh-token family id) onto the
+// nullable current_session_id column: zero is NULL.
+func sessionToPg(s person.SessionID) (pgtype.UUID, error) {
+	if s.IsZero() {
+		return pgtype.UUID{}, nil
+	}
+	u, err := uuid.Parse(s.String())
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("person repo: parse current_session_id %q: %w", s, err)
+	}
+	return pgconv.PgUUID(u), nil
+}
+
+// sessionFromPg is the read side of [sessionToPg]: NULL is no session.
+func sessionFromPg(v pgtype.UUID) person.SessionID {
+	if !v.Valid {
+		return ""
+	}
+	return person.SessionID(pgconv.UUIDFromPg(v).String())
 }
 
 func parsePersonID(id person.ID) (uuid.UUID, error) {

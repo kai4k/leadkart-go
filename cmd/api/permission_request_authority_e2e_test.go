@@ -295,6 +295,7 @@ func TestE2E_PermissionRequests_PlatformTenantFollowsRank(t *testing.T) {
 		tok, err := f.Issuer.Issue(jwt.IssueArgs{
 			PersonID: m.personID, TenantID: plat.TenantID, TenantSlug: tenant.PlatformSlug, MembershipID: m.membershipID,
 			SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, m.personID), IsPlatform: true, Permissions: perms,
+			FamilyID: identitytest.CurrentSession(t, f.Pool, m.personID),
 		})
 		if err != nil {
 			t.Fatalf("mint: %v", err)

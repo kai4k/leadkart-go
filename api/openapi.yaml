@@ -25,6 +25,15 @@ info:
     the refresh token from the login body. `401` with `WWW-Authenticate: Bearer` means
     re-authenticate (`unauthenticated` or `stale_token`); a `403` or `400` never carries
     the challenge.
+
+    **One device at a time (ADR 0068 D15, owner decision 2026-11-29):** a successful
+    sign-in ends every other session of that person. Every access token names its
+    session (`family_id`); a token of a session a later sign-in ended answers `401` with
+    `error: session_replaced` (and the Bearer challenge) on its very next request, and its
+    refresh token answers `401 refresh_rejected` with `reason: session_replaced`. Do not
+    refresh on `session_replaced`: the session is over; sign in again. Tabs of one
+    browser share one session. An impersonation token carries its operator's session and
+    ends with it. A token without `family_id` is `401 unauthenticated`.
     A change to a member's roles, permission overrides or status (assign or revoke a
     role, replace overrides, deactivate, reactivate, approve a permission request)
     rotates that person's security stamp: their next request with the old access
@@ -42,7 +51,9 @@ info:
     other devices" (`DELETE /api/v1/auth/sessions` with `except_current: true`) revokes the
     other sessions' refresh tokens at once, but an access token already minted for one of
     them stays valid until it expires, up to 10 minutes; no security stamp rotates (it would
-    end this device too). (2) The permission-overrides read on `GET /users/{userId}`
+    end this device too). With one device at a time there is normally no other session to
+    end; a sign-in on another device, by contrast, ends the earlier session's access tokens
+    at once (`session_replaced`). (2) The permission-overrides read on `GET /users/{userId}`
     decides on the access token's own permissions, while the save decides on the stored
     ones: a caller whose time-bound `identity.users.update_permissions` has just expired
     can still READ a member's overrides until that token expires (up to 10 minutes), and
@@ -70,8 +81,7 @@ info:
     answers `403` with `error: password_change_required` (no `WWW-Authenticate`:
     this is not a session problem, do not refresh). Changing the password rotates
     the security stamp AND ends every refresh session of the person in the same
-    transaction (the access token carries no session id, so the caller's own session
-    is not spared): the flagged token answers `401 stale_token`, every refresh token
+    transaction (the caller's own session is not spared): the flagged token answers `401 stale_token`, every refresh token
     the person held answers `401`, and the next LOGIN with the new password carries no
     flag. A password reset (`POST /api/v1/auth/reset-password`) ends all sessions the
     same way. Login, refresh, logout and the
@@ -81,7 +91,9 @@ info:
     **Impersonation tokens (ADR 0045 / ADR 0069):** a token minted by an impersonation
     session (`aud: leadkart-impersonation`, with an `act` claim; the two always
     travel together, otherwise the token is `401`) is only as alive as its session:
-    once the session ends or expires every route answers `401 stale_token`. While it
+    once the session ends or expires every route answers `401 stale_token`, and once its
+    operator signs in on another device (the token carries the operator's own session)
+    `401 session_replaced`. While it
     lives it is Admin-equivalent in the target tenant and is refused with `403
     impersonation_not_allowed` on every `/api/v1/platform/*` route EXCEPT two reads of
     the scoped tenant's own data, `GET /api/v1/platform/marketplace/leads` and
@@ -234,7 +246,12 @@ paths:
       responses:
         '503': { $ref: '#/components/responses/ServiceBusy' }
         '200':
-          description: Tokens issued
+          description: |
+            Tokens issued. One device at a time (ADR 0068 D15): this sign-in is now the
+            person's one session; every other session of theirs is ended in the same
+            transaction (its refresh token is revoked, reason `session_replaced`, and its
+            access tokens answer `401 session_replaced` from their next request). The last
+            of two racing sign-ins is the one left.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LoginResponse' }
@@ -304,17 +321,16 @@ paths:
         '429':
           description: |
             `rate_limited`, with `Retry-After` in whole seconds (rounded up). Sign-in is limited
-            per client address AND account (ADR 0068 D11 addendum, owner decision 2026-11-29):
-            one email from one address may try 12 times in a row, then 6 a minute, so ten wrong
-            passwords always reach the `423` first; colleagues behind the same office or
-            carrier address each have their own budget. Over every email, one address may sign
-            in 300 times a minute (burst 60), and the API-wide limiter of every operation still
-            applies. The account is a keyed hash of the email's canonical form (the one sign-in
+            per PERSON, from every network address together, and no per-address limit applies
+            to it (ADR 0068 D11 addendum 2, owner decision 2026-11-29): one email may be tried 12
+            times in a row, then 6 a minute, so ten wrong passwords always reach the `423`
+            first, and colleagues behind the same office or carrier address each have their own
+            budget. The person is a keyed hash of the email's canonical form (the one sign-in
             itself uses: trimmed, display name dropped, lowercased), or of the trimmed, lowercased
             input when it is not an address, so spellings of one address share one budget. It is
             never looked up, so an unknown, known or malformed email is limited alike and a
-            `429` says nothing about whether an account exists. A body that is not a JSON object with a string `email`
-            counts against the per-address budget only.
+            `429` says nothing about whether an account exists. A body that is not a JSON object
+            with a string `email` is limited by nothing and refused (`400 invalid_body`).
           headers:
             Retry-After:
               description: Seconds until the request may be retried.
@@ -364,6 +380,11 @@ paths:
         an activated company's members sign in again). Suspending a company also
         revokes its members' families (outbox subscriber), but an access token already
         issued stays valid until its own expiry (600 s).
+
+        Refresh is limited per SESSION (the family the presented token belongs to), never
+        per network address: 30 a minute, burst 20 (`LEADKART_RATE_LIMIT__REFRESH__*`). Over
+        it the answer is `429 rate_limited` with `Retry-After` and nothing is rotated: keep
+        the session and retry. A token that names no session spends nothing.
       requestBody:
         required: true
         content:
@@ -379,7 +400,8 @@ paths:
           description: |
             Refresh rejected (consumed / expired / family revoked / reuse). For a session that
             ended by time (absolute lifetime or idle timeout) the body carries
-            `reason: session_expired`; for a member of a suspended company
+            `reason: session_expired`; for a session a sign-in on another device ended (one
+            device at a time) `reason: session_replaced`; for a member of a suspended company
             `reason: tenant_suspended`; for a member of a pending
             company `reason: tenant_not_active`.
           content:
@@ -415,8 +437,8 @@ paths:
 
         The link the person receives works for one hour (a fixed product rule, not data). Asking
         again too soon is refused with `429` and `Retry-After` in whole seconds (5 requests a
-        minute per client address and email, so at most 12 s; 20 a minute per address over
-        every email, burst 10): that is the resend pause the "check your email" screen counts
+        minute per person from every address together, so at most 12 s; no per-address limit
+        applies, ADR 0068 D11 addendum 2): that is the resend pause the "check your email" screen counts
         down. The email is counted as a keyed hash of its canonical form (the one the reset
         itself uses: trimmed, display name dropped, lowercased), or of the trimmed, lowercased
         input when it is not an address, so spellings of one address share one budget. It is
@@ -455,7 +477,8 @@ paths:
         5 refusals the token is invalidated (`400 reset_token_invalid`), so a link cannot be
         probed forever. There is no same-as-current check on a reset (with a valid token it
         would be an oracle for the current password): resetting to the current password
-        succeeds.
+        succeeds. Confirmations are limited per PERSON (the one a live token names), never per
+        network address: 10 a minute, burst 10, before any password work (`429` + `Retry-After`).
       security: []
       requestBody:
         required: true
@@ -787,7 +810,9 @@ paths:
         The first admin's temporary password is checked against the DEFAULT password policy
         (the new tenant has no stored policy yet; default: 8 characters minimum with an
         upper-case letter, a lower-case letter, a digit and a symbol): `422 password_policy_violation` with
-        `errors.admin_password`. Nothing is created on a violation.
+        `errors.admin_password`. A breached or common password (the block list every password
+        set consults, ADR 0068 D13 addendum: `Welcome@123`, `Pharma@123`, `P@ssw0rd1!`, a run
+        such as `Abcdefg1!`) is `422 password_breached`. Nothing is created on either.
 
         Text a person types that other people read is refused when it holds control characters (including CR, LF and TAB), Unicode direction overrides, or invisible or line-breaking characters (zero-width space, soft hyphen, word joiner and invisible operators, Hangul fillers, line and paragraph separators, annotation, object-replacement and tag characters, BOM; a zero-width joiner or non-joiner is accepted only INSIDE a word, between two letters or marks): 422 `tenant_invalid (company names) / person_invalid (admin names)` with `errors{<field>: ["invalid_characters"]}` (or `["required"]` / `["too_long"]` for a blank or over-long name) for `legal_name`, `display_name`, `admin_first_name`, `admin_last_name`, and nothing is written.
       security:
@@ -816,7 +841,8 @@ paths:
         '422':
           description: |
             Invalid input, nothing is written. `password_policy_violation` with
-            `errors.admin_password` (rule codes). `tenant_invalid` (company names) or
+            `errors.admin_password` (rule codes); `password_breached` (a breached or common
+            password). `tenant_invalid` (company names) or
             `person_invalid` (admin names) with `errors{<field>: [<code>]}` for `legal_name`,
             `display_name`, `admin_first_name`, `admin_last_name`; the code is `required`
             (blank), `too_long` (company names over 200 bytes, admin names over 100) or
@@ -1248,7 +1274,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
         '400': { description: "`invalid_body` — the body is not valid JSON; `invalid_email` — the email is not a valid address (with `errors{email: [\"invalid_email\"]}`); `invalid_manager_id` — `manager_id` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`email_has_active_membership` — the email already has an active membership in another tenant", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `user_invalid` — the new membership violates a domain invariant (see `message`); `manager_not_eligible` — `manager_id` is unknown, inactive, or would make the tree deeper than 64; `manager_reason_too_long` / `manager_reason_invalid_characters`. Nothing is created on any of these.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `password_breached` — the temporary password is a breached or common one (the block list every password set consults, ADR 0068 D13 addendum); `user_invalid` — the new membership violates a domain invariant (see `message`); `manager_not_eligible` — `manager_id` is unknown, inactive, or would make the tree deeper than 64; `manager_reason_too_long` / `manager_reason_invalid_characters`. Nothing is created on any of these.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/users/search:
     get:
@@ -6176,11 +6202,12 @@ components:
         EVERY operation can answer this: a global per-client limiter (10 requests/s, burst 60)
         runs in front of the whole API, and its key map is capped (a new client is refused while
         the cap is full). The bucket is the client address (the end client the BFF forwards in
-        `X-Forwarded-For`, never the BFF; IPv6 clients share a bucket per /64). Login, refresh,
-        request-password-reset, reset-password, confirm-email-change and tenant registration also
-        carry their own tighter per-client limit; login and request-password-reset are limited
-        per client AND email under that per-client ceiling (see those operations).
-        change-password is limited per PERSON (5 per minute, burst 5, whichever address the
+        `X-Forwarded-For`, never the BFF; IPv6 clients share a bucket per /64). Confirm-email-change
+        and tenant registration also carry their own tighter per-client limit. The four credential
+        operations are the exception (owner decision 2026-11-29): login, request-password-reset
+        and reset-password are limited per PERSON and refresh per SESSION, from every address
+        together, and the global per-client limiter skips them (see those operations).
+        change-password is limited per PERSON too (5 per minute, burst 5, whichever address the
         requests come from).
       headers:
         Retry-After:
@@ -6260,7 +6287,7 @@ components:
         title:  { type: string, description: 'RFC 9457 §3.1.2 — human-readable summary' }
         status: { type: integer, description: 'RFC 9457 §3.1.3 — HTTP status code' }
         detail: { type: string, description: 'RFC 9457 §3.1.4 — human-readable detail' }
-        error:  { type: string, description: 'machine-parseable code (LeadKart legacy)' }
+        error:  { type: string, description: 'machine-parseable code (LeadKart legacy). On an authenticated route a 401 carries `unauthenticated`, `stale_token` (refresh and retry) or `session_replaced` (the person signed in on another device: the session is over, do not refresh).' }
         message: { type: string, description: 'human-readable message (LeadKart legacy)' }
         existing_lead_id: { type: string, format: uuid, description: 'Only on 409 `duplicate_phone`, and only to a caller who may read that lead: the lead that already holds the phone.' }
         holders: { type: integer, minimum: 0, description: 'Only on 409 `role_in_use`: how many members, active or inactive, still hold the role.' }
@@ -6280,6 +6307,8 @@ components:
             Refines `error` where a client must react differently to one failure of a code
             (RFC 9457 extension). Present only on `401 refresh_rejected`: `session_expired`
             (the session reached its absolute lifetime or sat idle past `Refresh.SlidingTTL`) or
+            `session_replaced` (the person signed in on another device, which ended this
+            session; one device at a time) or
             `tenant_suspended` (the person's company is suspended) or `tenant_not_active` (it is
             pending). Absent everywhere else.
         current_version:

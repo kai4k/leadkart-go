@@ -27,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -90,7 +91,7 @@ func TestLogout_HappyPath_RevokesFamily(t *testing.T) {
 	t.Parallel()
 	fams := refreshtokentest.NewFakeRepository()
 	plain, famID := seedLogoutFamily(t, fams)
-	h := command.NewLogoutHandler(fams, func() time.Time { return testNow })
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.LogoutCommand{
 		RefreshTokenPlain: plain,
@@ -119,7 +120,7 @@ func TestLogout_EmptyReason_DefaultsToUserLogout(t *testing.T) {
 	t.Parallel()
 	fams := refreshtokentest.NewFakeRepository()
 	plain, famID := seedLogoutFamily(t, fams)
-	h := command.NewLogoutHandler(fams, func() time.Time { return testNow })
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.LogoutCommand{
 		RefreshTokenPlain: plain,
@@ -143,7 +144,7 @@ func TestLogout_ExplicitReason_PassedThrough(t *testing.T) {
 	t.Parallel()
 	fams := refreshtokentest.NewFakeRepository()
 	plain, famID := seedLogoutFamily(t, fams)
-	h := command.NewLogoutHandler(fams, func() time.Time { return testNow })
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
 
 	const reason = "admin-revoke-suspicious-activity"
 	err := h.Handle(t.Context(), command.LogoutCommand{
@@ -172,7 +173,7 @@ func TestLogout_ExplicitReason_PassedThrough(t *testing.T) {
 func TestLogout_MalformedPlaintext_IdempotentNil(t *testing.T) {
 	t.Parallel()
 	fams := refreshtokentest.NewFakeRepository()
-	h := command.NewLogoutHandler(fams, func() time.Time { return testNow })
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.LogoutCommand{
 		RefreshTokenPlain: "", // HashOf("") is valid hex; lookup misses → nil.
@@ -188,7 +189,7 @@ func TestLogout_MalformedPlaintext_IdempotentNil(t *testing.T) {
 func TestLogout_UnknownHash_IdempotentNil(t *testing.T) {
 	t.Parallel()
 	fams := refreshtokentest.NewFakeRepository()
-	h := command.NewLogoutHandler(fams, func() time.Time { return testNow })
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.LogoutCommand{
 		RefreshTokenPlain: "never-issued-token-plaintext-value",
@@ -207,7 +208,7 @@ func TestLogout_LookupError_Wrapped(t *testing.T) {
 	fams := &logoutFamiliesWithErr{FakeRepository: refreshtokentest.NewFakeRepository()}
 	sentinel := errors.New("pgx: connection reset")
 	fams.getByHashErr = sentinel
-	h := command.NewLogoutHandler(fams, func() time.Time { return testNow })
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.LogoutCommand{
 		RefreshTokenPlain: "any",
@@ -232,7 +233,7 @@ func TestLogout_RevokePersistError_Wrapped(t *testing.T) {
 	plain, _ := seedLogoutFamily(t, fams.FakeRepository)
 	sentinel := errors.New("pgx: serialization failure")
 	fams.updateByIDErr = sentinel
-	h := command.NewLogoutHandler(fams, func() time.Time { return testNow })
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.LogoutCommand{
 		RefreshTokenPlain: plain,
@@ -257,7 +258,7 @@ func TestNewLogoutHandler_NilNow_DefaultsToTimeNow(t *testing.T) {
 	t.Parallel()
 	fams := refreshtokentest.NewFakeRepository()
 	// Pass nil for now — must not panic.
-	h := command.NewLogoutHandler(fams, nil)
+	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, nil)
 	// Smoke: a zero-arg Handle on empty repo returns nil (idempotent).
 	err := h.Handle(t.Context(), command.LogoutCommand{RefreshTokenPlain: "x"})
 	if err != nil {

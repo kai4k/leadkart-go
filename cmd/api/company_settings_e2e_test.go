@@ -67,6 +67,7 @@ func csTokenAt(t *testing.T, f e2eFixture, reg registeredTenant, rank int, perms
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID: reg.PersonID, TenantID: reg.TenantID, TenantSlug: reg.Slug, MembershipID: reg.MembershipID,
 		SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, reg.PersonID), Permissions: perms, Rank: &rank,
+		FamilyID: identitytest.CurrentSession(t, f.Pool, reg.PersonID),
 	})
 	if err != nil {
 		t.Fatalf("issue token: %v", err)

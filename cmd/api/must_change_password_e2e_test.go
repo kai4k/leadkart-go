@@ -157,6 +157,7 @@ func TestE2E_MustChangePassword_TokenWithoutTheClaimIsUnflagged(t *testing.T) {
 	old, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID: c.Subject, TenantID: c.TenantID, TenantSlug: c.TenantSlug, MembershipID: c.MembershipID,
 		SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, c.Subject), Permissions: c.Permissions,
+		FamilyID: c.FamilyID,
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -198,6 +199,7 @@ func TestE2E_MustChangePassword_ImpersonationFollowsTheOperatorNotTheTenantUser(
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID: flaggedOp.Subject, TenantID: flaggedOp.TenantID, TenantSlug: flaggedOp.TenantSlug, MembershipID: flaggedOp.MembershipID,
 		SecurityStamp: flaggedOp.SecurityStamp, IsPlatform: true, Permissions: flaggedOp.Permissions, MustChangePassword: true,
+		FamilyID: flaggedOp.FamilyID,
 	})
 	if err != nil {
 		t.Fatal(err)

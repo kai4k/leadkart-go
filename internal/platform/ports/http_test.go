@@ -45,7 +45,9 @@ func (f *fakeVerifier) Verify(_ string) (*jwt.Claims, error) {
 // alwaysFresh is a stamp validator that always reports fresh.
 type alwaysFresh struct{}
 
-func (alwaysFresh) IsFresh(_ context.Context, _, _ string) (bool, error) { return true, nil }
+func (alwaysFresh) IsFresh(_ context.Context, _, _, _ string) (bool, bool, error) {
+	return true, true, nil
+}
 
 func silentLog() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -76,6 +78,7 @@ func platformClaims(perms []string) *jwt.Claims {
 		TenantSlug:    authn.PlatformTenantSlug,
 		MembershipID:  ids.NewV7().String(),
 		SecurityStamp: ids.NewV7().String(),
+		FamilyID:      ids.NewV7().String(),
 		IsPlatform:    true,
 		Permissions:   perms,
 	}
@@ -90,6 +93,7 @@ func tenantClaims(perms []string) *jwt.Claims {
 		TenantSlug:    "acme-pharma",
 		MembershipID:  ids.NewV7().String(),
 		SecurityStamp: ids.NewV7().String(),
+		FamilyID:      ids.NewV7().String(),
 		IsPlatform:    false,
 		Permissions:   perms,
 	}

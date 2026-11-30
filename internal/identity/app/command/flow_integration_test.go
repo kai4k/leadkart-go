@@ -46,6 +46,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -117,7 +118,7 @@ func newWiredApp(t *testing.T) wiredApp {
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) },
-	)
+	).WithBreachChecker(passwordpolicy.Noop{})
 	authRouter := adapters.NewAuthRouterPG(pool, tx)
 	login := command.NewLoginHandler(
 		authRouter, families, tenants, persons, permResolver, issuer, now, refreshTTL, refreshTTL, dummyHash,
@@ -126,7 +127,7 @@ func newWiredApp(t *testing.T) wiredApp {
 		tx,
 	)
 	refresh := command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"))
-	logout := command.NewLogoutHandler(families, now)
+	logout := command.NewLogoutHandler(families, persons, tx, now)
 
 	return wiredApp{
 		pool:     pool,
