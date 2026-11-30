@@ -53,6 +53,20 @@ func TestDocumentNumberAllocator_CountsPerCompanyAndKind(t *testing.T) {
 	require.EqualValues(t, 3, allocateDoc(t, tx, tid, documentnumber.KindQuotation))
 }
 
+// Every document kind the domain knows is a kind the database takes: two branches each re-created
+// document_number_sequences_kind_check with their own kind (write_off, deposit_slip); the last
+// migration holds the union (integration 2026-11-30).
+func TestDocumentNumberAllocator_EveryKindIsCounted(t *testing.T) {
+	tx := pg.NewTransactor(ordersPool(t))
+	tid := tenant.ID(uuid.NewString())
+	for _, k := range []documentnumber.Kind{
+		documentnumber.KindQuotation, documentnumber.KindSalesOrder, documentnumber.KindWriteOff, documentnumber.KindDepositSlip,
+	} {
+		require.True(t, k.IsValid())
+		require.EqualValues(t, 1, allocateDoc(t, tx, tid, k), "kind %s counts from 1", k)
+	}
+}
+
 // The gap-free guarantee: a transaction that allocates and then fails hands its number back, so the next
 // document takes it and the sequence has no hole.
 func TestDocumentNumberAllocator_ARolledBackCreateGivesItsNumberBack(t *testing.T) {

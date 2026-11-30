@@ -46,6 +46,35 @@ func sourcedNotification(t *testing.T, tid tenant.ID, recipient membership.ID, c
 	return n
 }
 
+// TestNotificationRepository_EveryCategoryIsStored pins the closed catalogue against the database:
+// every category of notification.Category is accepted by notifications_category_check after the last
+// migration. Several branches each re-create that CHECK with their own additions; the migrations that
+// run last must hold the union (integration 2026-11-30).
+func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
+	repo := newNotificationRepo(t)
+	pool := repoFixture(t)
+	tid := seedTenant(t, pool)
+	ctx := tenantCtx(t, tid)
+	for _, c := range []notification.Category{
+		notification.CategoryLeadAssigned, notification.CategoryLeadConverted, notification.CategoryOrderConfirmed,
+		notification.CategoryOrderDelivered, notification.CategoryWorkItemAssigned, notification.CategoryWorkItemOverdue,
+		notification.CategoryStockExpiring, notification.CategoryStockBelowReorder, notification.CategoryReminder,
+		notification.CategoryMemberHandover, notification.CategoryTargetSet,
+		notification.CategoryApprovalRequested, notification.CategoryApprovalDecided,
+		notification.CategoryInvoiceDueSoon, notification.CategoryInvoiceOverdue, notification.CategoryChequeBounced,
+		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue,
+	} {
+		require.True(t, c.IsValid(), "%s is in the domain's catalogue", c)
+		n, err := notification.New(notification.NewInput{
+			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: membership.ID(uuid.NewString()),
+			Category: c, Title: string(c), SourceModule: "test", SourceEntityType: string(c), SourceEntityID: uuid.NewString(),
+			Now: fixedNow,
+		})
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(ctx, n), "the database accepts category %s", c)
+	}
+}
+
 // TestNotificationRepository_RoundTripAndInbox pins Add → GetByID field survival
 // (incl. nullable created_by mapping), the recipient inbox list, and unread count.
 func TestNotificationRepository_RoundTripAndInbox(t *testing.T) {

@@ -774,6 +774,20 @@ What the web must change (contract), by route:
 - **Supplier balance**: `on_account_paise` now also counts the debit notes that lowered no bill, so it agrees with the statement.
 - **Not changed**: the sales invoice still keeps one tax amount (see the purchase report: it needs the customer's place of supply and the HSN on sales lines, which Orders does not model yet).
 
+## 5h. Backlog integration (branch `int/backlog`, after 5a to 5g and 4ac to 4af; 2026-11-30)
+
+The person sign-in sections were 4ab to 4ae on their branch; they are **4ac to 4af** here (RW3-1 keeps 4ab). What the merge itself changed in the contract:
+
+| Where | What changed | Web must do |
+|---|---|---|
+| `OrderDto.receivable` (5c) | Its schema is now **`OrderReceivableDto`** (same fields: billed, received, credited, written off, outstanding). `ReceivableDto` is the receivables list row of 5d. `outstanding_paise` = billed − received (refunds and cheque returns negative) − credited − written off + the bounce charges owed on the order. | Regenerate types; read the order's figure from `OrderReceivableDto`. |
+| `ReceivableDto` (5d: `GET /orders/receivables`, `GET /orders/receivables/{invoiceId}`) | Gains **`written_off_paise`** (required): the row's outstanding subtracts write-offs, so the row names them. | Show it beside credited where the row breaks the balance down. |
+| `POST /orders/quotations`, `POST .../revise` | One body carries both branches: lines `{product_id, quantity, discount_bps?, unit_rate_paise?}` (5c) and `credit_terms_days?` (5d). Errors of both (pricing 422s, `403 credit_terms_need_manage`). | Nothing beyond 5c and 5d. |
+| `GET /home/summary` `today` | Owner Home kinds in order: `orders_wait_for_invoice`, `overdue_to_collect`, `cheques_to_deposit`, `cheque_notices_due`, `cheques_bounced`, `late_deliveries`, `batch_expiring`, `permission_requests`, `discount_requests`, `write_off_requests`, `targets_to_set`. Rep: `follow_ups_to_call`, `targets_to_set`. Accounts: `cheques_to_deposit`, `cheque_notices_due`, `invoices_to_raise`, `reminders_to_send`. | Words and links for every kind (each branch's own). |
+| Notification `category` (`NotificationDto`, the `category` filter) | The union: the nine of before plus `member_handover`, `target_set`, `approval_requested`, `approval_decided`, `invoice_due_soon`, `invoice_overdue`, `cheque_bounced`, `purchase_order_overdue`, `purchase_bill_due`. The database takes every one (migration `20261130070001`; each branch's own migration had only its own). | Nothing new. |
+| Document numbers | `WO-` (write-offs) and `DS-` (deposit slips) both allocate (same migration). | Nothing. |
+| Role seeds | Each role holds the union of the branches' grants (Senior Manager: targets, discounts, purchase view; Sales Manager and Team Lead: targets, discounts; Accounts Manager: write-offs, credit, cheques, purchase accounts and the bill checker; Accounts Executive: write-off posting, cheque reconcile, purchase accounts). | The web's persona pins follow the seeds. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
