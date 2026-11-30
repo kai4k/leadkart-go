@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -64,7 +65,6 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 	require.Equal(t, invID.String(), invoiceOf)
 	require.Equal(t, got.OutstandingPaise, owed, "the write-off check reads the same figure")
 
-	none, err := balances.ReceivableOf(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, invID.String())
-	require.NoError(t, err)
-	require.Nil(t, none, "another company reads nothing")
+	_, err = balances.ReceivableOf(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, invID.String())
+	require.ErrorIs(t, err, query.ErrReceivableNotFound, "another company reads nothing")
 }

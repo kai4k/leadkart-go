@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -18,7 +19,10 @@ type ReceivableView struct {
 	OutstandingPaise int64
 }
 
-// ReceivableReader reads an invoice's receivable; nil when the projection holds none (yet).
+// ErrReceivableNotFound is an invoice the projection holds no row for (yet).
+var ErrReceivableNotFound = errors.New("orders query: no receivable for the invoice")
+
+// ReceivableReader reads an invoice's receivable, or [ErrReceivableNotFound].
 type ReceivableReader interface {
 	ReceivableOf(ctx context.Context, tenantID tenant.ID, invoiceID string) (*ReceivableView, error)
 }
@@ -47,6 +51,9 @@ func (h OrderReceivableHandler) Handle(ctx context.Context, q OrderReceivableQue
 		return nil, nil //nolint:nilnil // no invoice: nothing is owed, not an error
 	}
 	v, err := h.reader.ReceivableOf(ctx, q.TenantID, q.InvoiceID)
+	if errors.Is(err, ErrReceivableNotFound) {
+		return nil, nil //nolint:nilnil // the projection holds no row yet: nothing to show, not an error
+	}
 	if err != nil {
 		return nil, fmt.Errorf("orders order_receivable: %w", err)
 	}

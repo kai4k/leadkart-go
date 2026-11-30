@@ -35,8 +35,8 @@ var (
 	_ query.ReceivableReader = (*ReceivableBalances)(nil)
 )
 
-// ReceivableOf satisfies [query.ReceivableReader]: one primary-key probe of the projection; nil when
-// it holds no row for the invoice.
+// ReceivableOf satisfies [query.ReceivableReader]: one primary-key probe of the projection;
+// [query.ErrReceivableNotFound] when it holds no row for the invoice.
 func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, invoiceID string) (*query.ReceivableView, error) {
 	tp, ip, err := tenantAndID(tid, invoiceID)
 	if err != nil {
@@ -46,7 +46,7 @@ func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, in
 	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).ReceivableOfInvoice(ctx, db.ReceivableOfInvoiceParams{TenantID: tp, InvoiceID: ip})
 		if errors.Is(qerr, pgx.ErrNoRows) {
-			return nil
+			return query.ErrReceivableNotFound
 		}
 		if qerr != nil {
 			return fmt.Errorf("orders repo: receivable of invoice: %w", qerr)
