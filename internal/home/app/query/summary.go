@@ -475,6 +475,9 @@ func (g gathered) leadIDs() []string {
 	if f := g.cheques.FirstNoticeDue; f != nil {
 		ids = appendUnique(ids, f.CustomerLeadID)
 	}
+	if f := g.cheques.LatestBounced; f != nil {
+		ids = appendUnique(ids, f.CustomerLeadID)
+	}
 	return ids
 }
 

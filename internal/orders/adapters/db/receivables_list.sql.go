@@ -274,7 +274,7 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 }
 
 const listReceivablesToAlert = `-- name: ListReceivablesToAlert :many
-SELECT invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, alert_tier, alert_on
+SELECT invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, in_cheques_paise, alert_tier, alert_on
 FROM   orders.receivables
 WHERE  tenant_id         = $1
 AND    outstanding_paise >= 1
@@ -301,12 +301,15 @@ type ListReceivablesToAlertRow struct {
 	InvoiceNumber    string
 	DueOn            pgtype.Date
 	OutstandingPaise int64
+	InChequesPaise   int64
 	AlertTier        *string
 	AlertOn          pgtype.Date
 }
 
 // Open receivables due on or before the bound (due soon, due today, overdue), oldest due date first,
-// keyset on (due_on, invoice_id) through idx_orders_receivables_tenant_open_due.
+// keyset on (due_on, invoice_id) through idx_orders_receivables_tenant_open_due. in_cheques_paise comes
+// back so the job skips an invoice that cheques in hand or at the bank already cover (it is not a WHERE
+// term: a column-to-column filter would turn the index walk into a sort).
 func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivablesToAlertParams) ([]ListReceivablesToAlertRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesToAlert,
 		arg.TenantID,
@@ -330,6 +333,7 @@ func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivable
 			&i.InvoiceNumber,
 			&i.DueOn,
 			&i.OutstandingPaise,
+			&i.InChequesPaise,
 			&i.AlertTier,
 			&i.AlertOn,
 		); err != nil {

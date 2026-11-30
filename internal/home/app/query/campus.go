@@ -164,6 +164,21 @@ var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resol
 	todayPermissions:      permissionRow,
 	todayChequesToDeposit: chequeToDepositRow,
 	todayChequeNotices:    chequeNoticeRow,
+	todayChequesBounced:   chequeBouncedRow,
+}
+
+// chequeBouncedRow is the owner's "cheques bounced": the open bounced cheque with the latest date, how many
+// bounced cheques are still open and what they add up to. A count is neutral: no flag (the notices row is
+// the one with a deadline).
+func chequeBouncedRow(kind string, _ clock, g gathered, nm resolved) (Row, bool) {
+	c := g.cheques
+	if c.BouncedOpen.Count == 0 || c.LatestBounced == nil {
+		return Row{}, false
+	}
+	f := c.LatestBounced
+	return Row{ID: f.ID, Kind: kind, AmountPaise: new(c.BouncedOpen.Paise), Subject: Subject{
+		Name: nm.lead(f.CustomerLeadID).Name, Ref: f.Number, Place: f.DraweeBank, Items: new(c.BouncedOpen.Count),
+	}}, true
 }
 
 // chequeToDepositRow is the in-hand cheque that has waited longest since its date and how many are due to

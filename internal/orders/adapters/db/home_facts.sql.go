@@ -148,11 +148,11 @@ func (q *Queries) HomeChequeTotals(ctx context.Context, arg HomeChequeTotalsPara
 
 const homeCollectedByDay = `-- name: HomeCollectedByDay :many
 SELECT (floor(extract(epoch FROM (p.received_at - $1::timestamptz)) / 86400))::int AS day_index,
-       sum(p.amount_paise)::bigint AS paise
+       sum(CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = $2
-AND    p.kind NOT IN ('refund', 'cheque_return')
-AND    p.received_at >=$3::timestamptz
+AND    p.kind <> 'refund'
+AND    p.received_at >= $3::timestamptz
 AND    p.received_at <  $4::timestamptz
 AND    (NOT $5::boolean OR EXISTS (
            SELECT 1 FROM orders.orders o
@@ -177,7 +177,9 @@ type HomeCollectedByDayRow struct {
 }
 
 // What came in per business day over [received_from, received_to): the payments window
-// is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
+// is a short range of idx_orders_payments_tenant_received. Refunds are not collections; a cheque that
+// comes back after it cleared (`cheque_return`) takes its money back on the day it came back, so it
+// counts negative that day.
 // The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
 // the commerce policy's offset, the conversion of the orders list's placed days too):
 // day_zero is the first instant of a business day, and a payment's day is the whole days
@@ -256,6 +258,60 @@ func (q *Queries) HomeFirstChequeToDeposit(ctx context.Context, arg HomeFirstChe
 	var items []HomeFirstChequeToDepositRow
 	for rows.Next() {
 		var i HomeFirstChequeToDepositRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.ChequeDate,
+			&i.AmountPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeLatestOpenBounce = `-- name: HomeLatestOpenBounce :many
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = $1
+AND    state = 'bounced'
+AND    (NOT $2::boolean OR customer_lead_id = ANY($3::uuid[]))
+ORDER  BY cheque_date DESC, id DESC
+LIMIT  1
+`
+
+type HomeLatestOpenBounceParams struct {
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeLatestOpenBounceRow struct {
+	ID             pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	ChequeNumber   string
+	DraweeBank     string
+	ChequeDate     pgtype.Date
+	AmountPaise    int64
+}
+
+// The open bounced cheque with the latest date, through idx_orders_cheques_tenant_state walked in its own
+// order (no sort): the owner Home's "cheques bounced" row (its count and total are HomeChequeTotals').
+func (q *Queries) HomeLatestOpenBounce(ctx context.Context, arg HomeLatestOpenBounceParams) ([]HomeLatestOpenBounceRow, error) {
+	rows, err := q.db.Query(ctx, homeLatestOpenBounce, arg.TenantID, arg.RestrictLeads, arg.LeadIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeLatestOpenBounceRow
+	for rows.Next() {
+		var i HomeLatestOpenBounceRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CustomerLeadID,
@@ -406,6 +462,7 @@ SELECT invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id = $1
 AND    outstanding_paise >= 1
+AND    outstanding_paise > in_cheques_paise
 AND    due_on < $2::date
 AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
 ORDER  BY due_on, invoice_id
@@ -428,7 +485,8 @@ type HomeOverdueReceivablesRow struct {
 	OutstandingPaise int64
 }
 
-// The longest-overdue invoices: the same partial index, due date order, LIMIT.
+// The longest-overdue invoices: the same partial index, due date order, LIMIT. An invoice a cheque in
+// hand or at the bank already covers (outstanding <= in_cheques_paise) needs no reminder: it is not here.
 func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueReceivablesParams) ([]HomeOverdueReceivablesRow, error) {
 	rows, err := q.db.Query(ctx, homeOverdueReceivables,
 		arg.TenantID,

@@ -128,6 +128,9 @@ type Cheques struct {
 	// NoticesDue counts the bounced cheques with a Section 138 reason and no demand notice yet.
 	NoticesDue     int64
 	FirstNoticeDue *NoticeRow
+	// LatestBounced is the open bounced cheque with the latest date (nil when none): the owner Home's
+	// "cheques bounced" row.
+	LatestBounced *ChequeRow
 }
 
 // DayAmount is what came in on one business day (date is YYYY-MM-DD).

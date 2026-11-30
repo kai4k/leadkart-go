@@ -76,7 +76,8 @@ func (r *ReceivableScanRepository) ListCandidates(ctx context.Context, tenantID 
 			c := jobs.AlertCandidate{
 				InvoiceID: pgconv.UUIDFromPg(row.InvoiceID).String(), OrderID: pgconv.UUIDFromPg(row.OrderID).String(),
 				CustomerLeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), InvoiceNumber: row.InvoiceNumber,
-				DueOn: pgconv.TimeFromPgDate(row.DueOn), OutstandingPaise: row.OutstandingPaise, AlertedOn: dateOut(row.AlertOn),
+				DueOn: pgconv.TimeFromPgDate(row.DueOn), OutstandingPaise: row.OutstandingPaise, InChequesPaise: row.InChequesPaise,
+				AlertedOn: dateOut(row.AlertOn),
 			}
 			if row.AlertTier != nil {
 				c.AlertedTier = receivable.Tier(*row.AlertTier)

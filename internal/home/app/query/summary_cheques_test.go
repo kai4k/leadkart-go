@@ -110,6 +110,28 @@ func TestCheques_NoticeRow_CountsDaysLeftAndGoesRedOncePast(t *testing.T) {
 	}
 }
 
+// The owner Home says how many bounced cheques are open and what they add up to, on the latest one; a
+// count is neutral, so it carries no flag; the Accounts Home has the notices row instead (RCV-M11).
+func TestCheques_OwnerSeesTheOpenBounces(t *testing.T) {
+	t.Parallel()
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Sharma Medicos"}}}
+	o := &fakeOrders{offset: 330, cheques: homefacts.Cheques{
+		BouncedOpen:   homefacts.ChequeTotal{Count: 3, Paise: 750000},
+		LatestBounced: &homefacts.ChequeRow{ID: "c7", CustomerLeadID: "l1", Number: "004577", DraweeBank: "ICICI Bank", AmountPaise: 250000},
+	}}
+	row, ok := chequeKinds(ask(t, o, l, query.KindOwner, "orders.payments.read"))["cheques_bounced"]
+	require.True(t, ok)
+	require.Equal(t, "c7", row.ID)
+	require.EqualValues(t, 3, *row.Subject.Items)
+	require.EqualValues(t, 750000, *row.AmountPaise)
+	require.Equal(t, "Sharma Medicos", row.Subject.Name)
+	require.Nil(t, row.Flag, "a count is neutral")
+	_, onAccounts := chequeKinds(ask(t, o, l, query.KindAccounts, "orders.payments.read"))["cheques_bounced"]
+	require.False(t, onAccounts)
+	_, without := chequeKinds(ask(t, o, l, query.KindOwner))["cheques_bounced"]
+	require.False(t, without, "no payments permission, absent")
+}
+
 func TestCheques_NothingToDoSendsNoKind(t *testing.T) {
 	t.Parallel()
 	o := &fakeOrders{offset: 330}

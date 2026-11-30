@@ -68,11 +68,13 @@ AND    outstanding_paise >= 1
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
 
 -- name: HomeOverdueReceivables :many
--- The longest-overdue invoices: the same partial index, due date order, LIMIT.
+-- The longest-overdue invoices: the same partial index, due date order, LIMIT. An invoice a cheque in
+-- hand or at the bank already covers (outstanding <= in_cheques_paise) needs no reminder: it is not here.
 SELECT invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    outstanding_paise >= 1
+AND    outstanding_paise > in_cheques_paise
 AND    due_on < sqlc.arg('today')::date
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 ORDER  BY due_on, invoice_id
@@ -80,18 +82,20 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeCollectedByDay :many
 -- What came in per business day over [received_from, received_to): the payments window
--- is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
+-- is a short range of idx_orders_payments_tenant_received. Refunds are not collections; a cheque that
+-- comes back after it cleared (`cheque_return`) takes its money back on the day it came back, so it
+-- counts negative that day.
 -- The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
 -- the commerce policy's offset, the conversion of the orders list's placed days too):
 -- day_zero is the first instant of a business day, and a payment's day is the whole days
 -- since it (a fixed UTC offset has 24-hour days). No timestamptz is cast to a date, so the
 -- database session's TimeZone never matters (review RG1-I5).
 SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
-       sum(p.amount_paise)::bigint AS paise
+       sum(CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    p.kind NOT IN ('refund', 'cheque_return')
-AND    p.received_at >=sqlc.arg('received_from')::timestamptz
+AND    p.kind <> 'refund'
+AND    p.received_at >= sqlc.arg('received_from')::timestamptz
 AND    p.received_at <  sqlc.arg('received_to')::timestamptz
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR EXISTS (
            SELECT 1 FROM orders.orders o
@@ -246,6 +250,17 @@ AND    cheque_date <= sqlc.arg('today')::date
 AND    cheque_date >= sqlc.arg('fresh_from')::date
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 ORDER  BY cheque_date, id
+LIMIT  1;
+
+-- name: HomeLatestOpenBounce :many
+-- The open bounced cheque with the latest date, through idx_orders_cheques_tenant_state walked in its own
+-- order (no sort): the owner Home's "cheques bounced" row (its count and total are HomeChequeTotals').
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state = 'bounced'
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY cheque_date DESC, id DESC
 LIMIT  1;
 
 -- name: HomeChequeNoticesDue :many

@@ -173,7 +173,11 @@ func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTime
 	// 23rd is 20:00 there, still the 23rd.
 	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 100, time.Date(2026, 11, 23, 20, 0, 0, 0, time.UTC))
 	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 7, time.Date(2026, 11, 23, 14, 30, 0, 0, time.UTC))
-	want := []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7}, {Date: "2026-11-24", Paise: 100}}
+	// a cleared cheque that came back on the 25th takes its money back that day (RCV-M9); a refund is not a collection
+	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 60, time.Date(2026, 11, 25, 6, 0, 0, 0, time.UTC))
+	addPayment(t, payments, tid, o.ID().String(), payment.KindChequeReturn, 25, time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC))
+	addPayment(t, payments, tid, o.ID().String(), payment.KindRefund, 5, time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC))
+	want := []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7}, {Date: "2026-11-24", Paise: 100}, {Date: "2026-11-25", Paise: 35}}
 	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
 	for _, zone := range []string{"UTC", "Asia/Kolkata", "America/New_York"} {
 		require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {

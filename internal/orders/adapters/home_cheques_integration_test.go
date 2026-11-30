@@ -99,6 +99,7 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 		"HomeChequeTotals":         {index: "idx_orders_cheques_tenant_state", scopedCustom: "idx_orders_cheques_customer"},
 		"HomeFirstChequeToDeposit": {index: "idx_orders_cheques_in_hand_date", noSort: true},
 		"HomeChequeNoticesDue":     {index: "idx_orders_cheques_tenant_state"},
+		"HomeLatestOpenBounce":     {index: "idx_orders_cheques_tenant_state", noSort: true},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for _, restricted := range []bool{false, true} {
@@ -171,6 +172,12 @@ func TestHomeCheques_ReadsTheRegister(t *testing.T) {
 	require.Equal(t, bounced-1, got.NoticesDue, "every bounced cheque here is a Section 138 return with no notice yet, but the lapsed one")
 	require.NotNil(t, got.FirstToDeposit)
 	require.NotNil(t, got.FirstNoticeDue)
+	// the owner's "cheques bounced" row is the open bounce with the latest date (RCV-M11)
+	var latest string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT cheque_number FROM orders.cheques WHERE tenant_id = $1 AND state = 'bounced'
+		ORDER BY cheque_date DESC, id DESC LIMIT 1`, tid.String()).Scan(&latest))
+	require.NotNil(t, got.LatestBounced)
+	require.Equal(t, latest, got.LatestBounced.Number)
 	require.Equal(t, got.FirstNoticeDue.NoticeDueBy, time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -10+30), "the memo date plus 30 days")
 	require.True(t, got.FirstToDeposit.StaleOn.Equal(got.FirstToDeposit.ChequeDate.AddDate(0, 3, 0)))
 }

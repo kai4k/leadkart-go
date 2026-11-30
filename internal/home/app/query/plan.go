@@ -6,6 +6,7 @@ import "slices"
 const (
 	todayChequesToDeposit = "cheques_to_deposit"
 	todayChequeNotices    = "cheque_notices_due"
+	todayChequesBounced   = "cheques_bounced"
 	todayFollowUps        = "follow_ups_to_call"
 	todayOrdersToPack     = "orders_to_pack"
 	todayParcelsNeedNote  = "parcels_need_note"
@@ -27,12 +28,12 @@ var todayGate = map[string]string{
 	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
-	todayChequesToDeposit: permPaymentsRead, todayChequeNotices: permPaymentsRead,
+	todayChequesToDeposit: permPaymentsRead, todayChequeNotices: permPaymentsRead, todayChequesBounced: permPaymentsRead,
 }
 
 // todayByKind is the kinds each Home lists, in the order it shows them.
 var todayByKind = map[Kind][]string{
-	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayChequesToDeposit, todayChequeNotices, todayLateDeliveries, todayBatchExpiring, todayPermissions},
+	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayChequesToDeposit, todayChequeNotices, todayChequesBounced, todayLateDeliveries, todayBatchExpiring, todayPermissions},
 	KindOffice:   {todayOrdersToPack, todayParcelsNeedNote, todayLateDeliveries, todayBatchExpiring, todayBatchesHeld, todayWaitInvoice},
 	KindRep:      {todayFollowUps},
 	KindAccounts: {todayChequesToDeposit, todayChequeNotices, todayInvoicesToRaise, todayRemindersToSend},
@@ -168,7 +169,8 @@ func (w wanted) needs() needs {
 
 // chequeNeeds is whether the register's counters are read: by the widget, or by either cheque kind of "today".
 func (w wanted) chequeNeeds(n *needs) {
-	n.cheques = w.cheques || slices.Contains(w.today, todayChequesToDeposit) || slices.Contains(w.today, todayChequeNotices)
+	n.cheques = w.cheques || slices.Contains(w.today, todayChequesToDeposit) || slices.Contains(w.today, todayChequeNotices) ||
+		slices.Contains(w.today, todayChequesBounced)
 }
 
 // campusNeeds adds what the stations and peeks the caller may open read.

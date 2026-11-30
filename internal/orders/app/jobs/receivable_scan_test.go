@@ -82,12 +82,16 @@ func TestScanTenant_RaisesOneAlertPerTierCrossed(t *testing.T) {
 		{InvoiceID: "b", DueOn: day("2026-12-20"), OutstandingPaise: 100, CustomerLeadID: "l1", InvoiceNumber: "INV/2"}, // due today
 		{InvoiceID: "c", DueOn: day("2026-12-22"), OutstandingPaise: 100, CustomerLeadID: "l1", InvoiceNumber: "INV/3"}, // due in 2 days
 		{InvoiceID: "d", DueOn: day("2026-12-30"), OutstandingPaise: 100, CustomerLeadID: "l1", InvoiceNumber: "INV/4"}, // not due: beyond the window
+		// overdue, but a PDC in hand covers it: nobody is chased (RCV-M10)
+		{InvoiceID: "e", DueOn: day("2026-12-10"), OutstandingPaise: 100, InChequesPaise: 100, CustomerLeadID: "l1", InvoiceNumber: "INV/5"},
 	}}
 	s := scanner(repo, 3, "2026-12-20T09:00:00Z")
 
 	n, err := s.ScanTenant(t.Context(), tid)
 	require.NoError(t, err)
 	require.Equal(t, 3, n)
+	_, alertedE := repo.tiers["e"]
+	require.False(t, alertedE, "covered by a cheque in hand")
 	require.Equal(t, receivable.TierOverdue, repo.tiers["a"])
 	require.Equal(t, receivable.TierDueToday, repo.tiers["b"])
 	require.Equal(t, receivable.TierDueSoon, repo.tiers["c"])

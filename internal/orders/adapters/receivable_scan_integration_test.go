@@ -19,15 +19,20 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -76,6 +81,40 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 	n, err = scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
+}
+
+// An invoice a cheque in hand already covers raises no reminder alert and is not on the Home's
+// reminders: nobody is chased for money already handed over (RCV-M10).
+func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	orders := adapters.NewOrderRepository(pool, tx)
+	o, err := orders.GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	_, err = command.NewRecordChequeHandler(adapters.NewChequeRepository(pool, tx), orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "600001", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
+		AmountPaise: inv.GrandTotalPaise(), ChequeDate: expiry.BusinessDay(time.Now(), 330).AddDate(0, 1, 0),
+		Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,
+	})
+	require.NoError(t, err)
+
+	repo := adapters.NewReceivableScanRepository(pool, tx)
+	at := time.Date(2027, 1, 3, 10, 0, 0, 0, time.UTC) // two days overdue
+	n, err := jobs.NewScanner(repo, policy, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return at }).ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+	require.NoError(t, err)
+	require.Zero(t, n, "a PDC in hand covers it: no overdue alert")
+
+	recv, err := adapters.NewHomeFacts(pool, tx).Receivables(ctx, tenancy.ID(tid.String()), homefacts.LeadRestriction{}, time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC), 5)
+	require.NoError(t, err)
+	require.Empty(t, recv.Oldest, "and it is not on the Home's reminders")
+	require.Positive(t, recv.OverduePaise, "though it is still owed (the cheque is not money yet)")
 }
 
 // The candidate statement walks idx_orders_receivables_tenant_open_due in due-date order (no sort, no

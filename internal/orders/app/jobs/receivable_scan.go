@@ -43,8 +43,10 @@ type AlertCandidate struct {
 	InvoiceNumber    string
 	DueOn            time.Time
 	OutstandingPaise int64
-	AlertedTier      receivable.Tier // empty = never alerted
-	AlertedOn        *time.Time
+	// InChequesPaise is what cheques in hand or at the bank promise against it.
+	InChequesPaise int64
+	AlertedTier    receivable.Tier // empty = never alerted
+	AlertedOn      *time.Time
 }
 
 // AlertCursor is the keyset position of a scan page: the last (due_on, invoice_id) read.
@@ -118,6 +120,9 @@ func (s *Scanner) ScanTenant(ctx context.Context, tid uuid.UUID) (int, error) {
 }
 
 func (s *Scanner) alert(ctx context.Context, tid uuid.UUID, c AlertCandidate, today time.Time, soon int, at time.Time) (bool, error) {
+	if c.OutstandingPaise <= c.InChequesPaise {
+		return false, nil // the cheques handed over cover it: nobody is chased (it alerts again if one bounces)
+	}
 	status := receivable.StatusOf(c.DueOn, c.OutstandingPaise, today, soon)
 	tier, ok := receivable.TierOf(status)
 	if !ok || !receivable.AlertDue(tier, c.AlertedTier, c.AlertedOn, today) {

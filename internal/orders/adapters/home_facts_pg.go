@@ -233,6 +233,17 @@ func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefact
 			}
 		}
 		if t.BouncedCount > 0 {
+			latest, err := q.HomeLatestOpenBounce(ctx, db.HomeLatestOpenBounceParams{TenantID: s.tenant, RestrictLeads: s.r.Restricted, LeadIds: s.leads})
+			if err != nil {
+				return homefacts.Cheques{}, fmt.Errorf("orders home: latest open bounce: %w", err)
+			}
+			for _, row := range latest {
+				date := pgconv.TimeFromPgDate(row.ChequeDate)
+				out.LatestBounced = &homefacts.ChequeRow{
+					ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), Number: row.ChequeNumber, DraweeBank: row.DraweeBank,
+					ChequeDate: date, StaleOn: date.AddDate(0, 3, 0), AmountPaise: row.AmountPaise,
+				}
+			}
 			rows, err := q.HomeChequeNoticesDue(ctx, db.HomeChequeNoticesDueParams{TenantID: s.tenant, Today: pgconv.PgDate(today), RestrictLeads: s.r.Restricted, LeadIds: s.leads})
 			if err != nil {
 				return homefacts.Cheques{}, fmt.Errorf("orders home: cheque notices due: %w", err)
