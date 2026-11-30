@@ -1,0 +1,99 @@
+package notification
+
+import (
+	"regexp"
+	"strings"
+)
+
+// Target is the record a notification is about, structured for the web (INB-C2): Kind names the page
+// family and ID the record, so the web maps kind to its own route and never parses Go's source keys
+// (several carry a date or a tier for the dedup window: `productID:2026-11-30`, `batchID:90`).
+//
+// ID is set only where the record's own id may stand in a URL (web rule 10: records such as a lead,
+// an order, an invoice; never a person, a member or a company). A kind without a record (the team page,
+// the permission-request box) has no ID.
+type Target struct {
+	Kind string
+	ID   string
+}
+
+// The target kinds. Wire-stable: the web switches on them.
+const (
+	TargetLead               = "lead"
+	TargetLeads              = "leads"
+	TargetLeadBatch          = "lead_batch"
+	TargetLeadHandover       = "lead_handover"
+	TargetWorkItem           = "work_item"
+	TargetTasks              = "tasks"
+	TargetOrder              = "order"
+	TargetInvoice            = "invoice"
+	TargetCheque             = "cheque"
+	TargetApprovalRequest    = "approval_request"
+	TargetTargets            = "targets"
+	TargetBatch              = "batch"
+	TargetProduct            = "product"
+	TargetPurchaseOrder      = "purchase_order"
+	TargetPurchaseBill       = "purchase_bill"
+	TargetTeam               = "team"
+	TargetPermissionRequests = "permission_requests"
+)
+
+// TargetKinds is the closed list of kinds (the OpenAPI enum).
+func TargetKinds() []string {
+	return []string{
+		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
+		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
+		TargetPurchaseBill, TargetTeam, TargetPermissionRequests,
+	}
+}
+
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// recordKinds maps a source type whose source id opens with the record's id (optionally followed by
+// ":" and a dedup suffix) to its target kind.
+var recordKinds = map[string]string{
+	"lead":                           TargetLead,
+	"lead_batch":                     TargetLeadBatch,
+	"work_item":                      TargetWorkItem,
+	"order":                          TargetOrder,
+	"approval_request":               TargetApprovalRequest,
+	"invoice_due_soon":               TargetInvoice,
+	"invoice_overdue":                TargetInvoice,
+	"cheque_bounced":                 TargetCheque,
+	"batch_expiry_tier":              TargetBatch,
+	"batch_expired":                  TargetBatch,
+	"product_reorder":                TargetProduct,
+	"purchase_order_overdue":         TargetPurchaseOrder,
+	"purchase_bill_due":              TargetPurchaseBill,
+	"member_handover_receiver_leads": TargetLeadHandover,
+}
+
+// pageKinds maps a source type that points at a page, not a record, to its kind.
+var pageKinds = map[string]string{
+	"target_plan":                    TargetTargets,
+	"member_handover_receiver_tasks": TargetTasks,
+	"member_handover_admin":          TargetTeam,
+	"member_handover_report":         TargetTeam,
+	"member_handover_lead":           TargetLeads,
+	"member_handover_approver":       TargetPermissionRequests,
+}
+
+// TargetOf derives the target from a notification's source type and id; ok is false for a source the
+// web has no page for (a manual notice, or a type this list does not know yet).
+func TargetOf(sourceType, sourceID string) (Target, bool) {
+	if kind, ok := pageKinds[sourceType]; ok {
+		return Target{Kind: kind}, true
+	}
+	kind, ok := recordKinds[sourceType]
+	if !ok {
+		return Target{}, false
+	}
+	id, _, _ := strings.Cut(sourceID, ":")
+	if !uuidRE.MatchString(id) {
+		return Target{Kind: kind}, true
+	}
+	return Target{Kind: kind, ID: strings.ToLower(id)}, true
+}
+
+// Target is the record or page this notification is about ([TargetOf]).
+func (n *Notification) Target() (Target, bool) { return TargetOf(n.sourceEntityType, n.sourceEntityID) }

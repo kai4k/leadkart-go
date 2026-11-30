@@ -54,7 +54,8 @@ WHERE  id = $1;
 
 -- name: ListNotificationsForRecipientPage :many
 -- Inbox keyset pagination (ADR 0038): newest-first, (created_at, id) DESC.
--- $4 = state filter ('' = no filter), $5 = category filter ('' = no filter).
+-- $4 = state filter ('' = no filter), $5 = category filter ('' = no filter). include_dismissed false
+-- leaves the dismissed notifications out (INB-C1: the inbox lists the live ones).
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
        created_by_membership_id, created_at, read_at, dismissed_at
@@ -62,6 +63,7 @@ FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    (sqlc.arg(state_filter)::text = '' OR state = sqlc.arg(state_filter))
+AND    (sqlc.arg(include_dismissed)::boolean OR state <> 'dismissed')
 AND    (sqlc.arg(category_filter)::text = '' OR category = sqlc.arg(category_filter))
 AND    (created_at, id) < (sqlc.arg(cursor_created_at)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY created_at DESC, id DESC

@@ -80,6 +80,15 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 			}
 			filter.Category = cat
 		}
+		// INB-C1: the inbox lists the live notifications; `include=dismissed` adds the dismissed ones
+		switch s := strings.TrimSpace(params.Get("include")); s {
+		case "":
+		case "dismissed":
+			filter.IncludeDismissed = true
+		default:
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidInclude, "include must be dismissed")
+			return
+		}
 		page, err := a.Queries.ListInbox.Handle(r.Context(), query.ListInboxQuery{
 			TenantID:              tid,
 			RecipientMembershipID: recipient,
@@ -224,7 +233,12 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 }
 
 func viewToDto(v query.NotificationView) NotificationDto {
+	var target *NotificationTargetDto
+	if v.TargetKind != "" {
+		target = &NotificationTargetDto{Kind: v.TargetKind, ID: v.TargetID}
+	}
 	return NotificationDto{
+		Target:           target,
 		ID:               v.ID,
 		Category:         v.Category,
 		Title:            v.Title,

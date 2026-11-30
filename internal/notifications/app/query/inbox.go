@@ -25,13 +25,20 @@ type NotificationView struct {
 	SourceEntityType string
 	SourceEntityID   string
 	DeepLink         string
-	CreatedAtUTC     time.Time
-	ReadAtUTC        *time.Time
-	DismissedAtUTC   *time.Time
+	// TargetKind / TargetID are the record or page the notification is about (INB-C2, notification.TargetOf);
+	// both empty when there is none.
+	TargetKind     string
+	TargetID       string
+	CreatedAtUTC   time.Time
+	ReadAtUTC      *time.Time
+	DismissedAtUTC *time.Time
 }
 
 func projectNotification(n *notification.Notification) NotificationView {
+	target, _ := n.Target()
 	return NotificationView{
+		TargetKind:       target.Kind,
+		TargetID:         target.ID,
 		ID:               n.ID().String(),
 		Category:         n.Category().String(),
 		Title:            n.Title(),

@@ -6855,6 +6855,8 @@ paths:
         Returns the authenticated membership's own notifications, newest first.
         Optional `?state=` and `?category=` filters. Recipient scoping is
         enforced server-side — a caller only ever sees their own inbox.
+        INB-C1: dismissed notifications are left out unless `include=dismissed`
+        (or `state=dismissed`, which lists only those); a `state` filter decides on its own.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -6862,6 +6864,11 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [unread, read, dismissed] }
+        - name: include
+          in: query
+          required: false
+          description: '`dismissed` keeps the dismissed notifications in a list with no `state` filter. Any other value is 400 `invalid_include`.'
+          schema: { type: string, enum: [dismissed] }
         - name: category
           in: query
           required: false
@@ -12594,7 +12601,19 @@ components:
         source_module:      { type: string }
         source_entity_type: { type: string }
         source_entity_id:   { type: string }
-        deep_link:          { type: string }
+        deep_link:          { type: string, description: 'Go''s own path, kept for compatibility; the web routes from `target`.' }
+        target:
+          type: object
+          description: |
+            INB-C2: the record or page the notification is about, so the web maps `kind` to its own route and never
+            parses `source_entity_id` (several carry a date or a tier for the dedup window). `id` is the record's id
+            (a UUID) and is present only for a record whose id may stand in a URL; the page-only kinds (`leads`,
+            `tasks`, `targets`, `team`, `permission_requests`) and anything that would name a person or a member carry
+            none. Absent for a notice with no page (a manual one, or a source this list does not know yet).
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests] }
+            id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }
         dismissed_at:       { type: string, format: date-time }
