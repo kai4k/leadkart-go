@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -67,33 +66,27 @@ const (
 // Line is one ordered item. The GST rate and the HSN are stamped from the master when the line is
 // written, so a later change of the master does not rewrite the order.
 type Line struct {
-	LineNo          int      `json:"line_no"`
-	Kind            LineKind `json:"kind"`
-	ItemID          string   `json:"item_id"`
-	Description     string   `json:"description"`
-	HSN             string   `json:"hsn"`
-	GSTRateBps      int      `json:"gst_rate_bps"`
-	OrderedQty      int64    `json:"ordered_qty"`
-	FreeQty         int64    `json:"free_qty"`
-	RatePaise       int64    `json:"rate_paise"`
-	ReceivedQty     int64    `json:"received_qty"`
-	ReceivedFreeQty int64    `json:"received_free_qty"`
+	LineNo      int      `json:"line_no"`
+	Kind        LineKind `json:"kind"`
+	ItemID      string   `json:"item_id"`
+	Description string   `json:"description"`
+	HSN         string   `json:"hsn"`
+	GSTRateBps  int      `json:"gst_rate_bps"`
+	OrderedQty  int64    `json:"ordered_qty"`
+	FreeQty     int64    `json:"free_qty"`
+	RatePaise   int64    `json:"rate_paise"`
+	// TaxPaise is the GST of the ordered quantity, worked out by the app layer with common/gsttax (one
+	// head at the full rate: an order's place of supply is fixed by the bill, not here).
+	TaxPaise        int64 `json:"tax_paise"`
+	ReceivedQty     int64 `json:"received_qty"`
+	ReceivedFreeQty int64 `json:"received_free_qty"`
 }
 
 // Taxable is the price of the ordered quantity before GST.
 func (l Line) Taxable() int64 { return l.OrderedQty * l.RatePaise }
 
-// Total is the price of the ordered quantity with GST. An order's place of supply is not fixed (the
-// bill states it), so its tax is one head at the full rate (common/gsttax.Tax); the constructor's
-// bounds keep the line inside gsttax's range, so a refusal cannot happen on a built line.
-func (l Line) Total() int64 {
-	t := l.Taxable()
-	tax, err := gsttax.Tax(t, l.GSTRateBps)
-	if err != nil {
-		return t
-	}
-	return t + tax
-}
+// Total is the price of the ordered quantity with GST.
+func (l Line) Total() int64 { return l.Taxable() + l.TaxPaise }
 
 // LineInput is the editable part of a line.
 type LineInput struct {
@@ -105,7 +98,12 @@ type LineInput struct {
 	OrderedQty  int64
 	FreeQty     int64
 	RatePaise   int64
+	// TaxPaise is the GST of the line (common/gsttax.Tax), at most the taxable value at 28%.
+	TaxPaise int64
 }
+
+// maxTaxOf bounds the tax of a taxable value: 28% of it, rounded up.
+func maxTaxOf(taxable int64) int64 { return (taxable*2800 + 9999) / 10000 }
 
 // LineReceipt is the quantity one goods-receipt line takes in against a PO line.
 type LineReceipt struct {
@@ -182,8 +180,11 @@ func buildLines(in []LineInput) ([]Line, error) {
 		if err != nil {
 			return nil, err
 		}
+		if l.TaxPaise < 0 || l.TaxPaise > maxTaxOf(l.OrderedQty*l.RatePaise) {
+			return nil, fmt.Errorf("%w: line %d: tax_paise out of range", ErrInvalid, i+1)
+		}
 		out = append(out, Line{LineNo: i + 1, Kind: l.Kind, ItemID: l.ItemID, Description: desc, HSN: l.HSN,
-			GSTRateBps: l.GSTRateBps, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise})
+			GSTRateBps: l.GSTRateBps, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise, TaxPaise: l.TaxPaise})
 	}
 	return out, nil
 }

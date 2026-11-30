@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -115,7 +116,8 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 			InvoiceNo: cmd.InvoiceNo, BillDate: cmd.BillDate, ITCEligible: cmd.ITCEligible, InvoiceTotalPaise: cmd.InvoiceTotalPaise,
 			Lines: lines, Now: h.now(),
 			Terms: bill.Terms{SupplierState: d.StateCode, CompanyState: companyState, SupplierRegistered: d.GSTIN != "",
-				PaymentTermsDays: d.PaymentTermsDays, MSMECapped: d.MSMECategory.DueDateCapped(), RateToleranceBps: RateToleranceBps}})
+				TaxOf: billTax(d.StateCode, companyState), PaymentTermsDays: d.PaymentTermsDays, MSMECapped: d.MSMECategory.DueDateCapped(),
+				RateToleranceBps: RateToleranceBps}})
 		if err != nil {
 			return err
 		}
@@ -126,6 +128,15 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		return nil
 	})
 	return out, err
+}
+
+// billTax is the bill's tax rule: common/gsttax between the supplier's and the company's state, each
+// head on its own.
+func billTax(supplierState, companyState string) func(int64, int) (bill.Tax, error) {
+	return func(taxablePaise int64, rateBps int) (bill.Tax, error) {
+		s, err := gsttax.Compute(supplierState, companyState, taxablePaise, rateBps)
+		return bill.Tax{CGST: s.CGST, SGST: s.SGST, IGST: s.IGST}, err
+	}
 }
 
 // takeFromReceipts locks each receipt the bill covers (in id order), moves its billing progress and

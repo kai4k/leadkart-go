@@ -61,9 +61,9 @@ func TestTax(t *testing.T) {
 		rate    int
 		want    int64
 	}{
-		"12% of 1000.00":    {100000, 1200, 12000},
+		"12% of 1000.00":     {100000, 1200, 12000},
 		"half paisa goes up": {1050, 500, 53},
-		"nil rate":          {100000, 0, 0},
+		"nil rate":           {100000, 0, 0},
 	} {
 		got, err := gsttax.Tax(tc.taxable, tc.rate)
 		require.NoError(t, err, name)

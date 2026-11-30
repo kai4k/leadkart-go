@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -176,7 +175,7 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		InvoiceKey: row.InvoiceKey, FiscalYear: row.FiscalYear, BillDate: pgconv.TimeFromPgDate(row.BillDate),
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), Review: bill.Review(row.Review), ITCEligible: row.ItcEligible,
 		SupplierState: row.SupplierState, CompanyState: row.CompanyState, Lines: lines,
-		Tax:     gsttax.Split{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
+		Tax:     bill.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
 		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
 		VarianceAcceptedBy: acceptedBy(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),

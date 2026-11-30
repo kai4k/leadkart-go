@@ -16,8 +16,8 @@ var now = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 
 func lines() []purchaseorder.LineInput {
 	return []purchaseorder.LineInput{
-		{Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 100, FreeQty: 10, RatePaise: 5000, GSTRateBps: 1200},
-		{Kind: purchaseorder.LineMaterial, ItemID: ids.NewV7().String(), OrderedQty: 500, RatePaise: 200, GSTRateBps: 1800},
+		{Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 100, FreeQty: 10, RatePaise: 5000, GSTRateBps: 1200, TaxPaise: 60000},
+		{Kind: purchaseorder.LineMaterial, ItemID: ids.NewV7().String(), OrderedQty: 500, RatePaise: 200, GSTRateBps: 1800, TaxPaise: 18000},
 	}
 }
 
@@ -126,10 +126,13 @@ func TestApplyReceipt_PaidAndFreeCappedApart(t *testing.T) {
 	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 100, Free: 11}}, 500, now), purchaseorder.ErrOverReceipt)
 }
 
-// PUR-M7: a line's quantity and rate are bounded so quantity × rate × GST never overflows.
+// PUR-M7: a line's quantity and rate are bounded so quantity × rate × GST never overflows; its tax (worked
+// out by common/gsttax in the app layer) is at most 28% of the line.
 func TestNew_BoundsQuantityAndRate(t *testing.T) {
 	t.Parallel()
 	for name, l := range map[string]purchaseorder.LineInput{
+		"tax over 28%":            {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, TaxPaise: 29},
+		"negative tax":            {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, TaxPaise: -1},
 		"quantity over the bound": {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 10_000_001, RatePaise: 1},
 		"free over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, FreeQty: 10_000_001, RatePaise: 1},
 		"rate over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100_000_001},

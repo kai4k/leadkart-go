@@ -10,9 +10,11 @@
 //     receipt without an order) by more than the tolerance holds the bill as needs_review. A held bill
 //     takes no payment. Maker-checker: the person who entered the bill can never release it
 //     ([ErrOwnBill]); the release needs its own permission, decided at the route.
-//   - The tax is common/gsttax: CGST + SGST within the company's state and IGST between states, each
-//     head worked out on its own. A supplier without a GSTIN charges no GST, so its bill carries no
-//     tax heads and no input credit (reverse charge is out of scope: the bill is entered at its value).
+//   - The tax is CGST + SGST within the company's state and IGST between states, each head worked out
+//     on its own. The rule is common/gsttax, injected through [Terms.TaxOf] (the domain stays free of
+//     it; the one function serves the buy and the sell side). A supplier without a GSTIN charges no
+//     GST, so its bill carries no tax heads and no input credit (reverse charge is out of scope: the
+//     bill is entered at its value).
 //   - The supplier's invoice total is entered with the bill. The computed total (taxable plus the
 //     heads) must agree with it within one rupee ([MaxRoundOffPaise]); the difference is the bill's
 //     round-off line and the bill owes exactly the invoice total ([ErrTotalMismatch] otherwise).
@@ -27,7 +29,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -122,6 +123,20 @@ type LineInput struct {
 	ReferenceRatePaise int64
 }
 
+// Tax is the GST of a line or of a bill, by head.
+type Tax struct {
+	CGST int64
+	SGST int64
+	IGST int64
+}
+
+// Total is the sum of the three heads.
+func (t Tax) Total() int64 { return t.CGST + t.SGST + t.IGST }
+
+func (t Tax) add(o Tax) Tax {
+	return Tax{CGST: t.CGST + o.CGST, SGST: t.SGST + o.SGST, IGST: t.IGST + o.IGST}
+}
+
 // Terms are what the bill needs to know of the supplier and the company.
 type Terms struct {
 	SupplierState string
@@ -129,8 +144,11 @@ type Terms struct {
 	// SupplierRegistered is false for a supplier without a GSTIN: it charges no GST, so the bill
 	// carries no tax heads and no input credit.
 	SupplierRegistered bool
-	PaymentTermsDays   int
-	MSMECapped         bool
+	// TaxOf is the tax of one line (taxable paise at a rate in basis points) between the two states:
+	// common/gsttax, injected by the app layer. Required for a registered supplier.
+	TaxOf            func(taxablePaise int64, rateBps int) (Tax, error)
+	PaymentTermsDays int
+	MSMECapped       bool
 	// RateToleranceBps is the variance against the reference rate a bill accepts without review.
 	RateToleranceBps int
 }
@@ -168,7 +186,7 @@ type Bill struct {
 	supplierState      string
 	companyState       string
 	lines              []Line
-	tax                gsttax.Split
+	tax                Tax
 	taxable            int64
 	roundOff           int64
 	paid               int64
@@ -232,7 +250,10 @@ func checkLine(pre string, l LineInput) error {
 	return nil
 }
 
-func buildLines(in []LineInput, t Terms) (lines []Line, tax gsttax.Split, taxable int64, held bool, err error) {
+func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, held bool, err error) {
+	if t.SupplierRegistered && t.TaxOf == nil {
+		return nil, tax, 0, false, fmt.Errorf("%w: a tax rule is required", ErrInvalid)
+	}
 	if len(in) == 0 || len(in) > MaxLines {
 		return nil, tax, 0, false, fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
 	}
@@ -242,17 +263,20 @@ func buildLines(in []LineInput, t Terms) (lines []Line, tax gsttax.Split, taxabl
 			return nil, tax, 0, false, err
 		}
 		base := l.Qty * l.RatePaise
-		var sp gsttax.Split
+		var sp Tax
 		if t.SupplierRegistered {
 			var gerr error
-			if sp, gerr = gsttax.Compute(t.SupplierState, t.CompanyState, base, l.GSTRateBps); gerr != nil {
+			if sp, gerr = t.TaxOf(base, l.GSTRateBps); gerr != nil {
 				return nil, tax, 0, false, fmt.Errorf("%w: %s: %w", ErrInvalid, pre, gerr)
+			}
+			if sp.CGST < 0 || sp.SGST < 0 || sp.IGST < 0 {
+				return nil, tax, 0, false, fmt.Errorf("%w: %s: a negative tax head", ErrInvalid, pre)
 			}
 		}
 		if varies(l.RatePaise, l.ReferenceRatePaise, t.RateToleranceBps) {
 			held = true
 		}
-		tax = tax.Add(sp)
+		tax = tax.add(sp)
 		taxable += base
 		lines = append(lines, Line{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description,
 			HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: base,
@@ -405,7 +429,7 @@ type Snapshot struct {
 	SupplierState      string
 	CompanyState       string
 	Lines              []Line
-	Tax                gsttax.Split
+	Tax                Tax
 	Taxable            int64
 	RoundOff           int64
 	Paid               int64
@@ -472,7 +496,7 @@ func (b *Bill) CompanyState() string { return b.companyState }
 func (b *Bill) Lines() []Line { return append([]Line(nil), b.lines...) }
 
 // Tax returns the GST by head.
-func (b *Bill) Tax() gsttax.Split { return b.tax }
+func (b *Bill) Tax() Tax { return b.tax }
 
 // Taxable returns the amount before GST.
 func (b *Bill) Taxable() int64 { return b.taxable }

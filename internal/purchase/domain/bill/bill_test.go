@@ -28,17 +28,25 @@ func input(terms bill.Terms, total int64, lines ...bill.LineInput) bill.NewInput
 }
 
 var (
-	inState      = bill.Terms{SupplierState: "29", CompanyState: "29", SupplierRegistered: true, PaymentTermsDays: 30, RateToleranceBps: 200}
-	otherState   = bill.Terms{SupplierState: "06", CompanyState: "29", SupplierRegistered: true, PaymentTermsDays: 30, RateToleranceBps: 200}
+	inState      = bill.Terms{SupplierState: "29", CompanyState: "29", SupplierRegistered: true, TaxOf: taxOf("29", "29"), PaymentTermsDays: 30, RateToleranceBps: 200}
+	otherState   = bill.Terms{SupplierState: "06", CompanyState: "29", SupplierRegistered: true, TaxOf: taxOf("06", "29"), PaymentTermsDays: 30, RateToleranceBps: 200}
 	unregistered = bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, RateToleranceBps: 200}
 )
+
+// taxOf is the rule the app layer injects: common/gsttax for the two states.
+func taxOf(supplierState, companyState string) func(int64, int) (bill.Tax, error) {
+	return func(taxable int64, rateBps int) (bill.Tax, error) {
+		s, err := gsttax.Compute(supplierState, companyState, taxable, rateBps)
+		return bill.Tax{CGST: s.CGST, SGST: s.SGST, IGST: s.IGST}, err
+	}
+}
 
 func TestNew_IntraStateSplitsCGSTAndSGST(t *testing.T) {
 	t.Parallel()
 	b, err := bill.New(input(inState, 560000, line(5000, 5000)))
 	require.NoError(t, err)
 	require.EqualValues(t, 500000, b.Taxable())
-	require.Equal(t, gsttax.Split{CGST: 30000, SGST: 30000}, b.Tax())
+	require.Equal(t, bill.Tax{CGST: 30000, SGST: 30000}, b.Tax())
 	require.EqualValues(t, 560000, b.Total())
 	require.EqualValues(t, 560000, b.Outstanding())
 	require.Zero(t, b.RoundOff())
@@ -51,7 +59,7 @@ func TestNew_InterStateIsIGST(t *testing.T) {
 	t.Parallel()
 	b, err := bill.New(input(otherState, 560000, line(5000, 5000)))
 	require.NoError(t, err)
-	require.Equal(t, gsttax.Split{IGST: 60000}, b.Tax())
+	require.Equal(t, bill.Tax{IGST: 60000}, b.Tax())
 }
 
 // PUR-I1: a supplier without a GSTIN charges no GST, so the bill carries no tax heads and no input
@@ -60,7 +68,7 @@ func TestNew_UnregisteredSupplierCarriesNoTax(t *testing.T) {
 	t.Parallel()
 	b, err := bill.New(input(unregistered, 500000, line(5000, 5000)))
 	require.NoError(t, err)
-	require.Equal(t, gsttax.Split{}, b.Tax())
+	require.Equal(t, bill.Tax{}, b.Tax())
 	require.False(t, b.ITCEligible(), "no input credit on a bill that charged no GST")
 	require.EqualValues(t, 500000, b.Total())
 	require.EqualValues(t, 500000, b.Outstanding())
@@ -77,7 +85,7 @@ func TestNew_InvoiceTotalAndRoundOff(t *testing.T) {
 		Qty: 3, RatePaise: 746, ReferenceRatePaise: 746, GSTRateBps: 1200}
 	b, err := bill.New(input(inState, 2500, l))
 	require.NoError(t, err)
-	require.Equal(t, gsttax.Split{CGST: 134, SGST: 134}, b.Tax())
+	require.Equal(t, bill.Tax{CGST: 134, SGST: 134}, b.Tax())
 	require.EqualValues(t, -6, b.RoundOff())
 	require.EqualValues(t, 2500, b.Total())
 	require.EqualValues(t, 2500, b.Outstanding(), "the payable is the supplier's figure")
@@ -190,8 +198,10 @@ func TestNew_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, bill.ErrInvalid, "an invoice number with no letter or digit has no key")
 	_, err = bill.New(input(inState, 0))
 	require.ErrorIs(t, err, bill.ErrInvalid, "a bill without lines")
-	_, err = bill.New(input(bill.Terms{CompanyState: "29", SupplierRegistered: true}, 560000, line(5000, 5000)))
+	_, err = bill.New(input(bill.Terms{CompanyState: "29", SupplierRegistered: true, TaxOf: taxOf("", "29")}, 560000, line(5000, 5000)))
 	require.ErrorIs(t, err, bill.ErrInvalid, "the supplier's state is required for the tax")
+	_, err = bill.New(input(bill.Terms{SupplierState: "29", CompanyState: "29", SupplierRegistered: true}, 560000, line(5000, 5000)))
+	require.ErrorIs(t, err, bill.ErrInvalid, "a registered supplier's bill without its tax rule is refused")
 	big := line(100_000_001, 100_000_001)
 	_, err = bill.New(input(inState, 0, big))
 	require.ErrorIs(t, err, bill.ErrInvalid, "a rate over the bound")

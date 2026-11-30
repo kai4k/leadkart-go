@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -13,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // itemStamper reads the facts a document line stamps from its master: the product catalogue (through
@@ -75,10 +77,26 @@ func stampPOLines(ctx context.Context, st itemStamper, tenantID tenant.ID, in []
 		if err != nil {
 			return nil, err
 		}
+		// the order's GST is one head at the full rate (common/gsttax.Tax): its place of supply is fixed
+		// by the bill. Out-of-range quantities and rates are refused by the order's own bounds.
+		tax, terr := gsttax.Tax(boundedProduct(l.OrderedQty, l.RatePaise), f.GSTRateBps)
+		if terr != nil {
+			tax = 0
+		}
 		out = append(out, purchaseorder.LineInput{Kind: l.Kind, ItemID: l.ItemID, Description: f.Name, HSN: f.HSN,
-			GSTRateBps: f.GSTRateBps, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise})
+			GSTRateBps: f.GSTRateBps, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise, TaxPaise: tax})
 	}
 	return out, nil
+}
+
+// boundedProduct is qty × rate when both are inside the document bounds (validate.MaxQty,
+// validate.MaxRatePaise), else 0: the aggregate refuses such a line, so its tax is never used, and the
+// product never overflows.
+func boundedProduct(qty, rate int64) int64 {
+	if qty < 0 || rate < 0 || qty > validate.MaxQty || rate > validate.MaxRatePaise {
+		return 0
+	}
+	return qty * rate
 }
 
 // requireActiveSupplier loads the supplier and refuses an inactive one.
