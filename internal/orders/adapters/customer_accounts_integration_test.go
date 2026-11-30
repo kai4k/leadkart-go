@@ -240,10 +240,10 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
-			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq)
+			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id)
 		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid,
 		       (ARRAY['complete','complete','complete','complete','confirmed','packed','cancelled'])[1 + g % 7], '[]'::jsonb,
-		       1000, 0, 1000, now(), gen_random_uuid(), g
+		       1000, 0, 1000, now(), gen_random_uuid(), g, gen_random_uuid()
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
