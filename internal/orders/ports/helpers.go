@@ -252,7 +252,20 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 	if err != nil {
 		return OrderDto{}, err
 	}
-	return orderToDto(*v), nil
+	dto := orderToDto(*v)
+	if v.InvoiceID != "" && authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Invoices.Read) {
+		rv, err := a.Queries.OrderReceivable.Handle(ctx, query.OrderReceivableQuery{TenantID: tid, InvoiceID: v.InvoiceID})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		if rv != nil {
+			dto.Receivable = &ReceivableDto{
+				BilledPaise: rv.BilledPaise, ReceivedPaise: rv.ReceivedPaise, CreditedPaise: rv.CreditedPaise,
+				WrittenOffPaise: rv.WrittenOffPaise, OutstandingPaise: rv.OutstandingPaise,
+			}
+		}
+	}
+	return dto, nil
 }
 
 // answerOrderChildWrite answers a write on an order's sub-resource (record payment, credit

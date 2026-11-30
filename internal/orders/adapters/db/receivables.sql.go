@@ -95,9 +95,10 @@ type RefreshReceivableParams struct {
 }
 
 // Recomputes the order's receivable from the source rows (bounded: one order's payments and
-// one invoice's credit notes and write-offs). A no-op while the order has no invoice yet. A
-// write-off settles the balance without a payment: outstanding = billed - net - credited -
-// written off.
+// write-offs, and one invoice's credit notes; the order has one invoice, uq_orders_invoices_order).
+// A no-op while the order has no invoice yet. A write-off settles the balance without a payment:
+// outstanding = billed - net - credited - written off. (The receivables work adds + bounce charges
+// and counts a cheque_return as negative: see BFF_API_CHANGES §5c "For the integrator".)
 func (q *Queries) RefreshReceivable(ctx context.Context, arg RefreshReceivableParams) error {
 	_, err := q.db.Exec(ctx, refreshReceivable, arg.TenantID, arg.OrderID)
 	return err

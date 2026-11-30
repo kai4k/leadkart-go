@@ -124,27 +124,3 @@ func (q *Queries) ListWriteOffsByOrder(ctx context.Context, arg ListWriteOffsByO
 	}
 	return items, nil
 }
-
-const outstandingOfOrder = `-- name: OutstandingOfOrder :one
-SELECT invoice_id, outstanding_paise
-FROM   orders.receivables
-WHERE  tenant_id = $1 AND order_id = $2
-`
-
-type OutstandingOfOrderParams struct {
-	TenantID pgtype.UUID
-	OrderID  pgtype.UUID
-}
-
-type OutstandingOfOrderRow struct {
-	InvoiceID        pgtype.UUID
-	OutstandingPaise int64
-}
-
-// What the order's invoice still owes, from the projection its writers keep under the order lock.
-func (q *Queries) OutstandingOfOrder(ctx context.Context, arg OutstandingOfOrderParams) (OutstandingOfOrderRow, error) {
-	row := q.db.QueryRow(ctx, outstandingOfOrder, arg.TenantID, arg.OrderID)
-	var i OutstandingOfOrderRow
-	err := row.Scan(&i.InvoiceID, &i.OutstandingPaise)
-	return i, err
-}

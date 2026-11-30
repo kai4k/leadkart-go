@@ -156,6 +156,20 @@ type OrderDto struct {
 	CancelledAt         *time.Time    `json:"cancelled_at,omitzero"`
 	CancellationReason  string        `json:"cancellation_reason,omitzero"`
 	CreatedAt           time.Time     `json:"created_at"`
+	// Receivable is what the order's invoice owes, from Go's receivables projection: present on the
+	// single read (and the order write answers) once the order is invoiced, to a caller holding
+	// orders.invoices.read; absent from the list.
+	Receivable *ReceivableDto `json:"receivable,omitzero"`
+}
+
+// ReceivableDto is an invoice's receivable: outstanding = billed − net received − credited −
+// written off (and, with the receivables work, + bounce charges). The web shows Go's figure.
+type ReceivableDto struct {
+	BilledPaise      int64 `json:"billed_paise"`
+	ReceivedPaise    int64 `json:"received_paise"`
+	CreditedPaise    int64 `json:"credited_paise"`
+	WrittenOffPaise  int64 `json:"written_off_paise"`
+	OutstandingPaise int64 `json:"outstanding_paise"`
 }
 
 // ListOrdersResponse is the wire shape returned by GET /orders/orders:

@@ -69,6 +69,8 @@ type Queries struct {
 	QuotationDiscount        query.QuotationDiscountHandler
 	// PricingRules is the caller's own pricing rules for the quote editor.
 	PricingRules query.PricingRulesHandler
+	// OrderReceivable is what an order's invoice owes, from the receivables projection.
+	OrderReceivable query.OrderReceivableHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 }

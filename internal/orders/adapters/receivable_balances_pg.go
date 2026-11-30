@@ -12,12 +12,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
-// ReceivableBalances reads an order's outstanding balance from the receivables projection
-// ([command.BalanceReader]). Every writer of the order keeps that projection under the order lock,
-// so a caller holding the lock reads a final figure.
+// ReceivableBalances reads the receivables projection: an order's outstanding balance for the
+// write-off ([command.BalanceReader]; every writer of the order keeps the projection under the order
+// lock, so a caller holding the lock reads a final figure) and an invoice's receivable for the order
+// read ([query.ReceivableReader]).
 type ReceivableBalances struct {
 	tx *pg.Transactor
 	q  *db.Queries
@@ -28,7 +30,35 @@ func NewReceivableBalances(pool *pgxpool.Pool, tx *pg.Transactor) *ReceivableBal
 	return &ReceivableBalances{tx: tx, q: db.New(pool)}
 }
 
-var _ command.BalanceReader = (*ReceivableBalances)(nil)
+var (
+	_ command.BalanceReader  = (*ReceivableBalances)(nil)
+	_ query.ReceivableReader = (*ReceivableBalances)(nil)
+)
+
+// ReceivableOf satisfies [query.ReceivableReader]: one primary-key probe of the projection; nil when
+// it holds no row for the invoice.
+func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, invoiceID string) (*query.ReceivableView, error) {
+	tp, ip, err := tenantAndID(tid, invoiceID)
+	if err != nil {
+		return nil, err
+	}
+	var out *query.ReceivableView
+	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).ReceivableOfInvoice(ctx, db.ReceivableOfInvoiceParams{TenantID: tp, InvoiceID: ip})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if qerr != nil {
+			return fmt.Errorf("orders repo: receivable of invoice: %w", qerr)
+		}
+		out = &query.ReceivableView{
+			BilledPaise: row.BilledPaise, ReceivedPaise: row.ReceivedPaise, CreditedPaise: row.CreditedPaise,
+			WrittenOffPaise: row.WrittenOffPaise, OutstandingPaise: row.OutstandingPaise,
+		}
+		return nil
+	})
+	return out, err
+}
 
 // Outstanding answers the order's invoice and what it still owes, through the transaction on ctx.
 // An order with no invoice is [command.ErrInvoiceNotFound].

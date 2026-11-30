@@ -397,6 +397,12 @@ func TestE2E_Approvals_WriteOffWalk(t *testing.T) {
 	if err != nil || owed != 21300 {
 		t.Fatalf("outstanding %d (%v), want 21300", owed, err)
 	}
+	// The order read answers Go's receivable (APR-I9): the web shows it, never re-computes it.
+	var got ordersports.OrderDto
+	if g := f.authedJSON(t, http.MethodGet, orderPath, owner.AccessToken, nil); g.status != http.StatusOK || json.Unmarshal(g.body, &got) != nil ||
+		got.Receivable == nil || got.Receivable.OutstandingPaise != 21300 || got.Receivable.WrittenOffPaise != 54500 || got.Receivable.BilledPaise != 100800 {
+		t.Fatalf("the order's receivable: %d %s, want outstanding 21300, written off 54500 of 100800", g.status, g.body)
+	}
 	rep := f.createMember(t, owner, "rep")
 	f.assignRole(t, owner.AccessToken, rep.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
 	wantCode(t, "a rep cannot write off", f.authedJSON(t, http.MethodPost, orderPath+"/write-offs", f.loginToken(t, rep.email, rep.password),

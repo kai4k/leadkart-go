@@ -22,9 +22,3 @@ LIMIT  sqlc.arg('limit');
 SELECT count(*)::int AS n
 FROM   orders.write_offs
 WHERE  tenant_id = sqlc.arg('tenant_id') AND order_id = sqlc.arg('order_id');
-
--- name: OutstandingOfOrder :one
--- What the order's invoice still owes, from the projection its writers keep under the order lock.
-SELECT invoice_id, outstanding_paise
-FROM   orders.receivables
-WHERE  tenant_id = sqlc.arg('tenant_id') AND order_id = sqlc.arg('order_id');

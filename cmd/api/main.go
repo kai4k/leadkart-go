@@ -1374,6 +1374,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			OldestDecidableApprovals: ordersquery.NewOldestDecidableApprovalsHandler(approvalReads),
 			QuotationDiscount:        ordersquery.NewQuotationDiscountHandler(approvalReads),
 			PricingRules:             ordersquery.NewPricingRulesHandler(approvalReads),
+			OrderReceivable:          ordersquery.NewOrderReceivableHandler(balances),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 		},
 	}

@@ -16,9 +16,10 @@ FOR    NO KEY UPDATE;
 
 -- name: RefreshReceivable :exec
 -- Recomputes the order's receivable from the source rows (bounded: one order's payments and
--- one invoice's credit notes and write-offs). A no-op while the order has no invoice yet. A
--- write-off settles the balance without a payment: outstanding = billed - net - credited -
--- written off.
+-- write-offs, and one invoice's credit notes; the order has one invoice, uq_orders_invoices_order).
+-- A no-op while the order has no invoice yet. A write-off settles the balance without a payment:
+-- outstanding = billed - net - credited - written off. (The receivables work adds + bounce charges
+-- and counts a cheque_return as negative: see BFF_API_CHANGES §5c "For the integrator".)
 INSERT INTO orders.receivables (
     tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
     billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, updated_at, created_by_membership_id
