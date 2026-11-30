@@ -57,6 +57,9 @@ func TestListCheques_ViewsAreStatesAndDateRanges(t *testing.T) {
 			require.Equal(t, want.state, rows.got.State)
 			require.Equal(t, want.dueBy, dateOf(rows.got.DueBy))
 			require.Equal(t, want.datedAfter, dateOf(rows.got.DatedAfter))
+			// the history lists show the latest first (RCV-M7); the work lists the oldest first
+			history := view == query.ChequeViewCleared || view == query.ChequeViewBounced || view == query.ChequeViewReturned || view == query.ChequeViewSettled
+			require.Equal(t, history, rows.got.Newest)
 		})
 	}
 	require.True(t, query.IsValidChequeView(query.ChequeViewStale))

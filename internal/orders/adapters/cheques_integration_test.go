@@ -318,6 +318,40 @@ func TestChequeSeries_ADuplicateRefusesTheWholeSeries(t *testing.T) {
 	require.Len(t, rows, 2, "nothing of the refused series was logged")
 }
 
+// A history list (here: handed back) reads newest cheque date first, keyset descending (RCV-M7).
+func TestCheque_HistoryListsAreNewestFirst(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	today := expiry.BusinessDay(time.Now(), 330)
+	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	handBack := command.NewReturnChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil)
+	var ids []cheque.ID
+	for i, n := range []string{"500001", "500002", "500003"} {
+		id, err := record.Handle(ctx, command.RecordChequeCommand{
+			TenantID: tid, CustomerLeadID: uuid.NewString(), Number: n, DraweeBank: "SBI", DrawerName: "X", AmountPaise: 100,
+			ChequeDate: today.AddDate(0, 0, -i), ReceivedOn: today.AddDate(0, 0, -5), By: actor,
+		})
+		require.NoError(t, err)
+		require.NoError(t, handBack.Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "paid by UPI"}))
+		ids = append(ids, id)
+	}
+	f := query.ChequeFilter{State: string(cheque.StateReturned), Newest: true}
+	first, err := cheques.ListCheques(ctx, tid, f, pagination.Cursor{}, 2)
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	require.Equal(t, ids[0], first[0].ID(), "the latest date first")
+	require.Equal(t, ids[1], first[1].ID())
+	next, err := cheques.ListCheques(ctx, tid, f, pagination.Cursor{SortValue: first[1].ChequeDate(), ID: first[1].ID().String()}, 2)
+	require.NoError(t, err)
+	require.Len(t, next, 1)
+	require.Equal(t, ids[2], next[0].ID(), "the keyset walks back")
+}
+
 // A handed-back cheque frees its (bank, number); a cheque dated in the future cannot be deposited.
 func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
 	pool := ordersPool(t)

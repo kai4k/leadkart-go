@@ -64,6 +64,9 @@ type ChequeFilter struct {
 	// RestrictToLeads limits the list to the customers in LeadIDs (possibly none).
 	RestrictToLeads bool
 	LeadIDs         []string
+	// Newest lists newest cheque date first (the history lists; State is set): the latest are on the
+	// first page.
+	Newest bool
 }
 
 // OrderRef is what an allocation's order is called: the order number and its invoice's printed number
@@ -149,6 +152,16 @@ func NewListChequesPageHandler(rows ChequeReader, leads leadscope.LeadSource, op
 	return ListChequesPageHandler{rows: rows, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
 }
 
+// isHistoryView reports whether a list is a history (what happened), shown newest first; the work
+// lists (to deposit, post-dated, stale, in clearing) show the oldest date first, the next thing to do.
+func isHistoryView(view string) bool {
+	switch view {
+	case ChequeViewCleared, ChequeViewBounced, ChequeViewReturned, ChequeViewSettled:
+		return true
+	}
+	return false
+}
+
 // viewFilter maps a list name to its state and date range on the business day today.
 func viewFilter(view string, today time.Time) (state string, dueBy, datedAfter *time.Time) {
 	lastStale := cheque.FreshFrom(today).AddDate(0, 0, -1)
@@ -195,6 +208,7 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.rows.ListCheques(ctx, q.TenantID, ChequeFilter{
 		State: state, CustomerLeadID: q.CustomerLeadID, DueBy: dueBy, DatedAfter: datedAfter, RestrictToLeads: restricted, LeadIDs: leadIDs,
+		Newest: isHistoryView(q.View),
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)

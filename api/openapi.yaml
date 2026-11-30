@@ -5172,7 +5172,7 @@ paths:
   /api/v1/orders/cheques:
     get:
       tags: [orders]
-      summary: The cheque register (cursor-paginated, oldest cheque date first)
+      summary: The cheque register (cursor-paginated; work lists oldest cheque date first, history lists newest first)
       description: |
         A cheque is an instrument with a life before it is money: `in_hand`, `deposited`, then `cleared`
         or `bounced` (or `returned` to the drawer). The payment rows are written only when it clears.
@@ -5180,7 +5180,9 @@ paths:
         arrived and it is not stale), `post_dated` (in hand, its date is ahead), `stale` (in hand, more
         than three months past its date: it can only be handed back), `in_clearing` (deposited),
         `bounced` (open bounces only), `cleared`, `returned`, `settled` (bounced, then paid); anything
-        else is 400 `invalid_cheque_view`. Follows the
+        else is 400 `invalid_cheque_view`. The work lists (`to_deposit`, `post_dated`, `stale`,
+        `in_clearing`, no view) are oldest cheque date first; the history lists (`bounced`, `cleared`,
+        `returned`, `settled`) are newest first, so the latest are on the first page. Follows the
         caller's orders lead scope (ADR 0075). Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:

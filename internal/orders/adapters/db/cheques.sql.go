@@ -444,6 +444,89 @@ func (q *Queries) ListChequesPage(ctx context.Context, arg ListChequesPageParams
 	return items, nil
 }
 
+const listChequesPageNewest = `-- name: ListChequesPageNewest :many
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = $1
+AND    state = $2::text
+AND    ($3::uuid IS NULL OR customer_lead_id = $3::uuid)
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+AND    (NOT $6::boolean
+        OR (cheque_date, id) < ($7::date, $8::uuid))
+ORDER  BY cheque_date DESC, id DESC
+LIMIT  $9
+`
+
+type ListChequesPageNewestParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	CustomerLeadID pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	HasCursor      bool
+	CursorDate     pgtype.Date
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+// The history lists (cleared, bounced, handed back, settled): NEWEST cheque date first, keyset
+// (cheque_date, id) descending, a backward walk of idx_orders_cheques_tenant_state for one state.
+func (q *Queries) ListChequesPageNewest(ctx context.Context, arg ListChequesPageNewestParams) ([]OrdersCheque, error) {
+	rows, err := q.db.Query(ctx, listChequesPageNewest,
+		arg.TenantID,
+		arg.State,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.HasCursor,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersCheque
+	for rows.Next() {
+		var i OrdersCheque
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.DraweeKey,
+			&i.DraweeIfsc,
+			&i.DraweeMicr,
+			&i.DrawerName,
+			&i.AmountPaise,
+			&i.ChequeDate,
+			&i.ReceivedOn,
+			&i.State,
+			&i.Presentations,
+			&i.DepositedOn,
+			&i.ClearedOn,
+			&i.BouncedOn,
+			&i.ReturnedOn,
+			&i.ReturnedReason,
+			&i.Notes,
+			&i.CreatedByMembershipID,
+			&i.RecordedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateChequeState = `-- name: UpdateChequeState :exec
 UPDATE orders.cheques
 SET    state = $1, presentations = $2,

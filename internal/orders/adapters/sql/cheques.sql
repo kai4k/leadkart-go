@@ -56,6 +56,22 @@ AND    (NOT sqlc.arg('has_cursor')::boolean
 ORDER  BY cheque_date, id
 LIMIT  sqlc.arg('row_limit');
 
+-- name: ListChequesPageNewest :many
+-- The history lists (cleared, bounced, handed back, settled): NEWEST cheque date first, keyset
+-- (cheque_date, id) descending, a backward walk of idx_orders_cheques_tenant_state for one state.
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state = sqlc.arg('state')::text
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (NOT sqlc.arg('has_cursor')::boolean
+        OR (cheque_date, id) < (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid))
+ORDER  BY cheque_date DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
 -- name: ChequeAllocationOrderRefs :many
 -- What a cheque's allocations name, for a page of cheques in ONE read: each order's number and its
 -- invoice's printed number (none before it is invoiced), by primary key and the invoice's order key.

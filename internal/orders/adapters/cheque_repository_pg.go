@@ -503,19 +503,42 @@ func (r *ChequeRepository) ListCheques(ctx context.Context, tenantID tenant.ID, 
 	var out []*cheque.Cheque
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		rows, qerr := q.ListChequesPage(ctx, params)
+		typed, qerr := listChequeRows(ctx, q, f, params)
 		if qerr != nil {
 			return fmt.Errorf("orders repo: list cheques: %w", qerr)
 		}
-		if len(rows) == 0 {
+		if len(typed) == 0 {
 			return nil
-		}
-		typed := make([]db.OrdersCheque, len(rows))
-		for i, row := range rows {
-			typed[i] = db.OrdersCheque(row)
 		}
 		out, qerr = r.hydrate(ctx, q, tid, typed)
 		return qerr
 	})
 	return out, err
+}
+
+// listChequeRows reads one page: oldest date first, or newest first for a history list (one state).
+func listChequeRows(ctx context.Context, q *db.Queries, f query.ChequeFilter, p db.ListChequesPageParams) ([]db.OrdersCheque, error) {
+	if f.Newest && f.State != "" {
+		rows, err := q.ListChequesPageNewest(ctx, db.ListChequesPageNewestParams{
+			TenantID: p.TenantID, State: p.State, CustomerLeadID: p.CustomerLeadID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds,
+			HasCursor: p.HasCursor, CursorDate: p.CursorDate, CursorID: p.CursorID, RowLimit: p.RowLimit,
+		})
+		if err != nil {
+			return nil, err
+		}
+		typed := make([]db.OrdersCheque, len(rows))
+		for i, row := range rows {
+			typed[i] = db.OrdersCheque(row)
+		}
+		return typed, nil
+	}
+	rows, err := q.ListChequesPage(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	typed := make([]db.OrdersCheque, len(rows))
+	for i, row := range rows {
+		typed[i] = db.OrdersCheque(row)
+	}
+	return typed, nil
 }
