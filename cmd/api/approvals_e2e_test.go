@@ -209,6 +209,32 @@ func TestE2E_Approvals_DiscountWalk(t *testing.T) {
 	}
 }
 
+// TestE2E_Approvals_ConvertingByActingEmptiesTheBox (APR-I3): the rep asks for 8%; their lead, whose
+// own limit covers it, converts the quotation directly; the request is superseded in the same
+// transaction, so it leaves the lead's decide box and can no longer be approved.
+func TestE2E_Approvals_ConvertingByActingEmptiesTheBox(t *testing.T) {
+	w := newApprovalsWorld(t)
+	q := w.quote(t, 800)
+	r := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/discount-approvals", w.repTok, ordersports.RequestDiscountApprovalRequest{Reason: "matching the distributor's rate"})
+	var created ordersports.CreatedIDResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
+		t.Fatalf("ask: %d %s", r.status, r.body)
+	}
+	if cv := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/approve", w.leadTok, nil); cv.status != http.StatusOK {
+		t.Fatalf("the lead converts by acting: %d %s", cv.status, cv.body)
+	}
+	box := w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/approvals?box=to_decide&kind=discount", w.leadTok, nil)
+	var page ordersports.ListApprovalsResponse
+	if box.status != http.StatusOK || json.Unmarshal(box.body, &page) != nil || len(page.Items) != 0 {
+		t.Fatalf("the lead's box after the conversion: %d %s, want empty", box.status, box.body)
+	}
+	var got ordersports.ApprovalDto
+	if g := w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/approvals/"+created.ID, w.repTok, nil); g.status != http.StatusOK || json.Unmarshal(g.body, &got) != nil || got.State != "superseded" {
+		t.Fatalf("the rep's request after the conversion: %d %s, want superseded", g.status, g.body)
+	}
+	wantCode(t, "approve after the conversion", w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/approvals/"+created.ID+"/approve", w.leadTok, nil), http.StatusConflict, "invalid_state_transition")
+}
+
 // TestE2E_Approvals_AboveTheLeadsLimit: the lead's 8% does not cover 10%; the owner (no limit
 // below the cap) may decide it, and nobody may ask above the company cap.
 func TestE2E_Approvals_AboveTheLeadsLimit(t *testing.T) {

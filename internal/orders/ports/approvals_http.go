@@ -73,6 +73,9 @@ func mapApproval(w http.ResponseWriter, log *slog.Logger, r *http.Request, err e
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 		return
 	}
+	if mapPricing(w, err) {
+		return
+	}
 	mapOrderMutation(w, log, r, err, op)
 }
 

@@ -48,6 +48,15 @@ func TestNew_RefusesWhatTheRequesterMayDoThemselves(t *testing.T) {
 		Reason: "matching the distributor's rate", Now: at,
 	})
 	require.ErrorIs(t, err, approval.ErrWithinLimit)
+
+	// A 0% revision is within any limit: within_limit, not invalid (APR-M3).
+	_, err = approval.New(approval.NewInput{
+		ID: "a-1", TenantID: "t-1", Kind: approval.KindDiscount,
+		Subject:        approval.Subject{QuotationID: "q-1", RevisionNumber: 1, Ref: "QT-0001", CustomerLeadID: "lead-1"},
+		RequestedValue: 0, LimitAtRequest: 500, Requester: "rep", RequesterRank: 50,
+		Reason: "matching the distributor's rate", Now: at,
+	})
+	require.ErrorIs(t, err, approval.ErrWithinLimit)
 }
 
 func TestNew_ReasonAndSubjectAreRequired(t *testing.T) {

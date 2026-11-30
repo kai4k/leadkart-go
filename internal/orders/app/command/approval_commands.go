@@ -105,11 +105,20 @@ func (h RequestDiscountApprovalHandler) Handle(ctx context.Context, cmd RequestD
 		if err != nil {
 			return fmt.Errorf("read policy: %w", err)
 		}
+		most, limit := int64(quotation.MaxDiscountBps(tip.Items)), int64(p.Policy.DiscountLimitBps(cmd.Requester.Rank))
+		// Above the company's rules as they are now (the switch off, or above the cap) nobody may
+		// decide it (the Administrator limit is the cap): refuse rather than raise a request that
+		// would wait forever (APR-M3).
+		if most > limit {
+			if err := quotation.CheckDiscountPolicy(tip.Items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
+				return err
+			}
+		}
 		r, err := approval.New(approval.NewInput{
 			ID: id, TenantID: cmd.TenantID, Kind: approval.KindDiscount,
 			Subject:        subject,
-			RequestedValue: int64(quotation.MaxDiscountBps(tip.Items)),
-			LimitAtRequest: int64(p.Policy.DiscountLimitBps(cmd.Requester.Rank)),
+			RequestedValue: most,
+			LimitAtRequest: limit,
 			Requester:      cmd.Requester.MembershipID, RequesterRank: stampedRank(cmd.Requester.Rank),
 			Reason: cmd.Reason, Now: h.now().UTC(),
 		})

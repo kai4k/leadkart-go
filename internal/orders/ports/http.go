@@ -338,6 +338,7 @@ func handleApproveQuotation(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteJSON(w, http.StatusOK, ApproveQuotationResponse{OrderID: res.OrderID.String()})
 		case errors.Is(err, quotation.ErrDiscountApprovalRequired):
 			httpanswer.WriteProblem(w, http.StatusConflict, errCodeDiscountApprovalRequired, "the discount is above your limit: ask for approval, or have someone whose limit covers it convert the quotation")
+		case mapPricing(w, err):
 		case errors.Is(err, quotation.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 		case errors.Is(err, quotation.ErrInvalidTransition):

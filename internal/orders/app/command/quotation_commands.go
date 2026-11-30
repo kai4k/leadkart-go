@@ -222,12 +222,26 @@ func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationC
 // supersedeDiscountRequests retires the quotation's pending and approved discount requests: their
 // revision is no longer the tip (revise), or the quotation is closed (reject).
 func supersedeDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenant.ID, qid quotation.ID, now time.Time) error {
+	return retireDiscountRequests(ctx, approvals, tid, qid, now, false)
+}
+
+// supersedePendingDiscountRequests retires the quotation's pending requests when it converts: the
+// order is made, so nothing is left to decide. An approved request stays approved: it is the
+// authority the conversion used.
+func supersedePendingDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenant.ID, qid quotation.ID, now time.Time) error {
+	return retireDiscountRequests(ctx, approvals, tid, qid, now, true)
+}
+
+func retireDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenant.ID, qid quotation.ID, now time.Time, pendingOnly bool) error {
 	ids, err := approvals.ListOpenByQuotation(ctx, tid, qid.String())
 	if err != nil {
 		return fmt.Errorf("open approval requests: %w", err)
 	}
 	for _, id := range ids {
 		if err := approvals.UpdateByID(ctx, tid, id, func(r *approval.Request) (bool, error) {
+			if pendingOnly && r.State() != approval.StatePending {
+				return false, nil
+			}
 			return r.Supersede(now), nil
 		}); err != nil {
 			return fmt.Errorf("supersede approval request: %w", err)
@@ -329,10 +343,12 @@ func NewApproveQuotationHandler(
 	return ApproveQuotationHandler{uow: uow, quotations: quotations, orders: orders, approvals: approvals, numbers: numbers, policy: policy, now: now, newOrderID: newOrderID}
 }
 
-// mayConvert is the conversion gate: the tip's discount is within the converting member's own
-// limit (a manager converting their rep's quote within the manager's limit is approval by acting,
-// attributed to them as the order's creator), or the tip revision has an approved request. It runs
-// under the quotation's row lock, so a revise cannot slip in between.
+// mayConvert is the conversion gate: the tip still meets the company's discount rules as they are
+// now (the switch and the cap, re-applied: a draft priced before the company lowered the cap or
+// turned discounts off converts neither by approval nor by acting), and its discount is within the
+// converting member's own limit (a manager converting their rep's quote within the manager's limit
+// is approval by acting, attributed to them as the order's creator), or the tip revision has an
+// approved request. It runs under the quotation's row lock, so a revise cannot slip in between.
 func (h ApproveQuotationHandler) mayConvert(ctx context.Context, cmd ApproveQuotationCommand, q *quotation.Quotation) error {
 	tip := q.CurrentRevision()
 	most := quotation.MaxDiscountBps(tip.Items)
@@ -342,6 +358,9 @@ func (h ApproveQuotationHandler) mayConvert(ctx context.Context, cmd ApproveQuot
 	p, err := h.policy.ReadPolicy(ctx, cmd.TenantID)
 	if err != nil {
 		return fmt.Errorf("read policy: %w", err)
+	}
+	if err := quotation.CheckDiscountPolicy(tip.Items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
+		return err
 	}
 	if int(most) <= p.Policy.DiscountLimitBps(cmd.ApproverRank) {
 		return nil
@@ -364,14 +383,16 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 	var result ApproveQuotationResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var (
-			items  []quotation.LineItem
-			leadID quotation.CustomerLeadID
+			items     []quotation.LineItem
+			leadID    quotation.CustomerLeadID
+			converted bool
 		)
 		if err := h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
 			if q.State() == quotation.StateDraft {
 				if err := h.mayConvert(ctx, cmd, q); err != nil {
 					return false, err
 				}
+				converted = true
 			}
 			if err := q.Approve(cmd.ApprovedByMembership, h.now().UTC()); err != nil {
 				return false, fmt.Errorf("approve: %w", err)
@@ -381,6 +402,13 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 			return true, nil
 		}); err != nil {
 			return err
+		}
+		// The order is made: a request still pending on the quotation has nothing left to decide
+		// (APR-I3). Same transaction, under the quotation lock taken above.
+		if converted {
+			if err := supersedePendingDiscountRequests(ctx, h.approvals, cmd.TenantID, cmd.QuotationID, h.now().UTC()); err != nil {
+				return err
+			}
 		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindSalesOrder)
 		if err != nil {

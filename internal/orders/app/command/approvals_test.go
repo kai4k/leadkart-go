@@ -281,6 +281,48 @@ func TestConversionGate(t *testing.T) {
 		w := newWorld(t)
 		_, err := w.askDiscount(w.quote(300))
 		require.ErrorIs(t, err, approval.ErrWithinLimit)
+		_, err = w.askDiscount(w.quote(0))
+		require.ErrorIs(t, err, approval.ErrWithinLimit, "a 0% quote is within the limit, not invalid")
+	})
+	t.Run("converting by acting supersedes the pending request (APR-I3)", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q := w.quote(800)
+		reqID, err := w.askDiscount(q)
+		require.NoError(t, err)
+		require.NoError(t, w.convert(q, manager, 20), "the manager's 12% covers 8%: approval by acting")
+		r, _ := w.approvals.GetByID(t.Context(), w.tid, reqID)
+		require.Equal(t, approval.StateSuperseded, r.State(), "nothing is left to decide once the order is made")
+		require.ErrorIs(t, w.decide(reqID, caller(lead, 30, approval.KindDiscount), command.ActionApprove, ""), approval.ErrInvalidTransition)
+	})
+	t.Run("converting on an approval keeps it approved", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q := w.quote(800)
+		reqID, err := w.askDiscount(q)
+		require.NoError(t, err)
+		require.NoError(t, w.decide(reqID, caller(lead, 30, approval.KindDiscount), command.ActionApprove, ""))
+		require.NoError(t, w.convert(q, rep, 50))
+		r, _ := w.approvals.GetByID(t.Context(), w.tid, reqID)
+		require.Equal(t, approval.StateApproved, r.State(), "the approval the conversion used stays on record")
+	})
+	t.Run("the company's rules as they are now re-apply (APR-M3)", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q := w.quote(800)
+		reqID, err := w.askDiscount(q)
+		require.NoError(t, err)
+		require.NoError(t, w.decide(reqID, caller(lead, 30, approval.KindDiscount), command.ActionApprove, ""))
+		other := w.quote(900)
+
+		w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.DiscountMaxBps = 700 }}
+		require.ErrorIs(t, w.convert(q, rep, 50), quotation.ErrDiscountOverCap, "an approval granted under the old cap")
+		require.ErrorIs(t, w.convert(other, manager, 20), quotation.ErrDiscountOverCap, "approval by acting under the old cap")
+		_, err = w.askDiscount(other)
+		require.ErrorIs(t, err, quotation.ErrDiscountOverCap, "a request nobody could decide is refused")
+
+		w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.DiscountEnabled = false }}
+		require.ErrorIs(t, w.convert(other, manager, 20), quotation.ErrDiscountDisabled)
 	})
 }
 

@@ -158,11 +158,13 @@ func New(in NewInput) (*Request, error) {
 	if in.ID == "" || in.TenantID == "" || in.Requester == "" || in.Now.IsZero() {
 		return nil, fmt.Errorf("%w: id, tenant, requester and now required", ErrInvalid)
 	}
-	if err := checkSubject(in); err != nil {
-		return nil, err
-	}
+	// Within the requester's own limit there is nothing to ask, whatever else is wrong (a 0% revision
+	// answers within_limit, not invalid).
 	if in.RequestedValue <= in.LimitAtRequest {
 		return nil, ErrWithinLimit
+	}
+	if err := checkSubject(in); err != nil {
+		return nil, err
 	}
 	reason, err := checkReason(in.Reason, MinReasonChars)
 	if err != nil {
