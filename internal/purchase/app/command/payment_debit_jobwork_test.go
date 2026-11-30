@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
@@ -109,25 +110,42 @@ func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 }
 
 func (w *world) noteHandler() command.IssueDebitNoteHandler {
-	return command.NewIssueDebitNoteHandler(w.uow, w.notes, w.bills, w.suppliers, w.stock, w.nums, clock,
+	return command.NewIssueDebitNoteHandler(w.uow, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.stock, w.nums, clock,
 		func() debitnote.ID { return debitnote.ID(newID()) })
 }
 
+// batchOf is the Inventory batch the bill's first receipt line went into.
+func (w *world) batchOf(b bill.ID) string {
+	l := w.bills.Bills[b].Lines()[0]
+	return w.receipts.Receipts[goodsreceipt.ID(l.GRNID)].Lines()[l.GRNLineNo-1].BatchID
+}
+
+// PUR-I6: a return is stamped from the receipt line its batch came in on (rate, HSN, GST), its tax is
+// split by head, and the bill comes down by the value with GST.
 func TestIssueDebitNoteHandler_ExpiredGoodsGoBackAndLowerTheBill(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup, b := w.billed()
-	batch := newID()
+	batch := w.batchOf(b)
 	out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
-		Reason: debitnote.ReasonExpired, Lines: []debitnote.LineInput{
-			{ProductID: w.productID, BatchID: batch, Qty: 10, RatePaise: 5000, GSTRateBps: 1200},
-			{ProductID: w.productID, BatchID: batch, Qty: 5, RatePaise: 5000, GSTRateBps: 1200},
+		Reason: debitnote.ReasonExpired, Lines: []command.DebitNoteLine{
+			{ProductID: w.productID, BatchID: batch, Qty: 10},
+			{BatchID: batch, Qty: 5},
 		}})
 	require.NoError(t, err)
 	require.Equal(t, "DN-0001", out.Number)
 	require.Len(t, w.stock.returned, 1, "a batch on two lines goes back in one step")
 	require.EqualValues(t, 15, w.stock.returned[0].Quantity)
 	require.Equal(t, "DN-0001", w.stock.returned[0].Reference)
+	n := w.notes.Notes[out.NoteID]
+	l := n.Lines()[0]
+	require.EqualValues(t, 5000, l.RatePaise, "the rate is the bill's, not the client's")
+	require.Equal(t, 1200, l.GSTRateBps)
+	require.Equal(t, w.productID, l.ProductID)
+	cgst, sgst, igst := n.Heads()
+	require.EqualValues(t, 4500, cgst)
+	require.EqualValues(t, 4500, sgst)
+	require.Zero(t, igst)
 	// 15 x 50.00 = 750.00 + 12% = 840.00 comes off the bill
 	require.EqualValues(t, 224000-84000, w.bills.Bills[b].Outstanding())
 	require.EqualValues(t, 84000, w.bills.Bills[b].Debited())
@@ -138,7 +156,8 @@ func TestIssueDebitNoteHandler_RefusalsWriteNothing(t *testing.T) {
 	w := newWorld(t)
 	sup, b := w.billed()
 	h := w.noteHandler()
-	goods := []debitnote.LineInput{{ProductID: w.productID, BatchID: newID(), Qty: 1, RatePaise: 100}}
+	batch := w.batchOf(b)
+	goods := []command.DebitNoteLine{{BatchID: batch, Qty: 1}}
 
 	w.stock.retErr = command.ErrNotQuarantined
 	_, err := h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged, Lines: goods})
@@ -146,24 +165,41 @@ func TestIssueDebitNoteHandler_RefusalsWriteNothing(t *testing.T) {
 	require.Empty(t, w.notes.Notes)
 	w.stock.retErr = nil
 
-	diff := []debitnote.LineInput{{Description: "rate above the PO", Qty: 100, RatePaise: 100000}}
+	// a batch that did not come in from this supplier, and a product that is not the batch's
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged,
+		Lines: []command.DebitNoteLine{{BatchID: newID(), Qty: 1}}})
+	require.ErrorIs(t, err, command.ErrBatchNotOfSupplier)
+	other := w.manufacturer("27AAAPL1234C1Z5")
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: other.String(), Reason: debitnote.ReasonDamaged, Lines: goods})
+	require.ErrorIs(t, err, command.ErrBatchNotOfSupplier, "supplier A's batch cannot go back on a note to supplier B")
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged,
+		Lines: []command.DebitNoteLine{{BatchID: batch, ProductID: newID(), Qty: 1}}})
+	require.ErrorIs(t, err, command.ErrItemMismatch)
+
+	// a rate difference states a difference of at most the billed rate, on a line of the note's bill
+	diff := []command.DebitNoteLine{{BillLineNo: 1, Qty: 40, RatePaise: 5001}}
 	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(), Reason: debitnote.ReasonRateDifference, Lines: diff})
-	require.ErrorIs(t, err, bill.ErrExceedsOutstanding, "a note cannot take off more than the bill owes")
+	require.ErrorIs(t, err, debitnote.ErrInvalid)
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonShort,
+		Lines: []command.DebitNoteLine{{BillLineNo: 1, Qty: 1}}})
+	require.ErrorIs(t, err, command.ErrBillLineRequired, "a short note names its bill")
 	require.Empty(t, w.notes.Notes)
 
 	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: w.packingMaker("27").String(), BillID: b.String(), Reason: debitnote.ReasonRateDifference,
-		Lines: []debitnote.LineInput{{Description: "x", Qty: 1, RatePaise: 1}}})
+		Lines: []command.DebitNoteLine{{BillLineNo: 1, Qty: 1, RatePaise: 1}}})
 	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
 }
 
 func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	sup, _ := w.billed()
-	out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
-		Reason: debitnote.ReasonShort, Lines: []debitnote.LineInput{{Description: "short supply", Qty: 2, RatePaise: 5000, GSTRateBps: 1200}}})
+	sup, b := w.billed()
+	out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
+		Reason: debitnote.ReasonShort, Lines: []command.DebitNoteLine{{Description: "short supply", BillLineNo: 1, Qty: 2}}})
 	require.NoError(t, err)
 	require.Empty(t, w.stock.returned, "a short note has no stock lines")
+	// 2 x 50.00 (the billed rate) + 6% + 6%
+	require.EqualValues(t, 11200, w.notes.Notes[out.NoteID].Amount())
 
 	h := command.NewRecordCreditNoteHandler(w.notes, clock)
 	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: "CN/22"})
@@ -171,6 +207,8 @@ func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
 	require.Equal(t, "CN/22", w.notes.Notes[out.NoteID].SupplierCreditRef())
 	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: " "})
 	require.ErrorIs(t, err, debitnote.ErrInvalid)
+	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: "CN/99"})
+	require.ErrorIs(t, err, debitnote.ErrCreditNoteRecorded, "PUR-M11: an earlier number is never overwritten")
 }
 
 func (w *world) sendHandler() command.SendJobWorkHandler {

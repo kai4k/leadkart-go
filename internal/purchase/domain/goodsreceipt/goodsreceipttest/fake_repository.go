@@ -5,6 +5,7 @@ package goodsreceipttest
 
 import (
 	"context"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -30,6 +31,10 @@ func (r *FakeRepository) Add(_ context.Context, g *goodsreceipt.GoodsReceipt) er
 	if r.AddErr != nil {
 		return r.AddErr
 	}
+	// the unique key of purchase.goods_receipt_keys
+	if seq, found, _ := r.BookedBy(context.Background(), g.TenantID(), g.SupplierID(), goodsreceipt.RefKey(g.SupplierRef()), g.LineKeys()); found {
+		return &goodsreceipt.DuplicateError{NumberSeq: seq}
+	}
 	_ = g.PullEvents()
 	r.Receipts[g.ID()] = g
 	return nil
@@ -42,6 +47,40 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id goods
 		return nil, goodsreceipt.ErrNotFound
 	}
 	return g, nil
+}
+
+// BookedBy answers the stored receipt of the supplier whose challan key and a line key match.
+func (r *FakeRepository) BookedBy(_ context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+	for _, g := range r.Receipts {
+		if g.TenantID() != tenantID || g.SupplierID() != supplierID || goodsreceipt.RefKey(g.SupplierRef()) != refKey {
+			continue
+		}
+		for _, k := range g.LineKeys() {
+			if slices.Contains(lineKeys, k) {
+				return g.NumberSeq(), true, nil
+			}
+		}
+	}
+	return 0, false, nil
+}
+
+// LatestWithBatch returns the supplier's latest stored receipt carrying the batch.
+func (r *FakeRepository) LatestWithBatch(_ context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
+	var out *goodsreceipt.GoodsReceipt
+	for _, g := range r.Receipts {
+		if g.TenantID() != tenantID || g.SupplierID() != supplierID {
+			continue
+		}
+		for _, l := range g.Lines() {
+			if l.BatchID == batchID && (out == nil || g.NumberSeq() > out.NumberSeq()) {
+				out = g
+			}
+		}
+	}
+	if out == nil {
+		return nil, goodsreceipt.ErrNotFound
+	}
+	return out, nil
 }
 
 // UpdateByID runs the mutator on the stored receipt and drains its events.

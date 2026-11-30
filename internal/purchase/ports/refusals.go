@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -39,6 +40,8 @@ var refusals = []refusal{
 	{command.ErrSupplierInactive, http.StatusUnprocessableEntity, "supplier_inactive"},
 	{command.ErrWrongSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
 	{command.ErrBillNotOfSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
+	{command.ErrBatchNotOfSupplier, http.StatusUnprocessableEntity, "batch_not_from_supplier"},
+	{command.ErrBillLineRequired, http.StatusUnprocessableEntity, "bill_line_required"},
 	{material.ErrNotFound, http.StatusNotFound, "material_not_found"},
 	{material.ErrNameTaken, http.StatusConflict, "material_name_taken"},
 	{material.ErrInsufficientStock, http.StatusConflict, "insufficient_material_stock"},
@@ -67,6 +70,7 @@ var refusals = []refusal{
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
+	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
 	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
 	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},
@@ -122,7 +126,27 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise})
 		return true
 	}
+	var dup *goodsreceipt.DuplicateError
+	if errors.As(err, &dup) {
+		const code = "duplicate_receipt"
+		status := http.StatusConflict
+		msg := "this delivery (the supplier's challan and line) is already booked"
+		body := DuplicateReceiptProblem{Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
+			Detail: msg, Error: code, Message: msg}}
+		if dup.NumberSeq > 0 {
+			body.ExistingNumber = docnumber.Format(docnumber.KindGoodsReceipt, dup.NumberSeq)
+		}
+		httpanswer.WriteJSON(w, status, body)
+		return true
+	}
 	return false
+}
+
+// DuplicateReceiptProblem is the 409 duplicate_receipt answer: the RFC 9457 body with the number of the
+// receipt that booked the delivery (PUR-I7).
+type DuplicateReceiptProblem struct {
+	httpanswer.Problem
+	ExistingNumber string `json:"existing_number,omitzero"`
 }
 
 // isNotFound reports whether err is the not-found answer of a read (the 204 rule of ADR 0074 treats it

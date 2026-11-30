@@ -59,6 +59,18 @@ func NonNegative(base error, name string, v int64) error {
 	return nil
 }
 
+// DocKey normalises a document number a supplier prints (an invoice, a challan) for the duplicate
+// guards: upper case, letters and digits only, so "inv/0042", "INV-0042" and "inv 0042" are one number.
+func DocKey(no string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(no) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // Bounds of a document line: quantity × rate stays far below int64 (10^7 × 10^8 = 10^15 paise, the
 // taxable bound of common/gsttax), so no line total, tax or document sum can overflow.
 const (

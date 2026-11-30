@@ -68,6 +68,35 @@ func (q *Queries) GetGoodsReceiptByIDForUpdate(ctx context.Context, id pgtype.UU
 	return i, err
 }
 
+const goodsReceiptKeyBookedBy = `-- name: GoodsReceiptKeyBookedBy :one
+SELECT (coalesce(min(number_seq), 0))::bigint AS number_seq
+FROM   purchase.goods_receipt_keys
+WHERE  tenant_id = $1
+AND    supplier_id = $2
+AND    ref_key = $3
+AND    line_key = ANY ($4::text[])
+`
+
+type GoodsReceiptKeyBookedByParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+	RefKey     string
+	LineKeys   []string
+}
+
+// The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).
+func (q *Queries) GoodsReceiptKeyBookedBy(ctx context.Context, arg GoodsReceiptKeyBookedByParams) (int64, error) {
+	row := q.db.QueryRow(ctx, goodsReceiptKeyBookedBy,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.RefKey,
+		arg.LineKeys,
+	)
+	var number_seq int64
+	err := row.Scan(&number_seq)
+	return number_seq, err
+}
+
 const insertGoodsReceipt = `-- name: InsertGoodsReceipt :exec
 
 INSERT INTO purchase.goods_receipts (
@@ -110,6 +139,73 @@ func (q *Queries) InsertGoodsReceipt(ctx context.Context, arg InsertGoodsReceipt
 		arg.CreatedByMembershipID,
 	)
 	return err
+}
+
+const insertGoodsReceiptKey = `-- name: InsertGoodsReceiptKey :exec
+INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key, goods_receipt_id, number_seq)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertGoodsReceiptKeyParams struct {
+	TenantID       pgtype.UUID
+	SupplierID     pgtype.UUID
+	RefKey         string
+	LineKey        string
+	GoodsReceiptID pgtype.UUID
+	NumberSeq      int64
+}
+
+// One delivered line of a receipt; the primary key (tenant, supplier, challan, line) is the duplicate guard.
+func (q *Queries) InsertGoodsReceiptKey(ctx context.Context, arg InsertGoodsReceiptKeyParams) error {
+	_, err := q.db.Exec(ctx, insertGoodsReceiptKey,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.RefKey,
+		arg.LineKey,
+		arg.GoodsReceiptID,
+		arg.NumberSeq,
+	)
+	return err
+}
+
+const latestGoodsReceiptWithBatch = `-- name: LatestGoodsReceiptWithBatch :one
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by_membership_id
+FROM   purchase.goods_receipts
+WHERE  tenant_id = $1
+AND    supplier_id = $2
+AND    lines @> jsonb_build_array(jsonb_build_object('batch_id', $3::text))
+ORDER  BY created_at DESC, id DESC
+LIMIT  1
+`
+
+type LatestGoodsReceiptWithBatchParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+	BatchID    string
+}
+
+// The supplier's latest receipt that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves
+// the containment): a return is valued and taxed from that receipt line.
+func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoodsReceiptWithBatchParams) (PurchaseGoodsReceipt, error) {
+	row := q.db.QueryRow(ctx, latestGoodsReceiptWithBatch, arg.TenantID, arg.SupplierID, arg.BatchID)
+	var i PurchaseGoodsReceipt
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.NumberSeq,
+		&i.SupplierID,
+		&i.PurchaseOrderID,
+		&i.SupplierRef,
+		&i.ReceivedOn,
+		&i.Billing,
+		&i.Notes,
+		&i.Lines,
+		&i.Version,
+		&i.CreatedAt,
+		&i.CreatedByMembershipID,
+	)
+	return i, err
 }
 
 const listGoodsReceiptsOfOrder = `-- name: ListGoodsReceiptsOfOrder :many
@@ -238,7 +334,7 @@ SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_or
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
-AND    g.billing <> 'billed'
+AND    g.billing IN ('unbilled', 'part_billed')
 AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
 AND    (g.created_at, g.id) < ($3::timestamptz, $4::uuid)
 ORDER  BY g.created_at DESC, g.id DESC

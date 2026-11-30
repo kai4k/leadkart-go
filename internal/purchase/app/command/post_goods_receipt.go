@@ -98,6 +98,12 @@ func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceip
 		if err != nil {
 			return err
 		}
+		// the duplicate guard answers before the order is locked: the same delivery booked by the purchase
+		// team and the godown is refused with the receipt that booked it (the keys' primary key on insert
+		// stays the final guard)
+		if err := h.refuseBooked(ctx, cmd); err != nil {
+			return err
+		}
 		lines, err := h.resolveLines(ctx, cmd, sup)
 		if err != nil {
 			return err
@@ -124,6 +130,23 @@ func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceip
 		return nil
 	})
 	return out, err
+}
+
+// refuseBooked answers [*goodsreceipt.DuplicateError] when a delivered line of the supplier's challan
+// is already booked.
+func (h PostGoodsReceiptHandler) refuseBooked(ctx context.Context, cmd PostGoodsReceiptCommand) error {
+	keys := make([]string, 0, len(cmd.Lines))
+	for _, l := range cmd.Lines {
+		keys = append(keys, goodsreceipt.LineKey(cmd.PurchaseOrderID, l.POLineNo, l.Kind, l.ItemID, l.BatchNumber))
+	}
+	seq, found, err := h.receipts.BookedBy(ctx, cmd.TenantID, cmd.SupplierID, goodsreceipt.RefKey(cmd.SupplierRef), keys)
+	if err != nil {
+		return fmt.Errorf("post goods receipt: %w", err)
+	}
+	if found {
+		return &goodsreceipt.DuplicateError{NumberSeq: seq}
+	}
+	return nil
 }
 
 // resolveLines locks the order (when there is one) and applies the receipt to it, then stamps every

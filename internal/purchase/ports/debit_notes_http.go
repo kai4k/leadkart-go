@@ -45,10 +45,10 @@ func (s server) issueDebitNote(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	lines := make([]debitnote.LineInput, 0, len(req.Lines))
+	lines := make([]command.DebitNoteLine, 0, len(req.Lines))
 	for _, l := range req.Lines {
-		lines = append(lines, debitnote.LineInput{ProductID: l.ProductID, BatchID: l.BatchID, Description: l.Description, HSN: l.HSN,
-			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise})
+		lines = append(lines, command.DebitNoteLine{BatchID: l.BatchID, ProductID: l.ProductID, BillLineNo: l.BillLineNo,
+			Description: l.Description, Qty: l.Qty, RatePaise: l.RatePaise})
 	}
 	out, err := s.a.Commands.IssueDebitNote.Handle(r.Context(), command.IssueDebitNoteCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
 		BillID: req.BillID, Reason: debitnote.Reason(req.Reason), Lines: lines})

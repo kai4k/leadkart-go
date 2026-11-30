@@ -168,6 +168,33 @@ func TestPostGoodsReceiptHandler_WithoutAnOrderTakesStockFromTheMasters(t *testi
 	require.Empty(t, w.stock.received)
 }
 
+// PUR-I7: the same delivery (supplier, challan, line) is booked once, whichever team books it; the refusal
+// names the receipt that booked it. Another challan, or another batch of the same order line, is booked.
+func TestPostGoodsReceiptHandler_SameDeliveryIsBookedOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	po := w.placedOrder(sup, w.carton(0))
+	cmd := command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH/118", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 30, 0, 0)}}
+	_, err := w.grnHandler().Handle(t.Context(), cmd)
+	require.NoError(t, err)
+
+	godown := cmd
+	godown.Actor = membership.ID(newID())
+	godown.SupplierRef = "ch-118" // typed another way
+	_, err = w.grnHandler().Handle(t.Context(), godown)
+	var dup *goodsreceipt.DuplicateError
+	require.ErrorAs(t, err, &dup)
+	require.EqualValues(t, 1, dup.NumberSeq)
+	require.Len(t, w.receipts.Receipts, 1)
+
+	next := cmd
+	next.SupplierRef = "CH/119"
+	_, err = w.grnHandler().Handle(t.Context(), next)
+	require.NoError(t, err, "another challan is another delivery")
+}
+
 func (w *world) billHandler(companyState string) command.PostBillHandler {
 	return command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{state: companyState}, w.nums, clock,
 		func() bill.ID { return bill.ID(newID()) })

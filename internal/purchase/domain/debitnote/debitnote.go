@@ -49,29 +49,41 @@ func (r Reason) IsValid() bool {
 // ReturnsGoods reports whether the reason sends stock back to the maker.
 func (r Reason) ReturnsGoods() bool { return r == ReasonExpired || r == ReasonDamaged }
 
-// Line is one debited item.
+// Line is one debited item. Everything but the quantity (and, for a rate difference, the rate) is
+// stamped by the handler: a goods line from the receipt line its batch came in on, a short or
+// rate-difference line from the bill line it names. The tax heads are worked out by the handler with
+// common/gsttax between the supplier's and the company's state (none for a supplier without a GSTIN).
 type Line struct {
 	LineNo      int    `json:"line_no"`
 	ProductID   string `json:"product_id,omitempty"`
 	BatchID     string `json:"batch_id,omitempty"`
+	GRNID       string `json:"grn_id,omitempty"`
+	GRNLineNo   int    `json:"grn_line_no,omitempty"`
+	BillLineNo  int    `json:"bill_line_no,omitempty"`
 	Description string `json:"description"`
 	HSN         string `json:"hsn"`
 	GSTRateBps  int    `json:"gst_rate_bps"`
 	Qty         int64  `json:"qty"`
 	RatePaise   int64  `json:"rate_paise"`
+	CGSTPaise   int64  `json:"cgst_paise"`
+	SGSTPaise   int64  `json:"sgst_paise"`
+	IGSTPaise   int64  `json:"igst_paise"`
 }
 
 // Taxable is the amount before GST.
 func (l Line) Taxable() int64 { return l.Qty * l.RatePaise }
 
-// Total is the amount with GST (half-up rounding of the tax).
-func (l Line) Total() int64 {
-	t := l.Taxable()
-	return t + (t*int64(l.GSTRateBps)+5000)/10000
-}
+// Tax is the GST of the line, all heads.
+func (l Line) Tax() int64 { return l.CGSTPaise + l.SGSTPaise + l.IGSTPaise }
 
-// LineInput is the editable part of a line.
+// Total is the amount with GST.
+func (l Line) Total() int64 { return l.Taxable() + l.Tax() }
+
+// LineInput is the stamped line the handler passes in.
 type LineInput = Line
+
+// ErrCreditNoteRecorded — the supplier's credit note is already recorded with another number (409).
+var ErrCreditNoteRecorded = errors.New("debitnote: the supplier's credit note is already recorded")
 
 // NewInput is the constructor input.
 type NewInput struct {
@@ -97,6 +109,7 @@ type DebitNote struct {
 	reason            Reason
 	supplierCreditRef string
 	lines             []Line
+	version           int64
 	createdAt         time.Time
 	createdBy         membership.ID
 	events            []Event
@@ -109,14 +122,20 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 	out := make([]Line, 0, len(in))
 	for i, l := range in {
 		pre := fmt.Sprintf("line %d", i+1)
-		if err := validate.Positive(ErrInvalid, pre+" qty", l.Qty); err != nil {
+		if err := validate.Qty(ErrInvalid, pre+" qty", l.Qty, 1); err != nil {
 			return nil, err
 		}
-		if err := validate.Positive(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
+		if err := validate.Rate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
 			return nil, err
+		}
+		if l.RatePaise == 0 {
+			return nil, fmt.Errorf("%w: %s: a line debits a positive rate", ErrInvalid, pre)
 		}
 		if l.GSTRateBps < 0 || l.GSTRateBps > 2800 {
 			return nil, fmt.Errorf("%w: %s: gst_rate_bps must be 0..2800", ErrInvalid, pre)
+		}
+		if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || l.Tax()*10000 > l.Taxable()*2800+10000 {
+			return nil, fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
 		}
 		desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
 		if err != nil {
@@ -132,8 +151,9 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		} else if l.BatchID != "" {
 			return nil, fmt.Errorf("%w: %s: a %s note has no stock lines", ErrInvalid, pre, reason)
 		}
-		out = append(out, Line{LineNo: i + 1, ProductID: l.ProductID, BatchID: l.BatchID, Description: desc, HSN: l.HSN,
-			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise})
+		out = append(out, Line{LineNo: i + 1, ProductID: l.ProductID, BatchID: l.BatchID, GRNID: l.GRNID, GRNLineNo: l.GRNLineNo,
+			BillLineNo: l.BillLineNo, Description: desc, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise,
+			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
 	}
 	return out, nil
 }
@@ -177,7 +197,15 @@ func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	// one credit note answers one debit note: an earlier number is never overwritten silently
+	if d.supplierCreditRef != "" && d.supplierCreditRef != r {
+		return fmt.Errorf("%w: %s", ErrCreditNoteRecorded, d.supplierCreditRef)
+	}
+	if d.supplierCreditRef == r {
+		return nil
+	}
 	d.supplierCreditRef = r
+	d.version++
 	d.recordEvent(ChangedEvent{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, Action: ActionCreditNoteRecorded, At: now.UTC()})
 	return nil
 }
@@ -192,6 +220,7 @@ type Snapshot struct {
 	Reason            Reason
 	SupplierCreditRef string
 	Lines             []Line
+	Version           int64
 	CreatedAt         time.Time
 	CreatedBy         membership.ID
 }
@@ -199,7 +228,27 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, lines: s.Lines, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+}
+
+// Version is the optimistic-concurrency token.
+func (d *DebitNote) Version() int64 { return d.version }
+
+// Taxable is the value of the note before GST.
+func (d *DebitNote) Taxable() int64 {
+	var t int64
+	for _, l := range d.lines {
+		t += l.Taxable()
+	}
+	return t
+}
+
+// Heads is the GST of the note by head: CGST, SGST, IGST.
+func (d *DebitNote) Heads() (cgst, sgst, igst int64) {
+	for _, l := range d.lines {
+		cgst, sgst, igst = cgst+l.CGSTPaise, sgst+l.SGSTPaise, igst+l.IGSTPaise
+	}
+	return cgst, sgst, igst
 }
 
 // ID returns the primary key.

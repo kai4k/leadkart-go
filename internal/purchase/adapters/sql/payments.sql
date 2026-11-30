@@ -35,22 +35,25 @@ AND    method = 'cash';
 
 -- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
-    id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+    id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+    taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);
 
 -- name: GetDebitNoteByID :one
-SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1;
 
 -- name: GetDebitNoteByIDForUpdate :one
-SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateDebitNoteCreditRef :exec
-UPDATE purchase.debit_notes SET supplier_credit_ref = $2
+UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3
 WHERE id = $1;
 
 -- name: ListDebitNotesPage :many

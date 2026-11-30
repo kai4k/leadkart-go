@@ -202,11 +202,14 @@ func debitNoteDto(v query.DebitNoteView) DebitNoteDto {
 	d := v.Note
 	lines := make([]DebitNoteLineDto, 0, len(d.Lines()))
 	for _, l := range d.Lines() {
-		lines = append(lines, DebitNoteLineDto{LineNo: l.LineNo, ProductID: l.ProductID, BatchID: l.BatchID, Description: l.Description, HSN: l.HSN,
-			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise})
+		lines = append(lines, DebitNoteLineDto{LineNo: l.LineNo, ProductID: l.ProductID, BatchID: l.BatchID, GRNID: l.GRNID, GRNLineNo: l.GRNLineNo,
+			BillLineNo: l.BillLineNo, Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise,
+			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
 	}
+	cgst, sgst, igst := d.Heads()
 	return DebitNoteDto{ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
-		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, AmountPaise: d.Amount(), CreatedAt: d.CreatedAt()}
+		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, TaxablePaise: d.Taxable(),
+		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), Version: d.Version(), CreatedAt: d.CreatedAt()}
 }
 
 func debitNoteRowDto(r query.DebitNoteRow) DebitNoteRowDto {

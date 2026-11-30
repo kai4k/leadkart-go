@@ -196,7 +196,7 @@ const receiptsToBillCount = `-- name: ReceiptsToBillCount :one
 SELECT (count(*))::bigint AS to_bill
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
-AND    billing <> 'billed'
+AND    billing IN ('unbilled', 'part_billed')
 `
 
 func (q *Queries) ReceiptsToBillCount(ctx context.Context, tenantID pgtype.UUID) (int64, error) {

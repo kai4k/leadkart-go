@@ -21,4 +21,13 @@ type Repository interface {
 	// UpdateByID row-locks the receipt, runs mutator, persists and drains events when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*GoodsReceipt) (bool, error)) error
+
+	// BookedBy answers the receipt that already booked any of the delivered lines (lineKeys) of the
+	// supplier's challan (refKey), as its number sequence, and whether one did: the early answer of the
+	// duplicate guard. Add's unique key stays the final guard ([*DuplicateError]).
+	BookedBy(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (numberSeq int64, found bool, err error)
+
+	// LatestWithBatch returns the supplier's latest receipt that took stock into the Inventory batch, or
+	// [ErrNotFound]: the receipt line a return to the supplier is valued and taxed from.
+	LatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*GoodsReceipt, error)
 }

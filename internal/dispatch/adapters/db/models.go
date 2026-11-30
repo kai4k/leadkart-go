@@ -860,7 +860,12 @@ type PurchaseDebitNote struct {
 	Reason                string
 	SupplierCreditRef     string
 	Lines                 []byte
+	TaxablePaise          int64
+	CgstPaise             int64
+	SgstPaise             int64
+	IgstPaise             int64
 	AmountPaise           int64
+	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 }
@@ -886,6 +891,15 @@ type PurchaseGoodsReceipt struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+}
+
+type PurchaseGoodsReceiptKey struct {
+	TenantID       pgtype.UUID
+	SupplierID     pgtype.UUID
+	RefKey         string
+	LineKey        string
+	GoodsReceiptID pgtype.UUID
+	NumberSeq      int64
 }
 
 type PurchaseJobworkChallan struct {

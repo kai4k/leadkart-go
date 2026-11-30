@@ -103,3 +103,41 @@ func TestAttachBatch(t *testing.T) {
 	g.AttachBatch(9, "ignored")
 	require.Equal(t, b, g.Lines()[0].BatchID)
 }
+
+// PUR-I7: one delivery is keyed by the supplier's challan (normalised) and each delivered line (the order
+// line and batch, or the item and batch); the same key twice on one receipt is refused.
+func TestLineKeysAndRefKey(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, goodsreceipt.RefKey("ch/118"), goodsreceipt.RefKey("CH-118"))
+	po := ids.NewV7().String()
+	require.Equal(t, "po:"+po+":2:B77", goodsreceipt.LineKey(po, 2, goodsreceipt.LineProduct, "x", " b-77 "))
+	item := ids.NewV7().String()
+	require.Equal(t, "item:material:"+item+":", goodsreceipt.LineKey("", 0, goodsreceipt.LineMaterial, item, ""))
+
+	g, err := goodsreceipt.New(input(medicine()))
+	require.NoError(t, err)
+	require.Len(t, g.LineKeys(), 1)
+
+	m := medicine()
+	_, err = goodsreceipt.New(input(m, m))
+	require.ErrorIs(t, err, goodsreceipt.ErrInvalid, "the same batch twice on one receipt")
+	in := input(medicine())
+	in.SupplierRef = "///"
+	_, err = goodsreceipt.New(in)
+	require.ErrorIs(t, err, goodsreceipt.ErrInvalid, "a challan number with no letter or digit has no key")
+}
+
+// PUR-M8: a receipt without an order names no order line; a receipt of rejected units only has nothing to bill.
+func TestNew_OrderLessAndAllRejected(t *testing.T) {
+	t.Parallel()
+	l := medicine()
+	l.POLineNo = 3
+	_, err := goodsreceipt.New(input(l))
+	require.ErrorIs(t, err, goodsreceipt.ErrInvalid, "an order line on a receipt without an order")
+
+	r := medicine()
+	r.ReceivedQty, r.FreeQty = 0, 0
+	g, err := goodsreceipt.New(input(r))
+	require.NoError(t, err)
+	require.Equal(t, goodsreceipt.NothingToBill, g.Billing())
+}

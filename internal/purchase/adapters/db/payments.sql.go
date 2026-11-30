@@ -35,7 +35,8 @@ func (q *Queries) CashPaidToSupplierOn(ctx context.Context, arg CashPaidToSuppli
 }
 
 const getDebitNoteByID = `-- name: GetDebitNoteByID :one
-SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1
 `
@@ -52,7 +53,12 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 		&i.Reason,
 		&i.SupplierCreditRef,
 		&i.Lines,
+		&i.TaxablePaise,
+		&i.CgstPaise,
+		&i.SgstPaise,
+		&i.IgstPaise,
 		&i.AmountPaise,
+		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 	)
@@ -60,7 +66,8 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 }
 
 const getDebitNoteByIDForUpdate = `-- name: GetDebitNoteByIDForUpdate :one
-SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE
@@ -78,7 +85,12 @@ func (q *Queries) GetDebitNoteByIDForUpdate(ctx context.Context, id pgtype.UUID)
 		&i.Reason,
 		&i.SupplierCreditRef,
 		&i.Lines,
+		&i.TaxablePaise,
+		&i.CgstPaise,
+		&i.SgstPaise,
+		&i.IgstPaise,
 		&i.AmountPaise,
+		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 	)
@@ -114,8 +126,9 @@ func (q *Queries) GetSupplierPaymentByID(ctx context.Context, id pgtype.UUID) (P
 
 const insertDebitNote = `-- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
-    id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines, amount_paise, created_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+    taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 `
 
 type InsertDebitNoteParams struct {
@@ -127,7 +140,12 @@ type InsertDebitNoteParams struct {
 	Reason                string
 	SupplierCreditRef     string
 	Lines                 []byte
+	TaxablePaise          int64
+	CgstPaise             int64
+	SgstPaise             int64
+	IgstPaise             int64
 	AmountPaise           int64
+	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 }
@@ -142,7 +160,12 @@ func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams
 		arg.Reason,
 		arg.SupplierCreditRef,
 		arg.Lines,
+		arg.TaxablePaise,
+		arg.CgstPaise,
+		arg.SgstPaise,
+		arg.IgstPaise,
 		arg.AmountPaise,
+		arg.Version,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
 	)
@@ -332,16 +355,17 @@ func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplier
 }
 
 const updateDebitNoteCreditRef = `-- name: UpdateDebitNoteCreditRef :exec
-UPDATE purchase.debit_notes SET supplier_credit_ref = $2
+UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3
 WHERE id = $1
 `
 
 type UpdateDebitNoteCreditRefParams struct {
 	ID                pgtype.UUID
 	SupplierCreditRef string
+	Version           int64
 }
 
 func (q *Queries) UpdateDebitNoteCreditRef(ctx context.Context, arg UpdateDebitNoteCreditRefParams) error {
-	_, err := q.db.Exec(ctx, updateDebitNoteCreditRef, arg.ID, arg.SupplierCreditRef)
+	_, err := q.db.Exec(ctx, updateDebitNoteCreditRef, arg.ID, arg.SupplierCreditRef, arg.Version)
 	return err
 }

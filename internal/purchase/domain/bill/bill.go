@@ -26,7 +26,6 @@ package bill
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -201,17 +200,9 @@ type Bill struct {
 	events             []Event
 }
 
-// InvoiceKey normalises a supplier's invoice number for the duplicate guard: upper case, letters and
-// digits only, so "inv/0042", "INV-0042" and "inv 0042" are one invoice.
-func InvoiceKey(no string) string {
-	var b strings.Builder
-	for _, r := range strings.ToUpper(no) {
-		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
+// InvoiceKey normalises a supplier's invoice number for the duplicate guard ([validate.DocKey]: upper
+// case, letters and digits only, so "inv/0042", "INV-0042" and "inv 0042" are one invoice).
+func InvoiceKey(no string) string { return validate.DocKey(no) }
 
 // FiscalYear is the Indian financial year (April to March) of a date: 2026-27.
 func FiscalYear(d time.Time) string {

@@ -126,7 +126,8 @@ CREATE TABLE purchase.goods_receipts (
     purchase_order_id  uuid        NULL REFERENCES purchase.purchase_orders (id),
     supplier_ref       text        NOT NULL CHECK (length(supplier_ref) BETWEEN 1 AND 100),
     received_on        date        NOT NULL,
-    billing            text        NOT NULL DEFAULT 'unbilled' CHECK (billing IN ('unbilled','part_billed','billed')),
+    -- nothing_to_bill: every unit was rejected, so no bill will ever take the receipt
+    billing            text        NOT NULL DEFAULT 'unbilled' CHECK (billing IN ('unbilled','part_billed','billed','nothing_to_bill')),
     notes              text        NOT NULL DEFAULT '' CHECK (length(notes) <= 1000),
     lines              jsonb       NOT NULL,
     version            bigint      NOT NULL DEFAULT 0,
@@ -137,7 +138,23 @@ CREATE TABLE purchase.goods_receipts (
 CREATE INDEX idx_purchase_grn_tenant_created ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_grn_po ON purchase.goods_receipts (tenant_id, purchase_order_id) WHERE purchase_order_id IS NOT NULL;
 -- receipts pending for bill: a small slice of the history, listed newest first
-CREATE INDEX idx_purchase_grn_to_bill ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC) WHERE billing <> 'billed';
+CREATE INDEX idx_purchase_grn_to_bill ON purchase.goods_receipts (tenant_id, created_at DESC, id DESC) WHERE billing IN ('unbilled','part_billed');
+-- which receipt took stock into a batch (a return to the supplier is valued from that receipt line)
+CREATE INDEX idx_purchase_grn_lines_gin ON purchase.goods_receipts USING gin (lines jsonb_path_ops);
+
+-- The duplicate guard of goods in: one row per (supplier, supplier challan or invoice, delivered line).
+-- Both the purchase team and the godown book goods in; the same delivery is booked once. line_key is the
+-- order line and batch received, or (without an order) the item and batch. Written in the receipt's
+-- transaction; append-only like the receipt.
+CREATE TABLE purchase.goods_receipt_keys (
+    tenant_id        uuid   NOT NULL,
+    supplier_id      uuid   NOT NULL REFERENCES purchase.suppliers (id),
+    ref_key          text   NOT NULL CHECK (length(ref_key) BETWEEN 1 AND 100),
+    line_key         text   NOT NULL CHECK (length(line_key) BETWEEN 1 AND 300),
+    goods_receipt_id uuid   NOT NULL REFERENCES purchase.goods_receipts (id),
+    number_seq       bigint NOT NULL CHECK (number_seq > 0),
+    PRIMARY KEY (tenant_id, supplier_id, ref_key, line_key)
+);
 
 CREATE TABLE purchase.bills (
     id                  uuid        PRIMARY KEY,
@@ -212,10 +229,17 @@ CREATE TABLE purchase.debit_notes (
     reason             text        NOT NULL CHECK (reason IN ('expired','damaged','short','rate_difference')),
     supplier_credit_ref text       NOT NULL DEFAULT '' CHECK (length(supplier_credit_ref) <= 100),
     lines              jsonb       NOT NULL,
+    -- the value and the GST by head of the note (the ITC reversal and GSTR read them)
+    taxable_paise      bigint      NOT NULL CHECK (taxable_paise > 0),
+    cgst_paise         bigint      NOT NULL DEFAULT 0 CHECK (cgst_paise >= 0),
+    sgst_paise         bigint      NOT NULL DEFAULT 0 CHECK (sgst_paise >= 0),
+    igst_paise         bigint      NOT NULL DEFAULT 0 CHECK (igst_paise >= 0),
     amount_paise       bigint      NOT NULL CHECK (amount_paise > 0),
+    version            bigint      NOT NULL DEFAULT 0,
     created_at         timestamptz NOT NULL,
     created_by_membership_id uuid  NOT NULL,
-    UNIQUE (tenant_id, number_seq)
+    UNIQUE (tenant_id, number_seq),
+    CHECK (amount_paise = taxable_paise + cgst_paise + sgst_paise + igst_paise)
 );
 CREATE INDEX idx_purchase_dn_tenant_created ON purchase.debit_notes (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_dn_tenant_supplier_created ON purchase.debit_notes (tenant_id, supplier_id, created_at DESC, id DESC);
@@ -246,7 +270,7 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['document_counters','suppliers','materials','material_movements','purchase_orders',
-                             'goods_receipts','bills','supplier_payments','debit_notes','jobwork_challans']
+                             'goods_receipts','goods_receipt_keys','bills','supplier_payments','debit_notes','jobwork_challans']
     LOOP
         EXECUTE format('ALTER TABLE purchase.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE purchase.%I FORCE ROW LEVEL SECURITY', t);

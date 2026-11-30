@@ -26,7 +26,37 @@ var (
 	ErrInvalid = errors.New("goodsreceipt: invalid")
 	// ErrOverBilled — a bill would take more of a line than was received and not yet billed (409).
 	ErrOverBilled = errors.New("goodsreceipt: more billed than received")
+	// ErrDuplicate — the same delivery is already booked (409 duplicate_receipt); the error is a
+	// [*DuplicateError] naming the receipt that booked it.
+	ErrDuplicate = errors.New("goodsreceipt: this delivery is already booked")
 )
+
+// DuplicateError names the receipt that already booked a delivery.
+type DuplicateError struct {
+	// NumberSeq is the sequence of the existing receipt (GRN-0007); 0 when it could not be read.
+	NumberSeq int64
+}
+
+func (e *DuplicateError) Error() string {
+	return fmt.Sprintf("%s (receipt %d)", ErrDuplicate, e.NumberSeq)
+}
+
+// Is matches [ErrDuplicate].
+func (e *DuplicateError) Is(target error) bool { return target == ErrDuplicate }
+
+// RefKey normalises the supplier's challan or invoice number (the duplicate guard's key).
+func RefKey(ref string) string { return validate.DocKey(ref) }
+
+// LineKey names one delivered line for the duplicate guard: the order line received (and the batch),
+// or, without an order, the item and the batch. One delivery (supplier, challan, line key) is booked once,
+// whichever team books it.
+func LineKey(purchaseOrderID string, poLineNo int, kind LineKind, itemID, batchNumber string) string {
+	batch := validate.DocKey(batchNumber)
+	if purchaseOrderID != "" && poLineNo > 0 {
+		return fmt.Sprintf("po:%s:%d:%s", purchaseOrderID, poLineNo, batch)
+	}
+	return fmt.Sprintf("item:%s:%s:%s", kind, itemID, batch)
+}
 
 // MaxLines bounds a document.
 const MaxLines = 200
@@ -49,11 +79,13 @@ const (
 // Billing is how far purchase bills have taken the receipt.
 type Billing string
 
-// The closed set of billing states; they match the CHECK of purchase.goods_receipts.billing.
+// The closed set of billing states; they match the CHECK of purchase.goods_receipts.billing. A receipt of
+// rejected units only has nothing to bill and never waits for a bill.
 const (
-	Unbilled   Billing = "unbilled"
-	PartBilled Billing = "part_billed"
-	Billed     Billing = "billed"
+	Unbilled      Billing = "unbilled"
+	PartBilled    Billing = "part_billed"
+	Billed        Billing = "billed"
+	NothingToBill Billing = "nothing_to_bill"
 )
 
 // Line is one received item.
@@ -172,9 +204,13 @@ func buildLine(n int, l LineInput) (Line, error) {
 	if err := validate.UUID(ErrInvalid, pre+" item_id", l.ItemID); err != nil {
 		return Line{}, err
 	}
-	for name, v := range map[string]int64{"received_qty": l.ReceivedQty, "free_qty": l.FreeQty, "rejected_qty": l.RejectedQty,
-		"rate_paise": l.RatePaise, "mrp_paise": l.MRPPaise} {
-		if err := validate.NonNegative(ErrInvalid, pre+" "+name, v); err != nil {
+	for name, v := range map[string]int64{"received_qty": l.ReceivedQty, "free_qty": l.FreeQty, "rejected_qty": l.RejectedQty} {
+		if err := validate.Qty(ErrInvalid, pre+" "+name, v, 0); err != nil {
+			return Line{}, err
+		}
+	}
+	for name, v := range map[string]int64{"rate_paise": l.RatePaise, "mrp_paise": l.MRPPaise} {
+		if err := validate.Rate(ErrInvalid, pre+" "+name, v); err != nil {
 			return Line{}, err
 		}
 	}
@@ -242,6 +278,9 @@ func New(in NewInput) (*GoodsReceipt, error) {
 	if err != nil {
 		return nil, err
 	}
+	if RefKey(ref) == "" {
+		return nil, fmt.Errorf("%w: supplier_ref needs a letter or a digit", ErrInvalid)
+	}
 	notes, err := validate.Text(ErrInvalid, "notes", in.Notes, 1000, true)
 	if err != nil {
 		return nil, err
@@ -250,16 +289,25 @@ func New(in NewInput) (*GoodsReceipt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.PurchaseOrderID != "" {
-		for _, l := range lines {
-			if l.POLineNo == 0 {
-				return nil, fmt.Errorf("%w: line %d: a receipt against an order names the order line", ErrInvalid, l.LineNo)
-			}
+	billing := NothingToBill
+	seen := map[string]bool{}
+	for _, l := range lines {
+		// against an order every line names its order line; without one, none does
+		if (in.PurchaseOrderID != "") != (l.POLineNo > 0) {
+			return nil, fmt.Errorf("%w: line %d: a receipt names order lines exactly when it is against an order", ErrInvalid, l.LineNo)
+		}
+		key := LineKey(in.PurchaseOrderID, l.POLineNo, l.Kind, l.ItemID, l.BatchNumber)
+		if seen[key] {
+			return nil, fmt.Errorf("%w: line %d: the same line twice on one receipt", ErrInvalid, l.LineNo)
+		}
+		seen[key] = true
+		if l.ReceivedQty > 0 {
+			billing = Unbilled
 		}
 	}
 	now := in.Now.UTC()
 	g := &GoodsReceipt{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID,
-		purchaseOrderID: in.PurchaseOrderID, supplierRef: ref, receivedOn: in.ReceivedOn.UTC(), billing: Unbilled,
+		purchaseOrderID: in.PurchaseOrderID, supplierRef: ref, receivedOn: in.ReceivedOn.UTC(), billing: billing,
 		notes: notes, lines: lines, createdAt: now, createdBy: in.Actor}
 	g.recordEvent(ChangedEvent{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, Action: ActionPosted, At: now})
 	return g, nil
@@ -339,6 +387,15 @@ func (g *GoodsReceipt) PurchaseOrderID() string { return g.purchaseOrderID }
 
 // SupplierRef returns the supplier's challan or invoice number.
 func (g *GoodsReceipt) SupplierRef() string { return g.supplierRef }
+
+// LineKeys are the duplicate-guard keys of the delivered lines ([LineKey]), one per line.
+func (g *GoodsReceipt) LineKeys() []string {
+	out := make([]string, 0, len(g.lines))
+	for _, l := range g.lines {
+		out = append(out, LineKey(g.purchaseOrderID, l.POLineNo, l.Kind, l.ItemID, l.BatchNumber))
+	}
+	return out
+}
 
 // ReceivedOn returns the date the goods arrived.
 func (g *GoodsReceipt) ReceivedOn() time.Time { return g.receivedOn }

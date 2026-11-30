@@ -503,16 +503,23 @@ type PaymentRequest struct {
 
 // ----- debit notes -----------------------------------------------------------------------
 
-// DebitNoteLineDto is one debited item.
+// DebitNoteLineDto is one debited item as the server stamped it: from the receipt line its batch came in
+// on (a goods return) or from the bill line it names (short, rate difference), with the tax by head.
 type DebitNoteLineDto struct {
 	LineNo      int    `json:"line_no"`
 	ProductID   string `json:"product_id,omitzero"`
 	BatchID     string `json:"batch_id,omitzero"`
+	GRNID       string `json:"grn_id,omitzero"`
+	GRNLineNo   int    `json:"grn_line_no,omitzero"`
+	BillLineNo  int    `json:"bill_line_no,omitzero"`
 	Description string `json:"description"`
 	HSN         string `json:"hsn"`
 	GSTRateBps  int    `json:"gst_rate_bps"`
 	Qty         int64  `json:"qty"`
 	RatePaise   int64  `json:"rate_paise"`
+	CGSTPaise   int64  `json:"cgst_paise"`
+	SGSTPaise   int64  `json:"sgst_paise"`
+	IGSTPaise   int64  `json:"igst_paise"`
 }
 
 // DebitNoteDto is the wire shape of a debit note.
@@ -525,8 +532,25 @@ type DebitNoteDto struct {
 	Reason            string             `json:"reason"`
 	SupplierCreditRef string             `json:"supplier_credit_ref"`
 	Lines             []DebitNoteLineDto `json:"lines"`
+	TaxablePaise      int64              `json:"taxable_paise"`
+	CGSTPaise         int64              `json:"cgst_paise"`
+	SGSTPaise         int64              `json:"sgst_paise"`
+	IGSTPaise         int64              `json:"igst_paise"`
 	AmountPaise       int64              `json:"amount_paise"`
+	Version           int64              `json:"version"`
 	CreatedAt         time.Time          `json:"created_at"`
+}
+
+// DebitNoteLineRequest is what the caller states of one line; the server stamps the rest. A goods return
+// (expired, damaged) names batch_id (product_id optional, checked); a short or rate_difference line names
+// bill_line_no of the note's bill, and a rate_difference line states rate_paise (the difference per unit).
+type DebitNoteLineRequest struct {
+	BatchID     string `json:"batch_id,omitzero"`
+	ProductID   string `json:"product_id,omitzero"`
+	BillLineNo  int    `json:"bill_line_no,omitzero"`
+	Description string `json:"description,omitzero"`
+	Qty         int64  `json:"qty"`
+	RatePaise   int64  `json:"rate_paise,omitzero"`
 }
 
 // DebitNoteRowDto is one line of the debit-note list.
@@ -542,13 +566,13 @@ type DebitNoteRowDto struct {
 	CreatedAt         time.Time `json:"created_at"`
 }
 
-// DebitNoteRequest is the body of POST /debit-notes. An expired or damaged note names the product and
-// the batch of each line; a short or rate_difference note has no stock lines.
+// DebitNoteRequest is the body of POST /debit-notes. An expired or damaged note names the batch of each
+// line; a short or rate_difference note names a bill and its lines (no stock lines).
 type DebitNoteRequest struct {
-	SupplierID string             `json:"supplier_id"`
-	BillID     string             `json:"bill_id"`
-	Reason     string             `json:"reason"`
-	Lines      []DebitNoteLineDto `json:"lines"`
+	SupplierID string                 `json:"supplier_id"`
+	BillID     string                 `json:"bill_id"`
+	Reason     string                 `json:"reason"`
+	Lines      []DebitNoteLineRequest `json:"lines"`
 }
 
 // CreditNoteRequest is the body of POST /debit-notes/{id}/credit-note.
