@@ -56,7 +56,9 @@ func TestE2E_UserWrites_WithoutViewPermission_Answer204(t *testing.T) {
 	f.want204(t, "reactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/reactivate", tok, nil))
 	f.want204(t, "profile of another", f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+target.membershipID+"/profile", tok,
 		ports.UpdateUserProfileRequest{Designation: "Rep", Department: "Sales", StatusMessage: "hi"}))
-	execRole := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.PurchaseExecutive)
+	// a role whose every permission the Sales Manager writer holds (ADR 0069 grant authority): the
+	// Purchase Executive carries the purchase.* permissions since feat/purchase, a Sales Manager none
+	execRole := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.OfficeExecutive)
 	f.want204(t, "assign role", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/roles", tok,
 		ports.AssignUserRoleRequest{RoleID: execRole}))
 	f.want204(t, "revoke role", f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+target.membershipID+"/roles/"+execRole, tok, nil))

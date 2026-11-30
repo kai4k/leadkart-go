@@ -199,17 +199,17 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 		f.wantForbidden(t, "unknown request", missing, http.StatusNotFound, "permission_request_not_found")
 		f.wantForbidden(t, "stranger, unknown request", w.decide(t, "approve", w.peerTk, "01a1f625-2aff-792d-ba5e-4ecb47aeda77"), http.StatusNotFound, "permission_request_not_found")
 	})
+	// ADR 0077: the deactivation itself cancels the leaver's pending requests (cause requester_left), so
+	// nothing is left to approve or deny.
 	// arch-test:serial — subtests share one fixture and one tenant.
-	t.Run("a requester deactivated meanwhile is a 409 and the request stays pending", func(t *testing.T) {
+	t.Run("a requester deactivated meanwhile has the request cancelled: a 409 for approve and deny", func(t *testing.T) {
 		e, eTok := w.exec(t)
 		_, id := f.requestElevation(t, eTok, p.Tasks.WorkItems.Reassign)
 		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate: %d %s", r.status, r.body)
 		}
-		f.wantForbidden(t, "approve for a deactivated requester", w.decide(t, "approve", w.tlTok, id), http.StatusConflict, "permission_request_requester_inactive")
-		if r := w.decide(t, "deny", w.tlTok, id); r.status != http.StatusOK {
-			t.Errorf("the manager can still deny it: %d %s", r.status, r.body)
-		}
+		f.wantForbidden(t, "approve for a deactivated requester", w.decide(t, "approve", w.tlTok, id), http.StatusConflict, "permission_request_not_pending")
+		f.wantForbidden(t, "deny for a deactivated requester", w.decide(t, "deny", w.tlTok, id), http.StatusConflict, "permission_request_not_pending")
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("visibility: the requester and anyone who may deny it; everyone else 404", func(t *testing.T) {
