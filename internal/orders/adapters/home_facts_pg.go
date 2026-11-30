@@ -219,13 +219,16 @@ func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefact
 		}
 		if t.ToDepositCount > 0 {
 			rows, err := q.HomeFirstChequeToDeposit(ctx, db.HomeFirstChequeToDepositParams{
-				TenantID: s.tenant, Today: pgconv.PgDate(today), FreshFrom: fresh, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
+				TenantID: s.tenant, FreshFrom: fresh, RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 			})
 			if err != nil {
 				return homefacts.Cheques{}, fmt.Errorf("orders home: first cheque to deposit: %w", err)
 			}
 			for _, row := range rows {
 				date := pgconv.TimeFromPgDate(row.ChequeDate)
+				if date.After(today) {
+					continue // the earliest fresh cheque is post-dated: nothing to deposit
+				}
 				out.FirstToDeposit = &homefacts.ChequeRow{
 					ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), Number: row.ChequeNumber, DraweeBank: row.DraweeBank,
 					ChequeDate: date, StaleOn: date.AddDate(0, 3, 0), AmountPaise: row.AmountPaise,

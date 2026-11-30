@@ -241,12 +241,14 @@ AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.a
 
 -- name: HomeFirstChequeToDeposit :many
 -- The in-hand cheque that has waited longest since its date and is not stale, through the partial
--- index on in-hand cheques by date (a range, no sort): the row the "cheques to deposit" kind shows.
+-- index on in-hand cheques by date walked in order from fresh_from (no sort): the row the "cheques to
+-- deposit" kind shows. One bound only (a two-sided range let the generic plan sort): the earliest fresh
+-- cheque is to deposit when it is dated on or before today, which the adapter checks (the caller asks
+-- only when the counters say there is one).
 SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
 FROM   orders.cheques
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    state = 'in_hand'
-AND    cheque_date <= sqlc.arg('today')::date
 AND    cheque_date >= sqlc.arg('fresh_from')::date
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 ORDER  BY cheque_date, id

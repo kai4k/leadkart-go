@@ -217,16 +217,14 @@ SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_pai
 FROM   orders.cheques
 WHERE  tenant_id = $1
 AND    state = 'in_hand'
-AND    cheque_date <= $2::date
-AND    cheque_date >= $3::date
-AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+AND    cheque_date >= $2::date
+AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
 ORDER  BY cheque_date, id
 LIMIT  1
 `
 
 type HomeFirstChequeToDepositParams struct {
 	TenantID      pgtype.UUID
-	Today         pgtype.Date
 	FreshFrom     pgtype.Date
 	RestrictLeads bool
 	LeadIds       []pgtype.UUID
@@ -242,11 +240,13 @@ type HomeFirstChequeToDepositRow struct {
 }
 
 // The in-hand cheque that has waited longest since its date and is not stale, through the partial
-// index on in-hand cheques by date (a range, no sort): the row the "cheques to deposit" kind shows.
+// index on in-hand cheques by date walked in order from fresh_from (no sort): the row the "cheques to
+// deposit" kind shows. One bound only (a two-sided range let the generic plan sort): the earliest fresh
+// cheque is to deposit when it is dated on or before today, which the adapter checks (the caller asks
+// only when the counters say there is one).
 func (q *Queries) HomeFirstChequeToDeposit(ctx context.Context, arg HomeFirstChequeToDepositParams) ([]HomeFirstChequeToDepositRow, error) {
 	rows, err := q.db.Query(ctx, homeFirstChequeToDeposit,
 		arg.TenantID,
-		arg.Today,
 		arg.FreshFrom,
 		arg.RestrictLeads,
 		arg.LeadIds,
