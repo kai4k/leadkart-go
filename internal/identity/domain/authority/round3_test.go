@@ -21,7 +21,7 @@ func adminMustHoldNames() map[string]bool {
 		p.Roles.Create, p.Roles.Update, p.Roles.Manage, p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 		p.Users.UpdatePermissions,
 		p.Tenants.Update, p.Tenants.UpdateSettings,
-		p.PlatformMarketplace.Purchase, p.Orders.Payments.Record,
+		p.PlatformMarketplace.Purchase, p.Orders.Payments.Record, p.Orders.WriteOffs.Approve,
 		// visibility and the right to ask (hierarchy round 5)
 		p.Meta.RequestPermissionElevation, p.Users.View, p.Roles.View, p.Tenants.View,
 		p.Crm.Leads.ReadAll, p.Tasks.WorkItems.ReadAll,

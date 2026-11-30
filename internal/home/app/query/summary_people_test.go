@@ -151,6 +151,23 @@ func TestApprovals_AreTheCallersApproverQueue_NotAPermission(t *testing.T) {
 	require.Equal(t, &query.Approvals{Items: []query.ApprovalItem{}}, empty.Widgets.Approvals, "nothing waiting: an empty list, no oldest")
 }
 
+// Approvals design 2026-11-29: the reserved kinds go live. A discount override carries its discount
+// and the requester's limit in percent with the quotation number; a write-off its amount and the
+// order number.
+func TestApprovals_WordTheDiscountAndWriteOffKinds(t *testing.T) {
+	t.Parallel()
+	asked := time.Date(2026, 11, 23, 12, 35, 0, 0, time.UTC)
+	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{
+		{ID: "d1", Kind: homefacts.ApprovalKindDiscountOverride, RequesterName: "Amit", CreatedAt: asked, Ref: "QT-0935", DetailBps: 850, LimitBps: 500},
+		{ID: "w1", Kind: homefacts.ApprovalKindWriteOff, RequesterName: "Neha", CreatedAt: asked.Add(time.Hour), Ref: "SO-1042", AmountPaise: 45000},
+	}}}
+	s := askAs(t, deps{q: q}, query.KindOwner)
+	require.Equal(t, []query.ApprovalItem{
+		{ID: "d1", Kind: "discount_override", RequesterName: "Amit", Ref: "QT-0935", DetailPct: new(8.5), LimitPct: new(5.0)},
+		{ID: "w1", Kind: "write_off", RequesterName: "Neha", Ref: "SO-1042", AmountPaise: new(int64(45000))},
+	}, s.Widgets.Approvals.Items)
+}
+
 func TestTeamPerformance_IsWhatEachMemberSold_NamedInOneCall_WithoutTargets(t *testing.T) {
 	t.Parallel()
 	o := &fakeOrders{offset: 330, sellers: []homefacts.SellerSale{{MembershipID: "m1", SoldPaise: 69000000}, {MembershipID: "m2", SoldPaise: 100}, {MembershipID: "m3", SoldPaise: 5}}}

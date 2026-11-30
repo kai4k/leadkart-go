@@ -45,7 +45,9 @@ func ownerScenario() deps {
 	}}
 	r := &fakeReminders{agenda: homefacts.Agenda{DueToday: 12, Rows: []homefacts.Reminder{{ID: "r1", LeadName: "Dr. Mehta Clinic", City: "Pune", DueAt: now.Add(-time.Hour)}}}}
 	id := &fakeIdentity{members: 2}
-	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: now}}}}
+	first := homefacts.PendingRequest{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: now}
+	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 2, Oldest: []homefacts.PendingRequest{first},
+		ByKind: map[string]homefacts.KindApprovals{"": {Count: 2, Oldest: first}}}}
 	return deps{o: o, l: l, d: d, i: i, r: r, id: id, q: q}
 }
 
@@ -120,6 +122,29 @@ func TestToday_EachKindTheCallerMaySee_WithItsFirstRecord_AndNoKindWithNothingTo
 	require.Equal(t, []string{"orders_to_pack", "parcels_need_note", "late_deliveries", "batch_expiring", "batches_held", "orders_wait_for_invoice"}, kindsOf(office.Widgets.Today))
 	accounts := askAs(t, ownerScenario(), query.KindAccounts, everything...)
 	require.Equal(t, []string{"invoices_to_raise", "reminders_to_send"}, kindsOf(accounts.Widgets.Today))
+}
+
+// The approver's "today" lists one row per kind of request, each counting only its own kind (a
+// permission request, a discount, a write-off), with that kind's longest-waiting requester and
+// document; a kind with nothing waiting has no row.
+func TestToday_OneApprovalRowPerKind_EachWithItsOwnCount(t *testing.T) {
+	t.Parallel()
+	perm := homefacts.PendingRequest{ID: "q1", RequesterName: "Amit Deshmukh", CreatedAt: now}
+	disc := homefacts.PendingRequest{ID: "d1", Kind: homefacts.ApprovalKindDiscountOverride, RequesterName: "Ravi", Ref: "QT-0935", CreatedAt: now, DetailBps: 800, LimitBps: 500}
+	wo := homefacts.PendingRequest{ID: "w1", Kind: homefacts.ApprovalKindWriteOff, RequesterName: "Neha", Ref: "SO-1042", CreatedAt: now, AmountPaise: 45000}
+	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 6, Oldest: []homefacts.PendingRequest{perm, disc, wo}, ByKind: map[string]homefacts.KindApprovals{
+		"": {Count: 1, Oldest: perm}, homefacts.ApprovalKindDiscountOverride: {Count: 3, Oldest: disc}, homefacts.ApprovalKindWriteOff: {Count: 2, Oldest: wo},
+	}}}
+	s := askAs(t, deps{q: q}, query.KindOwner)
+	require.Equal(t, []query.Row{
+		{ID: "q1", Kind: "permission_requests", Subject: query.Subject{Name: "Amit Deshmukh", Items: new(int64(1))}},
+		{ID: "d1", Kind: "discount_requests", Subject: query.Subject{Name: "Ravi", Ref: "QT-0935", Items: new(int64(3))}},
+		{ID: "w1", Kind: "write_off_requests", Subject: query.Subject{Name: "Neha", Ref: "SO-1042", Items: new(int64(2))}},
+	}, s.Widgets.Today.Items)
+
+	onlyDiscounts := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 3, Oldest: []homefacts.PendingRequest{disc},
+		ByKind: map[string]homefacts.KindApprovals{homefacts.ApprovalKindDiscountOverride: {Count: 3, Oldest: disc}}}}
+	require.Equal(t, []string{"discount_requests"}, kindsOf(askAs(t, deps{q: onlyDiscounts}, query.KindOwner).Widgets.Today))
 }
 
 func kindsOf(td *query.Today) []string {

@@ -56,6 +56,16 @@ const (
 	// CategoryTargetSet — the recipient's sales target for a month was set or changed
 	// (TargetPlanSetV1 subscriber).
 	CategoryTargetSet Category = "target_set"
+
+	// CategoryApprovalRequested — a discount or write-off request waits for
+	// the recipient: the nearest member above the requester whose limit
+	// covers it (ApprovalRequestedV1 subscriber; approvals design 2026-11-29).
+	CategoryApprovalRequested Category = "approval_requested"
+
+	// CategoryApprovalDecided — the recipient's own discount or write-off
+	// request was approved, rejected or superseded (ApprovalDecidedV1
+	// subscriber).
+	CategoryApprovalDecided Category = "approval_decided"
 )
 
 // String returns the wire form.
@@ -67,7 +77,7 @@ func (c Category) IsValid() bool {
 	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
-		CategoryTargetSet:
+		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided:
 		return true
 	}
 	return false

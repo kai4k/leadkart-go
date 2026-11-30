@@ -31,13 +31,16 @@ var (
 
 // LineItemView is the read shape of one order/invoice line.
 type LineItemView struct {
-	ProductID     string
-	SKU           string
-	Description   string
-	Quantity      int32
-	UnitMrpPaise  int64
-	UnitSalePaise int64
-	GstRateBps    int32
+	ProductID      string
+	SKU            string
+	Description    string
+	Quantity       int32
+	UnitMrpPaise   int64
+	ListRatePaise  int64
+	DiscountBps    int32
+	UnitSalePaise  int64
+	GstRateBps     int32
+	RateOverridden bool
 }
 
 // OrderView is the read projection of an Order aggregate.
@@ -119,7 +122,8 @@ func lineItemsView(items []quotation.LineItem) []LineItemView {
 		out[i] = LineItemView{
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
+			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
+			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, RateOverridden: li.RateOverridden,
 		}
 	}
 	return out

@@ -1,0 +1,31 @@
+package bridges
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+)
+
+// CatalogPrices binds Orders' pricing port (every price on a quotation line comes from the product
+// master) to Inventory's product-price read.
+type CatalogPrices struct {
+	Prices inventoryquery.ProductPricesHandler
+}
+
+// CatalogPrices answers Orders' question from Inventory's read.
+func (b CatalogPrices) CatalogPrices(ctx context.Context, tenantID tenant.ID, productIDs []string) (map[string]quotation.CatalogPrice, error) {
+	got, err := b.Prices.Handle(ctx, inventoryquery.ProductPricesQuery{TenantID: tenantID, ProductIDs: productIDs})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]quotation.CatalogPrice, len(got))
+	for id, p := range got {
+		out[id] = quotation.CatalogPrice{
+			ProductID: p.ProductID, SKU: p.SKU, Name: p.Name, Active: p.Active,
+			MrpPaise: p.MrpPaise, DefaultSaleRatePaise: p.DefaultSaleRatePaise, GstRateBps: p.GstRateBps,
+		}
+	}
+	return out, nil
+}

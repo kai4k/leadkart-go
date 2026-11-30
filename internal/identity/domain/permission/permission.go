@@ -185,8 +185,11 @@ type dispatchPermissions struct {
 // Read = view; Manage = create / revise / approve / reject. Which quotations
 // Read shows is decided by two more permissions (ADR 0075): none = those on
 // leads assigned to me; ReadTeam = mine plus my reporting hierarchy's;
-// ReadAll = the whole company. Neither grants view on its own.
-type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll string }
+// ReadAll = the whole company. Neither grants view on its own. OverrideRate =
+// type a line's sale rate instead of a discount off the list rate, where the
+// company allows it (pricing.rate_override; approvals design 2026-11-29); the
+// discount the rate makes still counts against the member's limit.
+type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll, OverrideRate string }
 
 // ordersOrdersPermissions cover the Order aggregate: Read = view; Manage =
 // drive the fulfillment lifecycle (token / confirm / pack / invoice / cancel).
@@ -205,6 +208,15 @@ type ordersInvoicesPermissions struct{ Read string }
 // follows the caller's orders scope (orders.orders.read / read_team / read_all).
 type ordersTargetsPermissions struct{ Manage string }
 
+// ordersDiscountsPermissions: Approve = decide a quotation discount request above the requester's
+// limit (within the decider's own limit, for a member below them).
+type ordersDiscountsPermissions struct{ Approve string }
+
+// ordersWriteOffsPermissions: Manage = post a write-off of an unpaid balance (within the caller's
+// limit, else it asks); Approve = decide a write-off request. Approve is money, so it is in the
+// Administrator tier's must-hold set.
+type ordersWriteOffsPermissions struct{ Manage, Approve string }
+
 // ordersPermissions groups the Orders bounded context surface (ADR 0063).
 type ordersPermissions struct {
 	Quotations ordersQuotationsPermissions
@@ -212,6 +224,8 @@ type ordersPermissions struct {
 	Payments   ordersPaymentsPermissions
 	Invoices   ordersInvoicesPermissions
 	Targets    ordersTargetsPermissions
+	Discounts  ordersDiscountsPermissions
+	WriteOffs  ordersWriteOffsPermissions
 }
 
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
@@ -384,6 +398,8 @@ var IdentityPermissions = struct {
 			Manage:   "orders.quotations.manage",
 			ReadTeam: "orders.quotations.read_team",
 			ReadAll:  "orders.quotations.read_all",
+			// approvals design 2026-11-29: a typed rate, where the company allows it
+			OverrideRate: "orders.quotations.override_rate",
 		},
 		Orders: ordersOrdersPermissions{
 			Read:     "orders.orders.read",
@@ -400,6 +416,13 @@ var IdentityPermissions = struct {
 		},
 		Targets: ordersTargetsPermissions{
 			Manage: "orders.targets.manage",
+		},
+		Discounts: ordersDiscountsPermissions{
+			Approve: "orders.discounts.approve",
+		},
+		WriteOffs: ordersWriteOffsPermissions{
+			Manage:  "orders.write_offs.manage",
+			Approve: "orders.write_offs.approve",
 		},
 	},
 
@@ -454,12 +477,14 @@ func allNames() []string {
 
 		// Orders bounded context (ADR 0063).
 		p.Orders.Quotations.Read, p.Orders.Quotations.Manage,
-		p.Orders.Quotations.ReadTeam, p.Orders.Quotations.ReadAll,
+		p.Orders.Quotations.ReadTeam, p.Orders.Quotations.ReadAll, p.Orders.Quotations.OverrideRate,
 		p.Orders.Orders.Read, p.Orders.Orders.Manage,
 		p.Orders.Orders.ReadTeam, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
 		p.Orders.Targets.Manage,
+		p.Orders.Discounts.Approve,
+		p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve,
 
 		// Notifications bounded context (BRD §6.9).
 		p.Notifications.Inbox.Read, p.Notifications.Inbox.Manage,

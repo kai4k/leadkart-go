@@ -1,0 +1,156 @@
+package quotation_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+)
+
+func catalogPrice() quotation.CatalogPrice {
+	return quotation.CatalogPrice{
+		ProductID: "p-1", SKU: "AMOX-500", Name: "Amoxicillin 500", Active: true,
+		MrpPaise: 10000, DefaultSaleRatePaise: 8000, GstRateBps: 1200,
+	}
+}
+
+// TestPriceLine: every money figure of a line comes from the product master; the caller's only say is
+// the quantity and the discount off the list rate.
+func TestPriceLine(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		price    func(p *quotation.CatalogPrice)
+		req      quotation.LineRequest
+		wantErr  error
+		wantList int64
+		wantSale int64
+		wantMrp  int64
+	}{
+		{name: "no discount sells at the list rate", req: quotation.LineRequest{ProductID: "p-1", Quantity: 3},
+			wantList: 8000, wantSale: 8000, wantMrp: 10000},
+		{name: "a discount comes off the list rate", req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 500},
+			wantList: 8000, wantSale: 7600, wantMrp: 10000},
+		// APR-M2: the discount amount rounds DOWN (4.995 paise off is 4), so the sale rate never implies
+		// more than the stated discount
+		{name: "the discount amount rounds down to the paisa", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 333 },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 150}, wantList: 333, wantSale: 329, wantMrp: 10000},
+		{name: "199 paise at 5% sells at 190 (4.52% off), never 189 (5.03%)", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 199 },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 500}, wantList: 199, wantSale: 190, wantMrp: 10000},
+		{name: "no sale rate falls back to the MRP", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 0 },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1}, wantList: 10000, wantSale: 10000, wantMrp: 10000},
+		{name: "an inactive product is refused", price: func(p *quotation.CatalogPrice) { p.Active = false },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1}, wantErr: quotation.ErrProductInactive},
+		{name: "a product with no rate and no MRP is refused", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise, p.MrpPaise = 0, 0 },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1}, wantErr: quotation.ErrProductUnpriced},
+		{name: "a negative discount is refused", req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: -1}, wantErr: quotation.ErrInvalid},
+		{name: "a whole discount is refused (nothing is sold free)", req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 10000}, wantErr: quotation.ErrInvalid},
+		{name: "a list rate above the MRP is refused (DPCO)", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 12000 },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1}, wantErr: quotation.ErrInvalid},
+		{name: "a zero quantity is refused", req: quotation.LineRequest{ProductID: "p-1"}, wantErr: quotation.ErrInvalid},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := catalogPrice()
+			if tc.price != nil {
+				tc.price(&p)
+			}
+			li, err := quotation.PriceLine(tc.req, p)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantList, li.ListRatePaise)
+			require.Equal(t, tc.wantSale, li.UnitSalePaise)
+			require.Equal(t, tc.wantMrp, li.UnitMrpPaise)
+			require.Equal(t, tc.req.DiscountBps, li.DiscountBps)
+			require.Equal(t, "AMOX-500", li.SKU)
+			require.Equal(t, "Amoxicillin 500", li.Description)
+			require.Equal(t, int32(1200), li.GstRateBps)
+			require.Equal(t, tc.req.Quantity, li.Quantity)
+		})
+	}
+}
+
+// TestPriceLine_ATypedRate: where allowed, a typed rate is the sale rate itself, never above the list
+// rate; its discount is measured from it and rounded UP to the basis point, so the limits and the
+// approvals see it whole; it never rides with a discount.
+func TestPriceLine_ATypedRate(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		rate     int64
+		bps      int32
+		wantErr  error
+		wantSale int64
+		wantBps  int32
+	}{
+		"a rate at the list is no discount":                  {rate: 8000, wantSale: 8000, wantBps: 0},
+		"7,360 of 8,000 is 8% off":                           {rate: 7360, wantSale: 7360, wantBps: 800},
+		"7,999 of 8,000 is 0.0125%: two basis points, not 0": {rate: 7999, wantSale: 7999, wantBps: 2},
+		"above the list rate is refused":                     {rate: 8001, wantErr: quotation.ErrInvalid},
+		"a negative rate is refused":                         {rate: -1, wantErr: quotation.ErrInvalid},
+		"a rate with a discount is refused":                  {rate: 7000, bps: 100, wantErr: quotation.ErrInvalid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: tc.bps, RatePaise: tc.rate}, catalogPrice())
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantSale, li.UnitSalePaise)
+			require.Equal(t, tc.wantBps, li.DiscountBps)
+			require.Equal(t, int64(8000), li.ListRatePaise)
+			require.True(t, li.RateOverridden)
+		})
+	}
+	li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 500}, catalogPrice())
+	require.NoError(t, err)
+	require.False(t, li.RateOverridden, "a discount line is not a typed rate")
+}
+
+// TestCheckRateOverride: a typed rate needs the company's switch AND the caller's permission; lines
+// without one pass either way.
+func TestCheckRateOverride(t *testing.T) {
+	t.Parallel()
+	plain := []quotation.LineRequest{{ProductID: "p-1", Quantity: 1, DiscountBps: 300}}
+	typed := []quotation.LineRequest{{ProductID: "p-1", Quantity: 1}, {ProductID: "p-2", Quantity: 1, RatePaise: 7000}}
+	require.NoError(t, quotation.CheckRateOverride(plain, false, false))
+	require.ErrorIs(t, quotation.CheckRateOverride(typed, false, true), quotation.ErrRateOverrideNotAllowed, "the company does not allow typed rates")
+	require.ErrorIs(t, quotation.CheckRateOverride(typed, true, false), quotation.ErrRateOverrideNotAllowed, "the caller may not type one")
+	require.NoError(t, quotation.CheckRateOverride(typed, true, true))
+}
+
+func TestPriceLines_UnknownProductIsRefused(t *testing.T) {
+	t.Parallel()
+	_, err := quotation.PriceLines([]quotation.LineRequest{{ProductID: "missing", Quantity: 1}}, map[string]quotation.CatalogPrice{})
+	require.ErrorIs(t, err, quotation.ErrProductNotFound)
+}
+
+func TestPriceLines_CapsTheLineCount(t *testing.T) {
+	t.Parallel()
+	reqs := make([]quotation.LineRequest, quotation.MaxLineItems+1)
+	_, err := quotation.PriceLines(reqs, nil)
+	require.ErrorIs(t, err, quotation.ErrInvalid)
+}
+
+// TestDiscountPolicy: the company's switch and cap apply to everyone, before any approval.
+func TestDiscountPolicy(t *testing.T) {
+	t.Parallel()
+	line := func(bps int32) quotation.LineItem {
+		li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: bps}, catalogPrice())
+		require.NoError(t, err)
+		return li
+	}
+	require.NoError(t, quotation.CheckDiscountPolicy([]quotation.LineItem{line(0)}, false, 0), "no discount passes with discounts off")
+	require.ErrorIs(t, quotation.CheckDiscountPolicy([]quotation.LineItem{line(0), line(1)}, false, 10000), quotation.ErrDiscountDisabled)
+	require.NoError(t, quotation.CheckDiscountPolicy([]quotation.LineItem{line(1500)}, true, 1500), "at the cap passes")
+	err := quotation.CheckDiscountPolicy([]quotation.LineItem{line(1501)}, true, 1500)
+	require.ErrorIs(t, err, quotation.ErrDiscountOverCap)
+	require.NotErrorIs(t, err, quotation.ErrDiscountDisabled)
+	require.Equal(t, int32(1500), quotation.MaxDiscountBps([]quotation.LineItem{line(200), line(1500), line(0)}))
+}

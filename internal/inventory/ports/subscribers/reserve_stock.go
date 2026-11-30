@@ -79,19 +79,25 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 
 // aggregateLines sums quantities per product so a duplicate product across
 // order lines reserves once against the shared available pool (avoids
-// double-counting available at plan time).
+// double-counting available at plan time). The product's sale rate is its
+// highest across those lines: every unit allocated must carry an MRP that
+// covers it (DPCO).
 func aggregateLines(items []ordersevents.OrderLineItem) []command.ReserveLine {
-	byProduct := make(map[string]int64, len(items))
+	byProduct := make(map[string]*command.ReserveLine, len(items))
 	order := make([]string, 0, len(items))
 	for _, it := range items {
-		if _, seen := byProduct[it.ProductID]; !seen {
+		l, seen := byProduct[it.ProductID]
+		if !seen {
+			l = &command.ReserveLine{ProductID: product.ID(it.ProductID)}
+			byProduct[it.ProductID] = l
 			order = append(order, it.ProductID)
 		}
-		byProduct[it.ProductID] += int64(it.Quantity)
+		l.Quantity += int64(it.Quantity)
+		l.UnitSalePaise = max(l.UnitSalePaise, it.UnitSalePaise)
 	}
 	lines := make([]command.ReserveLine, 0, len(order))
 	for _, pid := range order {
-		lines = append(lines, command.ReserveLine{ProductID: product.ID(pid), Quantity: byProduct[pid]})
+		lines = append(lines, *byProduct[pid])
 	}
 	return lines
 }

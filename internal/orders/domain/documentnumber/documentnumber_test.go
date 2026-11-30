@@ -18,6 +18,7 @@ func TestFormat(t *testing.T) {
 		{documentnumber.KindQuotation, 935, "QT-0935"},
 		{documentnumber.KindSalesOrder, 1042, "SO-1042"},
 		{documentnumber.KindSalesOrder, 1, "SO-0001"},
+		{documentnumber.KindWriteOff, 1, "WO-0001"},
 		{documentnumber.KindQuotation, 123456, "QT-123456"}, // wider, never truncated or colliding
 	} {
 		require.Equal(t, tc.want, documentnumber.Format(tc.kind, tc.seq))

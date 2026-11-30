@@ -43,6 +43,12 @@ type Commands struct {
 	MintCreditNote     command.MintCreditNoteHandler
 	// SetTargets saves a month's sales-target plans (the grid).
 	SetTargets command.SetTargetsHandler
+	// RequestDiscountApproval asks for a quotation discount above the caller's limit.
+	RequestDiscountApproval command.RequestDiscountApprovalHandler
+	// PostWriteOff writes off an unpaid balance, or asks for it above the caller's limit.
+	PostWriteOff command.PostWriteOffHandler
+	// DecideApproval approves, rejects or withdraws a discount or write-off request.
+	DecideApproval command.DecideApprovalHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -61,4 +67,16 @@ type Queries struct {
 	GetTargets query.GetTargetsHandler
 	// GetTargetHistory is the trail of one member-month's plan.
 	GetTargetHistory query.GetTargetHistoryHandler
+	// The discount and write-off request reads: a box, one request, the Home window and a
+	// quotation's discount summary.
+	ListApprovals            query.ListApprovalsHandler
+	GetApproval              query.GetApprovalHandler
+	OldestDecidableApprovals query.OldestDecidableApprovalsHandler
+	QuotationDiscount        query.QuotationDiscountHandler
+	// PricingRules is the caller's own pricing rules for the quote editor.
+	PricingRules query.PricingRulesHandler
+	// OrderReceivable is what an order's invoice owes, from the receivables projection.
+	OrderReceivable query.OrderReceivableHandler
+	// ListWriteOffsByOrder is an order's write-offs, oldest first.
+	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 }

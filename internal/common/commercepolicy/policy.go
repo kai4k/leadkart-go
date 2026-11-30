@@ -33,6 +33,7 @@ type Policy struct {
 	Credit       Credit       `json:"credit"`
 	DrugSchedule DrugSchedule `json:"drug_schedule"`
 	Targets      Targets      `json:"targets"`
+	Approvals    Approvals    `json:"approvals"`
 }
 
 // Targets is how a sales target is measured. Basis billed counts the invoices issued in the
@@ -229,6 +230,7 @@ func Default() Policy {
 		},
 		DrugSchedule: DrugSchedule{Mode: DrugScheduleOptional, Classes: defaultData().scheduleClasses()},
 		Targets:      Targets{Basis: TargetsBilled},
+		Approvals:    defaultApprovals(),
 	}
 }
 

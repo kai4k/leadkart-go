@@ -67,7 +67,13 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //   - the self-service routes that act on "the caller": credential, email,
 //     sessions, activity and saved look (preferences) of the synthetic membership an impersonation token
 //     carries, and the permission-request commands (an impersonation session
-//     cannot submit, approve, deny or cancel; the command refuses it too).
+//     cannot submit, approve, deny or cancel; the command refuses it too), and the
+//     discount and write-off approval decisions likewise; and the money requests:
+//     asking for a discount approval and posting a write-off (APR-M8). A session
+//     is Admin-equivalent with no rank, so where a company sets the default
+//     write-off tier above zero it could otherwise post a write-off directly; a
+//     support session may read a company's money, never move or ask to move it
+//     (the commands refuse it too).
 //
 // Everything else is reachable with the Admin-equivalent authority the policy
 // grants a session (never owner-level, never tenant.admin: the authority policy,
@@ -84,6 +90,11 @@ var impersonationRefusedRoutes = []string{
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
 	"POST /api/v1/auth/request-email-change",
+	"POST /api/v1/orders/approvals/{approvalId}/approve",
+	"POST /api/v1/orders/approvals/{approvalId}/cancel",
+	"POST /api/v1/orders/approvals/{approvalId}/reject",
+	"POST /api/v1/orders/orders/{orderId}/write-offs",
+	"POST /api/v1/orders/quotations/{quotationId}/discount-approvals",
 	"POST /api/v1/permission-requests",
 	"POST /api/v1/permission-requests/{requestId}/approve",
 	"POST /api/v1/permission-requests/{requestId}/cancel",

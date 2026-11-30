@@ -11,6 +11,10 @@ const (
 	todayOverdueCollect  = "overdue_to_collect"
 	todayBatchExpiring   = "batch_expiring"
 	todayPermissions     = "permission_requests"
+	// The discount and write-off requests the caller may decide (approvals design 2026-11-29): one
+	// row per kind of request, each with its own count, beside the permission requests.
+	todayDiscounts       = "discount_requests"
+	todayWriteOffs       = "write_off_requests"
 	todayLateDeliveries  = "late_deliveries"
 	todayWaitInvoice     = "orders_wait_for_invoice"
 	todayBatchesHeld     = "batches_held"
@@ -36,7 +40,7 @@ var todayGate = map[string]string{
 
 // todayByKind is the kinds each Home lists, in the order it shows them.
 var todayByKind = map[Kind][]string{
-	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions, todayTargetsToSet},
+	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions, todayDiscounts, todayWriteOffs, todayTargetsToSet},
 	KindOffice:   {todayOrdersToPack, todayParcelsNeedNote, todayLateDeliveries, todayBatchExpiring, todayBatchesHeld, todayWaitInvoice},
 	KindRep:      {todayFollowUps, todayTargetsToSet},
 	KindAccounts: {todayInvoicesToRaise, todayRemindersToSend},
@@ -46,11 +50,17 @@ var todayByKind = map[Kind][]string{
 func todayKinds(q Query) []string {
 	var out []string
 	for _, k := range todayByKind[q.Kind] {
-		if k == todayPermissions && q.decides() || k != todayPermissions && q.Has(todayGate[k]) {
+		if isApprovalToday(k) && q.decides() || !isApprovalToday(k) && q.Has(todayGate[k]) {
 			out = append(out, k)
 		}
 	}
 	return out
+}
+
+// isApprovalToday reports whether a "today" kind is one of the approver queue's (gated by the queue,
+// not by a permission).
+func isApprovalToday(k string) bool {
+	return k == todayPermissions || k == todayDiscounts || k == todayWriteOffs
 }
 
 func anyOf(has func(string) bool, perms ...string) bool {
@@ -174,7 +184,7 @@ func (w wanted) needs() needs {
 			n.receivable(1)
 		case todayBatchExpiring, todayBatchesHeld:
 			n.stockPerKind = max(n.stockPerKind, 1)
-		case todayPermissions:
+		case todayPermissions, todayDiscounts, todayWriteOffs:
 			n.approvalRows = max(n.approvalRows, 1)
 		case todayLateDeliveries:
 			n.dispatchRoad = max(n.dispatchRoad, 1)

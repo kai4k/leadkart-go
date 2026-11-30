@@ -43,6 +43,14 @@ type Reader interface {
 	// it never loops and never widens a scope.
 	Subtree(ctx context.Context, tenantID tenancy.ID, memberID string) ([]Node, error)
 
+	// Ancestors returns the members above memberID, nearest first: the manager at Depth 1, the
+	// manager's manager at Depth 2, and so on to the top, active or not (H4), each once and never
+	// the member themself. It walks the same reports_to links as Subtree, upward, so X is among
+	// the Ancestors of R exactly when R is in X's Subtree (and X is not R). An unknown member, or
+	// one with no manager, yields an empty slice. A cycle or the depth cap ends the walk with what
+	// it found and is reported as Subtree reports it.
+	Ancestors(ctx context.Context, tenantID tenancy.ID, memberID string) ([]Node, error)
+
 	// EffectiveManager returns the nearest ACTIVE member above memberID (H5): the
 	// manager when active, else the manager's manager, and so on. When nobody
 	// above is active it returns the company's active Company Owner, and "" only

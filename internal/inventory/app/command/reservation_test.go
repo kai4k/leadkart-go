@@ -81,6 +81,58 @@ func TestReserveOrderStock_ReservesAcrossFefoBatches(t *testing.T) {
 	require.Empty(t, enq.events)
 }
 
+// TestReserveOrderStock_NeverAllocatesABatchPrintedBelowTheSaleRate is the DPCO rule at the point
+// stock is allocated (APR-I5): B1 expires first but is printed at ₹90, B2 at ₹100; an order selling
+// at ₹95 skips B1 and takes B2 (FEFO among the batches whose MRP covers the rate); when only B1 could
+// fill it, it is a shortfall and nothing is reserved.
+func TestReserveOrderStock_NeverAllocatesABatchPrintedBelowTheSaleRate(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (command.ReserveOrderStockHandler, *batch.Batch, *batch.Batch, *fakeEnqueuer, command.ReserveLine, tenant.ID) {
+		t.Helper()
+		batches := newFakeBatchRepo()
+		actor := newMembershipID(t)
+		p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-DPCO")
+		b1 := seedBatchExpiryMrpStock(t, batches, p, actor, "B1", time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC), 9000, 30)
+		b2 := seedBatchExpiryMrpStock(t, batches, p, actor, "B2", time.Date(2029, 1, 31, 0, 0, 0, 0, time.UTC), 10000, 50)
+		enq := &fakeEnqueuer{}
+		h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, newFakeMovementRepo(), &fakeReservationLedger{}, enq, sellabilitytest.Resolver(fixedNow), fixedClock, testNewMovementID)
+		return h, b1, b2, enq, command.ReserveLine{ProductID: p.ID(), UnitSalePaise: 9500}, p.TenantID()
+	}
+	t.Run("the earlier batch printed below the rate is skipped", func(t *testing.T) {
+		t.Parallel()
+		h, b1, b2, _, line, tid := setup(t)
+		line.Quantity = 40
+		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
+		require.NoError(t, err)
+		require.True(t, res.Reserved)
+		require.Zero(t, b1.QuantityReserved(), "a ₹90 pack is never sold at ₹95")
+		require.Equal(t, int64(40), b2.QuantityReserved())
+	})
+	t.Run("stock only a lower MRP covers is a shortfall", func(t *testing.T) {
+		t.Parallel()
+		h, b1, b2, enq, line, tid := setup(t)
+		line.Quantity = 60
+		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
+		require.NoError(t, err)
+		require.False(t, res.Reserved)
+		require.Len(t, res.Shortfalls, 1)
+		require.Equal(t, int64(50), res.Shortfalls[0].AvailableQuantity, "only B2's units may go out at ₹95")
+		require.Zero(t, b1.QuantityReserved())
+		require.Zero(t, b2.QuantityReserved())
+		require.Len(t, enq.events, 1)
+	})
+	t.Run("at or below the lower MRP, FEFO takes the earlier batch", func(t *testing.T) {
+		t.Parallel()
+		h, b1, b2, _, line, tid := setup(t)
+		line.Quantity, line.UnitSalePaise = 40, 9000
+		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
+		require.NoError(t, err)
+		require.True(t, res.Reserved)
+		require.Equal(t, int64(30), b1.QuantityReserved())
+		require.Equal(t, int64(10), b2.QuantityReserved())
+	})
+}
+
 func TestReserveOrderStock_AlreadyReservedIsNoOp(t *testing.T) {
 	t.Parallel()
 	uow := &fakeUoW{}

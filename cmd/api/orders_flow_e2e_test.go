@@ -13,25 +13,48 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
-func ordersSampleItems() []ordersports.LineItemDto {
-	return []ordersports.LineItemDto{{
-		ProductID:     uuid.NewString(),
-		SKU:           "SKU-PCM-500",
-		Description:   "Paracetamol 500mg",
-		Quantity:      10,
-		UnitMrpPaise:  10000,
-		UnitSalePaise: 9000,
-		GstRateBps:    1200,
-	}}
+// ordersSampleItems seeds a product in the token's company (list rate ₹90, MRP ₹100 on its one
+// batch, GST 12%) and answers one line of ten units of it: every price on a quotation line comes
+// from the product master (approvals, price integrity), so a quote needs a real product.
+func ordersSampleItems(t *testing.T, f e2eFixture, tok string) []ordersports.QuotationLineRequest {
+	t.Helper()
+	return []ordersports.QuotationLineRequest{{ProductID: f.seedPricedProduct(t, tenantOfToken(t, tok), 10000, 9000), Quantity: 10}}
+}
+
+// seedPricedProduct inserts a product with the given list rate and one sellable batch printing mrp (the
+// quotation's MRP is the lowest among the batches that can ship).
+func (f e2eFixture) seedPricedProduct(t *testing.T, tenantID string, mrp, listRate int64) string {
+	t.Helper()
+	id, batch := uuid.NewString(), uuid.NewString()
+	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, default_sale_rate_paise, created_at, updated_at)
+VALUES ($1, $2, $3, 'Paracetamol 500mg', 'Tablet', '10', '30049099', 1200, $4, now(), now())`, id, tenantID, "SKU-"+id[:8], listRate); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
+       manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at)
+VALUES ($1, $2, $3, $4, current_date - 30, (date_trunc('month', current_date) + interval '13 months' - interval '1 day')::date, 'Acme', 'ML-1', $5, 5000, 1000, now(), now())`,
+			batch, id, tenantID, "LOT-"+batch[:8], mrp)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	return id
 }
 
 // TestE2E_Orders_QuoteToInvoiceLifecycle drives the full operator path:
@@ -46,7 +69,7 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	// Create quotation.
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
 		CustomerLeadID: f.leadFor(t, tok),
-		Items:          ordersSampleItems(),
+		Items:          ordersSampleItems(t, f, tok),
 		Note:           "first quote",
 	})
 	if resp.status != http.StatusCreated {
@@ -193,7 +216,7 @@ func TestE2E_Orders_CancelAndGuards(t *testing.T) {
 	tok := owner.AccessToken
 
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
-		CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems(),
+		CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems(t, f, tok),
 	})
 	if resp.status != http.StatusCreated {
 		t.Fatalf("create quotation: status %d body %s", resp.status, resp.body)

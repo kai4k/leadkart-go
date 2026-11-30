@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -57,11 +58,11 @@ func TestApproveQuotation_CreditsTheCustomersAssignee(t *testing.T) {
 			t.Parallel()
 			tid := tenant.ID(uuid.NewString())
 			quotes, orders, numbers := quotationtest.NewFakeRepository(), ordertest.NewFakeRepository(), documentnumbertest.NewFakeAllocator()
-			quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID).Handle(t.Context(), command.CreateQuotationCommand{
-				TenantID: tid, CustomerLeadID: tc.lead, Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: clerk,
+			quoteID, err := newCreateQuote(quotes, numbers).Handle(t.Context(), command.CreateQuotationCommand{
+				TenantID: tid, CustomerLeadID: tc.lead, Items: []command.QuotationLine{sampleItem()}, CreatedByMembershipID: clerk,
 			})
 			require.NoError(t, err)
-			res, err := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, tc.sellers, now, oID).Handle(t.Context(), command.ApproveQuotationCommand{
+			res, err := newApproveQuoteSelling(quotes, orders, numbers, tc.sellers).Handle(t.Context(), command.ApproveQuotationCommand{
 				TenantID: tid, QuotationID: quoteID, ApprovedByMembership: clerk,
 			})
 			if tc.wantErr {
@@ -81,6 +82,6 @@ func TestNewApproveQuotationHandler_NeedsTheSellerResolver(t *testing.T) {
 	t.Parallel()
 	require.Panics(t, func() {
 		command.NewApproveQuotationHandler(fakeUoW{}, quotationtest.NewFakeRepository(), ordertest.NewFakeRepository(),
-			documentnumbertest.NewFakeAllocator(), nil, now, oID)
+			approvaltest.NewFakeRepository(), documentnumbertest.NewFakeAllocator(), quotationtest.Policy{}, nil, now, oID)
 	})
 }

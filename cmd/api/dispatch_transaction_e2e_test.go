@@ -109,14 +109,16 @@ type readyOrder struct {
 	batches                    []string
 }
 
-func line(productID, sku string) ordersports.LineItemDto {
-	return ordersports.LineItemDto{ProductID: productID, SKU: sku, Quantity: 10, UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 1200}
+// line is ten units of a product; the product master prices it (approvals, price integrity). sku
+// names the product in the reading of the test only.
+func line(productID, _ string) ordersports.QuotationLineRequest {
+	return ordersports.QuotationLineRequest{ProductID: productID, Quantity: 10}
 }
 
 // readyOrder takes an order of the given lines to the point where the goods are still in the
 // warehouse: confirmed and reserved (one hold per batch in batches), packed, invoiced, its
 // consignment note created and pending. The stock stack reserves; nothing else runs on its own.
-func (r txRig) readyOrder(t *testing.T, items []ordersports.LineItemDto, batches []string) readyOrder {
+func (r txRig) readyOrder(t *testing.T, items []ordersports.QuotationLineRequest, batches []string) readyOrder {
 	t.Helper()
 	q := r.f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", r.tok, ordersports.CreateQuotationRequest{CustomerLeadID: r.f.leadFor(t, r.tok), Items: items})
 	if q.status != http.StatusCreated {
@@ -162,7 +164,7 @@ func (r txRig) oneLine(t *testing.T, sku string, qty int) (readyOrder, string, s
 	t.Helper()
 	productID := invCreateProduct(t, r.f, r.tok, sku, nil)
 	batchID := r.batch(t, productID, "LOT-"+sku, qty)
-	return r.readyOrder(t, []ordersports.LineItemDto{line(productID, sku)}, []string{batchID}), productID, batchID
+	return r.readyOrder(t, []ordersports.QuotationLineRequest{line(productID, sku)}, []string{batchID}), productID, batchID
 }
 
 func (r txRig) dispatch(t *testing.T, noteID, docket string) httpResp {
@@ -726,8 +728,8 @@ func TestE2E_Dispatch_OneTransaction_ConcurrentDispatchAndReleasesLeaveTheOtherO
 		sku := fmt.Sprintf("TX-SHARE-%d", round)
 		productID := invCreateProduct(t, r.f, r.tok, sku, nil)
 		batchID := r.batch(t, productID, "LOT-"+sku, 40)
-		a := r.readyOrder(t, []ordersports.LineItemDto{line(productID, sku)}, []string{batchID})
-		b := r.readyOrder(t, []ordersports.LineItemDto{line(productID, sku)}, []string{batchID})
+		a := r.readyOrder(t, []ordersports.QuotationLineRequest{line(productID, sku)}, []string{batchID})
+		b := r.readyOrder(t, []ordersports.QuotationLineRequest{line(productID, sku)}, []string{batchID})
 		if _, reserved := r.stockOf(t, batchID); reserved != 20 {
 			t.Fatalf("round %d: reserved %d; want both orders' 10", round, reserved)
 		}
@@ -790,8 +792,8 @@ func TestE2E_Dispatch_OneTransaction_OrdersLockingTheSameBatchesInOppositeLineOr
 		px, py := invCreateProduct(t, r.f, r.tok, skuX, nil), invCreateProduct(t, r.f, r.tok, skuY, nil)
 		bx, by := r.batch(t, px, "LOT-"+skuX, 40), r.batch(t, py, "LOT-"+skuY, 40)
 		// The same two batches, the lines in opposite order.
-		first := r.readyOrder(t, []ordersports.LineItemDto{line(px, skuX), line(py, skuY)}, []string{bx, by})
-		second := r.readyOrder(t, []ordersports.LineItemDto{line(py, skuY), line(px, skuX)}, []string{bx, by})
+		first := r.readyOrder(t, []ordersports.QuotationLineRequest{line(px, skuX), line(py, skuY)}, []string{bx, by})
+		second := r.readyOrder(t, []ordersports.QuotationLineRequest{line(py, skuY), line(px, skuX)}, []string{bx, by})
 		// The database may hand both orders their batches in the same order, so the first look
 		// is directed: ascending for one order, descending for the other. Without the id sort in
 		// the lock routine the two transactions take the two locks in opposite orders and

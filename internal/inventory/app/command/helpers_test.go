@@ -89,6 +89,12 @@ func seedBatch(t *testing.T, repo *batchtest.FakeRepository, p *product.Product,
 // stocks it via an Inbound movement (so FEFO ordering + available are testable).
 func seedBatchExpiryStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor membership.ID, batchNumber string, expiry time.Time, qty int64) *batch.Batch {
 	t.Helper()
+	return seedBatchExpiryMrpStock(t, repo, p, actor, batchNumber, expiry, 25000, qty)
+}
+
+// seedBatchExpiryMrpStock seeds a batch with the given expiry and printed MRP carrying qty on-hand.
+func seedBatchExpiryMrpStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor membership.ID, batchNumber string, expiry time.Time, mrpPaise, qty int64) *batch.Batch {
+	t.Helper()
 	mfg := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	b, err := batch.New(
 		batch.ID(ids.NewV7().String()),
@@ -99,8 +105,8 @@ func seedBatchExpiryStock(t *testing.T, repo *batchtest.FakeRepository, p *produ
 			ExpiryDate:                 expiry,
 			ManufacturerName:           "Acme",
 			ManufacturingLicenceNumber: "ML-1",
-			MRPPaise:                   25000,
-			PurchasePricePaise:         18000,
+			MRPPaise:                   mrpPaise,
+			PurchasePricePaise:         min(18000, mrpPaise),
 		},
 		fixedNow,
 	)

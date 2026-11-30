@@ -166,7 +166,15 @@ var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resol
 	todayBatchesHeld: func(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
 		return stockRow(kind, homefacts.AlertBatchHeld, "held", clk, g)
 	},
-	todayPermissions: permissionRow,
+	todayPermissions: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		return approvalKindRow(kind, "", g)
+	},
+	todayDiscounts: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		return approvalKindRow(kind, homefacts.ApprovalKindDiscountOverride, g)
+	},
+	todayWriteOffs: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		return approvalKindRow(kind, homefacts.ApprovalKindWriteOff, g)
+	},
 	todayTargetsToSet: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
 		if g.toSet == 0 {
 			return Row{}, false
@@ -228,12 +236,15 @@ func lateDeliveryRow(kind string, clk clock, g gathered, nm resolved) (Row, bool
 	}}, true
 }
 
-func permissionRow(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
-	if g.approvals.Count == 0 || len(g.approvals.Oldest) == 0 {
+// approvalKindRow is the "today" row of one kind of request the caller may decide (approvalKind ""
+// is a permission request): its longest-waiting request's requester and document, and how many of
+// that kind wait. Each kind counts only itself (the counts were one sum before the approvals design).
+func approvalKindRow(kind, approvalKind string, g gathered) (Row, bool) {
+	k, ok := g.approvals.ByKind[approvalKind]
+	if !ok || k.Count == 0 {
 		return Row{}, false
 	}
-	r := g.approvals.Oldest[0]
-	return Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.RequesterName, Items: new(g.approvals.Count)}}, true
+	return Row{ID: k.Oldest.ID, Kind: kind, Subject: Subject{Name: k.Oldest.RequesterName, Ref: k.Oldest.Ref, Items: new(k.Count)}}, true
 }
 
 // queueRow is the row of an order queue: its oldest order, how long it has waited, how many wait.

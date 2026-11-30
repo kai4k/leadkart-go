@@ -29,21 +29,25 @@ type Kind string
 const (
 	KindQuotation  Kind = "quotation"
 	KindSalesOrder Kind = "sales_order"
+	// KindWriteOff numbers the non-GST write-off vouchers (WO-0001); never a fiscal series.
+	KindWriteOff Kind = "write_off"
 )
 
 // String returns the wire form.
 func (k Kind) String() string { return string(k) }
 
 // IsValid reports whether k is a known kind.
-func (k Kind) IsValid() bool { return k == KindQuotation || k == KindSalesOrder }
+func (k Kind) IsValid() bool { return k == KindQuotation || k == KindSalesOrder || k == KindWriteOff }
 
-// Prefix is the short display prefix: QT for a quotation, SO for a sales order.
+// Prefix is the short display prefix: QT for a quotation, SO for a sales order, WO for a write-off.
 func (k Kind) Prefix() string {
 	switch k {
 	case KindQuotation:
 		return "QT"
 	case KindSalesOrder:
 		return "SO"
+	case KindWriteOff:
+		return "WO"
 	}
 	return ""
 }

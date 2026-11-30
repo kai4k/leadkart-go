@@ -3,6 +3,7 @@ package command
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -23,7 +24,21 @@ import (
 type ReserveLine struct {
 	ProductID product.ID
 	Quantity  int64
+	// UnitSalePaise is the highest rate the order sells this product at (0 = not given). DPCO: a
+	// pack is never sold above its printed MRP, so only batches whose MRP is at least this rate
+	// may be allocated; FEFO order is kept among them.
+	UnitSalePaise int64
 }
+
+// mayAllocate is the DPCO rule at the point stock is allocated: the batch's printed MRP covers the
+// line's sale rate.
+func (l ReserveLine) mayAllocate(b *batch.Batch) bool {
+	return l.UnitSalePaise <= 0 || b.MRPPaise() >= l.UnitSalePaise
+}
+
+// ErrSaleAboveMrp is an allocation of a batch whose printed MRP is below the line's sale rate
+// (DPCO): refused; the redelivery plans again without that batch.
+var ErrSaleAboveMrp = errors.New("inventory: sale rate above the batch's printed MRP")
 
 // ReserveOrderStockCommand soft-commits FEFO stock to a confirmed order under
 // the true-hold model (ADR 0063 §4). OrderID is the opaque cross-module order
@@ -78,11 +93,13 @@ func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, mo
 	}
 }
 
-// allocation is one planned reservation: take Quantity from BatchID (of Product).
+// allocation is one planned reservation: take Quantity from BatchID (of Product), for a line sold
+// at unitSalePaise.
 type allocation struct {
-	productID product.ID
-	batchID   batch.ID
-	quantity  int64
+	productID     product.ID
+	batchID       batch.ID
+	quantity      int64
+	unitSalePaise int64
 }
 
 // Handle reserves stock for the order. See [ReserveOrderStockResult].
@@ -132,7 +149,9 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 // plan computes the FEFO allocation for every line. Reads (no lock) outside the
 // reservation tx; the in-tx ApplyMovement guard re-validates against locked
 // state, so a TOCTOU race rolls back and redelivery re-plans. Returns either a
-// full plan (shortfalls empty) or the shortfalls (plan ignored).
+// full plan (shortfalls empty) or the shortfalls (plan ignored). A batch whose
+// printed MRP is below the line's sale rate is never allocated (DPCO): its units
+// do not count as available, so a line only such stock could fill is a shortfall.
 func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStockCommand, w sellability.Window) ([]allocation, []integrationevents.ReservationShortfall, error) {
 	var plan []allocation
 	var shortfalls []integrationevents.ReservationShortfall
@@ -147,13 +166,16 @@ func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStoc
 		remaining := line.Quantity
 		var available int64
 		for _, b := range fefo {
+			if !line.mayAllocate(b) {
+				continue
+			}
 			avail := b.AvailableQuantity()
 			available += avail
 			if remaining == 0 || avail <= 0 {
 				continue
 			}
 			take := min(remaining, avail)
-			plan = append(plan, allocation{productID: line.ProductID, batchID: b.ID(), quantity: take})
+			plan = append(plan, allocation{productID: line.ProductID, batchID: b.ID(), quantity: take, unitSalePaise: line.UnitSalePaise})
 			remaining -= take
 		}
 		if remaining > 0 {
@@ -197,6 +219,10 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 			updErr := h.batches.UpdateByID(ctx, cmd.TenantID, a.batchID, func(b *batch.Batch) (bool, error) {
 				if !w.IsSellable(b.ExpiryDate()) {
 					return false, fmt.Errorf("%w: batch %s is no longer sellable", batch.ErrExpired, a.batchID)
+				}
+				// DPCO, re-checked on the locked row: the printed MRP covers the sale rate.
+				if !(ReserveLine{UnitSalePaise: a.unitSalePaise}).mayAllocate(b) {
+					return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, b.MRPPaise(), a.unitSalePaise)
 				}
 				if merr := b.ApplyMovement(batch.MovementReservation, a.quantity, now, today); merr != nil {
 					return false, merr

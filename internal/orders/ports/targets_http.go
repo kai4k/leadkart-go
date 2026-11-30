@@ -30,7 +30,6 @@ const (
 	errCodeVersionConflict   = "target_version_conflict"
 	errCodeMemberNotEligible = "member_not_eligible"
 	errCodePeriodLocked      = "period_locked"
-	errCodeProductInactive   = "product_inactive"
 	errCodeSelfModification  = "self_modification_forbidden"
 	errCodeTooManyPlans      = "too_many_plans"
 	errCodeTooManyPeriods    = "too_many_periods"

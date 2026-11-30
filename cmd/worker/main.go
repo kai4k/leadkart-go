@@ -438,6 +438,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	// resolved through an Identity read bound here (Notifications cannot read the identity schema).
 	notificationsStockAlertSub := notificationssubscribers.NewStockAlertSubscriber(notificationsCreate,
 		stockAlertRecipients{holders: adapters.NewPermissionHolderReader(pool, tx)}, logger)
+	// Discount and write-off approvals (design 2026-11-29): a new request goes to the nearest member
+	// above the requester who may decide it (the reporting tree walked up, the holders of the kind's
+	// approving permission with their ranks, the company's limits); a decision goes to the requester.
+	notificationsApprovalSub := notificationssubscribers.NewApprovalSubscriber(notificationsCreate, bridges.Approvers{
+		Tree: reminderTree, Holders: adapters.NewPermissionHolderReader(pool, tx), Policy: ordersPolicyReplica,
+	}, logger)
 
 	router, err := messaging.NewRouter(messaging.Deps{
 		Subscriber:       pubsub,
@@ -478,7 +484,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
-	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub)...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)

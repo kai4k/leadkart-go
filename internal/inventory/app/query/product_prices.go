@@ -1,0 +1,82 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+)
+
+// MaxPricedProducts bounds one price read (a quotation's distinct products).
+const MaxPricedProducts = 200
+
+// ProductPrice is what the product master says one product sells for.
+type ProductPrice struct {
+	ProductID string
+	SKU       string
+	Name      string
+	Active    bool
+	// MrpPaise is the lowest printed MRP among the product's sellable batches (free units, an
+	// expiry the company may still sell): the batches FEFO may allocate, so a rate at most this
+	// MRP is at most the MRP of any pack that can ship (DPCO). 0 when the product has none.
+	MrpPaise             int64
+	DefaultSaleRatePaise int64
+	GstRateBps           int32
+}
+
+// ProductPriceReader reads the prices of a set of products in one statement; minSellable is the
+// one expiry bound (a batch is sellable exactly when its expiry is on or after it).
+type ProductPriceReader interface {
+	ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string, minSellable time.Time) ([]ProductPrice, error)
+}
+
+// ProductPricesHandler answers Orders' pricing question: the composition root binds Orders'
+// catalogue port to it, so every price on a quotation line comes from the product master.
+type ProductPricesHandler struct {
+	reader ProductPriceReader
+	window sellability.Resolver
+}
+
+// NewProductPricesHandler wires the handler. window resolves the company's expiry bound, the same
+// one FEFO allocation applies.
+func NewProductPricesHandler(reader ProductPriceReader, window sellability.Resolver) ProductPricesHandler {
+	if reader == nil {
+		panic("query: NewProductPricesHandler reader required")
+	}
+	return ProductPricesHandler{reader: reader, window: window}
+}
+
+// ProductPricesQuery names the products to price.
+type ProductPricesQuery struct {
+	TenantID   tenant.ID
+	ProductIDs []string
+}
+
+// Handle returns the price of each product the company has; an unknown id is absent.
+func (h ProductPricesHandler) Handle(ctx context.Context, q ProductPricesQuery) (map[string]ProductPrice, error) {
+	if q.TenantID.IsZero() {
+		return nil, errors.New("product prices: tenant id required")
+	}
+	if len(q.ProductIDs) > MaxPricedProducts {
+		return nil, fmt.Errorf("product prices: at most %d products (got %d)", MaxPricedProducts, len(q.ProductIDs))
+	}
+	out := make(map[string]ProductPrice, len(q.ProductIDs))
+	if len(q.ProductIDs) == 0 {
+		return out, nil
+	}
+	w, err := h.window.Resolve(ctx, q.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("product prices: %w", err)
+	}
+	rows, err := h.reader.ProductPrices(ctx, q.TenantID, q.ProductIDs, w.MinSellable)
+	if err != nil {
+		return nil, fmt.Errorf("product prices: %w", err)
+	}
+	for _, p := range rows {
+		out[p.ProductID] = p
+	}
+	return out, nil
+}

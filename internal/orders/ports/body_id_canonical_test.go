@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -20,7 +21,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -46,17 +49,34 @@ type bodyIDWorld struct {
 
 func newBodyIDWorld() *bodyIDWorld {
 	repo := quotationtest.NewFakeRepository()
+	approvals := approvaltest.NewFakeRepository()
+	catalog, policy := quotationtest.NewFakeCatalog(), quotationtest.Policy{}
 	now := func() time.Time { return time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC) }
 	return &bodyIDWorld{
 		tid:  uuid.NewString(),
 		repo: repo,
 		app: app.Application{Leads: knownLeadSource{unusedLeadSource{}}, Commands: app.Commands{
-			CreateQuotation: command.NewCreateQuotationHandler(inlineUoW{}, repo, documentnumbertest.NewFakeAllocator(), now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
-			ReviseQuotation: command.NewReviseQuotationHandler(repo, now),
+			CreateQuotation: command.NewCreateQuotationHandler(inlineUoW{}, repo, documentnumbertest.NewFakeAllocator(), catalog, policy, now, func() quotation.ID { return quotation.ID(uuid.NewString()) }),
+			ReviseQuotation: command.NewReviseQuotationHandler(inlineUoW{}, repo, approvals, catalog, policy, now),
 		}, Queries: app.Queries{
-			GetQuotation: query.NewGetQuotationHandler(repo, unusedLeadSource{}),
+			GetQuotation:      query.NewGetQuotationHandler(repo, unusedLeadSource{}),
+			QuotationDiscount: query.NewQuotationDiscountHandler(query.NewApprovalReads(approvals, decide.New(noTeam{}, policy), noNames{})),
 		}},
 	}
+}
+
+// noTeam is a reporting tree where nobody reports to anybody.
+type noTeam struct{}
+
+func (noTeam) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
+	return []hierarchy.Node{{ID: m, Active: true}}, nil
+}
+
+// noNames names nobody.
+type noNames struct{}
+
+func (noNames) MemberNames(context.Context, tenancy.ID, []string) (map[string]string, error) {
+	return map[string]string{}, nil
 }
 
 // knownLeadSource knows every lead id, for the create route that checks the lead exists (review G4
@@ -94,7 +114,81 @@ func (w *bodyIDWorld) post(t *testing.T, h http.Handler, body string, pathID str
 }
 
 func quotationBody(lead, product string) string {
-	return `{"customer_lead_id":"` + lead + `","items":[{"product_id":"` + product + `","sku":"SKU-1","quantity":2,"unit_sale_paise":1000,"gst_rate_bps":1200}]}`
+	return `{"customer_lead_id":"` + lead + `","items":[{"product_id":"` + product + `","quantity":2}]}`
+}
+
+// TestQuotationBody_AClientPriceIsRefused is the price-integrity guard: a line that carries its own
+// price, MRP, GST rate, SKU or description is a 400 and nothing is stored; the prices of a stored
+// line are the product master's, whatever the caller sent.
+func TestQuotationBody_AClientPriceIsRefused(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	lead, product := uuid.NewString(), uuid.NewString()
+	for field, extra := range map[string]string{
+		"unit_sale_paise": `"unit_sale_paise":1`,
+		"unit_mrp_paise":  `"unit_mrp_paise":999999`,
+		"list_rate_paise": `"list_rate_paise":1`,
+		"gst_rate_bps":    `"gst_rate_bps":0`,
+		"sku":             `"sku":"FAKE"`,
+		"description":     `"description":"free"`,
+	} {
+		w := newBodyIDWorld()
+		body := `{"customer_lead_id":"` + lead + `","items":[{"product_id":"` + product + `","quantity":2,` + extra + `}]}`
+		rec := w.post(t, handleCreateQuotation(log, w.app), body, "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), field) {
+			t.Errorf("create with %s: %d %s, want 400 naming the field", field, rec.Code, rec.Body.String())
+		}
+		if len(w.repo.Store) != 0 {
+			t.Errorf("create with %s stored a quotation", field)
+		}
+	}
+
+	w := newBodyIDWorld()
+	if rec := w.post(t, handleCreateQuotation(log, w.app), quotationBody(lead, product), ""); rec.Code != http.StatusCreated {
+		t.Fatalf("seed: %d %s", rec.Code, rec.Body.String())
+	}
+	var id quotation.ID
+	for k := range w.repo.Store {
+		id = k
+	}
+	rec := w.post(t, handleReviseQuotation(log, w.app), `{"items":[{"product_id":"`+product+`","quantity":1,"unit_sale_paise":1}]}`, id.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("revise with a price: %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if n := len(w.repo.Store[id].Revisions()); n != 1 {
+		t.Errorf("revise with a price appended a revision (%d)", n)
+	}
+	li := w.repo.Store[id].CurrentRevision().Items[0]
+	want := quotationtest.DefaultPrice(product)
+	if li.UnitSalePaise != want.DefaultSaleRatePaise || li.UnitMrpPaise != want.MrpPaise || li.GstRateBps != want.GstRateBps {
+		t.Errorf("stored line %+v, want the catalogue's prices %+v", li, want)
+	}
+}
+
+// TestQuotationBody_OneObjectOnly (APR-M14): the strict body is exactly one JSON object. A second
+// object or stray text after it is a 400 and nothing is stored; whitespace after it is fine.
+func TestQuotationBody_OneObjectOnly(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	lead, product := uuid.NewString(), uuid.NewString()
+	for name, tail := range map[string]string{
+		"a second object": `{"items":[{"product_id":"` + product + `","quantity":1,"unit_sale_paise":1}]}`,
+		"stray text":      `x`,
+		"a closing brace": `}`,
+	} {
+		w := newBodyIDWorld()
+		rec := w.post(t, handleCreateQuotation(log, w.app), quotationBody(lead, product)+tail, "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_body") {
+			t.Errorf("create with %s after the body: %d %s, want 400 invalid_body", name, rec.Code, rec.Body.String())
+		}
+		if len(w.repo.Store) != 0 {
+			t.Errorf("create with %s after the body stored a quotation", name)
+		}
+	}
+	w := newBodyIDWorld()
+	if rec := w.post(t, handleCreateQuotation(log, w.app), quotationBody(lead, product)+"\n  \n", ""); rec.Code != http.StatusCreated {
+		t.Errorf("trailing whitespace: %d %s, want 201", rec.Code, rec.Body.String())
+	}
 }
 
 func TestQuotationBodyIDs_MalformedIsA400AndNoCommandRuns(t *testing.T) {
@@ -124,7 +218,7 @@ func TestQuotationBodyIDs_MalformedIsA400AndNoCommandRuns(t *testing.T) {
 		for k := range w.repo.Store {
 			id = k
 		}
-		rec := w.post(t, handleReviseQuotation(log, w.app), `{"items":[{"product_id":"`+bad+`","sku":"SKU-1","quantity":1,"unit_sale_paise":1,"gst_rate_bps":0}]}`, id.String())
+		rec := w.post(t, handleReviseQuotation(log, w.app), `{"items":[{"product_id":"`+bad+`","quantity":1}]}`, id.String())
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("revise, bad product_id (%s): %d %s, want 400", name, rec.Code, rec.Body.String())
 		}
@@ -148,7 +242,7 @@ func TestQuotationBodyIDs_CanonicalValueReachesTheCommand(t *testing.T) {
 		t.Fatalf("create stored lead=%q product=%q, want canonical %q / %q", q.CustomerLeadID(), q.CurrentRevision().Items[0].ProductID, lead, product)
 	}
 	other := uuid.NewString()
-	rec = w.post(t, handleReviseQuotation(log, w.app), `{"items":[{"product_id":"`+strings.ToUpper(other)+`","sku":"SKU-2","quantity":1,"unit_sale_paise":5,"gst_rate_bps":0}]}`, q.ID().String())
+	rec = w.post(t, handleReviseQuotation(log, w.app), `{"items":[{"product_id":"`+strings.ToUpper(other)+`","quantity":1}]}`, q.ID().String())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("revise: %d %s", rec.Code, rec.Body.String())
 	}

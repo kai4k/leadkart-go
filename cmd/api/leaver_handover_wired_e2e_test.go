@@ -90,7 +90,7 @@ func startHandoverStack(t *testing.T, pool *pgxpool.Pool, running bool) *handove
 	handlers = append(handlers, crmsubscribers.Handlers(nil, nil, nil, hs.CRM)...)
 	handlers = append(handlers, taskssubscribers.Handlers(nil, nil, followLead, hs.Tasks)...)
 	handlers = append(handlers, notificationssubscribers.Handlers(notificationssubscribers.NewLeadAssignedSubscriber(create, log), nil, nil, nil, nil,
-		notificationssubscribers.NewMemberHandoverSubscriber(create, log), nil)...)
+		notificationssubscribers.NewMemberHandoverSubscriber(create, log), nil, nil)...)
 	handlers = append(handlers, cqrs.NewEventHandler("e2e.HandoverCompletions", func(_ context.Context, evt *identityevents.MemberHandoverCompletedV1) error {
 		v, _ := s.completions.LoadOrStore(evt.HandoverID, &atomic.Int32{})
 		v.(*atomic.Int32).Add(1)

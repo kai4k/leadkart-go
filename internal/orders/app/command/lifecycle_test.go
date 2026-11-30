@@ -12,8 +12,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
@@ -50,11 +52,26 @@ func invID() invoice.ID   { return invoice.ID(uuid.NewString()) }
 func cnID() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 func payID() payment.ID   { return payment.ID(uuid.NewString()) }
 
-func sampleItem() command.CreateQuotationLineItem {
-	return command.CreateQuotationLineItem{
-		ProductID: uuid.NewString(), SKU: "SKU-1", Description: "Item",
-		Quantity: 10, UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 1200,
-	}
+// sampleItem is a line the fake catalogue prices at quotationtest.DefaultPrice (MRP ₹100, list ₹90,
+// GST 12%): ten units, no discount.
+func sampleItem() command.QuotationLine {
+	return command.QuotationLine{ProductID: uuid.NewString(), Quantity: 10}
+}
+
+// newCreateQuote is the create handler over the fake catalogue and the default policy.
+func newCreateQuote(quotes quotation.Repository, numbers documentnumber.Allocator) command.CreateQuotationHandler {
+	return command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, quotationtest.NewFakeCatalog(), quotationtest.Policy{}, now, qID)
+}
+
+// newApproveQuote is the conversion handler with no approval requests, the default policy and
+// every customer lead unassigned (the order is credited to its creator).
+func newApproveQuote(quotes quotation.Repository, orders order.Repository, numbers documentnumber.Allocator) command.ApproveQuotationHandler {
+	return newApproveQuoteSelling(quotes, orders, numbers, noSellers)
+}
+
+// newApproveQuoteSelling is newApproveQuote with the given seller resolver.
+func newApproveQuoteSelling(quotes quotation.Repository, orders order.Repository, numbers documentnumber.Allocator, sellers command.SellerResolver) command.ApproveQuotationHandler {
+	return command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, approvaltest.NewFakeRepository(), numbers, quotationtest.Policy{}, sellers, now, oID)
 }
 
 // TestOrderFulfilmentLifecycle drives the full saga path through the command
@@ -77,15 +94,15 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 
 	// Create + approve quotation → order seeded.
 	numbers := documentnumbertest.NewFakeAllocator()
-	createQuote := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID)
+	createQuote := newCreateQuote(quotes, numbers)
 	customerLead := uuid.NewString()
 	quoteID, err := createQuote.Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: customerLead,
-		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
+		Items: []command.QuotationLine{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
 
-	approve := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, noSellers, now, oID)
+	approve := newApproveQuote(quotes, orders, numbers)
 	appr, err := approve.Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
@@ -166,15 +183,14 @@ func TestCancelOrder(t *testing.T) {
 	ctx := t.Context()
 	quotes := quotationtest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
-	uow := fakeUoW{}
 
 	numbers := documentnumbertest.NewFakeAllocator()
-	quoteID, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, qID).Handle(ctx, command.CreateQuotationCommand{
+	quoteID, err := newCreateQuote(quotes, numbers).Handle(ctx, command.CreateQuotationCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(),
-		Items: []command.CreateQuotationLineItem{sampleItem()}, CreatedByMembershipID: actor,
+		Items: []command.QuotationLine{sampleItem()}, CreatedByMembershipID: actor,
 	})
 	require.NoError(t, err)
-	appr, err := command.NewApproveQuotationHandler(uow, quotes, orders, numbers, noSellers, now, oID).Handle(ctx, command.ApproveQuotationCommand{
+	appr, err := newApproveQuote(quotes, orders, numbers).Handle(ctx, command.ApproveQuotationCommand{
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)

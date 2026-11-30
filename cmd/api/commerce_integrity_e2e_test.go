@@ -42,7 +42,7 @@ func errorCode(t *testing.T, body []byte) string {
 func ordersApprovedOrder(t *testing.T, f e2eFixture, tok string) string {
 	t.Helper()
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
-		CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems(),
+		CustomerLeadID: f.leadFor(t, tok), Items: ordersSampleItems(t, f, tok),
 	})
 	if resp.status != http.StatusCreated {
 		t.Fatalf("create quotation: status %d body %s", resp.status, resp.body)

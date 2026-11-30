@@ -26,6 +26,7 @@ func Handlers(
 	stockAlerts *StockAlertSubscriber,
 	memberHandover *MemberHandoverSubscriber,
 	targetSet *TargetSetSubscriber,
+	approvals *ApprovalSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if memberHandover != nil {
@@ -57,6 +58,9 @@ func Handlers(
 	}
 	if stockAlerts != nil {
 		handlers = append(handlers, StockAlertHandlers(stockAlerts)...)
+	}
+	if approvals != nil {
+		handlers = append(handlers, ApprovalHandlers(approvals)...)
 	}
 	return handlers
 }

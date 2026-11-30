@@ -20,6 +20,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"slices"
 	"strings"
@@ -247,6 +248,164 @@ func TestHierarchyReader_SubtreeAndEffectiveManager(t *testing.T) {
 			t.Errorf("a root's effective manager = %s, want the Company Owner %s", got, w.owner.MembershipID)
 		}
 	})
+}
+
+// The approvals decide rule (design 2026-11-29 §4.3) asks "is the decider an ancestor of the
+// requester in the reports-to chain?" and answers it with the decider's Subtree; the notification
+// of the nearest approver walks the requester's Ancestors. The two must be the same relation: for
+// every pair (x, r) of a tree with a leaver in the middle, a second root and another branch,
+// x is in Ancestors(r) exactly when r is in Subtree(x) and x is not r. Ancestors come nearest first
+// with Depth the number of hops, the member never among them.
+func TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
+	w := newHierarchyWorld(t)
+	tid := w.owner.TenantID
+	// owner -> a -> b -> c ; b -> d ; owner -> e ; r (a root of its own)
+	a, b, c, d, e, r := w.member(t, "a"), w.member(t, "b"), w.member(t, "c"), w.member(t, "d"), w.member(t, "e"), w.member(t, "r")
+	w.reportsTo(t, a, w.owner.MembershipID)
+	w.reportsTo(t, b, a)
+	w.reportsTo(t, c, b)
+	w.reportsTo(t, d, b)
+	w.reportsTo(t, e, w.owner.MembershipID)
+	w.leave(t, b) // a leaver in the middle stays in both walks (H4)
+	all := []string{w.owner.MembershipID, a, b, c, d, e, r}
+	ancestors := func(member string) []hierarchy.Node {
+		got, err := w.reader.Ancestors(t.Context(), tenancy.ID(tid), member)
+		if err != nil {
+			t.Fatalf("Ancestors(%s): %v", member, err)
+		}
+		return got
+	}
+	for _, x := range all {
+		below := byID(w.subtree(t, tid, x))
+		for _, req := range all {
+			up := byID(ancestors(req))
+			_, inSubtree := below[req]
+			_, isAncestor := up[x]
+			if want := inSubtree && x != req; isAncestor != want {
+				t.Errorf("x=%s r=%s: x in Ancestors(r) = %v, r in Subtree(x)\\{x} = %v", x, req, isAncestor, want)
+			}
+		}
+	}
+	got := ancestors(c)
+	if len(got) != 3 || got[0].ID != b || got[0].Depth != 1 || got[0].Active || got[1].ID != a || got[1].Depth != 2 || got[2].ID != w.owner.MembershipID || got[2].Depth != 3 {
+		t.Errorf("Ancestors(c) = %+v, want b (left, 1), a (2), the owner (3), nearest first", got)
+	}
+	if got := ancestors(r); len(got) != 0 {
+		t.Errorf("a root's ancestors = %+v, want none", got)
+	}
+	if got := ancestors(uuid.NewString()); len(got) != 0 {
+		t.Errorf("an unknown member's ancestors = %+v, want none", got)
+	}
+	other := w.f.registerAndLogin(t, "hieranc")
+	if got, err := w.reader.Ancestors(t.Context(), tenancy.ID(other.TenantID), c); err != nil || len(got) != 0 {
+		t.Errorf("another company reading c's ancestors = %+v (%v), want none", got, err)
+	}
+}
+
+// The upward walk over a cycle written around the trigger never answers the member themself and
+// reports the truncation (H9), as the downward walk does.
+func TestHierarchyReader_AncestorsOverACycleExcludeTheMemberAndReport(t *testing.T) {
+	w := newHierarchyWorld(t)
+	tid := w.owner.TenantID
+	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
+	w.reportsTo(t, x, w.owner.MembershipID)
+	w.reportsTo(t, y, x)
+	w.reportsTo(t, z, y)
+	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.reportsTo(t, x, z) // x -> z -> y -> x
+	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+	before := w.truncations(t)
+	got, err := w.reader.Ancestors(t.Context(), tenancy.ID(tid), x)
+	if err != nil {
+		t.Fatalf("Ancestors over a cycle: %v", err)
+	}
+	if ids := hierarchy.IDs(got); !slices.Equal(ids, []string{z, y}) {
+		t.Errorf("ancestors of x on the cycle = %v, want [z y] (never x)", ids)
+	}
+	if after := w.truncations(t); after <= before {
+		t.Errorf("walk_truncated counter = %d, want it raised past %d", after, before)
+	}
+}
+
+// The plan gate of the upward walk (no N+1, no table scan): over a 5,000-member company with
+// statistics, both the custom and the generic plan read identity.tenant_memberships by unique-key
+// probes on the member id only: every scan of the table is an Index Scan whose condition fixes the
+// id, on a unique index that leads with id (read from the catalogue, not pinned by name: the start
+// row's tenant_id AND id may be served by either unique key, equally well, APR-M7), and the plan
+// has no Seq Scan and no Hash Join (no read of the company's members as a set).
+func TestHierarchyReader_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
+	w := newHierarchyWorld(t)
+	root := w.seedBigTree(t, 5000)
+	nodes := w.subtree(t, w.owner.TenantID, root)
+	deepest := nodes[len(nodes)-1] // ordered by depth: a leaf of the deepest level
+	if got, err := w.reader.Ancestors(t.Context(), tenancy.ID(w.owner.TenantID), deepest.ID); err != nil || len(got) != deepest.Depth {
+		t.Fatalf("Ancestors of a depth-%d leaf = %d nodes (%v), want %d", deepest.Depth, len(got), err, deepest.Depth)
+	}
+	// the unique indexes of identity.tenant_memberships whose first column is id
+	idKeys := map[string]bool{}
+	rows, err := w.f.Pool.Query(t.Context(), `
+		SELECT c.relname
+		FROM   pg_index i
+		JOIN   pg_class c ON c.oid = i.indexrelid
+		JOIN   pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+		WHERE  i.indrelid = 'identity.tenant_memberships'::regclass AND i.indisunique AND a.attname = 'id'`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		idKeys[name] = true
+	}
+	require.NoError(t, rows.Err())
+	require.NotEmpty(t, idKeys)
+
+	st := pgtest.Statement{SQL: hierarchypg.AncestorsSQL}
+	args := []any{w.owner.TenantID, deepest.ID, int32(hierarchy.MaxReportingDepth)}
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, args...) },
+		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
+	} {
+		var got string
+		err := pg.NewTransactor(w.f.Pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(_ context.Context, tx pgx.Tx) error {
+			var perr error
+			got, perr = plan(tx)
+			return perr
+		})
+		require.NoError(t, err)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan of the ancestors walk scans the table:\n%s", mode, got)
+		require.NotContains(t, got, `"Node Type": "Hash Join"`, "%s plan of the ancestors walk hashes a set of members:\n%s", mode, got)
+		var plans []struct {
+			Plan planNode `json:"Plan"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(got), &plans))
+		require.NotEmpty(t, plans)
+		scans := 0
+		plans[0].Plan.walk(func(n planNode) {
+			if n.Relation != "tenant_memberships" {
+				return
+			}
+			scans++
+			require.Equal(t, "Index Scan", n.NodeType, "%s plan reads tenant_memberships other than by an index probe:\n%s", mode, got)
+			require.True(t, idKeys[n.IndexName], "%s plan reads tenant_memberships through %q, not a unique key on id %v:\n%s", mode, n.IndexName, idKeys, got)
+			require.Regexp(t, `\bid = `, n.IndexCond, "%s plan's probe of tenant_memberships does not fix the id:\n%s", mode, got)
+		})
+		require.Positive(t, scans, "%s plan never reads tenant_memberships:\n%s", mode, got)
+	}
+}
+
+// planNode is the part of an EXPLAIN (FORMAT JSON) node the gate reads.
+type planNode struct {
+	NodeType  string     `json:"Node Type"`
+	Relation  string     `json:"Relation Name"`
+	IndexName string     `json:"Index Name"`
+	IndexCond string     `json:"Index Cond"`
+	Plans     []planNode `json:"Plans"`
+}
+
+func (n planNode) walk(visit func(planNode)) {
+	visit(n)
+	for _, c := range n.Plans {
+		c.walk(visit)
+	}
 }
 
 // H-6, H-7, H-8: the guards. The trigger is the second line of defence; the read must still

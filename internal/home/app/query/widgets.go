@@ -163,11 +163,16 @@ type Approvals struct {
 	Items       []ApprovalItem `json:"items"`
 }
 
-// ApprovalItem is one request; only permission requests exist in Go.
+// ApprovalItem is one request: a permission request, a discount override (its discount and the
+// requester's limit, in percent) or a write-off (its amount), the last two with their document number.
 type ApprovalItem struct {
-	ID            string `json:"id"`
-	Kind          string `json:"kind"`
-	RequesterName string `json:"requester_name"`
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	RequesterName string   `json:"requester_name"`
+	Ref           string   `json:"ref,omitzero"`
+	DetailPct     *float64 `json:"detail_pct,omitzero"`
+	LimitPct      *float64 `json:"limit_pct,omitzero"`
+	AmountPaise   *int64   `json:"amount_paise,omitzero"`
 }
 
 // TopProducts is the month's best sellers.

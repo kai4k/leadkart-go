@@ -304,6 +304,74 @@ func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) er
 	return err
 }
 
+const listProductPrices = `-- name: ListProductPrices :many
+SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
+       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise
+FROM   inventory.products p
+LEFT   JOIN LATERAL (
+           SELECT min(sb.mrp_paise) AS mrp_paise
+           FROM   inventory.batches sb
+           WHERE  sb.tenant_id   = p.tenant_id
+           AND    sb.product_id  = p.id
+           AND    sb.expiry_date >= $1::date
+           AND    sb.quantity_on_hand - sb.quantity_reserved - sb.quantity_quarantined > 0
+       ) b ON true
+WHERE  p.tenant_id = $2
+AND    p.id = ANY($3::uuid[])
+`
+
+type ListProductPricesParams struct {
+	MinSellable pgtype.Date
+	TenantID    pgtype.UUID
+	Ids         []pgtype.UUID
+}
+
+type ListProductPricesRow struct {
+	ID                   pgtype.UUID
+	Sku                  string
+	Name                 string
+	IsActive             bool
+	GstRateBps           int32
+	DefaultSaleRatePaise int64
+	MrpPaise             int64
+}
+
+// What the product master says each product sells for, for Orders' quotation pricing (price
+// integrity: a quotation line's prices come from here, never from the caller). One statement for
+// the whole quote. mrp_paise is the LOWEST printed MRP among the product's sellable batches — the
+// batches FEFO may allocate: free units (on hand less reserved less quarantined) and an expiry on
+// or after min_sellable, the one expiry bound (common/expiry.MinSellableExpiry) — so a rate that
+// passes "sale <= MRP" here is at most the MRP of any pack that can ship (DPCO). 0 when the product
+// has no sellable batch. The lateral is one product's batches through idx_batches_product
+// (product_id, then expiry_date bounded below by min_sellable); MIN needs no order.
+func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesParams) ([]ListProductPricesRow, error) {
+	rows, err := q.db.Query(ctx, listProductPrices, arg.MinSellable, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductPricesRow
+	for rows.Next() {
+		var i ListProductPricesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Sku,
+			&i.Name,
+			&i.IsActive,
+			&i.GstRateBps,
+			&i.DefaultSaleRatePaise,
+			&i.MrpPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductStockPage = `-- name: ListProductStockPage :many
 SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
        p.gst_rate_bps, p.manufacturer, p.is_active, p.created_at, p.updated_at,
