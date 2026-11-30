@@ -21,6 +21,11 @@ import (
 // 409 no_invoice.
 var ErrInvoiceNotFound = errors.New("orders: the order has no invoice")
 
+// ErrWriteOffOutlived is an approval of a write-off request whose amount is no longer outstanding (a
+// payment or a credit note came in while it waited). The request is superseded in the same
+// decision, so it leaves every decide box; nothing is written off. Map to 409 write_off_outlived.
+var ErrWriteOffOutlived = errors.New("orders: the balance the write-off was asked against is no longer outstanding; the request is closed")
+
 // BalanceReader answers what an order's invoice still owes (the receivables projection's
 // outstanding), read through the transaction on ctx after the caller took the order lock. An order
 // with no invoice answers [ErrInvoiceNotFound].
@@ -354,6 +359,7 @@ func (h DecideApprovalHandler) Handle(ctx context.Context, cmd DecideApprovalCom
 		return fmt.Errorf("orders decide_approval: %w", approval.ErrNotFound)
 	}
 	now := h.now().UTC()
+	outlived := false
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		return h.approvals.UpdateByID(ctx, cmd.TenantID, cmd.RequestID, func(r *approval.Request) (bool, error) {
 			switch cmd.Action {
@@ -362,13 +368,23 @@ func (h DecideApprovalHandler) Handle(ctx context.Context, cmd DecideApprovalCom
 			case ActionReject:
 				return true, r.Reject(d, cmd.Reason, now)
 			case ActionApprove:
-				return true, h.approve(ctx, cmd.TenantID, r, d, now)
+				err := h.approve(ctx, cmd.TenantID, r, d, now)
+				// A write-off whose balance was settled while it waited outlived its reason: the
+				// decider (already checked) closes it instead of leaving it pending forever.
+				if r.Kind() == approval.KindWriteOff && errors.Is(err, writeoff.ErrExceedsOutstanding) {
+					outlived = r.Supersede(now)
+					return outlived, nil
+				}
+				return true, err
 			}
 			return false, fmt.Errorf("%w: action %q", approval.ErrInvalid, cmd.Action)
 		})
 	})
 	if err != nil {
 		return fmt.Errorf("orders decide_approval: %w", err)
+	}
+	if outlived {
+		return fmt.Errorf("orders decide_approval: %w", ErrWriteOffOutlived)
 	}
 	return nil
 }

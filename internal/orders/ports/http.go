@@ -38,6 +38,7 @@ import (
 //
 //	POST quotations                          create draft (quotations.manage)
 //	GET  quotations                          list         (quotations.read)
+//	GET  quotations/pricing-rules            the caller's own pricing rules (quotations.manage)
 //	GET  quotations/{quotationId}            read         (quotations.read)
 //	POST quotations/{quotationId}/revise     revise       (quotations.manage)
 //	POST quotations/{quotationId}/approve    approve+seed order (quotations.manage)
@@ -57,9 +58,10 @@ import (
 //	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
 //	POST orders/{orderId}/write-offs         write off, or ask for it  (write_offs.manage)
 //	GET  orders/{orderId}/write-offs         an order's write-offs     (invoices.read)
-//	GET  approvals?box=to_decide|mine&kind=  a box of requests         (any approvals permission; the rule filters)
-//	GET  approvals/{approvalId}              one request               (any approvals permission; the rule decides)
-//	POST approvals/{approvalId}/approve|reject|cancel                  (any approvals permission; the rule decides)
+//	GET  approvals?box=to_decide|mine&kind=  a box of requests         (any approvals or Orders read permission; the rule filters)
+//	GET  approvals/{approvalId}              one request               (any approvals or Orders read permission; the rule decides)
+//	POST approvals/{approvalId}/approve|reject                         (any approvals permission; the rule decides)
+//	POST approvals/{approvalId}/cancel       withdraw your own         (any approvals or Orders read permission; the requester only)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -74,6 +76,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 
 	mux.Handle("POST /api/v1/orders/quotations", quoteManage(handleCreateQuotation(log, a)))
 	mux.Handle("GET /api/v1/orders/quotations", quoteRead(handleListQuotations(log, a)))
+	mux.Handle("GET /api/v1/orders/quotations/pricing-rules", quoteManage(handleQuotationPricingRules(log, a)))
 	mux.Handle("GET /api/v1/orders/quotations/{quotationId}", quoteRead(handleGetQuotation(log, a)))
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/revise", quoteManage(handleReviseQuotation(log, a)))
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/approve", quoteManage(handleApproveQuotation(log, a)))
@@ -101,14 +104,21 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	writeOffsManage := authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Manage)
 	approvals := authn.RequireAnyPermission(verifier, stampValidator,
 		p.Quotations.Manage, p.WriteOffs.Manage, p.Discounts.Approve, p.WriteOffs.Approve)
+	// A requester's own reads and their withdraw are reachable with any Orders permission as well
+	// (APR-M13): a member who asked and has since lost both asking permissions (a move to a
+	// read-only role) can still see and take back their own pending request. The rule still
+	// decides: only the requester withdraws, and a member below the decide rule sees only their own.
+	ownApprovals := authn.RequireAnyPermission(verifier, stampValidator,
+		p.Quotations.Manage, p.WriteOffs.Manage, p.Discounts.Approve, p.WriteOffs.Approve,
+		p.Quotations.Read, p.Orders.Read, p.Invoices.Read)
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/discount-approvals", quoteManage(handleRequestDiscountApproval(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/write-offs", writeOffsManage(handlePostWriteOff(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/write-offs", invoiceRead(handleListWriteOffs(log, a)))
-	mux.Handle("GET /api/v1/orders/approvals", authn.RejectTenantScope(approvals(handleListApprovals(log, a))))
-	mux.Handle("GET /api/v1/orders/approvals/{approvalId}", authn.RejectTenantScope(approvals(handleGetApproval(log, a))))
+	mux.Handle("GET /api/v1/orders/approvals", authn.RejectTenantScope(ownApprovals(handleListApprovals(log, a))))
+	mux.Handle("GET /api/v1/orders/approvals/{approvalId}", authn.RejectTenantScope(ownApprovals(handleGetApproval(log, a))))
 	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/approve", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionApprove))))
 	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/reject", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionReject))))
-	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/cancel", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionWithdraw))))
+	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/cancel", authn.RejectTenantScope(ownApprovals(handleDecideApproval(log, a, command.ActionWithdraw))))
 }
 
 // handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the

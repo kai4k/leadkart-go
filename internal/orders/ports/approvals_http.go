@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
@@ -58,6 +59,7 @@ func mapApproval(w http.ResponseWriter, log *slog.Logger, r *http.Request, err e
 		{writeoff.ErrExceedsOutstanding, answer{http.StatusUnprocessableEntity, errCodeExceedsOutstanding}},
 		{writeoff.ErrTooMany, answer{http.StatusUnprocessableEntity, errCodeWriteOffLimitReached}},
 		{command.ErrInvoiceNotFound, answer{http.StatusConflict, errCodeNoInvoice}},
+		{command.ErrWriteOffOutlived, answer{http.StatusConflict, errCodeWriteOffOutlived}},
 		{quotation.ErrNotFound, answer{http.StatusNotFound, errCodeQuotationNotFound}},
 		{quotation.ErrInvalidTransition, answer{http.StatusConflict, errCodeInvalidTransition}},
 		{approval.ErrInvalid, answer{http.StatusUnprocessableEntity, errCodeApprovalInvalid}},
@@ -231,6 +233,28 @@ func readApprovalDto(r *http.Request, a app.Application, tid tenant.ID, id appro
 		return ApprovalDto{}, err
 	}
 	return approvalToDto(*v), nil
+}
+
+// handleQuotationPricingRules is GET /orders/quotations/pricing-rules: the caller's own limit, the
+// company's discount switch and cap, and whether a typed rate is taken from them (APR-I8).
+func handleQuotationPricingRules(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		v, err := a.Queries.PricingRules.Handle(r.Context(), query.PricingRulesQuery{
+			TenantID: tid, Caller: CallerOf(r),
+			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
+		})
+		if err != nil {
+			internal(w, log, r, "quotation pricing rules", err)
+			return
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, QuotationPricingRulesDto{
+			LimitBps: v.LimitBps, DiscountEnabled: v.DiscountEnabled, CapBps: v.CapBps, RateOverrideAllowed: v.RateOverrideAllowed,
+		})
+	})
 }
 
 func handleGetApproval(log *slog.Logger, a app.Application) http.Handler {

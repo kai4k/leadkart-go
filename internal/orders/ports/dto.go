@@ -75,7 +75,21 @@ type QuotationDiscountApprovalDto struct {
 	DecisionReason string `json:"decision_reason,omitzero"`
 }
 
-// RequestDiscountApprovalRequest is the body for POST /quotations/{id}/discount-approval.
+// QuotationPricingRulesDto is GET /orders/quotations/pricing-rules: the caller's own pricing rules,
+// so the quote editor shows each line's discount against the caller's limit on a new quote and offers
+// a typed rate only where it is taken.
+type QuotationPricingRulesDto struct {
+	// LimitBps is the largest line discount the caller may convert without an approval.
+	LimitBps int32 `json:"limit_bps"`
+	// DiscountEnabled is the company's discount switch.
+	DiscountEnabled bool `json:"discount_enabled"`
+	// CapBps is the company's cap, which no approval lifts.
+	CapBps int32 `json:"cap_bps"`
+	// RateOverrideAllowed: the company takes a typed rate and the caller may type one.
+	RateOverrideAllowed bool `json:"rate_override_allowed"`
+}
+
+// RequestDiscountApprovalRequest is the body for POST /quotations/{id}/discount-approvals.
 type RequestDiscountApprovalRequest struct {
 	Reason string `json:"reason"`
 }

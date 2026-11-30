@@ -67,6 +67,8 @@ type Queries struct {
 	GetApproval              query.GetApprovalHandler
 	OldestDecidableApprovals query.OldestDecidableApprovalsHandler
 	QuotationDiscount        query.QuotationDiscountHandler
+	// PricingRules is the caller's own pricing rules for the quote editor.
+	PricingRules query.PricingRulesHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 }

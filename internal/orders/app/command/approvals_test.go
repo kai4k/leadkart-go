@@ -468,7 +468,23 @@ func TestWriteOffs(t *testing.T) {
 		require.NoError(t, err)
 		w.balances.Billed = 4000 // a payment came in meanwhile
 		w2 := *w
-		require.ErrorIs(t, w2.decide(approval.ID(res.ID), caller(accManager, 20, approval.KindWriteOff), command.ActionApprove, ""), writeoff.ErrExceedsOutstanding)
+		// the request outlived its reason: the approver's decision closes it (APR-M13)
+		require.ErrorIs(t, w2.decide(approval.ID(res.ID), caller(accManager, 20, approval.KindWriteOff), command.ActionApprove, ""), command.ErrWriteOffOutlived)
+		r, _ := w.approvals.GetByID(t.Context(), w.tid, approval.ID(res.ID))
+		require.Equal(t, approval.StateSuperseded, r.State(), "it leaves every decide box")
+		require.Zero(t, w.writeOffs.TotalFor(oid.String()), "nothing is written off")
+	})
+	t.Run("only a decider may close an outlived request", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		oid := w.order()
+		res, err := w.writeOff(oid, 4500, caller(accExec, 50))
+		require.NoError(t, err)
+		w.balances.Billed = 4000
+		w2 := *w
+		require.ErrorIs(t, w2.decide(approval.ID(res.ID), caller(accManager, 20), command.ActionApprove, ""), approval.ErrNotFound, "no approving permission: not theirs to see")
+		r, _ := w.approvals.GetByID(t.Context(), w.tid, approval.ID(res.ID))
+		require.Equal(t, approval.StatePending, r.State())
 	})
 	t.Run("nothing is owed before the invoice", func(t *testing.T) {
 		t.Parallel()

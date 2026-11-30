@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -233,6 +234,53 @@ func TestE2E_Approvals_ConvertingByActingEmptiesTheBox(t *testing.T) {
 		t.Fatalf("the rep's request after the conversion: %d %s, want superseded", g.status, g.body)
 	}
 	wantCode(t, "approve after the conversion", w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/approvals/"+created.ID+"/approve", w.leadTok, nil), http.StatusConflict, "invalid_state_transition")
+}
+
+// TestE2E_Approvals_PricingRules (APR-I8): a new quote's editor reads the caller's own limit and
+// whether a typed rate is taken from them: the rep's 5% and no typed rate, the lead's 8% and a typed
+// rate; a member who cannot quote is refused.
+func TestE2E_Approvals_PricingRules(t *testing.T) {
+	w := newApprovalsWorld(t)
+	read := func(tok string) ordersports.QuotationPricingRulesDto {
+		t.Helper()
+		r := w.f.authedJSON(t, http.MethodGet, w.quotes+"/pricing-rules", tok, nil)
+		var v ordersports.QuotationPricingRulesDto
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &v) != nil {
+			t.Fatalf("pricing rules: %d %s", r.status, r.body)
+		}
+		return v
+	}
+	if v := read(w.repTok); v.LimitBps != 500 || !v.DiscountEnabled || v.RateOverrideAllowed || v.CapBps < 500 {
+		t.Fatalf("the rep's rules %+v, want 5%%, discounts on, no typed rate", v)
+	}
+	if v := read(w.leadTok); v.LimitBps != 800 || !v.RateOverrideAllowed {
+		t.Fatalf("the lead's rules %+v, want 8%% and a typed rate", v)
+	}
+	nobody := w.f.createMember(t, w.owner, "nobody")
+	wantCode(t, "a member who cannot quote", w.f.authedJSON(t, http.MethodGet, w.quotes+"/pricing-rules", w.f.loginToken(t, nobody.email, nobody.password), nil), http.StatusForbidden, "")
+}
+
+// TestE2E_Approvals_ARequesterWhoLostTheAskingPermissionStillWithdraws (APR-M13): the rep asks, then
+// loses orders.quotations.manage (a revoke); with only read permissions left they still see their own
+// request and take it back.
+func TestE2E_Approvals_ARequesterWhoLostTheAskingPermissionStillWithdraws(t *testing.T) {
+	w := newApprovalsWorld(t)
+	q := w.quote(t, 800)
+	r := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/discount-approvals", w.repTok, ordersports.RequestDiscountApprovalRequest{Reason: "matching the distributor's rate"})
+	var created ordersports.CreatedIDResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
+		t.Fatalf("ask: %d %s", r.status, r.body)
+	}
+	w.f.grantOverrides(t, w.owner.AccessToken, w.rep.membershipID, []string{}, []string{permission.IdentityPermissions.Orders.Quotations.Manage})
+	tok := w.f.loginToken(t, w.rep.email, w.rep.password)
+	if g := w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/approvals?box=mine", tok, nil); g.status != http.StatusOK {
+		t.Fatalf("the rep's own box after the revoke: %d %s", g.status, g.body)
+	}
+	var withdrawn ordersports.ApprovalDto
+	if c := w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/approvals/"+created.ID+"/cancel", tok, nil); c.status != http.StatusOK || json.Unmarshal(c.body, &withdrawn) != nil || withdrawn.State != "withdrawn" {
+		t.Fatalf("the rep withdraws after the revoke: %d %s, want 200 withdrawn", c.status, c.body)
+	}
+	wantCode(t, "approve stays an approvers' route", w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/approvals/"+created.ID+"/approve", tok, nil), http.StatusForbidden, "")
 }
 
 // TestE2E_Approvals_AboveTheLeadsLimit: the lead's 8% does not cover 10%; the owner (no limit
