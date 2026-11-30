@@ -254,22 +254,38 @@ func NewGetChequeHandler(cheques cheque.Repository, refs ChequeReader, leads lea
 	return GetChequeHandler{cheques: cheques, refs: refs, leads: leads, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
 }
 
-// Handle returns the cheque, or [cheque.ErrNotFound] when it is unknown or its customer is
-// outside the caller's lead scope (the same answer, ADR 0075).
-func (h GetChequeHandler) Handle(ctx context.Context, q GetChequeQuery) (ChequeView, error) {
+// visible reads the cheque and checks its customer is in the caller's lead scope.
+func (h GetChequeHandler) visible(ctx context.Context, q GetChequeQuery) (*cheque.Cheque, error) {
 	if q.TenantID.IsZero() || q.ChequeID.IsZero() {
-		return ChequeView{}, errors.New("orders get_cheque: tenant and cheque id required")
+		return nil, errors.New("orders get_cheque: tenant and cheque id required")
 	}
 	c, err := h.cheques.GetByID(ctx, q.TenantID, q.ChequeID)
 	if err != nil {
-		return ChequeView{}, err
+		return nil, err
 	}
-	visible, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), c.CustomerLeadID())
+	ok, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), c.CustomerLeadID())
 	if err != nil {
-		return ChequeView{}, fmt.Errorf("orders get_cheque: scope: %w", err)
+		return nil, fmt.Errorf("orders get_cheque: scope: %w", err)
 	}
-	if !visible {
-		return ChequeView{}, cheque.ErrNotFound
+	if !ok {
+		return nil, cheque.ErrNotFound
+	}
+	return c, nil
+}
+
+// InScope is the light scope probe a write runs first (RCV-M5): the cheque row and the lead scope only,
+// no policy read or customer-name lookup. [cheque.ErrNotFound] when unknown or out of scope.
+func (h GetChequeHandler) InScope(ctx context.Context, q GetChequeQuery) error {
+	_, err := h.visible(ctx, q)
+	return err
+}
+
+// Handle returns the cheque, or [cheque.ErrNotFound] when it is unknown or its customer is
+// outside the caller's lead scope (the same answer, ADR 0075).
+func (h GetChequeHandler) Handle(ctx context.Context, q GetChequeQuery) (ChequeView, error) {
+	c, err := h.visible(ctx, q)
+	if err != nil {
+		return ChequeView{}, err
 	}
 	today, _, err := businessToday(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {

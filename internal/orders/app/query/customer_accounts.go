@@ -65,19 +65,29 @@ func NewGetCustomerAccountHandler(accounts customeraccount.Repository, exposure 
 	return GetCustomerAccountHandler{accounts: accounts, exposure: exposure, leads: leads, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
 }
 
-// Handle returns the account, or [ErrCustomerAccountNotFound] outside the caller's scope.
-func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAccountQuery) (CustomerAccountView, error) {
+// InScope is the light scope probe a write runs first (RCV-M5): nil when the customer exists and is in
+// the caller's lead scope, [ErrCustomerAccountNotFound] otherwise; it reads neither the policy nor the
+// exposure.
+func (h GetCustomerAccountHandler) InScope(ctx context.Context, q GetCustomerAccountQuery) error {
 	if q.TenantID.IsZero() || q.CustomerLeadID == "" {
-		return CustomerAccountView{}, errors.New("orders get_customer_account: tenant and customer lead id required")
+		return errors.New("orders get_customer_account: tenant and customer lead id required")
 	}
 	// an unknown lead is never visible, whatever the caller's scope (a company-wide caller included):
 	// an account belongs to a customer that exists in the company
 	found, visible, err := q.Scope.LeadAccess(ctx, h.leads, tenancy.ID(q.TenantID), q.CustomerLeadID)
 	if err != nil {
-		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: scope: %w", err)
+		return fmt.Errorf("orders get_customer_account: scope: %w", err)
 	}
 	if !found || !visible {
-		return CustomerAccountView{}, ErrCustomerAccountNotFound
+		return ErrCustomerAccountNotFound
+	}
+	return nil
+}
+
+// Handle returns the account, or [ErrCustomerAccountNotFound] outside the caller's scope.
+func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAccountQuery) (CustomerAccountView, error) {
+	if err := h.InScope(ctx, q); err != nil {
+		return CustomerAccountView{}, err
 	}
 	p, err := h.policy.ReadPolicy(ctx, q.TenantID)
 	if err != nil {

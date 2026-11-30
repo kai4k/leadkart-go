@@ -130,12 +130,16 @@ func handleSetCustomerAccount(log *slog.Logger, a app.Application) http.Handler 
 		if !decode(w, r, &req) {
 			return
 		}
-		// the customer must be in the caller's lead scope: 404 before any 409 or 422
-		if _, err := readCustomerAccount(r.Context(), a, tid, leadID); err != nil {
+		// the customer must be in the caller's lead scope: 404 before any 409 or 422 (a light probe, RCV-M5)
+		scope, err := orderScope(r.Context(), a)
+		if err == nil {
+			err = a.Queries.GetCustomerAccount.InScope(r.Context(), query.GetCustomerAccountQuery{TenantID: tid, CustomerLeadID: leadID, Scope: scope})
+		}
+		if err != nil {
 			mapCustomerAccountError(w, log, r, "set customer account: scope", err)
 			return
 		}
-		err := a.Commands.SetCustomerAccount.Handle(r.Context(), command.SetCustomerAccountCommand{
+		err = a.Commands.SetCustomerAccount.Handle(r.Context(), command.SetCustomerAccountCommand{
 			TenantID: tid, CustomerLeadID: leadID, TermsDays: req.TermsDays, LimitPaise: req.LimitPaise,
 			Hold: customeraccount.Hold(req.Hold), HoldReason: req.HoldReason, Reason: req.Reason,
 			ExpectedVersion: req.ExpectedVersion, By: actor,

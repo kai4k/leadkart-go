@@ -256,12 +256,16 @@ func chequeWrite[Req any](log *slog.Logger, a app.Application, op string, run fu
 			return d, ok
 		}
 		// the command parses the dates it needs through dates(); a bad one has already answered 400
-		var cmdErr error
-		if _, err := readChequeView(r.Context(), a, tid, id); err != nil {
+		// a light scope probe (the row and the lead scope), not the whole GET (RCV-M5)
+		scope, err := orderScope(r.Context(), a)
+		if err == nil {
+			err = a.Queries.GetCheque.InScope(r.Context(), query.GetChequeQuery{TenantID: tid, ChequeID: id, Scope: scope})
+		}
+		if err != nil {
 			mapChequeError(w, log, r, op+": scope", err)
 			return
 		}
-		cmdErr = run(r.Context(), tid, id, actor, req, dates)
+		cmdErr := run(r.Context(), tid, id, actor, req, dates)
 		if failed {
 			return
 		}

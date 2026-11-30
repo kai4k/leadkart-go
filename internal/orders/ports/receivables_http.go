@@ -128,8 +128,15 @@ func handleGetReceivable(log *slog.Logger, a app.Application) http.Handler {
 
 // requireReceivableInScope is the first step of a write on a receivable: the invoice's customer
 // must be in the caller's lead scope, else 404 receivable_not_found and the command never runs.
+// It is a light probe (the row and the scope), not the whole GET (RCV-M5).
 func requireReceivableInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id, op string) bool {
-	_, err := readReceivableDetail(r.Context(), a, tid, id)
+	err := func() error {
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			return err
+		}
+		return a.Queries.GetReceivable.InScope(r.Context(), query.GetReceivableQuery{TenantID: tid, InvoiceID: id, Scope: scope})
+	}()
 	switch {
 	case err == nil:
 		return true

@@ -238,19 +238,9 @@ func NewGetReceivableHandler(rows ReceivableReader, leads leadscope.LeadSource, 
 // Handle returns the detail, or [ErrReceivableNotFound] when the invoice is unknown or its
 // customer is outside the caller's scope.
 func (h GetReceivableHandler) Handle(ctx context.Context, q GetReceivableQuery) (ReceivableDetail, error) {
-	if q.TenantID.IsZero() || q.InvoiceID == "" {
-		return ReceivableDetail{}, errors.New("orders get_receivable: tenant and invoice id required")
-	}
-	v, err := h.rows.Get(ctx, q.TenantID, q.InvoiceID)
+	v, err := h.visible(ctx, q)
 	if err != nil {
 		return ReceivableDetail{}, err
-	}
-	visible, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), v.CustomerLeadID)
-	if err != nil {
-		return ReceivableDetail{}, fmt.Errorf("orders get_receivable: scope: %w", err)
-	}
-	if !visible {
-		return ReceivableDetail{}, ErrReceivableNotFound
 	}
 	today, soon, err := businessToday(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
@@ -266,4 +256,30 @@ func (h GetReceivableHandler) Handle(ctx context.Context, q GetReceivableQuery) 
 		return ReceivableDetail{}, fmt.Errorf("orders get_receivable: reminders: %w", err)
 	}
 	return ReceivableDetail{Receivable: one[0], Reminders: reminders}, nil
+}
+
+// visible reads the receivable row and checks its customer is in the caller's lead scope.
+func (h GetReceivableHandler) visible(ctx context.Context, q GetReceivableQuery) (ReceivableView, error) {
+	if q.TenantID.IsZero() || q.InvoiceID == "" {
+		return ReceivableView{}, errors.New("orders get_receivable: tenant and invoice id required")
+	}
+	v, err := h.rows.Get(ctx, q.TenantID, q.InvoiceID)
+	if err != nil {
+		return ReceivableView{}, err
+	}
+	ok, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), v.CustomerLeadID)
+	if err != nil {
+		return ReceivableView{}, fmt.Errorf("orders get_receivable: scope: %w", err)
+	}
+	if !ok {
+		return ReceivableView{}, ErrReceivableNotFound
+	}
+	return v, nil
+}
+
+// InScope is the light scope probe a write runs first (RCV-M5): the row and the lead scope only, no
+// policy, customer names or reminder log. [ErrReceivableNotFound] when unknown or out of scope.
+func (h GetReceivableHandler) InScope(ctx context.Context, q GetReceivableQuery) error {
+	_, err := h.visible(ctx, q)
+	return err
 }
