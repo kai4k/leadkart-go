@@ -419,7 +419,8 @@ func (r *Request) cancel(ev CancelledEvent, now time.Time) error {
 // closed, typed set (the wire's cancel_cause), never free text a client must match by hand.
 type CancelCause string
 
-// CancelCauseRequesterLeft: the requester left the company (ADR 0077); the deactivation cancelled it.
+// CancelCauseRequesterLeft is the cause when the requester left the company (ADR 0077): the
+// deactivation cancelled the request.
 const CancelCauseRequesterLeft CancelCause = "requester_left"
 
 // CancelRequesterLeft is [Request.Cancel] for a requester who was deactivated: the request ends

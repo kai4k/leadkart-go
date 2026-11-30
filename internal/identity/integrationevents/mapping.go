@@ -540,9 +540,6 @@ type unknownErr string
 
 func (u unknownErr) Error() string { return string(u) }
 
-// mustParseUUID panics on a malformed UUID. Domain IDs are minted via
-// ids.NewV7 (RFC 9562); a parse failure means the aggregate used a
-// non-canonical ID path — fail-fast per coding-standards.md.
 // HandoverPlanOf is the wire form of a deactivation's handover plan (nil when there is none): what the
 // deactivation event carries, what the hand-over row keeps, and what a retry re-sends (ADR 0077).
 func HandoverPlanOf(p membership.HandoverPlan) *MemberHandoverPlan { return handoverPlanV1(p) }
@@ -583,6 +580,9 @@ func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
 	return out
 }
 
+// mustParseUUID panics on a malformed UUID. Domain IDs are minted via
+// ids.NewV7 (RFC 9562); a parse failure means the aggregate used a
+// non-canonical ID path — fail-fast per coding-standards.md.
 func mustParseUUID(s string) uuid.UUID {
 	u, err := uuid.Parse(s)
 	if err != nil {

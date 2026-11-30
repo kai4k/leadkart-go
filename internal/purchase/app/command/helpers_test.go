@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -170,5 +169,3 @@ func (w *world) carton(onHand int64) material.ID {
 	}
 	return out.MaterialID
 }
-
-var errBoom = errors.New("boom")

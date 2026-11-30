@@ -35,7 +35,7 @@ var _ query.SupplierNamer = (*Reader)(nil)
 
 // read runs fn on a tenant-scoped transaction (joining the caller's).
 func (r *Reader) read(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
-	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(_ context.Context, tx pgx.Tx) error {
 		return fn(r.q.WithTx(tx))
 	})
 }

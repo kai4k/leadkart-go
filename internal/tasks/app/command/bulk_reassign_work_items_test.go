@@ -147,7 +147,7 @@ func (r *movingRepo) ListPage(ctx context.Context, tid tenant.ID, f workitem.Lis
 	page, err := r.FakeRepository.ListPage(ctx, tid, f, c, n)
 	if err == nil && !r.moved {
 		r.moved = true
-		err = r.FakeRepository.UpdateByID(ctx, tid, r.move, func(w *workitem.WorkItem) (bool, error) {
+		err = r.UpdateByID(ctx, tid, r.move, func(w *workitem.WorkItem) (bool, error) {
 			return true, w.ReassignInBatchAs(r.to, r.to, "", "moved by hand", "", fixedNow)
 		})
 	}

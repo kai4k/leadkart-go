@@ -282,18 +282,9 @@ func (c *Challan) ReceiveBack(in ReceiptInput, now time.Time) error {
 	if jwDate.Before(c.challanDate) {
 		return fmt.Errorf("%w: the job worker's challan is dated before the challan it answers", ErrInvalid)
 	}
-	next := append([]Line(nil), c.lines...)
-	for _, r := range in.Lines {
-		if r.LineNo < 1 || r.LineNo > len(next) || r.QtyReturned < 0 || r.QtyConsumed < 0 || r.QtyLost < 0 || r.QtyReturned+r.QtyConsumed+r.QtyLost == 0 {
-			return fmt.Errorf("%w: receipt line %d is not a challan line, or has no positive quantity", ErrInvalid, r.LineNo)
-		}
-		l := &next[r.LineNo-1]
-		l.QtyReturned += r.QtyReturned
-		l.QtyConsumed += r.QtyConsumed
-		l.QtyLost += r.QtyLost
-		if l.Balance() < 0 {
-			return fmt.Errorf("%w: line %d", ErrOverReceived, r.LineNo)
-		}
+	next, err := applyReceiptLines(c.lines, in.Lines)
+	if err != nil {
+		return err
 	}
 	c.lines = next
 	c.receipts = append(append([]Receipt(nil), c.receipts...), Receipt{ReceiptNo: len(c.receipts) + 1, ReceivedOn: in.ReceivedOn.UTC(),
@@ -309,6 +300,26 @@ func (c *Challan) ReceiveBack(in ReceiptInput, now time.Time) error {
 	c.updatedAt = now.UTC()
 	c.recordEvent(ChangedEvent{ChallanID: c.id, TenantID: c.tenantID, JobWorkerID: c.jobWorkerID, Action: ActionReceived, At: c.updatedAt})
 	return nil
+}
+
+// applyReceiptLines returns a copy of lines with a receipt's returned, consumed and lost quantities
+// taken off their balances; a line that is not the challan's, carries no positive quantity or would
+// go below zero refuses the whole receipt.
+func applyReceiptLines(lines []Line, receipt []ReceiptLine) ([]Line, error) {
+	next := append([]Line(nil), lines...)
+	for _, r := range receipt {
+		if r.LineNo < 1 || r.LineNo > len(next) || r.QtyReturned < 0 || r.QtyConsumed < 0 || r.QtyLost < 0 || r.QtyReturned+r.QtyConsumed+r.QtyLost == 0 {
+			return nil, fmt.Errorf("%w: receipt line %d is not a challan line, or has no positive quantity", ErrInvalid, r.LineNo)
+		}
+		l := &next[r.LineNo-1]
+		l.QtyReturned += r.QtyReturned
+		l.QtyConsumed += r.QtyConsumed
+		l.QtyLost += r.QtyLost
+		if l.Balance() < 0 {
+			return nil, fmt.Errorf("%w: line %d", ErrOverReceived, r.LineNo)
+		}
+	}
+	return next, nil
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].

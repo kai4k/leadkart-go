@@ -45,7 +45,7 @@ func (s *MemberHandoverPG) run(ctx context.Context, tenantID tenant.ID, fn func(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(s.q.WithTx(tx))
 	}
-	return s.tx.WithinTxPgx(tenancy.WithID(ctx, tenancy.ID(tenantID.String())), pg.TxScopeTenant, func(ctx context.Context, tx pgx.Tx) error {
+	return s.tx.WithinTxPgx(tenancy.WithID(ctx, tenancy.ID(tenantID.String())), pg.TxScopeTenant, func(_ context.Context, tx pgx.Tx) error {
 		return fn(s.q.WithTx(tx))
 	})
 }

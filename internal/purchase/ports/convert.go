@@ -1,7 +1,6 @@
 package ports
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -295,4 +294,4 @@ func summaryDto(s query.Summary) SummaryDto {
 }
 
 // errDate is the 400 detail of a malformed date field.
-func errDate(field string) string { return fmt.Sprintf("%s must be a date as YYYY-MM-DD", field) }
+func errDate(field string) string { return field + " must be a date as YYYY-MM-DD" }

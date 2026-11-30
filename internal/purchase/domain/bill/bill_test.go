@@ -182,7 +182,7 @@ func TestPaymentAndDebitLowerOutstanding(t *testing.T) {
 	require.EqualValues(t, 400000, b.Outstanding())
 	require.EqualValues(t, 100000, b.Paid())
 	require.EqualValues(t, 60000, b.Debited())
-	require.EqualValues(t, b.Total(), b.Paid()+b.Debited()+b.Outstanding())
+	require.Equal(t, b.Total(), b.Paid()+b.Debited()+b.Outstanding())
 	require.ErrorIs(t, b.ApplyPayment(400001, now), bill.ErrExceedsOutstanding)
 	require.ErrorIs(t, b.ApplyPayment(0, now), bill.ErrInvalid)
 	require.EqualValues(t, 400000, b.Outstanding(), "a refused payment changes nothing")
