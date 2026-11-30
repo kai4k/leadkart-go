@@ -109,8 +109,9 @@ func TestE2E_HomeSummary_ApprovalsCountOnlyWhatTheCallerMayDecide(t *testing.T) 
 		tok  string
 		want int
 	}{
-		"Administrator": {w.adTok, 2},             // the sales manager's and the leaver's
-		"owner":         {w.owner.AccessToken, 3}, // everyone's but the owner's own
+		// the leaver's request was cancelled by the deactivation (ADR 0077: cause requester_left)
+		"Administrator": {w.adTok, 1},             // the sales manager's
+		"owner":         {w.owner.AccessToken, 2}, // everyone's but the owner's own and the leaver's
 	} {
 		st, body := f.homeSummary(t, c.tok, "owner")
 		require.Equal(t, http.StatusOK, st, string(body))
