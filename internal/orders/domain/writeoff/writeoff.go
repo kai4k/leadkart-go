@@ -23,8 +23,13 @@ var (
 	ErrExceedsOutstanding = errors.New("writeoff: amount exceeds the outstanding balance")
 )
 
-// MaxReasonChars bounds the reason (runes), matching the column CHECK.
-const MaxReasonChars = 1000
+// MinReasonChars and MaxReasonChars bound the reason (runes), matching the column CHECK. The minimum
+// is the approval request's (approval.MinReasonChars): one write-off form, one rule, whether the
+// amount posts at once or goes up for approval.
+const (
+	MinReasonChars = 10
+	MaxReasonChars = 1000
+)
 
 // ID is a UUIDv7.
 type ID string
@@ -91,11 +96,11 @@ func New(in NewInput) (*WriteOff, error) {
 	return w, nil
 }
 
-// CleanReason trims and checks a reason: required, at most [MaxReasonChars], no NUL.
+// CleanReason trims and checks a reason: [MinReasonChars]..[MaxReasonChars] runes, no NUL.
 func CleanReason(raw string) (string, error) {
 	reason := strings.TrimSpace(raw)
-	if reason == "" || utf8.RuneCountInString(reason) > MaxReasonChars {
-		return "", fmt.Errorf("%w: reason must be 1..%d characters", ErrInvalid, MaxReasonChars)
+	if n := utf8.RuneCountInString(reason); n < MinReasonChars || n > MaxReasonChars {
+		return "", fmt.Errorf("%w: reason must be %d..%d characters", ErrInvalid, MinReasonChars, MaxReasonChars)
 	}
 	if err := textlimit.NoNUL("reason", reason); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalid, err)

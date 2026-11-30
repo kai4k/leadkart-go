@@ -19,6 +19,10 @@
 -- +goose Up
 -- +goose StatementBegin
 
+-- The key a write-off's (invoice, order) pair references, so a write-off's invoice is its order's
+-- own (the primary key is (tenant_id, id); this superset of it is unique by construction).
+CREATE UNIQUE INDEX uq_orders_invoices_id_order ON orders.invoices (tenant_id, id, order_id);
+
 CREATE TABLE orders.approval_requests (
     id                       uuid        NOT NULL,
     tenant_id                uuid        NOT NULL,
@@ -57,7 +61,10 @@ CREATE TABLE orders.approval_requests (
         (kind = 'write_off' AND state = 'approved') = (write_off_id IS NOT NULL)
     ),
     FOREIGN KEY (tenant_id, quotation_id) REFERENCES orders.quotations (tenant_id, id),
-    FOREIGN KEY (tenant_id, invoice_id)   REFERENCES orders.invoices (tenant_id, id)
+    -- a write-off request's order exists, and its invoice is that order's own (MATCH SIMPLE: a
+    -- discount request, whose order and invoice are NULL, is not checked)
+    FOREIGN KEY (tenant_id, order_id)             REFERENCES orders.orders (tenant_id, id),
+    FOREIGN KEY (tenant_id, invoice_id, order_id) REFERENCES orders.invoices (tenant_id, id, order_id)
 );
 
 -- One pending request per quotation and per invoice. The predicates name the subject column, not
@@ -106,15 +113,18 @@ CREATE TABLE orders.write_offs (
     invoice_id              uuid        NOT NULL,
     number_seq              bigint      NOT NULL CHECK (number_seq > 0),
     amount_paise            bigint      NOT NULL CHECK (amount_paise > 0),
-    reason                  text        NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 1000),
+    -- the same 10..1000 as a request's reason: one write-off form, one rule
+    reason                  text        NOT NULL CHECK (char_length(reason) BETWEEN 10 AND 1000),
     approval_request_id      uuid        NULL,
     -- who posted it: the poster within their limit, or the approver who approved it
     created_by_membership_id uuid        NOT NULL,
     issued_at                timestamptz NOT NULL,
 
     PRIMARY KEY (tenant_id, id),
-    FOREIGN KEY (tenant_id, invoice_id)          REFERENCES orders.invoices (tenant_id, id),
-    FOREIGN KEY (tenant_id, approval_request_id) REFERENCES orders.approval_requests (tenant_id, id)
+    -- the order exists, and the invoice is that order's own
+    FOREIGN KEY (tenant_id, order_id)             REFERENCES orders.orders (tenant_id, id),
+    FOREIGN KEY (tenant_id, invoice_id, order_id) REFERENCES orders.invoices (tenant_id, id, order_id),
+    FOREIGN KEY (tenant_id, approval_request_id)  REFERENCES orders.approval_requests (tenant_id, id)
 );
 
 CREATE UNIQUE INDEX uq_orders_write_offs_number  ON orders.write_offs (tenant_id, number_seq);
@@ -151,5 +161,6 @@ ALTER TABLE orders.document_number_sequences ADD CONSTRAINT document_number_sequ
 ALTER TABLE orders.receivables DROP COLUMN IF EXISTS written_off_paise;
 DROP TABLE IF EXISTS orders.write_offs;
 DROP TABLE IF EXISTS orders.approval_requests;
+DROP INDEX IF EXISTS orders.uq_orders_invoices_id_order;
 
 -- +goose StatementEnd

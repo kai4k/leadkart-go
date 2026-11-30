@@ -27,6 +27,7 @@ func TestNew(t *testing.T) {
 	for name, edit := range map[string]func(*writeoff.NewInput){
 		"zero amount":     func(in *writeoff.NewInput) { in.AmountPaise = 0 },
 		"blank reason":    func(in *writeoff.NewInput) { in.Reason = " " },
+		"short reason":    func(in *writeoff.NewInput) { in.Reason = "  round off " }, // 9 runes: the request's rule too (APR-M1)
 		"too long reason": func(in *writeoff.NewInput) { in.Reason = strings.Repeat("x", writeoff.MaxReasonChars+1) },
 		"no number":       func(in *writeoff.NewInput) { in.NumberSeq = 0 },
 		"no invoice":      func(in *writeoff.NewInput) { in.InvoiceID = "" },
