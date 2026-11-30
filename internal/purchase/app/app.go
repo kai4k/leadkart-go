@@ -64,4 +64,5 @@ type Queries struct {
 	JobWorkBalances       query.JobWorkBalancesHandler
 	Itc04                 query.Itc04Handler
 	Summary               query.SummaryHandler
+	ReorderSuggestions    query.ReorderSuggestionsHandler
 }

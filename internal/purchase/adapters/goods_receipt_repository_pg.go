@@ -72,8 +72,31 @@ func (r *GoodsReceiptRepository) Add(ctx context.Context, g *goodsreceipt.GoodsR
 		if err := r.addKeys(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id), pgconv.PgUUID(by)); err != nil {
 			return err
 		}
+		if err := r.recordLastPurchases(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id), pgconv.PgUUID(by)); err != nil {
+			return err
+		}
 		return drainEvents(ctx, tx, g.TenantID(), toAny(g.PullEvents()))
 	})
+}
+
+// recordLastPurchases keeps the last-purchase projection (the reorder suggestions' supplier and rate) in
+// the receipt's transaction: every accepted line becomes its item's last purchase.
+func (r *GoodsReceiptRepository) recordLastPurchases(ctx context.Context, tx pgx.Tx, g *goodsreceipt.GoodsReceipt, tid, sup, id, by pgtype.UUID) error {
+	for _, l := range g.Lines() {
+		if l.ReceivedQty <= 0 {
+			continue
+		}
+		item, err := parseID("item id", l.ItemID)
+		if err != nil {
+			return err
+		}
+		if err := r.q.WithTx(tx).UpsertItemLastPurchase(ctx, db.UpsertItemLastPurchaseParams{TenantID: tid, Kind: string(l.Kind),
+			ItemID: pgconv.PgUUID(item), SupplierID: sup, RatePaise: l.RatePaise, ReceivedOn: pgconv.PgDate(g.ReceivedOn()),
+			GoodsReceiptID: id, UpdatedAt: pgconv.PgRequiredTimestamp(g.CreatedAt()), CreatedByMembershipID: by}); err != nil {
+			return fmt.Errorf("goods receipt repo: last purchase: %w", err)
+		}
+	}
+	return nil
 }
 
 // addKeys writes the duplicate-guard keys of the receipt (PUR-I7) under a savepoint: when another receipt

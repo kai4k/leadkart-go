@@ -54,3 +54,47 @@ AND    b.outstanding_paise > 0
 AND    b.due_on <= sqlc.arg('soon')::date
 ORDER  BY b.due_on, b.id
 LIMIT  sqlc.arg('row_limit');
+
+-- name: MaterialsBelowReorder :many
+-- Reorder suggestions: active packing material at or under its reorder level, the lowest first.
+SELECT id, name, quantity_on_hand, reorder_level
+FROM   purchase.materials
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    is_active
+AND    reorder_level > 0
+AND    quantity_on_hand <= reorder_level
+ORDER  BY quantity_on_hand - reorder_level, id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: OpenOrderQuantities :many
+-- Reorder suggestions: what is on order and not yet received, per item of one kind, over the open orders
+-- only (placed or part received: idx_purchase_po_awaiting).
+SELECT (l.e ->> 'item_id')::text AS item_id,
+       (sum(greatest((l.e ->> 'ordered_qty')::bigint - (l.e ->> 'received_qty')::bigint, 0)))::bigint AS open_qty
+FROM   purchase.purchase_orders o
+CROSS  JOIN LATERAL jsonb_array_elements(o.lines) AS l(e)
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.state IN ('placed', 'part_received')
+AND    (l.e ->> 'kind') = sqlc.arg('kind')::text
+AND    (l.e ->> 'item_id') = ANY (sqlc.arg('item_ids')::text[])
+GROUP  BY 1;
+
+-- name: LastPurchasesOfItems :many
+-- Reorder suggestions: the last purchase of each item (its supplier, rate and date), by primary key.
+SELECT l.item_id, l.supplier_id, s.name AS supplier_name, l.rate_paise, l.received_on
+FROM   purchase.item_last_purchases l
+JOIN   purchase.suppliers s ON s.id = l.supplier_id
+WHERE  l.tenant_id = sqlc.arg('tenant_id')
+AND    l.kind = sqlc.arg('kind')::text
+AND    l.item_id = ANY (sqlc.arg('item_ids')::uuid[]);
+
+-- name: UpsertItemLastPurchase :exec
+-- A receipt's accepted line becomes the item's last purchase unless a later-dated one is already recorded.
+INSERT INTO purchase.item_last_purchases (tenant_id, kind, item_id, supplier_id, rate_paise, received_on, goods_receipt_id,
+                                          version, updated_at, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)
+ON CONFLICT (tenant_id, kind, item_id) DO UPDATE
+SET    supplier_id = EXCLUDED.supplier_id, rate_paise = EXCLUDED.rate_paise, received_on = EXCLUDED.received_on,
+       goods_receipt_id = EXCLUDED.goods_receipt_id, version = purchase.item_last_purchases.version + 1,
+       updated_at = EXCLUDED.updated_at, created_by_membership_id = EXCLUDED.created_by_membership_id
+WHERE  EXCLUDED.received_on >= purchase.item_last_purchases.received_on;

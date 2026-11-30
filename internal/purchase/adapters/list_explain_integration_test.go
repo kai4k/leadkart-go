@@ -33,7 +33,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		for _, table := range []string{"purchase_orders", "goods_receipts", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
+		for _, table := range []string{"purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
 			_, _ = owner.Exec(done, `DELETE FROM purchase.`+table+` WHERE tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`)
 			_, _ = owner.Exec(done, `ANALYZE purchase.`+table)
 		}
@@ -58,7 +58,8 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 'CH-' || g, current_date,
-		          (ARRAY['unbilled','part_billed','billed','billed','billed'])[1 + g % 5], '[]'::jsonb, 0,
+		          (ARRAY['unbilled','part_billed','billed','billed','billed'])[1 + g % 5],
+		          jsonb_build_array(jsonb_build_object('item_id', md5('item' || (g % 400))::uuid::text, 'kind', 'product', 'rate_paise', 100)), 0,
 		          now() - (g || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
@@ -66,6 +67,10 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 'INV' || g, 'INV' || g, '2026-27', current_date, current_date + (g % 90) - 30, 'ok', '29', '29',
 		          '[]'::jsonb, 100, 0, 0, 0, 100, CASE WHEN g % 10 = 0 THEN 100 ELSE 0 END, 0, CASE WHEN g % 10 = 0 THEN 0 ELSE 100 END, 0,
 		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
+		   FROM generate_series(1, 30000) g`,
+		`INSERT INTO purchase.item_last_purchases (tenant_id, kind, item_id, supplier_id, rate_paise, received_on, goods_receipt_id, version, updated_at, created_by_membership_id)
+		   SELECT md5('pk' || (g % 5))::uuid, 'product', md5('item' || g)::uuid, md5('sup' || (1 + g % 200))::uuid, 100, current_date,
+		          gen_random_uuid(), 0, now(), gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, allocations, on_account_paise, created_at, created_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 100, 'neft', current_date, '[]'::jsonb, 0,
@@ -84,12 +89,12 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		_, err = owner.Exec(ctx, s)
 		require.NoError(t, err)
 	}
-	for _, table := range []string{"purchase_orders", "goods_receipts", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
+	for _, table := range []string{"purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
 		_, err = owner.Exec(ctx, `ANALYZE purchase.`+table)
 		require.NoError(t, err)
 	}
-	var tid, sup string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid::text, md5('sup5')::uuid::text`).Scan(&tid, &sup))
+	var tid, sup, item string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid::text, md5('sup5')::uuid::text, md5('item5')::uuid::text`).Scan(&tid, &sup, &item))
 	farFuture := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 	maxID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
@@ -143,6 +148,10 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			[]string{"idx_purchase_jw_tenant_date"}, nil},
 		{"sql/jobwork.sql", "Itc04ReceivedRows", map[string]any{"tenant_id": tid, "from_date": time.Now().UTC().AddDate(0, -1, 0), "to_date": time.Now().UTC(), "row_limit": 10001},
 			[]string{"idx_purchase_jw_tenant_updated"}, nil},
+		// PUR-I21: the reorder suggestions probe the receipts' lines per item (the item's few receipts, never the
+		// company's receipt history)
+		{"sql/summary.sql", "LastPurchasesOfItems", map[string]any{"tenant_id": tid, "kind": "product", "item_ids": []string{item}},
+			[]string{"item_last_purchases_pkey"}, nil},
 	} {
 		st := pgtest.ShippedStatement(t, tc.file, tc.name)
 		args := st.Args(nil, tc.named)

@@ -126,6 +126,8 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 			JobWorkBalances:       purchasequery.NewJobWorkBalancesHandler(jobWorkReader),
 			Itc04:                 purchasequery.NewItc04Handler(jobWorkReader, company),
 			Summary:               purchasequery.NewSummaryHandler(purchaseadapters.NewSummaryReader(base)),
+			ReorderSuggestions: purchasequery.NewReorderSuggestionsHandler(bridges.PurchaseLowStock{Inventory: inventoryadapters.NewHomeFacts(pool, tx)},
+				purchaseadapters.ReorderReader{Reader: base}),
 		},
 	}
 }

@@ -58,6 +58,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	summary := authn.RequireAnyPermission(verifier, stampValidator,
 		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read, pu.Materials.Read, pu.JobWork.Read)
 	mux.Handle("GET /api/v1/purchase/summary", summary(http.HandlerFunc(s.getSummary)))
+	ordersRead := authn.RequirePermission(verifier, stampValidator, pu.Orders.Read)
+	mux.Handle("GET /api/v1/purchase/reorder-suggestions", ordersRead(http.HandlerFunc(s.reorderSuggestions)))
 }
 
 // ----- shared handler helpers ------------------------------------------------------------

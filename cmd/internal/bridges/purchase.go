@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
 // ErrNoPurchaseTx is returned by a purchase stock step called with a ctx that carries no transaction.
@@ -102,6 +105,27 @@ func (b PurchaseProducts) Product(ctx context.Context, tenantID tenant.ID, produ
 		return purchasecommand.ItemFacts{}, fmt.Errorf("purchase products: %w", err)
 	}
 	return purchasecommand.ItemFacts{Name: p.Name(), HSN: p.HSNCode(), GSTRateBps: p.GSTRateBps(), Active: p.IsActive()}, nil
+}
+
+// PurchaseLowStock binds Purchase's reorder suggestions to Inventory's low-stock read (the query of the
+// Home's low-stock alert, so both agree).
+type PurchaseLowStock struct {
+	Inventory *inventoryadapters.HomeFacts
+}
+
+var _ purchasequery.LowStockProducts = PurchaseLowStock{}
+
+// ProductsBelowReorder answers the products under their reorder level, sellable units only.
+func (b PurchaseLowStock) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]purchasequery.LowStockItem, error) {
+	rows, err := b.Inventory.ProductsBelowReorder(ctx, tenantID, today, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]purchasequery.LowStockItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, purchasequery.LowStockItem{ItemID: r.ProductID, Name: r.ProductName, OnHand: r.OnHand, ReorderLevel: r.ReorderLevel})
+	}
+	return out, nil
 }
 
 // PurchaseCompany binds Purchase's question (which state is this company in) to Identity's tenant

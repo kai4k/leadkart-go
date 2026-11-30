@@ -903,6 +903,19 @@ type PurchaseGoodsReceiptKey struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+type PurchaseItemLastPurchase struct {
+	TenantID              pgtype.UUID
+	Kind                  string
+	ItemID                pgtype.UUID
+	SupplierID            pgtype.UUID
+	RatePaise             int64
+	ReceivedOn            pgtype.Date
+	GoodsReceiptID        pgtype.UUID
+	Version               int64
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 type PurchaseJobworkChallan struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID

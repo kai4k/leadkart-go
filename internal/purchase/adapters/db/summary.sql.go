@@ -143,6 +143,105 @@ func (q *Queries) DueBillRows(ctx context.Context, arg DueBillRowsParams) ([]Due
 	return items, nil
 }
 
+const lastPurchasesOfItems = `-- name: LastPurchasesOfItems :many
+SELECT l.item_id, l.supplier_id, s.name AS supplier_name, l.rate_paise, l.received_on
+FROM   purchase.item_last_purchases l
+JOIN   purchase.suppliers s ON s.id = l.supplier_id
+WHERE  l.tenant_id = $1
+AND    l.kind = $2::text
+AND    l.item_id = ANY ($3::uuid[])
+`
+
+type LastPurchasesOfItemsParams struct {
+	TenantID pgtype.UUID
+	Kind     string
+	ItemIds  []pgtype.UUID
+}
+
+type LastPurchasesOfItemsRow struct {
+	ItemID       pgtype.UUID
+	SupplierID   pgtype.UUID
+	SupplierName string
+	RatePaise    int64
+	ReceivedOn   pgtype.Date
+}
+
+// Reorder suggestions: the last purchase of each item (its supplier, rate and date), by primary key.
+func (q *Queries) LastPurchasesOfItems(ctx context.Context, arg LastPurchasesOfItemsParams) ([]LastPurchasesOfItemsRow, error) {
+	rows, err := q.db.Query(ctx, lastPurchasesOfItems, arg.TenantID, arg.Kind, arg.ItemIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LastPurchasesOfItemsRow
+	for rows.Next() {
+		var i LastPurchasesOfItemsRow
+		if err := rows.Scan(
+			&i.ItemID,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.RatePaise,
+			&i.ReceivedOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const materialsBelowReorder = `-- name: MaterialsBelowReorder :many
+SELECT id, name, quantity_on_hand, reorder_level
+FROM   purchase.materials
+WHERE  tenant_id = $1
+AND    is_active
+AND    reorder_level > 0
+AND    quantity_on_hand <= reorder_level
+ORDER  BY quantity_on_hand - reorder_level, id
+LIMIT  $2
+`
+
+type MaterialsBelowReorderParams struct {
+	TenantID pgtype.UUID
+	RowLimit int32
+}
+
+type MaterialsBelowReorderRow struct {
+	ID             pgtype.UUID
+	Name           string
+	QuantityOnHand int64
+	ReorderLevel   int64
+}
+
+// Reorder suggestions: active packing material at or under its reorder level, the lowest first.
+func (q *Queries) MaterialsBelowReorder(ctx context.Context, arg MaterialsBelowReorderParams) ([]MaterialsBelowReorderRow, error) {
+	rows, err := q.db.Query(ctx, materialsBelowReorder, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MaterialsBelowReorderRow
+	for rows.Next() {
+		var i MaterialsBelowReorderRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.QuantityOnHand,
+			&i.ReorderLevel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const materialsBelowReorderCount = `-- name: MaterialsBelowReorderCount :one
 SELECT (count(*))::bigint AS below_reorder
 FROM   purchase.materials
@@ -157,6 +256,51 @@ func (q *Queries) MaterialsBelowReorderCount(ctx context.Context, tenantID pgtyp
 	var below_reorder int64
 	err := row.Scan(&below_reorder)
 	return below_reorder, err
+}
+
+const openOrderQuantities = `-- name: OpenOrderQuantities :many
+SELECT (l.e ->> 'item_id')::text AS item_id,
+       (sum(greatest((l.e ->> 'ordered_qty')::bigint - (l.e ->> 'received_qty')::bigint, 0)))::bigint AS open_qty
+FROM   purchase.purchase_orders o
+CROSS  JOIN LATERAL jsonb_array_elements(o.lines) AS l(e)
+WHERE  o.tenant_id = $1
+AND    o.state IN ('placed', 'part_received')
+AND    (l.e ->> 'kind') = $2::text
+AND    (l.e ->> 'item_id') = ANY ($3::text[])
+GROUP  BY 1
+`
+
+type OpenOrderQuantitiesParams struct {
+	TenantID pgtype.UUID
+	Kind     string
+	ItemIds  []string
+}
+
+type OpenOrderQuantitiesRow struct {
+	ItemID  string
+	OpenQty int64
+}
+
+// Reorder suggestions: what is on order and not yet received, per item of one kind, over the open orders
+// only (placed or part received: idx_purchase_po_awaiting).
+func (q *Queries) OpenOrderQuantities(ctx context.Context, arg OpenOrderQuantitiesParams) ([]OpenOrderQuantitiesRow, error) {
+	rows, err := q.db.Query(ctx, openOrderQuantities, arg.TenantID, arg.Kind, arg.ItemIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenOrderQuantitiesRow
+	for rows.Next() {
+		var i OpenOrderQuantitiesRow
+		if err := rows.Scan(&i.ItemID, &i.OpenQty); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const purchaseOrderCounts = `-- name: PurchaseOrderCounts :one
@@ -204,4 +348,43 @@ func (q *Queries) ReceiptsToBillCount(ctx context.Context, tenantID pgtype.UUID)
 	var to_bill int64
 	err := row.Scan(&to_bill)
 	return to_bill, err
+}
+
+const upsertItemLastPurchase = `-- name: UpsertItemLastPurchase :exec
+INSERT INTO purchase.item_last_purchases (tenant_id, kind, item_id, supplier_id, rate_paise, received_on, goods_receipt_id,
+                                          version, updated_at, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)
+ON CONFLICT (tenant_id, kind, item_id) DO UPDATE
+SET    supplier_id = EXCLUDED.supplier_id, rate_paise = EXCLUDED.rate_paise, received_on = EXCLUDED.received_on,
+       goods_receipt_id = EXCLUDED.goods_receipt_id, version = purchase.item_last_purchases.version + 1,
+       updated_at = EXCLUDED.updated_at, created_by_membership_id = EXCLUDED.created_by_membership_id
+WHERE  EXCLUDED.received_on >= purchase.item_last_purchases.received_on
+`
+
+type UpsertItemLastPurchaseParams struct {
+	TenantID              pgtype.UUID
+	Kind                  string
+	ItemID                pgtype.UUID
+	SupplierID            pgtype.UUID
+	RatePaise             int64
+	ReceivedOn            pgtype.Date
+	GoodsReceiptID        pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
+// A receipt's accepted line becomes the item's last purchase unless a later-dated one is already recorded.
+func (q *Queries) UpsertItemLastPurchase(ctx context.Context, arg UpsertItemLastPurchaseParams) error {
+	_, err := q.db.Exec(ctx, upsertItemLastPurchase,
+		arg.TenantID,
+		arg.Kind,
+		arg.ItemID,
+		arg.SupplierID,
+		arg.RatePaise,
+		arg.ReceivedOn,
+		arg.GoodsReceiptID,
+		arg.UpdatedAt,
+		arg.CreatedByMembershipID,
+	)
+	return err
 }

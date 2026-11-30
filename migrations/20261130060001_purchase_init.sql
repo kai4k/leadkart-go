@@ -143,6 +143,23 @@ CREATE INDEX idx_purchase_grn_to_bill ON purchase.goods_receipts (tenant_id, cre
 -- which receipt took stock into a batch (a return to the supplier is valued from that receipt line)
 CREATE INDEX idx_purchase_grn_lines_gin ON purchase.goods_receipts USING gin (lines jsonb_path_ops);
 
+-- The last purchase of each item (its supplier, rate and date), a projection written in the receipt's own
+-- transaction: the reorder suggestions read it by primary key. (A jsonb containment probe of the receipts'
+-- lines cannot use its GIN index under row-level security: jsonb @> is not leakproof.)
+CREATE TABLE purchase.item_last_purchases (
+    tenant_id        uuid        NOT NULL,
+    kind             text        NOT NULL CHECK (kind IN ('product','material')),
+    item_id          uuid        NOT NULL,
+    supplier_id      uuid        NOT NULL REFERENCES purchase.suppliers (id),
+    rate_paise       bigint      NOT NULL CHECK (rate_paise >= 0),
+    received_on      date        NOT NULL,
+    goods_receipt_id uuid        NOT NULL REFERENCES purchase.goods_receipts (id),
+    version          bigint      NOT NULL DEFAULT 0,
+    updated_at       timestamptz NOT NULL,
+    created_by_membership_id uuid NOT NULL,
+    PRIMARY KEY (tenant_id, kind, item_id)
+);
+
 -- The duplicate guard of goods in: one row per (supplier, supplier challan or invoice, delivered line).
 -- Both the purchase team and the godown book goods in; the same delivery is booked once. line_key is the
 -- order line and batch received, or (without an order) the item and batch. Written in the receipt's
@@ -276,7 +293,7 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['document_counters','suppliers','materials','material_movements','purchase_orders',
-                             'goods_receipts','goods_receipt_keys','bills','supplier_payments','debit_notes','jobwork_challans']
+                             'goods_receipts','goods_receipt_keys','item_last_purchases','bills','supplier_payments','debit_notes','jobwork_challans']
     LOOP
         EXECUTE format('ALTER TABLE purchase.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE purchase.%I FORCE ROW LEVEL SECURITY', t);
