@@ -141,6 +141,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"reporting_line_history",  // 20261126100001 (every manager change of a member / ADR 0076 L12)
 		"member_handovers",        // 20261130010001 (the plan a deactivation carried for the leaver's work / ADR 0077)
 		"member_handover_results", // 20261130010001 (what each module did with it / ADR 0077)
+		"member_handover_retries", // 20261130010007 (each re-send of a stored plan / ADR 0077, LVR-I4)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -562,6 +563,10 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// every reassignment of a task and of a reminder is kept, never edited (ADR 0076 A1, W7)
 		"tasks.work_item_assignment_history": {"SELECT", "INSERT"},
 		"crm.reminder_assignment_history":    {"SELECT", "INSERT"},
+		// every version of every sales target plan is kept, never edited (sales targets)
+		"orders.target_plan_history": {"SELECT", "INSERT"},
+		// the packing-material ledger is append-only: a correction is a new row (purchase)
+		"purchase.material_movements": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
@@ -941,8 +946,9 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	// The base grants hand the role DELETE on the append-only tables again, so the later migrations
 	// that take privileges away are part of the repair too (the checklist lists the same files).
 	for _, name := range []string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
+		"20261130060002_purchase_grants.sql",
 		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
-		"20261126100013_history_tables_append_only.sql"} {
+		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql"} {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)
