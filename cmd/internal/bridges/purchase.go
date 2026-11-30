@@ -113,7 +113,7 @@ type PurchaseLowStock struct {
 	Inventory *inventoryadapters.HomeFacts
 }
 
-var _ purchasequery.LowStockProducts = PurchaseLowStock{}
+var _ purchasequery.LowStockReader = PurchaseLowStock{}
 
 // ProductsBelowReorder answers the products under their reorder level, sellable units only.
 func (b PurchaseLowStock) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]purchasequery.LowStockItem, error) {

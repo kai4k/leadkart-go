@@ -30,9 +30,9 @@ type LastPurchase struct {
 	ReceivedOn   time.Time
 }
 
-// LowStockProducts answers the products under their reorder level, counting sellable stock only (the
+// LowStockReader answers the products under their reorder level, counting sellable stock only (the
 // Inventory rule of its own low-stock alert). Bound at the composition root to Inventory's reader.
-type LowStockProducts interface {
+type LowStockReader interface {
 	ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]LowStockItem, error)
 }
 
@@ -68,12 +68,12 @@ const ReorderLimit = 100
 
 // ReorderSuggestionsHandler lists what to order (MARG's "order to party" from reorder levels).
 type ReorderSuggestionsHandler struct {
-	stock LowStockProducts
+	stock LowStockReader
 	r     ReorderReader
 }
 
 // NewReorderSuggestionsHandler wires the handler.
-func NewReorderSuggestionsHandler(stock LowStockProducts, r ReorderReader) ReorderSuggestionsHandler {
+func NewReorderSuggestionsHandler(stock LowStockReader, r ReorderReader) ReorderSuggestionsHandler {
 	return ReorderSuggestionsHandler{stock: stock, r: r}
 }
 
