@@ -7659,6 +7659,7 @@ components:
         approver_membership_id:   { type: string, format: uuid }
         decided_at:               { type: string, format: date-time }
         decision_reason:          { type: string }
+        cancel_cause:             { type: string, enum: [requester_left], description: 'Present on a cancelled request when the requester did not withdraw it: requester_left, their deactivation cancelled it (ADR 0077). Absent when they withdrew it.' }
         expires_at:               { type: string, format: date-time, description: 'When the bounded grant expires. Set only after Approve.' }
         created_at:               { type: string, format: date-time }
         updated_at:               { type: string, format: date-time }

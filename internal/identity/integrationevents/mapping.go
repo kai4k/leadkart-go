@@ -463,11 +463,19 @@ func FromDomainEvent(d any) (Event, error) {
 		}, nil
 
 	case permissionrequest.CancelledEvent:
-		return PermissionRequestCancelledV1{
+		out := PermissionRequestCancelledV1{
 			RequestID:     mustParseUUID(e.RequestID.String()),
 			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			Cause:         string(e.Cause),
 			OccurredAtUTC: e.At.UTC(),
-		}, nil
+		}
+		if e.HandoverID != "" {
+			out.HandoverID = mustParseUUID(e.HandoverID)
+		}
+		if !e.CancelledBy.IsZero() {
+			out.CancelledBy = mustParseUUID(e.CancelledBy.String())
+		}
+		return out, nil
 
 	// ----- Role hierarchy edges (ADR 0058 — Wave 9.4) ----------------
 

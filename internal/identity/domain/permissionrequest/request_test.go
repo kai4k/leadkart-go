@@ -655,6 +655,34 @@ func TestCancel_OnlyAllowedOnPending(t *testing.T) {
 	}
 }
 
+// LVR-M8: a request cancelled by its requester's deactivation carries a typed cause, and its event names
+// the hand-over and the admin who deactivated (the audit trail's link); a withdrawn request has neither.
+func TestCancelRequesterLeft_TypedCauseAndTheHandoverOnTheEvent(t *testing.T) {
+	t.Parallel()
+	r := validNew(t)
+	_ = r.PullEvents()
+	admin, handover := membership.ID(ids.NewV7().String()), ids.NewV7().String()
+	if err := r.CancelRequesterLeft(handover, admin, fixedClock()); err != nil {
+		t.Fatalf("CancelRequesterLeft: %v", err)
+	}
+	if r.CancelCause() != permissionrequest.CancelCauseRequesterLeft || r.State() != permissionrequest.StateCancelled {
+		t.Fatalf("cause %q state %s", r.CancelCause(), r.State())
+	}
+	evs := r.PullEvents()
+	ev, ok := evs[0].(permissionrequest.CancelledEvent)
+	if len(evs) != 1 || !ok || ev.Cause != permissionrequest.CancelCauseRequesterLeft || ev.HandoverID != handover || ev.CancelledBy != admin {
+		t.Fatalf("event %+v", evs)
+	}
+	withdrawn := validNew(t)
+	_ = withdrawn.PullEvents()
+	if err := withdrawn.Cancel(fixedClock()); err != nil {
+		t.Fatal(err)
+	}
+	if withdrawn.CancelCause() != "" || withdrawn.PullEvents()[0].(permissionrequest.CancelledEvent).Cause != "" {
+		t.Fatal("a withdrawn request has no cause")
+	}
+}
+
 func TestIsTerminal_TrueForApprovedDeniedCancelled(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

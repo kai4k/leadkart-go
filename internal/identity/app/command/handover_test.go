@@ -124,7 +124,7 @@ func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
 		t.Fatal("not deactivated")
 	}
 	got, _ := w.requests.GetByID(t.Context(), awTenant, req.ID())
-	if got.State() != permissionrequest.StateCancelled || got.DecisionReason() != permissionrequest.CancelCauseRequesterLeft {
+	if got.State() != permissionrequest.StateCancelled || got.CancelCause() != permissionrequest.CancelCauseRequesterLeft {
 		t.Fatalf("request: %s / %q", got.State(), got.DecisionReason())
 	}
 	for _, r := range []*membership.Membership{w.exec1, w.exec2} {

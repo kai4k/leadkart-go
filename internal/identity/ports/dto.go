@@ -900,9 +900,11 @@ type PermissionRequestDto struct {
 	ApproverMembershipID  string    `json:"approver_membership_id,omitzero"`
 	DecidedAt             time.Time `json:"decided_at,omitzero"`
 	DecisionReason        string    `json:"decision_reason,omitzero"`
-	ExpiresAt             time.Time `json:"expires_at,omitzero"`
-	CreatedAt             time.Time `json:"created_at"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	// CancelCause is requester_left when the requester's deactivation cancelled the request (ADR 0077).
+	CancelCause string    `json:"cancel_cause,omitzero"`
+	ExpiresAt   time.Time `json:"expires_at,omitzero"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 	// CanApprove is present only on the approver queue (GET ...?role=approver):
 	// whether the caller may approve the request as asked. Every listed request
 	// may be denied; approve succeeds iff can_approve is true.

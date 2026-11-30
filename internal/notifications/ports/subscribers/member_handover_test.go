@@ -52,7 +52,7 @@ func TestMemberHandover_OneNoticePerRecipientAndDigest(t *testing.T) {
 	}{
 		"the admin": {admin, 1}, "the leads' receiver": {receiver, 1}, "the tasks' receiver": {tasker, 1},
 		"the team lead (work elsewhere, approver of the kept reports' requests)": {lead, 2},
-		"the reports' new manager (approver of the moved reports' requests)":    {priya, 1},
+		"the reports' new manager (approver of the moved reports' requests)":     {priya, 1},
 		"a moved report": {reportA, 1}, "another moved report": {reportB, 1},
 	} {
 		if got := countFor(t, repo, tid, tc.who); got != tc.want {

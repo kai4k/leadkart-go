@@ -217,7 +217,7 @@ func (h DeactivateUserHandler) Handle(ctx context.Context, cmd DeactivateUserCom
 		}
 		for _, r := range pending {
 			if err := h.w.decideRequest(ctx, h.handover.Requests, cmd.TenantID, r.ID(), func(loaded *permissionrequest.Request) (bool, error) {
-				return true, loaded.CancelRequesterLeft(now)
+				return true, loaded.CancelRequesterLeft(plan.ID, plan.RequestedBy, now)
 			}); err != nil {
 				return fmt.Errorf("cancel request %s: %w", r.ID(), err)
 			}

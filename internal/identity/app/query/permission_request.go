@@ -25,9 +25,11 @@ type PermissionRequestView struct {
 	ApproverMembershipID  string
 	DecidedAt             time.Time
 	DecisionReason        string
-	ExpiresAt             time.Time
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
+	// CancelCause is requester_left when the requester's deactivation cancelled it (ADR 0077); empty otherwise.
+	CancelCause string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 func projectPermissionRequest(r *permissionrequest.Request) PermissionRequestView {
@@ -40,6 +42,7 @@ func projectPermissionRequest(r *permissionrequest.Request) PermissionRequestVie
 		Reason:                r.Reason(),
 		State:                 string(r.State()),
 		DecisionReason:        r.DecisionReason(),
+		CancelCause:           string(r.CancelCause()),
 		DecidedAt:             r.DecidedAt(),
 		ExpiresAt:             r.ExpiresAt(),
 		CreatedAt:             r.CreatedAt(),

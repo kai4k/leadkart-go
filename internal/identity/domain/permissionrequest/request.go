@@ -400,32 +400,47 @@ func (r *Request) Deny(
 // was involved). Idempotent re-Cancel is rejected — fail-loud over
 // silent no-op so callers know their UI is stale.
 func (r *Request) Cancel(now time.Time) error {
+	return r.cancel(CancelledEvent{}, now)
+}
+
+func (r *Request) cancel(ev CancelledEvent, now time.Time) error {
 	if r.state != StatePending {
 		return fmt.Errorf("%w: %s", ErrNotPending, r.state)
 	}
 	r.state = StateCancelled
 	r.decidedAt = now.UTC()
 	r.updatedAt = now.UTC()
-	r.recordEvent(CancelledEvent{
-		RequestID: r.id,
-		TenantID:  r.tenantID,
-		At:        now.UTC(),
-	})
+	ev.RequestID, ev.TenantID, ev.At = r.id, r.tenantID, now.UTC()
+	r.recordEvent(ev)
 	return nil
 }
 
-// CancelCauseRequesterLeft is the decision reason a request carries when it was cancelled
-// because its requester left the company (ADR 0077), not withdrawn by them.
-const CancelCauseRequesterLeft = "requester_left"
+// CancelCause is why a request ended Cancelled when its requester did not withdraw it themself: a
+// closed, typed set (the wire's cancel_cause), never free text a client must match by hand.
+type CancelCause string
+
+// CancelCauseRequesterLeft: the requester left the company (ADR 0077); the deactivation cancelled it.
+const CancelCauseRequesterLeft CancelCause = "requester_left"
 
 // CancelRequesterLeft is [Request.Cancel] for a requester who was deactivated: the request ends
-// Cancelled with [CancelCauseRequesterLeft] as its cause.
-func (r *Request) CancelRequesterLeft(now time.Time) error {
-	if err := r.Cancel(now); err != nil {
+// Cancelled with [CancelCauseRequesterLeft] as its cause, and its event names the hand-over that
+// cancelled it and the admin who deactivated (zero when platform staff did): the audit trail's link to
+// the rest of the hand-over (LVR-M8).
+func (r *Request) CancelRequesterLeft(handoverID string, by membership.ID, now time.Time) error {
+	if err := r.cancel(CancelledEvent{Cause: CancelCauseRequesterLeft, HandoverID: handoverID, CancelledBy: by}, now); err != nil {
 		return err
 	}
-	r.decisionReason = CancelCauseRequesterLeft
+	r.decisionReason = string(CancelCauseRequesterLeft)
 	return nil
+}
+
+// CancelCause is the request's typed cancel cause: [CancelCauseRequesterLeft] when its requester's
+// deactivation cancelled it, empty otherwise (withdrawn, or not cancelled).
+func (r *Request) CancelCause() CancelCause {
+	if r.state == StateCancelled && r.decisionReason == string(CancelCauseRequesterLeft) {
+		return CancelCauseRequesterLeft
+	}
+	return ""
 }
 
 // ----- Persistence DTO -----------------------------------------------------

@@ -70,6 +70,11 @@ func (e PermissionRequestDeniedV1) TenantID() uuid.UUID { return e.TenantIDClaim
 type PermissionRequestCancelledV1 struct {
 	RequestID     uuid.UUID `json:"request_id"`
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	// Cause is absent when the requester withdrew it; requester_left when their deactivation cancelled
+	// it (ADR 0077), with the hand-over that did and the admin who deactivated (absent for staff).
+	Cause         string    `json:"cause,omitzero"`
+	HandoverID    uuid.UUID `json:"handover_id,omitzero"`
+	CancelledBy   uuid.UUID `json:"cancelled_by,omitzero"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
