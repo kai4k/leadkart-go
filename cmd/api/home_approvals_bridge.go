@@ -103,23 +103,22 @@ func (q approverQueue) Decidable(ctx context.Context, tenantID tenancy.ID, rows 
 	}
 	if q.decidesOrders() {
 		res, err := q.orders.Handle(ctx, ordersquery.OldestDecidableQuery{
-			TenantID: tenant.ID(tenantID), Caller: q.caller, Window: ordersApprovalWindow,
+			TenantID: tenant.ID(tenantID), Caller: q.caller, Window: ordersApprovalWindow, Rows: rows,
 		})
 		if err != nil {
 			return homefacts.Approvals{}, fmt.Errorf("home approvals: orders queue: %w", err)
 		}
 		out.Count += res.Count
 		out.CountCapped = out.CountCapped || res.Capped
-		for _, v := range res.Oldest { // oldest first across both kinds
-			p := ordersPending(v)
-			oldest = append(oldest, p)
+		for _, v := range res.Oldest { // oldest first across both kinds, at most rows
+			oldest = append(oldest, ordersPending(v))
+		}
+		for _, c := range res.PerKind { // each kind's count and its own oldest, for "Today"
+			p := ordersPending(c.Oldest)
 			if out.ByKind == nil {
 				out.ByKind = map[string]homefacts.KindApprovals{}
 			}
-			if _, seen := out.ByKind[p.Kind]; !seen {
-				c := res.PerKind[approval.Kind(v.Kind)]
-				out.ByKind[p.Kind] = homefacts.KindApprovals{Count: c.Count, Capped: c.Capped, Oldest: p}
-			}
+			out.ByKind[p.Kind] = homefacts.KindApprovals{Count: c.Count, Capped: c.Capped, Oldest: p}
 		}
 	}
 	slices.SortStableFunc(oldest, func(a, b homefacts.PendingRequest) int { return a.CreatedAt.Compare(b.CreatedAt) })

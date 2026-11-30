@@ -108,11 +108,13 @@ func (h GetApprovalHandler) Handle(ctx context.Context, q GetApprovalQuery) (*Ap
 	return h.reads.get(ctx, q)
 }
 
-// OldestDecidableQuery selects the Home window of the caller's decide boxes.
+// OldestDecidableQuery selects the Home window of the caller's decide boxes: Window rows of each
+// kind are counted, and Rows of them (the longest-waiting across the kinds) are shown.
 type OldestDecidableQuery struct {
 	TenantID tenant.ID
 	Caller   decide.Caller
 	Window   int
+	Rows     int
 }
 
 // OldestDecidableApprovalsHandler serves the Home's approvals window.
@@ -125,7 +127,7 @@ func NewOldestDecidableApprovalsHandler(reads ApprovalReads) OldestDecidableAppr
 
 // Handle returns the window.
 func (h OldestDecidableApprovalsHandler) Handle(ctx context.Context, q OldestDecidableQuery) (Decidable, error) {
-	return h.reads.oldestDecidable(ctx, q.TenantID, q.Caller, q.Window)
+	return h.reads.oldestDecidable(ctx, q.TenantID, q.Caller, q.Window, q.Rows)
 }
 
 // QuotationDiscountQuery selects a revision's discount summary for the caller.
@@ -162,9 +164,18 @@ type ListApprovalsQuery struct {
 }
 
 // List returns one keyset page, newest first. A to_decide box of a kind the caller may decide
-// nothing of is an empty page.
+// nothing of is an empty page. The caller's own box needs no walk of the reporting tree: every row
+// is their own request.
 func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (pagination.Page[ApprovalView], error) {
-	facts, err := h.deciders.FactsFor(ctx, q.TenantID, q.Caller)
+	var (
+		facts decide.Facts
+		err   error
+	)
+	if q.Box == BoxToDecide {
+		facts, err = h.deciders.FactsFor(ctx, q.TenantID, q.Caller)
+	} else {
+		facts, err = h.deciders.FactsForRequests(ctx, q.TenantID, q.Caller)
+	}
 	if err != nil {
 		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
 	}
@@ -208,7 +219,7 @@ func (h ApprovalReads) get(ctx context.Context, q GetApprovalQuery) (*ApprovalVi
 	if err != nil {
 		return nil, fmt.Errorf("orders get_approval: %w", err)
 	}
-	facts, err := h.deciders.FactsFor(ctx, q.TenantID, q.Caller)
+	facts, err := h.deciders.FactsForRequests(ctx, q.TenantID, q.Caller, r)
 	if err != nil {
 		return nil, fmt.Errorf("orders get_approval: %w", err)
 	}
@@ -222,31 +233,39 @@ func (h ApprovalReads) get(ctx context.Context, q GetApprovalQuery) (*ApprovalVi
 	return &views[0], nil
 }
 
-// Decidable is the Home's window of the caller's decide boxes, every kind: the longest-waiting rows
-// first, at most rows of each kind read. Count is the number read (a floor when Capped).
+// Decidable is the Home's window of the caller's decide boxes, every kind: Count is the number read
+// (at most the window of each kind; a floor when Capped), Oldest the longest-waiting rows across the
+// kinds, at most the rows asked for.
 type Decidable struct {
 	Count  int64
 	Capped bool
 	Oldest []ApprovalView
-	// PerKind is each kind's share of Count (a kind the caller may decide nothing of is absent).
+	// PerKind is each kind's share of Count and its own longest-waiting row (a kind the caller may
+	// decide nothing of is absent).
 	PerKind map[approval.Kind]KindCount
 }
 
-// KindCount is one kind's count in the Home window: exact below the window, a floor at it.
+// KindCount is one kind's count in the Home window (exact below the window, a floor at it) and its
+// longest-waiting row.
 type KindCount struct {
 	Count  int64
 	Capped bool
+	Oldest ApprovalView
 }
 
-// OldestDecidable reads the Home window: each kind's box, oldest first, at most window rows each.
-func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c decide.Caller, window int) (Decidable, error) {
+// OldestDecidable reads the Home window: each kind's box, oldest first, at most window rows each,
+// counted; read models are built only for the rows the Home shows (the rows longest-waiting across
+// the kinds, and each kind's own oldest), so the member-name and customer reads cover at most
+// rows + one per kind, never the whole window (APR-I6).
+func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c decide.Caller, window, rows int) (Decidable, error) {
 	facts, err := h.deciders.FactsFor(ctx, tid, c)
 	if err != nil {
 		return Decidable{}, fmt.Errorf("orders oldest_decidable: %w", err)
 	}
 	var (
-		out  Decidable
-		rows []*approval.Request
+		out     Decidable
+		all     []*approval.Request
+		firstOf = map[approval.Kind]*approval.Request{}
 	)
 	for _, kind := range []approval.Kind{approval.KindDiscount, approval.KindWriteOff} {
 		f, ok := facts.DecideBox(kind)
@@ -265,12 +284,27 @@ func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c dec
 				out.PerKind = map[approval.Kind]KindCount{}
 			}
 			out.PerKind[kind] = KindCount{Count: int64(len(got)), Capped: len(got) >= window}
+			firstOf[kind] = got[0]
 		}
-		rows = append(rows, got...)
+		all = append(all, got...)
 	}
-	slices.SortFunc(rows, func(a, b *approval.Request) int { return a.CreatedAt().Compare(b.CreatedAt()) })
-	if out.Oldest, err = h.views(ctx, tid, facts, rows); err != nil {
+	slices.SortStableFunc(all, func(a, b *approval.Request) int { return a.CreatedAt().Compare(b.CreatedAt()) })
+	shown := all[:min(max(rows, 0), len(all))]
+	named := slices.Clone(shown)
+	for _, r := range firstOf {
+		if !slices.Contains(named, r) {
+			named = append(named, r)
+		}
+	}
+	views, err := h.views(ctx, tid, facts, named)
+	if err != nil {
 		return Decidable{}, fmt.Errorf("orders oldest_decidable: %w", err)
+	}
+	out.Oldest = views[:len(shown)]
+	for kind, r := range firstOf {
+		k := out.PerKind[kind]
+		k.Oldest = views[slices.Index(named, r)]
+		out.PerKind[kind] = k
 	}
 	return out, nil
 }

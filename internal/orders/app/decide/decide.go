@@ -104,31 +104,63 @@ func Limit(p commercepolicy.Policy, c Caller, kind approval.Kind) *int64 {
 
 // Facts are the rule's facts of one caller, read once per request and applied to many requests.
 type Facts struct {
-	Caller  Caller
-	Subtree []membership.ID // nil = above everyone
+	Caller Caller
+	// Subtree is the members below the caller (the decide box's requester bound); nil when the
+	// caller is above everyone, or when it was not read because no request in hand needed it.
+	Subtree []membership.ID
 	Policy  commercepolicy.Policy
+	// aboveAll is the Administrator tier; below is Subtree as a set, so a page of requests checks
+	// each requester in O(1).
+	aboveAll bool
+	below    map[membership.ID]struct{}
 }
 
-// FactsFor reads the caller's facts.
+// FactsFor reads the caller's facts in full: the policy and the subtree (the decide box and the
+// Home window bound their pages by it).
 func (d Deciders) FactsFor(ctx context.Context, tid tenant.ID, c Caller) (Facts, error) {
-	sub, err := d.Subtree(ctx, tid, c)
-	if err != nil {
-		return Facts{}, err
-	}
+	return d.facts(ctx, tid, c, true)
+}
+
+// FactsForRequests reads the caller's facts for a known set of requests: the subtree is walked only
+// when one of them is someone else's. On the caller's own requests (the "mine" box, a requester
+// reading or withdrawing their own) the walk cannot change the answer: the requester is never a
+// decider of their own request, and may always see it.
+func (d Deciders) FactsForRequests(ctx context.Context, tid tenant.ID, c Caller, rs ...*approval.Request) (Facts, error) {
+	needed := slices.ContainsFunc(rs, func(r *approval.Request) bool { return r.Requester() != c.MembershipID })
+	return d.facts(ctx, tid, c, needed)
+}
+
+func (d Deciders) facts(ctx context.Context, tid tenant.ID, c Caller, withSubtree bool) (Facts, error) {
 	p, err := d.Policy(ctx, tid)
 	if err != nil {
 		return Facts{}, err
 	}
-	return Facts{Caller: c, Subtree: sub, Policy: p}, nil
+	f := Facts{Caller: c, Policy: p}
+	if !withSubtree {
+		return f, nil
+	}
+	if commercepolicy.IsAdminTier(c.Rank) {
+		f.aboveAll = true
+		return f, nil
+	}
+	if f.Subtree, err = d.Subtree(ctx, tid, c); err != nil {
+		return Facts{}, err
+	}
+	f.below = make(map[membership.ID]struct{}, len(f.Subtree))
+	for _, id := range f.Subtree {
+		f.below[id] = struct{}{}
+	}
+	return f, nil
 }
 
 // Decider applies the facts to one request.
 func (f Facts) Decider(r *approval.Request) approval.Decider {
 	limit := Limit(f.Policy, f.Caller, r.Kind())
+	_, below := f.below[r.Requester()]
 	return approval.Decider{
 		MembershipID:  f.Caller.MembershipID,
 		Rank:          f.Caller.Rank,
-		Above:         f.Subtree == nil || slices.Contains(f.Subtree, r.Requester()),
+		Above:         f.aboveAll || below,
 		Permitted:     f.Caller.Permitted(r.Kind()),
 		LimitCovers:   limit == nil || r.RequestedValue() <= *limit,
 		Impersonating: f.Caller.Impersonating,

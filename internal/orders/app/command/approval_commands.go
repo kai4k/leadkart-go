@@ -339,7 +339,7 @@ func (h DecideApprovalHandler) Handle(ctx context.Context, cmd DecideApprovalCom
 	if err != nil {
 		return fmt.Errorf("orders decide_approval: %w", err)
 	}
-	facts, err := h.deciders.FactsFor(ctx, cmd.TenantID, cmd.Caller)
+	facts, err := h.deciders.FactsForRequests(ctx, cmd.TenantID, cmd.Caller, loaded)
 	if err != nil {
 		return fmt.Errorf("orders decide_approval: %w", err)
 	}

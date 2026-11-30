@@ -1,13 +1,82 @@
 package decide_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
+
+// countingTeam is a reporting tree (the lead over the rep) that counts its walks.
+type countingTeam struct{ walks *int }
+
+func (c countingTeam) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
+	*c.walks++
+	out := []hierarchy.Node{{ID: m, Active: true}}
+	if m == lead.String() {
+		out = append(out, hierarchy.Node{ID: rep.String(), Active: true, Depth: 1})
+	}
+	return out, nil
+}
+
+type defaultPolicy struct{}
+
+func (defaultPolicy) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+	return commercepolicy.Initial(), nil
+}
+
+func request(t *testing.T, by membership.ID) *approval.Request {
+	t.Helper()
+	r, err := approval.New(approval.NewInput{
+		ID: approval.ID("r-" + by.String()), TenantID: "t-1", Kind: approval.KindDiscount,
+		Subject:        approval.Subject{QuotationID: "q-1", RevisionNumber: 1, Ref: "QT-0001", CustomerLeadID: "lead-1"},
+		RequestedValue: 800, LimitAtRequest: 500, Requester: by, RequesterRank: 50,
+		Reason: "matching the distributor's rate", Now: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// The subtree is read only when a request in hand is someone else's (APR-M6): the caller's own
+// requests need no walk; the Administrator tier needs none; a lead's facts place the rep below them.
+func TestFactsForRequests_WalksTheTreeOnlyWhenItMatters(t *testing.T) {
+	t.Parallel()
+	walks := 0
+	d := decide.New(countingTeam{walks: &walks}, defaultPolicy{})
+	allow := func(approval.Kind) bool { return true }
+	thirty, ten := 30, 10
+	leadCaller := decide.Caller{MembershipID: lead, Rank: &thirty, MayApprove: allow}
+
+	f, err := d.FactsForRequests(t.Context(), "t-1", leadCaller, request(t, lead), request(t, lead))
+	if err != nil || walks != 0 {
+		t.Fatalf("the lead's own requests: walks=%d err=%v, want no walk", walks, err)
+	}
+	if f.Decider(request(t, lead)).Above {
+		t.Error("nobody is above their own request")
+	}
+
+	f, err = d.FactsForRequests(t.Context(), "t-1", leadCaller, request(t, lead), request(t, rep))
+	if err != nil || walks != 1 {
+		t.Fatalf("a rep's request in hand: walks=%d err=%v, want one walk", walks, err)
+	}
+	if !f.Decider(request(t, rep)).Above || f.Decider(request(t, "stranger")).Above {
+		t.Error("the lead is above the rep, and above nobody else")
+	}
+
+	f, err = d.FactsForRequests(t.Context(), "t-1", decide.Caller{MembershipID: admin, Rank: &ten, MayApprove: allow}, request(t, rep))
+	if err != nil || walks != 1 || !f.Decider(request(t, "stranger")).Above {
+		t.Fatalf("the administrator tier: walks=%d err=%v, want no walk and above everyone", walks, err)
+	}
+}
 
 // Ranks as the token carries them: Owner 0, Administrator 10, Senior Manager 15, Manager 20,
 // Team Lead 30, a rep 50.
