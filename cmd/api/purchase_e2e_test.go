@@ -155,23 +155,52 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("order state %v, want part_received", got)
 	}
 
-	// attack: an over-receipt (66 taken + 45 > 110 ordered with the scheme units) writes nothing
-	if st, out = r.post(t, "/goods-receipts", r.receipt(po, 45, 0, 0)); st != http.StatusConflict || codeOf(out) != "over_receipt" {
+	// attack: the same delivery booked again (the godown and the purchase team both book CH-1)
+	if st, out = r.post(t, "/goods-receipts", r.receipt(po, 10, 0, 0)); st != http.StatusConflict || codeOf(out) != "duplicate_receipt" || out["existing_number"] != "GRN-0001" {
+		t.Fatalf("duplicate receipt: %d %v, want 409 duplicate_receipt naming GRN-0001", st, out)
+	}
+	// attack: an over-receipt (60 + 45 accepted > 100 ordered) writes nothing
+	over := r.receipt(po, 45, 0, 0)
+	over.SupplierRef = "CH-3"
+	if st, out = r.post(t, "/goods-receipts", over); st != http.StatusConflict || codeOf(out) != "over_receipt" {
 		t.Fatalf("over-receipt: %d %v, want 409 over_receipt", st, out)
+	}
+	// attack: free units booked as paid ones (40 more accepted than ordered, carried by the scheme) are refused
+	freeAsPaid := r.receipt(po, 41, 0, 0)
+	freeAsPaid.SupplierRef = "CH-4"
+	if st, out = r.post(t, "/goods-receipts", freeAsPaid); st != http.StatusConflict || codeOf(out) != "over_receipt" {
+		t.Fatalf("free units as paid: %d %v, want 409 over_receipt", st, out)
+	}
+	// a manufacture date after today is refused by the batch rule (422, never a 500)
+	future := r.receipt(po, 1, 0, 0)
+	future.SupplierRef, future.Lines[0].BatchNumber = "CH-5", "LOT-FUTURE"
+	future.Lines[0].MfgDate = time.Now().UTC().AddDate(0, 1, 0).Format(time.DateOnly)
+	if st, out = r.post(t, "/goods-receipts", future); st != http.StatusUnprocessableEntity || codeOf(out) != "invalid_batch" {
+		t.Fatalf("future mfg: %d %v, want 422 invalid_batch", st, out)
 	}
 	if _, onHand, _ = r.batchOf(t, grn); onHand != 66 {
 		t.Fatalf("a refused receipt moved stock to %d", onHand)
 	}
 	// the batch number names ONE batch: another expiry is refused, not merged
 	bad := r.receipt(po, 1, 0, 0)
+	bad.SupplierRef = "CH-2"
 	bad.Lines[0].ExpiryDate = expiry.MonthEnd(time.Now().UTC().Year()+3, 1).Format(time.DateOnly)
 	if st, out = r.post(t, "/goods-receipts", bad); st != http.StatusConflict || codeOf(out) != "batch_mismatch" {
 		t.Fatalf("batch mismatch: %d %v, want 409 batch_mismatch", st, out)
 	}
 
 	// the bill: 40 units, inter-state (supplier 27, company 29) so IGST; 40 x 50.00 + 12% = 2,240.00
+	invoiceTotal := int64(224000)
 	billReq := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: time.Now().UTC().Format(time.DateOnly),
-		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40}}}
+		InvoiceTotalPaise: &invoiceTotal, Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40}}}
+	// attack: an invoice total more than a rupee off the lines is refused with both numbers
+	wrong := billReq
+	wrongTotal := int64(225000)
+	wrong.InvoiceTotalPaise = &wrongTotal
+	if st, out = r.post(t, "/bills", wrong); st != http.StatusUnprocessableEntity || codeOf(out) != "invoice_total_mismatch" ||
+		out["invoice_total_paise"].(float64) != 225000 || out["computed_total_paise"].(float64) != 224000 {
+		t.Fatalf("invoice total mismatch: %d %v", st, out)
+	}
 	st, out = r.post(t, "/bills", billReq)
 	if st != http.StatusCreated || out["number"] != "PB-0001" {
 		t.Fatalf("post bill: %d %v", st, out)
@@ -188,9 +217,10 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("duplicate bill: %d %v, want 409 duplicate_bill", st, out)
 	}
 	// attack: billing more than was received and not yet billed
-	over := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0043", BillDate: billReq.BillDate,
+	overTotal := int64(21*5000 + 21*600)
+	overBill := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0043", BillDate: billReq.BillDate, InvoiceTotalPaise: &overTotal,
 		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 21}}}
-	if st, out = r.post(t, "/bills", over); st != http.StatusConflict || codeOf(out) != "over_billed" {
+	if st, out = r.post(t, "/bills", overBill); st != http.StatusConflict || codeOf(out) != "over_billed" {
 		t.Fatalf("over-billing: %d %v, want 409 over_billed", st, out)
 	}
 
@@ -224,8 +254,9 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	if mv.status != http.StatusCreated {
 		t.Fatalf("quarantine: %d %s", mv.status, mv.body)
 	}
-	note := purchaseports.DebitNoteRequest{SupplierID: r.supplierID, BillID: bill, Reason: "expired", Lines: []purchaseports.DebitNoteLineDto{
-		{ProductID: r.productID, BatchID: batchID, Qty: 10, RatePaise: 5000, GSTRateBps: 1200}}}
+	// the server stamps rate, HSN and GST from the receipt line the batch came in on (PUR-I6)
+	note := purchaseports.DebitNoteRequest{SupplierID: r.supplierID, BillID: bill, Reason: "expired", Lines: []purchaseports.DebitNoteLineRequest{
+		{ProductID: r.productID, BatchID: batchID, Qty: 10}}}
 	if st, out = r.post(t, "/debit-notes", note); st != http.StatusCreated || out["number"] != "DN-0001" {
 		t.Fatalf("debit note: %d %v", st, out)
 	}
@@ -247,6 +278,26 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	led, _ := r.get(t, "/suppliers/"+r.supplierID+"/ledger-entries")["items"].([]any)
 	if len(led) != 3 {
 		t.Fatalf("statement has %d rows, want 3 (a bill, a payment, a debit note): %v", len(led), led)
+	}
+
+	// PUR-I23: the advance held on account (150000) settles the rest of the bill; never more than is held
+	pays, _ := r.get(t, "/payments")["items"].([]any)
+	payID, _ := pays[0].(map[string]any)["id"].(string)
+	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
+		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 68001}}}); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
+		t.Fatalf("advance over the bill: %d %v", st, out)
+	}
+	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
+		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 68000}}}); st != http.StatusOK || out["on_account_paise"].(float64) != 82000 {
+		t.Fatalf("apply advance: %d %v", st, out)
+	}
+	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 0 {
+		t.Fatalf("outstanding after the advance %v, want 0", got)
+	}
+
+	// PUR-I21: the reorder suggestions answer (the product has no reorder level here: nothing to order)
+	if items, ok := r.get(t, "/reorder-suggestions")["items"].([]any); !ok || len(items) != 0 {
+		t.Fatalf("reorder suggestions: %v", items)
 	}
 }
 
@@ -306,9 +357,16 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	if rec, _ := itc["received"].([]any); len(rec) != 1 {
 		t.Fatalf("ITC-04 table 5A: %v", itc["received"])
 	}
-	csv := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv", r.tok, nil)
-	if csv.status != http.StatusOK || !strings.HasPrefix(csv.header.Get("Content-Type"), "text/csv") || !strings.Contains(string(csv.body), "\n4,") || !strings.Contains(string(csv.body), "\n5A,") {
-		t.Fatalf("ITC-04 csv: %d %q %s", csv.status, csv.header.Get("Content-Type"), csv.body)
+	if sent, _ := itc["sent"].([]any); sent[0].(map[string]any)["igst_rate_bps"].(float64) != 1200 {
+		t.Fatalf("ITC-04 table 4 rates: %v", sent[0])
+	}
+	csv := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv&table=4", r.tok, nil)
+	if csv.status != http.StatusOK || !strings.HasPrefix(csv.header.Get("Content-Type"), "text/csv") ||
+		!strings.HasPrefix(string(csv.body), "GSTIN of Job Worker,") || !strings.Contains(string(csv.body), "800.00") {
+		t.Fatalf("ITC-04 csv table 4: %d %q %s", csv.status, csv.header.Get("Content-Type"), csv.body)
+	}
+	if no := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv", r.tok, nil); no.status != http.StatusBadRequest {
+		t.Fatalf("a csv export without its table: %d", no.status)
 	}
 }
 
