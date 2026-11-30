@@ -78,6 +78,60 @@ func (q *Queries) BillsHeldCount(ctx context.Context, tenantID pgtype.UUID) (int
 	return held, err
 }
 
+const dueBillAlertRows = `-- name: DueBillAlertRows :many
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = $1
+AND    b.outstanding_paise > 0
+AND    b.due_on <= $2::date
+ORDER  BY b.due_on, b.id
+`
+
+type DueBillAlertRowsParams struct {
+	TenantID pgtype.UUID
+	Until    pgtype.Date
+}
+
+type DueBillAlertRowsRow struct {
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	InvoiceNo        string
+	DueOn            pgtype.Date
+	OutstandingPaise int64
+}
+
+// The daily scan: bills with money owed due by the window's end, overdue included (idx_purchase_bills_payables).
+func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsParams) ([]DueBillAlertRowsRow, error) {
+	rows, err := q.db.Query(ctx, dueBillAlertRows, arg.TenantID, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueBillAlertRowsRow
+	for rows.Next() {
+		var i DueBillAlertRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.InvoiceNo,
+			&i.DueOn,
+			&i.OutstandingPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dueBillRows = `-- name: DueBillRows :many
 SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
        ($1::date - b.due_on)::integer AS days_past_due
@@ -143,6 +197,34 @@ func (q *Queries) DueBillRows(ctx context.Context, arg DueBillRowsParams) ([]Due
 	return items, nil
 }
 
+const insertPurchaseAlertEmission = `-- name: InsertPurchaseAlertEmission :execrows
+INSERT INTO purchase.alert_emissions (tenant_id, kind, subject_id, emission_key, emitted_on)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT DO NOTHING
+`
+
+type InsertPurchaseAlertEmissionParams struct {
+	TenantID    pgtype.UUID
+	Kind        string
+	SubjectID   pgtype.UUID
+	EmissionKey string
+	EmittedOn   pgtype.Date
+}
+
+func (q *Queries) InsertPurchaseAlertEmission(ctx context.Context, arg InsertPurchaseAlertEmissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertPurchaseAlertEmission,
+		arg.TenantID,
+		arg.Kind,
+		arg.SubjectID,
+		arg.EmissionKey,
+		arg.EmittedOn,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const lastPurchasesOfItems = `-- name: LastPurchasesOfItems :many
 SELECT l.item_id, l.supplier_id, s.name AS supplier_name, l.rate_paise, l.received_on
 FROM   purchase.item_last_purchases l
@@ -186,6 +268,84 @@ func (q *Queries) LastPurchasesOfItems(ctx context.Context, arg LastPurchasesOfI
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lateOrderAlertRows = `-- name: LateOrderAlertRows :many
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on
+FROM   purchase.purchase_orders o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+WHERE  o.tenant_id = $1
+AND    o.state IN ('placed', 'part_received')
+AND    o.expected_on < $2::date
+ORDER  BY o.expected_on, o.id
+`
+
+type LateOrderAlertRowsParams struct {
+	TenantID pgtype.UUID
+	Today    pgtype.Date
+}
+
+type LateOrderAlertRowsRow struct {
+	ID           pgtype.UUID
+	NumberSeq    int64
+	SupplierID   pgtype.UUID
+	SupplierName string
+	ExpectedOn   pgtype.Date
+}
+
+// The daily scan: open orders past their expected date (idx_purchase_po_awaiting).
+func (q *Queries) LateOrderAlertRows(ctx context.Context, arg LateOrderAlertRowsParams) ([]LateOrderAlertRowsRow, error) {
+	rows, err := q.db.Query(ctx, lateOrderAlertRows, arg.TenantID, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LateOrderAlertRowsRow
+	for rows.Next() {
+		var i LateOrderAlertRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.ExpectedOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantsWithOpenPurchaseWork = `-- name: ListTenantsWithOpenPurchaseWork :many
+SELECT DISTINCT tenant_id FROM purchase.purchase_orders WHERE state IN ('placed', 'part_received')
+UNION
+SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0
+`
+
+// The daily scan's companies: those with an open order (idx_purchase_po_awaiting) or an unpaid bill
+// (idx_purchase_bills_payables). Read as the platform.
+func (q *Queries) ListTenantsWithOpenPurchaseWork(ctx context.Context) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listTenantsWithOpenPurchaseWork)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var tenant_id pgtype.UUID
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

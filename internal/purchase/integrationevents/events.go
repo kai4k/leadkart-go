@@ -169,6 +169,59 @@ var (
 	_ TenantScoped = PaymentChangedV1{}
 )
 
+// OrderOverdueV1 — the daily scan: a placed or part-received purchase order is past its expected date
+// (at most once a day per order). Wire alias `purchase.order_overdue.v1`.
+type OrderOverdueV1 struct {
+	OrderID       uuid.UUID `json:"order_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	SupplierName  string    `json:"supplier_name"`
+	Number        string    `json:"number"`
+	ExpectedOn    time.Time `json:"expected_on"`
+	DaysLate      int       `json:"days_late"`
+	OccurredAtUTC time.Time `json:"occurred_at"`
+}
+
+// Topic returns the wire topic.
+func (OrderOverdueV1) Topic() string { return "purchase.order_overdue.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e OrderOverdueV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e OrderOverdueV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+// BillDueV1 — the daily scan: a bill with money owed falls due within the window or is overdue (at most
+// once a day per bill). Wire alias `purchase.bill_due.v1`.
+type BillDueV1 struct {
+	BillID           uuid.UUID `json:"bill_id"`
+	TenantIDClaim    uuid.UUID `json:"tenant_id"`
+	SupplierID       uuid.UUID `json:"supplier_id"`
+	SupplierName     string    `json:"supplier_name"`
+	Number           string    `json:"number"`
+	InvoiceNo        string    `json:"invoice_no"`
+	DueOn            time.Time `json:"due_on"`
+	DaysPastDue      int       `json:"days_past_due"` // negative = due in that many days
+	OutstandingPaise int64     `json:"outstanding_paise"`
+	OccurredAtUTC    time.Time `json:"occurred_at"`
+}
+
+// Topic returns the wire topic.
+func (BillDueV1) Topic() string { return "purchase.bill_due.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e BillDueV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e BillDueV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_              = register(OrderOverdueV1{})
+	_              = register(BillDueV1{})
+	_ TenantScoped = OrderOverdueV1{}
+	_ TenantScoped = BillDueV1{}
+)
+
 // DebitNoteIssuedV1 — a debit note was issued. Wire alias `purchase.debit_note_issued.v1`.
 type DebitNoteIssuedV1 struct {
 	NoteID        uuid.UUID `json:"note_id"`

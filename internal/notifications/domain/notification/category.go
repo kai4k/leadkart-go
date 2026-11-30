@@ -48,6 +48,14 @@ const (
 
 	// CategoryReminder — CRM reminder due (per BRD §4.6).
 	CategoryReminder Category = "reminder"
+
+	// CategoryPurchaseOrderOverdue — a purchase order is past its expected date
+	// (purchase.order_overdue.v1, the daily scan).
+	CategoryPurchaseOrderOverdue Category = "purchase_order_overdue"
+
+	// CategoryPurchaseBillDue — a supplier bill falls due soon or is overdue
+	// (purchase.bill_due.v1, the daily scan).
+	CategoryPurchaseBillDue Category = "purchase_bill_due"
 )
 
 // String returns the wire form.
@@ -58,7 +66,8 @@ func (c Category) IsValid() bool {
 	switch c {
 	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
-		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder:
+		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder,
+		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue:
 		return true
 	}
 	return false

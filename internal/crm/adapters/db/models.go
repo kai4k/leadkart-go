@@ -819,6 +819,15 @@ type PlatformVerificationCall struct {
 	LoggedByMembershipID  pgtype.UUID
 }
 
+type PurchaseAlertEmission struct {
+	TenantID              pgtype.UUID
+	Kind                  string
+	SubjectID             pgtype.UUID
+	EmissionKey           string
+	EmittedOn             pgtype.Date
+	CreatedByMembershipID pgtype.UUID
+}
+
 type PurchaseBill struct {
 	ID                             pgtype.UUID
 	TenantID                       pgtype.UUID

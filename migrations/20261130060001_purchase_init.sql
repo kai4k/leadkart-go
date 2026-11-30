@@ -160,6 +160,19 @@ CREATE TABLE purchase.item_last_purchases (
     PRIMARY KEY (tenant_id, kind, item_id)
 );
 
+-- The dedup ledger of the daily purchase alerts (an order past its expected date, a bill coming due): one
+-- row per (kind, order or bill, business day), written in the same transaction as the alert's outbox row.
+CREATE TABLE purchase.alert_emissions (
+    tenant_id    uuid NOT NULL,
+    kind         text NOT NULL CHECK (kind IN ('order_overdue','bill_due')),
+    subject_id   uuid NOT NULL,
+    emission_key text NOT NULL CHECK (length(emission_key) BETWEEN 1 AND 100),
+    emitted_on   date NOT NULL,
+    -- NULL: the daily scan writes the row, no member does
+    created_by_membership_id uuid NULL,
+    PRIMARY KEY (tenant_id, kind, subject_id, emission_key)
+);
+
 -- The duplicate guard of goods in: one row per (supplier, supplier challan or invoice, delivered line).
 -- Both the purchase team and the godown book goods in; the same delivery is booked once. line_key is the
 -- order line and batch received, or (without an order) the item and batch. Written in the receipt's
@@ -293,7 +306,7 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['document_counters','suppliers','materials','material_movements','purchase_orders',
-                             'goods_receipts','goods_receipt_keys','item_last_purchases','bills','supplier_payments','debit_notes','jobwork_challans']
+                             'goods_receipts','goods_receipt_keys','item_last_purchases','alert_emissions','bills','supplier_payments','debit_notes','jobwork_challans']
     LOOP
         EXECUTE format('ALTER TABLE purchase.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE purchase.%I FORCE ROW LEVEL SECURITY', t);

@@ -55,6 +55,38 @@ AND    b.due_on <= sqlc.arg('soon')::date
 ORDER  BY b.due_on, b.id
 LIMIT  sqlc.arg('row_limit');
 
+-- name: ListTenantsWithOpenPurchaseWork :many
+-- The daily scan's companies: those with an open order (idx_purchase_po_awaiting) or an unpaid bill
+-- (idx_purchase_bills_payables). Read as the platform.
+SELECT DISTINCT tenant_id FROM purchase.purchase_orders WHERE state IN ('placed', 'part_received')
+UNION
+SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0;
+
+-- name: LateOrderAlertRows :many
+-- The daily scan: open orders past their expected date (idx_purchase_po_awaiting).
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on
+FROM   purchase.purchase_orders o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.state IN ('placed', 'part_received')
+AND    o.expected_on < sqlc.arg('today')::date
+ORDER  BY o.expected_on, o.id;
+
+-- name: DueBillAlertRows :many
+-- The daily scan: bills with money owed due by the window's end, overdue included (idx_purchase_bills_payables).
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.outstanding_paise > 0
+AND    b.due_on <= sqlc.arg('until')::date
+ORDER  BY b.due_on, b.id;
+
+-- name: InsertPurchaseAlertEmission :execrows
+INSERT INTO purchase.alert_emissions (tenant_id, kind, subject_id, emission_key, emitted_on)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT DO NOTHING;
+
 -- name: MaterialsBelowReorder :many
 -- Reorder suggestions: active packing material at or under its reorder level, the lowest first.
 SELECT id, name, quantity_on_hand, reorder_level
