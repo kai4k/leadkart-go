@@ -3,6 +3,7 @@ package ports
 import (
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
@@ -18,7 +19,10 @@ func (s server) getSummary(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := s.a.Queries.Summary.Handle(r.Context(), query.SummaryQuery{TenantID: tid, Today: today})
+	pu := permission.IdentityPermissions.Purchase
+	sections := query.SummarySections{Orders: hasPermission(r, pu.Orders.Read), Billing: hasPermission(r, pu.Bills.Read),
+		Payables: hasPermission(r, pu.Payments.Read), Materials: hasPermission(r, pu.Materials.Read)}
+	v, err := s.a.Queries.Summary.Handle(r.Context(), query.SummaryQuery{TenantID: tid, Today: today, Sections: sections})
 	if err != nil {
 		s.fail(w, r, err, "purchase summary")
 		return

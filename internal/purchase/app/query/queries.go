@@ -105,6 +105,9 @@ func (h SupplierOptionsHandler) Handle(ctx context.Context, q SupplierOptionsQue
 type GetSupplierQuery struct {
 	TenantID   tenant.ID
 	SupplierID supplier.ID
+	// WithBalance reads what is owed to the supplier and the advances paid (money: the caller reads bills
+	// or payments).
+	WithBalance bool
 }
 
 // GetSupplierHandler reads one supplier with what is owed to it.
@@ -124,11 +127,14 @@ func (h GetSupplierHandler) Handle(ctx context.Context, q GetSupplierQuery) (Sup
 	if err != nil {
 		return SupplierView{}, err
 	}
+	if !q.WithBalance {
+		return SupplierView{Supplier: s}, nil
+	}
 	out, onAcc, err := h.r.Balance(ctx, q.TenantID, q.SupplierID.String())
 	if err != nil {
 		return SupplierView{}, fmt.Errorf("purchase query: supplier balance: %w", err)
 	}
-	return SupplierView{Supplier: s, OutstandingPaise: out, OnAccountPaise: onAcc}, nil
+	return SupplierView{Supplier: s, BalanceShown: true, OutstandingPaise: out, OnAccountPaise: onAcc}, nil
 }
 
 // ----- materials ---------------------------------------------------------------
@@ -767,15 +773,26 @@ func (h SupplierStatementHandler) Handle(ctx context.Context, q SupplierStatemen
 
 // ----- summary ------------------------------------------------------------------------------
 
-// SummaryReader is the read port behind the Purchase summary.
+// SummaryReader is the read port behind the Purchase summary. It reads only the sections asked for.
 type SummaryReader interface {
-	Summary(ctx context.Context, tenantID tenant.ID, today time.Time, soon time.Time, rows int) (Summary, error)
+	Summary(ctx context.Context, tenantID tenant.ID, today time.Time, soon time.Time, rows int, sections SummarySections) (Summary, error)
+}
+
+// SummarySections are the parts of the summary a caller may see, from its permissions: money is shown
+// only to who reads money (the payables to a holder of purchase.payments.read, the billing queue to a
+// holder of purchase.bills.read).
+type SummarySections struct {
+	Orders    bool // orders awaiting goods (purchase.orders.read)
+	Billing   bool // receipts to bill, bills held (purchase.bills.read)
+	Payables  bool // the ageing and the bills to pay first (purchase.payments.read)
+	Materials bool // packing material below its reorder level (purchase.materials.read)
 }
 
 // SummaryQuery is the input of GET /purchase/summary.
 type SummaryQuery struct {
 	TenantID tenant.ID
 	Today    time.Time
+	Sections SummarySections
 }
 
 // SoonDays is the window "due soon" looks ahead.
@@ -792,5 +809,5 @@ func NewSummaryHandler(r SummaryReader) SummaryHandler { return SummaryHandler{r
 
 // Handle returns the summary at the company's business day.
 func (h SummaryHandler) Handle(ctx context.Context, q SummaryQuery) (Summary, error) {
-	return h.r.Summary(ctx, q.TenantID, q.Today, q.Today.AddDate(0, 0, SoonDays), SummaryRows)
+	return h.r.Summary(ctx, q.TenantID, q.Today, q.Today.AddDate(0, 0, SoonDays), SummaryRows, q.Sections)
 }

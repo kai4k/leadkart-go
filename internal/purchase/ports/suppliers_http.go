@@ -17,14 +17,18 @@ import (
 //	POST  /api/v1/purchase/suppliers                    create
 //	GET   /api/v1/purchase/suppliers                    list (keyset; ?active=active|inactive&kind=)
 //	GET   /api/v1/purchase/suppliers/options            picker entries
-//	GET   /api/v1/purchase/suppliers/{supplierId}       read, with what is owed
+//	GET   /api/v1/purchase/suppliers/{supplierId}       read (what is owed only to a reader of bills or payments)
 //	PATCH /api/v1/purchase/suppliers/{supplierId}       update
 //	POST  /api/v1/purchase/suppliers/{supplierId}/deactivate | reactivate
 //	GET   /api/v1/purchase/suppliers/{supplierId}/ledger-entries  the statement: bills, payments, debit notes
+//
+// The statement is money: it takes purchase.bills.read or purchase.payments.read, not the master's read.
 func (s server) supplierRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
-	p := permission.IdentityPermissions.Purchase.Suppliers
+	pu := permission.IdentityPermissions.Purchase
+	p := pu.Suppliers
 	read := authn.RequirePermission(verifier, validator, p.Read)
 	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	money := authn.RequireAnyPermission(verifier, validator, pu.Bills.Read, pu.Payments.Read)
 	mux.Handle("POST /api/v1/purchase/suppliers", manage(http.HandlerFunc(s.createSupplier)))
 	mux.Handle("GET /api/v1/purchase/suppliers", read(http.HandlerFunc(s.listSuppliers)))
 	mux.Handle("GET /api/v1/purchase/suppliers/options", read(http.HandlerFunc(s.supplierOptions)))
@@ -32,7 +36,7 @@ func (s server) supplierRoutes(mux *http.ServeMux, verifier authn.Verifier, vali
 	mux.Handle("PATCH /api/v1/purchase/suppliers/{supplierId}", manage(http.HandlerFunc(s.updateSupplier)))
 	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/deactivate", manage(s.switchSupplier(command.SupplierDeactivate)))
 	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/reactivate", manage(s.switchSupplier(command.SupplierReactivate)))
-	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}/ledger-entries", read(http.HandlerFunc(s.supplierStatement)))
+	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}/ledger-entries", money(http.HandlerFunc(s.supplierStatement)))
 }
 
 // detailsOf merges the fields a request states over a base set; a field the request omits keeps its value.
@@ -82,8 +86,13 @@ func (s server) createSupplier(w http.ResponseWriter, r *http.Request) {
 	created(w, out.SupplierID.String(), "", nil)
 }
 
+// readSupplier reads the supplier as its GET answers it to the caller: what is owed to it and the
+// advances paid are money, shown only to a holder of purchase.bills.read or purchase.payments.read
+// (PUR-I5); the godown and the purchase executive read the master without them.
 func (s server) readSupplier(ctx context.Context, tid tenant.ID, id string) (SupplierDto, error) {
-	v, err := s.a.Queries.GetSupplier.Handle(ctx, query.GetSupplierQuery{TenantID: tid, SupplierID: supplier.ID(id)})
+	pu := permission.IdentityPermissions.Purchase
+	withBalance := authn.Satisfies(ctx, pu.Bills.Read) || authn.Satisfies(ctx, pu.Payments.Read)
+	v, err := s.a.Queries.GetSupplier.Handle(ctx, query.GetSupplierQuery{TenantID: tid, SupplierID: supplier.ID(id), WithBalance: withBalance})
 	if err != nil {
 		return SupplierDto{}, err
 	}

@@ -106,34 +106,34 @@ func NewSummaryReader(r *Reader) SummaryReader { return SummaryReader{Reader: r,
 var _ query.SummaryReader = SummaryReader{}
 
 // Summary reads what waits to be received, billed and paid at the company's business day.
-func (r SummaryReader) Summary(ctx context.Context, tenantID tenant.ID, today, soon time.Time, rows int) (query.Summary, error) {
+func (r SummaryReader) Summary(ctx context.Context, tenantID tenant.ID, today, soon time.Time, rows int, sec query.SummarySections) (query.Summary, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return query.Summary{}, err
 	}
-	out := query.Summary{Awaiting: []query.OrderRow{}, Due: []query.PayableRow{}}
+	out := query.Summary{Sections: sec, Awaiting: []query.OrderRow{}, Due: []query.PayableRow{}}
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		counts, qerr := q.PurchaseOrderCounts(ctx, db.PurchaseOrderCountsParams{Today: pgconv.PgDate(today), TenantID: tid})
-		if qerr != nil {
-			return qerr
+		if sec.Orders {
+			if qerr := summaryOrders(ctx, q, tid, today, rows, &out); qerr != nil {
+				return qerr
+			}
 		}
-		out.OrdersAwaiting, out.OrdersLate, out.OrdersDueToday = counts.Awaiting, counts.Late, counts.DueToday
-		if out.ReceiptsToBill, qerr = q.ReceiptsToBillCount(ctx, tid); qerr != nil {
-			return qerr
+		var qerr error
+		if sec.Billing {
+			if out.ReceiptsToBill, qerr = q.ReceiptsToBillCount(ctx, tid); qerr != nil {
+				return qerr
+			}
+			if out.BillsHeld, qerr = q.BillsHeldCount(ctx, tid); qerr != nil {
+				return qerr
+			}
 		}
-		if out.BillsHeld, qerr = q.BillsHeldCount(ctx, tid); qerr != nil {
-			return qerr
+		if sec.Materials {
+			if out.MaterialsBelowReorder, qerr = q.MaterialsBelowReorderCount(ctx, tid); qerr != nil {
+				return qerr
+			}
 		}
-		if out.MaterialsBelowReorder, qerr = q.MaterialsBelowReorderCount(ctx, tid); qerr != nil {
-			return qerr
-		}
-		awaiting, qerr := q.AwaitingOrderRows(ctx, db.AwaitingOrderRowsParams{TenantID: tid, RowLimit: int32(rows)}) //nolint:gosec // bounded by query.SummaryRows
-		if qerr != nil {
-			return qerr
-		}
-		for _, x := range awaiting {
-			out.Awaiting = append(out.Awaiting, query.OrderRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				ExpectedOn: dateOrNil(x.ExpectedOn), TotalPaise: x.TotalPaise})
+		if !sec.Payables {
+			return nil
 		}
 		due, qerr := q.DueBillRows(ctx, db.DueBillRowsParams{Today: pgconv.PgDate(today), TenantID: tid, Soon: pgconv.PgDate(soon), RowLimit: int32(rows)}) //nolint:gosec // bounded by query.SummaryRows
 		for _, x := range due {
@@ -145,8 +145,28 @@ func (r SummaryReader) Summary(ctx context.Context, tenantID tenant.ID, today, s
 	if err != nil {
 		return query.Summary{}, err
 	}
-	if out.Ageing, err = r.bills.Ageing(ctx, tenantID, today); err != nil {
-		return query.Summary{}, err
+	if sec.Payables {
+		if out.Ageing, err = r.bills.Ageing(ctx, tenantID, today); err != nil {
+			return query.Summary{}, err
+		}
 	}
 	return out, nil
+}
+
+// summaryOrders reads the orders awaiting goods: the counts and the first rows.
+func summaryOrders(ctx context.Context, q *db.Queries, tid pgtype.UUID, today time.Time, rows int, out *query.Summary) error {
+	counts, err := q.PurchaseOrderCounts(ctx, db.PurchaseOrderCountsParams{Today: pgconv.PgDate(today), TenantID: tid})
+	if err != nil {
+		return err
+	}
+	out.OrdersAwaiting, out.OrdersLate, out.OrdersDueToday = counts.Awaiting, counts.Late, counts.DueToday
+	awaiting, err := q.AwaitingOrderRows(ctx, db.AwaitingOrderRowsParams{TenantID: tid, RowLimit: int32(rows)}) //nolint:gosec // bounded by query.SummaryRows
+	if err != nil {
+		return err
+	}
+	for _, x := range awaiting {
+		out.Awaiting = append(out.Awaiting, query.OrderRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
+			ExpectedOn: dateOrNil(x.ExpectedOn), TotalPaise: x.TotalPaise})
+	}
+	return nil
 }

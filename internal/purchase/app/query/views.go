@@ -41,6 +41,8 @@ type SupplierOption struct {
 // SupplierView is a supplier with what the company owes it.
 type SupplierView struct {
 	Supplier *supplier.Supplier
+	// BalanceShown is whether the balance was read (the caller reads money).
+	BalanceShown bool
 	// OutstandingPaise is the sum of the supplier's open bills; OnAccountPaise the advances paid.
 	OutstandingPaise int64
 	OnAccountPaise   int64
@@ -307,6 +309,8 @@ type Itc04 struct {
 // Summary is the Purchase landing: what waits to be received, billed and paid. It is also the data the
 // Home facts for the owner, the office and accounts are built from.
 type Summary struct {
+	// Sections are the parts that were read (the caller's permissions); the rest are zero.
+	Sections              SummarySections
 	OrdersAwaiting        int64
 	OrdersLate            int64
 	OrdersDueToday        int64

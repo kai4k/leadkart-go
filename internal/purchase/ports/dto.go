@@ -37,23 +37,24 @@ type ListResponse[T any] struct { // arch-test:bare-any-generic — a JSON envel
 
 // SupplierDto is the wire shape of a supplier.
 type SupplierDto struct {
-	ID               string    `json:"id"`
-	Name             string    `json:"name"`
-	Kind             string    `json:"kind"`
-	GSTIN            string    `json:"gstin,omitzero"`
-	PAN              string    `json:"pan,omitzero"`
-	StateCode        string    `json:"state_code"`
-	Address          string    `json:"address"`
-	Phone            string    `json:"phone"`
-	Email            string    `json:"email"`
-	PaymentTermsDays int       `json:"payment_terms_days"`
-	MSMEUdyam        string    `json:"msme_udyam"`
-	MSMECategory     string    `json:"msme_category"`
-	DrugLicence      string    `json:"drug_licence"`
-	MfgLicence       string    `json:"mfg_licence"`
-	IsActive         bool      `json:"is_active"`
-	OutstandingPaise int64     `json:"outstanding_paise"`
-	OnAccountPaise   int64     `json:"on_account_paise"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Kind             string `json:"kind"`
+	GSTIN            string `json:"gstin,omitzero"`
+	PAN              string `json:"pan,omitzero"`
+	StateCode        string `json:"state_code"`
+	Address          string `json:"address"`
+	Phone            string `json:"phone"`
+	Email            string `json:"email"`
+	PaymentTermsDays int    `json:"payment_terms_days"`
+	MSMEUdyam        string `json:"msme_udyam"`
+	MSMECategory     string `json:"msme_category"`
+	DrugLicence      string `json:"drug_licence"`
+	MfgLicence       string `json:"mfg_licence"`
+	IsActive         bool   `json:"is_active"`
+	// OutstandingPaise and OnAccountPaise are present only for a caller who reads bills or payments.
+	OutstandingPaise *int64    `json:"outstanding_paise,omitzero"`
+	OnAccountPaise   *int64    `json:"on_account_paise,omitzero"`
 	Version          int64     `json:"version"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
@@ -706,15 +707,18 @@ type Itc04Dto struct {
 
 // ----- summary ----------------------------------------------------------------------------------
 
-// SummaryDto is the Purchase landing and the facts the Home widgets are built from.
+// SummaryDto is the Purchase landing and the facts the Home widgets are built from. Each section is
+// present only for a caller who may read it: the orders with purchase.orders.read, the billing queue
+// (receipts to bill, bills held) with purchase.bills.read, the payables (ageing, due) with
+// purchase.payments.read, the packing material with purchase.materials.read. Absent = not yours.
 type SummaryDto struct {
-	OrdersAwaiting        int64                 `json:"orders_awaiting"`
-	OrdersLate            int64                 `json:"orders_late"`
-	OrdersDueToday        int64                 `json:"orders_due_today"`
-	ReceiptsToBill        int64                 `json:"receipts_to_bill"`
-	BillsHeld             int64                 `json:"bills_held"`
-	MaterialsBelowReorder int64                 `json:"materials_below_reorder"`
-	Ageing                AgeingDto             `json:"ageing"`
-	Awaiting              []PurchaseOrderRowDto `json:"awaiting"`
-	Due                   []PayableRowDto       `json:"due"`
+	OrdersAwaiting        *int64                 `json:"orders_awaiting,omitzero"`
+	OrdersLate            *int64                 `json:"orders_late,omitzero"`
+	OrdersDueToday        *int64                 `json:"orders_due_today,omitzero"`
+	ReceiptsToBill        *int64                 `json:"receipts_to_bill,omitzero"`
+	BillsHeld             *int64                 `json:"bills_held,omitzero"`
+	MaterialsBelowReorder *int64                 `json:"materials_below_reorder,omitzero"`
+	Ageing                *AgeingDto             `json:"ageing,omitzero"`
+	Awaiting              *[]PurchaseOrderRowDto `json:"awaiting,omitzero"`
+	Due                   *[]PayableRowDto       `json:"due,omitzero"`
 }

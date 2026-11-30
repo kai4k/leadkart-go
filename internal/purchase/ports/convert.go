@@ -61,10 +61,14 @@ func linked(in []query.LinkedDoc) []LinkedDocDto {
 
 func supplierDto(v query.SupplierView) SupplierDto {
 	s, d := v.Supplier, v.Supplier.Details()
-	return SupplierDto{ID: s.ID().String(), Name: d.Name, Kind: string(d.Kind), GSTIN: d.GSTIN, PAN: d.PAN, StateCode: d.StateCode, Address: d.Address,
+	out := SupplierDto{ID: s.ID().String(), Name: d.Name, Kind: string(d.Kind), GSTIN: d.GSTIN, PAN: d.PAN, StateCode: d.StateCode, Address: d.Address,
 		Phone: d.Phone, Email: d.Email, PaymentTermsDays: d.PaymentTermsDays, MSMEUdyam: d.MSMEUdyam, MSMECategory: string(d.MSMECategory),
-		DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(), OutstandingPaise: v.OutstandingPaise, OnAccountPaise: v.OnAccountPaise,
+		DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(),
 		Version: s.Version(), CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt()}
+	if v.BalanceShown {
+		out.OutstandingPaise, out.OnAccountPaise = &v.OutstandingPaise, &v.OnAccountPaise
+	}
+	return out
 }
 
 func supplierRowDto(r query.SupplierRow) SupplierRowDto {
@@ -255,14 +259,30 @@ func itc04Dto(v query.Itc04) Itc04Dto {
 	return out
 }
 
+// summaryDto shapes the summary to the sections the caller may read (PUR-I5): the rest stay absent.
 func summaryDto(s query.Summary) SummaryDto {
-	out := SummaryDto{OrdersAwaiting: s.OrdersAwaiting, OrdersLate: s.OrdersLate, OrdersDueToday: s.OrdersDueToday, ReceiptsToBill: s.ReceiptsToBill, BillsHeld: s.BillsHeld,
-		MaterialsBelowReorder: s.MaterialsBelowReorder, Ageing: ageingDto(s.Ageing), Awaiting: make([]PurchaseOrderRowDto, 0, len(s.Awaiting)), Due: make([]PayableRowDto, 0, len(s.Due))}
-	for _, o := range s.Awaiting {
-		out.Awaiting = append(out.Awaiting, orderRowDto(o))
+	var out SummaryDto
+	sec := s.Sections
+	if sec.Orders {
+		awaiting := make([]PurchaseOrderRowDto, 0, len(s.Awaiting))
+		for _, o := range s.Awaiting {
+			awaiting = append(awaiting, orderRowDto(o))
+		}
+		out.OrdersAwaiting, out.OrdersLate, out.OrdersDueToday, out.Awaiting = &s.OrdersAwaiting, &s.OrdersLate, &s.OrdersDueToday, &awaiting
 	}
-	for _, d := range s.Due {
-		out.Due = append(out.Due, payableRowDto(d))
+	if sec.Billing {
+		out.ReceiptsToBill, out.BillsHeld = &s.ReceiptsToBill, &s.BillsHeld
+	}
+	if sec.Materials {
+		out.MaterialsBelowReorder = &s.MaterialsBelowReorder
+	}
+	if sec.Payables {
+		due := make([]PayableRowDto, 0, len(s.Due))
+		for _, d := range s.Due {
+			due = append(due, payableRowDto(d))
+		}
+		ag := ageingDto(s.Ageing)
+		out.Ageing, out.Due = &ag, &due
 	}
 	return out
 }
