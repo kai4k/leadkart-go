@@ -10,6 +10,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/money"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
@@ -142,14 +143,12 @@ func approvalWhat(kind string, value int64) string {
 	return approvalAmount(kind, value) + " discount"
 }
 
-// approvalAmount reads a value: basis points as a percent (850 → "8.5%"), paise as rupees
-// (45000 → "₹450", 4550 → "₹45.50").
+// approvalAmount reads a value: basis points as a percent (850 → "8.5%"), paise as rupees in the
+// Indian grouping of money.FormatPaiseINR, whole rupees without the paise (12500000 → "₹1,25,000",
+// 4550 → "₹45.50").
 func approvalAmount(kind string, value int64) string {
 	if kind == "write_off" {
-		if value%100 == 0 {
-			return "₹" + strconv.FormatInt(value/100, 10)
-		}
-		return fmt.Sprintf("₹%d.%02d", value/100, value%100)
+		return strings.TrimSuffix(money.FormatPaiseINR(value), ".00")
 	}
 	pct := strconv.FormatInt(value/100, 10)
 	if frac := value % 100; frac != 0 {

@@ -165,6 +165,32 @@ func TestQuotationBody_AClientPriceIsRefused(t *testing.T) {
 	}
 }
 
+// TestQuotationBody_OneObjectOnly (APR-M14): the strict body is exactly one JSON object. A second
+// object or stray text after it is a 400 and nothing is stored; whitespace after it is fine.
+func TestQuotationBody_OneObjectOnly(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	lead, product := uuid.NewString(), uuid.NewString()
+	for name, tail := range map[string]string{
+		"a second object": `{"items":[{"product_id":"` + product + `","quantity":1,"unit_sale_paise":1}]}`,
+		"stray text":      `x`,
+		"a closing brace": `}`,
+	} {
+		w := newBodyIDWorld()
+		rec := w.post(t, handleCreateQuotation(log, w.app), quotationBody(lead, product)+tail, "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_body") {
+			t.Errorf("create with %s after the body: %d %s, want 400 invalid_body", name, rec.Code, rec.Body.String())
+		}
+		if len(w.repo.Store) != 0 {
+			t.Errorf("create with %s after the body stored a quotation", name)
+		}
+	}
+	w := newBodyIDWorld()
+	if rec := w.post(t, handleCreateQuotation(log, w.app), quotationBody(lead, product)+"\n  \n", ""); rec.Code != http.StatusCreated {
+		t.Errorf("trailing whitespace: %d %s, want 201", rec.Code, rec.Body.String())
+	}
+}
+
 func TestQuotationBodyIDs_MalformedIsA400AndNoCommandRuns(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

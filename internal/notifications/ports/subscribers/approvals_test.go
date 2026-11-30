@@ -101,6 +101,16 @@ func TestApprovals_AWriteOffRequestAndTheRefusals(t *testing.T) {
 	if len(got) != 1 || got[0].Title() != "Approval needed: ₹45.50 write-off on SO-1042" || got[0].DeepLink() != "/approvals/queue/write-offs/"+evt.RequestID {
 		t.Fatalf("write-off notice %+v", got)
 	}
+	// rupees in the Indian grouping, whole rupees without paise (APR-M4)
+	big := *evt
+	big.RequestID, big.RequestedValue, big.Ref = uuid.NewString(), 12500000, "SO-1043"
+	other := membership.ID(ids.NewV7().String())
+	if err := newApprovalSub(repo, fixedApprover{to: other}).HandleRequested(t.Context(), &big); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxOf(t, repo, tid, other); len(got) != 1 || got[0].Title() != "Approval needed: ₹1,25,000 write-off on SO-1043" {
+		t.Fatalf("a lakh-sized write-off notice %+v", got)
+	}
 	if err := newApprovalSub(repo, fixedApprover{}).HandleRequested(t.Context(), evt); err != nil {
 		t.Fatalf("a request nobody may decide must not retry forever: %v", err)
 	}
