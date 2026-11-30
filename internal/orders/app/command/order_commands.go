@@ -10,8 +10,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -95,43 +97,178 @@ func (h RecordTokenPaymentHandler) Handle(ctx context.Context, cmd RecordTokenPa
 
 // ConfirmOrderCommand advances token_paid → confirmed + publishes the enriched
 // OrderConfirmedV1 (line snapshot) for Inventory stock reservation.
+//
+// The credit gate (design invoice-due-dates-design.md) runs here, inside the transaction, with the
+// customer's credit lock held and read AFTER the order row is locked (lock order: order, then
+// customer). OverrideReason confirms past a hold and needs CanOverride (orders.credit.override).
+// TermsDays asks for credit terms for this order; longer than the customer's standard needs
+// CanManageCredit (orders.credit.manage).
 type ConfirmOrderCommand struct {
 	TenantID              tenant.ID
 	OrderID               order.ID
 	ConfirmedByMembership membership.ID
+	OverrideReason        string
+	CanOverride           bool
+	TermsDays             *int
+	CanManageCredit       bool
+}
+
+// ConfirmOrderResult carries what the confirm learned beyond the order: the credit warnings of a
+// company that warns instead of blocking.
+type ConfirmOrderResult struct {
+	CreditWarnings []string
 }
 
 // ConfirmOrderHandler runs the confirm flow.
 type ConfirmOrderHandler struct {
-	uow      pg.UnitOfWork
-	orders   order.Repository
-	enqueuer OutboxEnqueuer
-	now      func() time.Time
+	uow        pg.UnitOfWork
+	orders     order.Repository
+	quotations quotation.Repository
+	payments   payment.Repository
+	enqueuer   OutboxEnqueuer
+	accounts   customeraccount.Repository
+	exposure   customeraccount.ExposureReader
+	rules      CreditRulesReader
+	now        func() time.Time
 }
 
-// NewConfirmOrderHandler wires the handler.
-func NewConfirmOrderHandler(uow pg.UnitOfWork, orders order.Repository, enqueuer OutboxEnqueuer, now func() time.Time) ConfirmOrderHandler {
+// NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid:
+// the gate judges only the part still unpaid (RCV-I5).
+func NewConfirmOrderHandler(
+	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, enqueuer OutboxEnqueuer,
+	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time,
+) ConfirmOrderHandler {
+	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil {
+		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the customer accounts, the exposure reader and the credit rules")
+	}
 	if now == nil {
 		now = time.Now
 	}
-	return ConfirmOrderHandler{uow: uow, orders: orders, enqueuer: enqueuer, now: now}
+	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
 }
 
-// Handle advances to confirmed + enqueues OrderConfirmedV1 in one tx.
-func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand) error {
-	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+// Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
+// A [*CreditHoldError] is the gate stopping the confirm.
+func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand) (ConfirmOrderResult, error) {
+	var result ConfirmOrderResult
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var ev integrationevents.OrderConfirmedV1
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-			if err := o.Confirm(cmd.ConfirmedByMembership, h.now().UTC()); err != nil {
+			now := h.now().UTC()
+			if o.State() == order.StateTokenPaid {
+				warnings, err := h.creditGate(ctx, cmd, o, now)
+				if err != nil {
+					return false, err
+				}
+				result.CreditWarnings = warnings
+			}
+			if err := o.Confirm(cmd.ConfirmedByMembership, now); err != nil {
 				return false, fmt.Errorf("confirm: %w", err)
 			}
-			ev = buildOrderConfirmed(o, cmd.ConfirmedByMembership, h.now().UTC())
+			ev = buildOrderConfirmed(o, cmd.ConfirmedByMembership, now)
 			return true, nil
 		}); err != nil {
 			return err
 		}
 		return h.enqueuer.EnqueueInTx(ctx, ev)
 	})
+	return result, err
+}
+
+// creditGate resolves the order's credit terms, judges the customer's credit and records the terms
+// and any override on the order. It returns the warnings of a company that warns.
+func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, now time.Time) ([]string, error) {
+	lead := o.CustomerLeadID().String()
+	if err := h.exposure.LockCredit(ctx, cmd.TenantID, lead); err != nil {
+		return nil, fmt.Errorf("lock customer credit: %w", err)
+	}
+	rules, err := h.rules.CreditRules(ctx, cmd.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("read credit rules: %w", err)
+	}
+	acc, err := h.accounts.Get(ctx, cmd.TenantID, lead)
+	if err != nil {
+		return nil, fmt.Errorf("read customer account: %w", err)
+	}
+	terms, err := h.resolveTerms(ctx, cmd, o, customeraccount.ResolveTerms(nil, acc, rules.DefaultTermsDays))
+	if err != nil {
+		return nil, err
+	}
+	if err := o.SnapshotCreditTerms(terms); err != nil {
+		return nil, err
+	}
+	ex, err := h.exposure.Exposure(ctx, cmd.TenantID, lead, now)
+	if err != nil {
+		return nil, fmt.Errorf("read customer exposure: %w", err)
+	}
+	unpaid, err := h.unpaid(ctx, cmd.TenantID, o)
+	if err != nil {
+		return nil, err
+	}
+	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid, now))
+	switch {
+	case d.Blocked && cmd.OverrideReason != "" && cmd.CanOverride:
+		if err := o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now); err != nil {
+			return nil, err
+		}
+	case d.Blocked && cmd.OverrideReason != "":
+		return nil, ErrCreditOverrideDenied
+	case d.Blocked:
+		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise}
+	}
+	if !d.Warned {
+		return nil, nil
+	}
+	warnings := make([]string, len(d.Reasons))
+	for i, r := range d.Reasons {
+		warnings[i] = string(r)
+	}
+	return warnings, nil
+}
+
+// resolveTerms is the order's credit terms: the confirm's own request, else the quotation's, else the
+// customer's standard; asked terms beyond the standard need the confirmer's orders.credit.manage.
+func (h ConfirmOrderHandler) resolveTerms(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, standard int) (int, error) {
+	asked := cmd.TermsDays
+	if asked == nil {
+		days, ok, err := h.quotedTerms(ctx, cmd.TenantID, o)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return standard, nil
+		}
+		asked = &days
+	}
+	if *asked > standard && !cmd.CanManageCredit {
+		return 0, ErrTermsNeedManage
+	}
+	return *asked, nil
+}
+
+// unpaid is the credit this order asks for: what is still unpaid of it (an advance or a token is no
+// credit), read under the order's row lock, as the other unbilled orders are judged net of their payments.
+func (h ConfirmOrderHandler) unpaid(ctx context.Context, tid tenant.ID, o *order.Order) (int64, error) {
+	paid, err := h.payments.ListByOrder(ctx, tid, o.ID())
+	if err != nil {
+		return 0, fmt.Errorf("read the order's payments: %w", err)
+	}
+	return max(o.GrandTotalPaise()-payment.NetPaise(paid), 0), nil
+}
+
+// quotedTerms is the credit terms the order's approved quotation asked for (nil = none asked).
+func (h ConfirmOrderHandler) quotedTerms(ctx context.Context, tid tenant.ID, o *order.Order) (days int, asked bool, err error) {
+	q, err := h.quotations.GetByID(ctx, tid, o.ApprovedQuotationID())
+	if err != nil {
+		if errors.Is(err, quotation.ErrNotFound) {
+			return 0, false, nil
+		}
+		return 0, false, fmt.Errorf("read the quotation's credit terms: %w", err)
+	}
+	if t := q.CreditTermsDays(); t != nil {
+		return *t, true, nil
+	}
+	return 0, false, nil
 }
 
 func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) integrationevents.OrderConfirmedV1 {

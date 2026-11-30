@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -62,6 +63,15 @@ import (
 //	GET  approvals/{approvalId}              one request               (any approvals or Orders read permission; the rule decides)
 //	POST approvals/{approvalId}/approve|reject                         (any approvals permission; the rule decides)
 //	POST approvals/{approvalId}/cancel       withdraw your own         (any approvals or Orders read permission; the requester only)
+//	GET  receivables                        what customers owe (payments.read)
+//	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
+//	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
+//	POST invoices/{invoiceId}/reminders      log a reminder (payments.record)
+//	GET/PUT customer-accounts/{leadId}       a customer's credit terms, limit and hold (payments.read / credit.manage)
+//	GET  cheques, cheques/{chequeId}         the cheque register (payments.read)
+//	POST cheques, PUT cheques/{id}/allocations   log a cheque, set what it pays (payments.record)
+//	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
+//	                                         move a cheque through the bank (cheques.reconcile)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -122,6 +132,43 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/approve", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionApprove))))
 	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/reject", authn.RejectTenantScope(approvals(handleDecideApproval(log, a, command.ActionReject))))
 	mux.Handle("POST /api/v1/orders/approvals/{approvalId}/cancel", authn.RejectTenantScope(ownApprovals(handleDecideApproval(log, a, command.ActionWithdraw))))
+
+	// receivables (invoice due dates): what customers owe, a due-date extension, the reminder log
+	creditManage := authn.RequirePermission(verifier, stampValidator, p.Credit.Manage)
+	paymentRead := authn.RequirePermission(verifier, stampValidator, p.Payments.Read)
+	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
+	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
+	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
+	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
+	// customer accounts: credit terms, limit and hold of one customer; the credit gate reads them at confirm
+	mux.Handle("GET /api/v1/orders/customer-accounts/{leadId}", paymentRead(handleGetCustomerAccount(log, a)))
+	mux.Handle("PUT /api/v1/orders/customer-accounts/{leadId}", creditManage(handleSetCustomerAccount(log, a)))
+
+	// the cheque register: logging is payments.record (a rep logs a cheque in the field), every
+	// step that moves it through the bank is orders.cheques.reconcile (accounts)
+	reconcile := authn.RequirePermission(verifier, stampValidator, p.Cheques.Reconcile)
+	mux.Handle("GET /api/v1/orders/cheques", paymentRead(handleListCheques(log, a)))
+	mux.Handle("GET /api/v1/orders/cheques/{chequeId}", paymentRead(handleGetCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques", paymentRecord(handleRecordCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheque-series", paymentRecord(handleRecordChequeSeries(log, a)))
+	mux.Handle("PUT /api/v1/orders/cheques/{chequeId}/allocations", paymentRecord(handleSetChequeAllocations(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/deposits", reconcile(handleDepositCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/clearances", reconcile(handleClearCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/bounces", reconcile(handleBounceCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/representations", reconcile(handleRepresentCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/returns", reconcile(handleReturnCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/notices", reconcile(handleChequeNotice(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/complaints", reconcile(handleFileChequeComplaint(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlements", reconcile(handleSettleCheque(log, a)))
+
+	// deposit slips: accounts' own documents (they list cheques of every customer), so every route is
+	// orders.cheques.reconcile and none is narrowed by a lead scope
+	mux.Handle("GET /api/v1/orders/deposit-slips", reconcile(handleListDepositSlips(log, a)))
+	mux.Handle("POST /api/v1/orders/deposit-slips", reconcile(handleCreateDepositSlip(log, a)))
+	mux.Handle("GET /api/v1/orders/deposit-slips/{slipId}", reconcile(handleGetDepositSlip(log, a)))
+	mux.Handle("PUT /api/v1/orders/deposit-slips/{slipId}/cheques", reconcile(handleSetDepositSlipCheques(log, a)))
+	mux.Handle("POST /api/v1/orders/deposit-slips/{slipId}/deposits", reconcile(handleDepositSlip(log, a)))
+	mux.Handle("POST /api/v1/orders/deposit-slips/{slipId}/clearances", reconcile(handleClearDepositSlip(log, a)))
 }
 
 // handleListCreditNotes is GET /orders/orders/{orderId}/credit-notes (LB-9): the credit notes of the
@@ -267,13 +314,16 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 		}
 		id, err := a.Commands.CreateQuotation.Handle(r.Context(), command.CreateQuotationCommand{
 			TenantID: tid, CustomerLeadID: lead,
-			Items: items, Note: req.Note, CreatedByMembershipID: actor,
+			Items: items, Note: req.Note, CreatedByMembershipID: actor, CreditTermsDays: req.CreditTermsDays,
 			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
+			CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})
 		switch {
 		case err == nil:
 			httpanswer.WriteJSON(w, http.StatusCreated, CreateQuotationResponse{QuotationID: id.String()})
 		case mapPricing(w, err):
+		case errors.Is(err, command.ErrTermsNeedManage):
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -327,8 +377,9 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
-			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor,
+			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor, CreditTermsDays: req.CreditTermsDays,
 			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
+			CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})
 		writeQuotationResult(w, log, r, a, tid, id, "revise quotation", err)
 	})
@@ -441,13 +492,32 @@ func handleConfirmOrder(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		var req ConfirmOrderRequest
+		if r.ContentLength != 0 && !decode(w, r, &req) {
+			return
+		}
 		if !requireOrderInScope(w, log, r, a, tid, id, "confirm order") {
 			return
 		}
-		err := a.Commands.ConfirmOrder.Handle(r.Context(), command.ConfirmOrderCommand{
+		res, err := a.Commands.ConfirmOrder.Handle(r.Context(), command.ConfirmOrderCommand{
 			TenantID: tid, OrderID: id, ConfirmedByMembership: actor,
+			OverrideReason: strings.TrimSpace(req.CreditOverrideReason), CanOverride: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Override),
+			TermsDays: req.CreditTermsDays, CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})
-		writeOrderResult(w, log, r, a, tid, id, "confirm order", err)
+		httpanswer.Answer(w, r, httpanswer.Mutation[OrderDto]{
+			Log: log, What: "orders: read order after confirm order", Status: http.StatusOK, Err: err,
+			MapErr: func(w http.ResponseWriter, err error) { mapOrderMutation(w, log, r, err, "confirm order") },
+			MayRead: func(ctx context.Context) bool {
+				return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Orders.Read)
+			},
+			Read: func(ctx context.Context) (OrderDto, error) {
+				dto, rerr := readOrderDto(ctx, a, tid, id)
+				dto.CreditWarnings = res.CreditWarnings
+				return dto, rerr
+			},
+			Hidden:    func(err error) bool { return errors.Is(err, query.ErrOrderNotFound) },
+			WriteJSON: httpanswer.WriteJSON,
+		})
 	})
 }
 
@@ -638,6 +708,8 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrTokenPaymentRoute):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeTokenRoute,
 				"a token payment must be recorded with POST /orders/{orderId}/token-payment, which also advances the order")
+		case errors.Is(err, payment.ErrChequeUseRegister):
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeChequeUseRegister, "log the cheque with POST /orders/cheques: it becomes a payment when it clears")
 		case errors.Is(err, payment.ErrInvalid):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 		default:

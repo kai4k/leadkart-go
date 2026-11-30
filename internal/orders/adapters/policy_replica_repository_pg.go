@@ -41,6 +41,9 @@ func NewPolicyReplicaRepository(pool *pgxpool.Pool, tx *pg.Transactor) *PolicyRe
 var (
 	_ command.PolicyReplicaStore = (*PolicyReplicaRepository)(nil)
 	_ query.PolicyReader         = (*PolicyReplicaRepository)(nil)
+	_ command.InvoiceTermsReader = (*PolicyReplicaRepository)(nil)
+	_ command.CreditRulesReader  = (*PolicyReplicaRepository)(nil)
+	_ command.ChequePolicyReader = (*PolicyReplicaRepository)(nil)
 )
 
 // runInTx joins the surrounding UoW tx when ctx carries one (a second pooled
@@ -97,6 +100,39 @@ func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenan
 		return commercepolicy.Versioned{}, fmt.Errorf("orders policy replica: read: %w", err)
 	}
 	return out, nil
+}
+
+// InvoiceTerms satisfies [command.InvoiceTermsReader]: the company's default credit terms and the
+// UTC offset of its business day, read through the transaction on ctx.
+func (r *PolicyReplicaRepository) InvoiceTerms(ctx context.Context, tenantID tenant.ID) (termsDays, offsetMinutes int, err error) {
+	v, err := r.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return 0, 0, err
+	}
+	return v.Policy.Credit.DefaultTermsDays, v.Policy.Expiry.BusinessDayUTCOffsetMinutes, nil
+}
+
+// ChequeBounceCharge satisfies [command.ChequePolicyReader]: payment.cheque_bounce_charge_paise.
+func (r *PolicyReplicaRepository) ChequeBounceCharge(ctx context.Context, tenantID tenant.ID) (int64, error) {
+	v, err := r.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	return v.Policy.Payment.ChequeBounceChargePaise, nil
+}
+
+// CreditRules satisfies [command.CreditRulesReader]: the company's credit rules and the UTC offset
+// of its business day, read through the transaction on ctx.
+func (r *PolicyReplicaRepository) CreditRules(ctx context.Context, tenantID tenant.ID) (command.CreditRules, error) {
+	v, err := r.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return command.CreditRules{}, err
+	}
+	c := v.Policy.Credit
+	return command.CreditRules{
+		Enabled: c.Enabled, Enforcement: c.Enforcement, DefaultLimitPaise: c.DefaultLimitPaise, DefaultTermsDays: c.DefaultTermsDays,
+		BlockOnOverdue: c.BlockOnOverdue, OverdueGraceDays: c.OverdueGraceDays, OffsetMinutes: v.Policy.Expiry.BusinessDayUTCOffsetMinutes,
+	}, nil
 }
 
 // loadPolicyReplica reads one row, mapping a missing one to

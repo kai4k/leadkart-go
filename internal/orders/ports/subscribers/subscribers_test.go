@@ -30,6 +30,11 @@ import (
 // fakeStock answers the Inventory expiry question with a switchable answer.
 type fakeStock struct{ expired bool }
 
+// fakeTerms: 30 days on a UTC business day.
+type fakeTerms struct{}
+
+func (fakeTerms) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { return 30, 0, nil }
+
 func (g *fakeStock) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (bool, error) {
 	return g.expired, nil
 }
@@ -76,7 +81,7 @@ func newFixture(t *testing.T) *fixture {
 	newInvoiceID := func() invoice.ID { return invoice.ID(uuid.NewString()) }
 	newNoteID := func() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, f.stock, now, newInvoiceID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, f.stock, fakeTerms{}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
 	mint := command.NewMintCreditNoteHandler(uow, f.notes, f.invoices, f.orders, alloc, now, newNoteID)

@@ -17,7 +17,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq, seller_membership_id
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -49,6 +50,10 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
 		&i.SellerMembershipID,
+		&i.CreditTermsDays,
+		&i.CreditOverrideByMembershipID,
+		&i.CreditOverrideReason,
+		&i.CreditOverrideAt,
 	)
 	return i, err
 }
@@ -59,7 +64,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq, seller_membership_id
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE
@@ -94,8 +100,80 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
 		&i.SellerMembershipID,
+		&i.CreditTermsDays,
+		&i.CreditOverrideByMembershipID,
+		&i.CreditOverrideReason,
+		&i.CreditOverrideAt,
 	)
 	return i, err
+}
+
+const getOrdersByIDs = `-- name: GetOrdersByIDs :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    id = ANY($2::uuid[])
+ORDER  BY id
+`
+
+type GetOrdersByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// A handful of orders by primary key in one read (a cheque's allocated orders), in id order.
+func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) ([]OrdersOrder, error) {
+	rows, err := q.db.Query(ctx, getOrdersByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersOrder
+	for rows.Next() {
+		var i OrdersOrder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ApprovedQuotationID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.ConfirmedItems,
+			&i.SubtotalPaise,
+			&i.TaxPaise,
+			&i.GrandTotalPaise,
+			&i.InvoiceID,
+			&i.ConsignmentNoteID,
+			&i.ConfirmedAt,
+			&i.PackedAt,
+			&i.InvoicedAt,
+			&i.DispatchedAt,
+			&i.DeliveredAt,
+			&i.CompletedAt,
+			&i.CancelledAt,
+			&i.CancellationReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.SellerMembershipID,
+			&i.CreditTermsDays,
+			&i.CreditOverrideByMembershipID,
+			&i.CreditOverrideReason,
+			&i.CreditOverrideAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertOrder = `-- name: InsertOrder :exec
@@ -218,7 +296,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq, seller_membership_id
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -292,6 +371,10 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.CreatedByMembershipID,
 			&i.NumberSeq,
 			&i.SellerMembershipID,
+			&i.CreditTermsDays,
+			&i.CreditOverrideByMembershipID,
+			&i.CreditOverrideReason,
+			&i.CreditOverrideAt,
 		); err != nil {
 			return nil, err
 		}
@@ -315,23 +398,31 @@ UPDATE orders.orders SET
     delivered_at        = $9,
     completed_at        = $10,
     cancelled_at        = $11,
-    cancellation_reason = $12
+    cancellation_reason = $12,
+    credit_terms_days   = $13,
+    credit_override_by_membership_id = $14,
+    credit_override_reason = $15,
+    credit_override_at  = $16
 WHERE id = $1
 `
 
 type UpdateOrderParams struct {
-	ID                 pgtype.UUID
-	State              string
-	InvoiceID          pgtype.UUID
-	ConsignmentNoteID  pgtype.UUID
-	ConfirmedAt        pgtype.Timestamptz
-	PackedAt           pgtype.Timestamptz
-	InvoicedAt         pgtype.Timestamptz
-	DispatchedAt       pgtype.Timestamptz
-	DeliveredAt        pgtype.Timestamptz
-	CompletedAt        pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	CancellationReason string
+	ID                           pgtype.UUID
+	State                        string
+	InvoiceID                    pgtype.UUID
+	ConsignmentNoteID            pgtype.UUID
+	ConfirmedAt                  pgtype.Timestamptz
+	PackedAt                     pgtype.Timestamptz
+	InvoicedAt                   pgtype.Timestamptz
+	DispatchedAt                 pgtype.Timestamptz
+	DeliveredAt                  pgtype.Timestamptz
+	CompletedAt                  pgtype.Timestamptz
+	CancelledAt                  pgtype.Timestamptz
+	CancellationReason           string
+	CreditTermsDays              *int32
+	CreditOverrideByMembershipID pgtype.UUID
+	CreditOverrideReason         *string
+	CreditOverrideAt             pgtype.Timestamptz
 }
 
 // Persists the mutable lifecycle columns. Confirmed items + money totals +
@@ -350,6 +441,10 @@ func (q *Queries) UpdateOrder(ctx context.Context, arg UpdateOrderParams) error 
 		arg.CompletedAt,
 		arg.CancelledAt,
 		arg.CancellationReason,
+		arg.CreditTermsDays,
+		arg.CreditOverrideByMembershipID,
+		arg.CreditOverrideReason,
+		arg.CreditOverrideAt,
 	)
 	return err
 }

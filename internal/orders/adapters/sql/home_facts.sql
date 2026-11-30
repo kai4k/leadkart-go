@@ -48,45 +48,50 @@ ORDER BY state, rn;
 
 -- name: HomeReceivablesTotals :one
 -- What is owed, from the receivables projection (the rows still owed only, through
--- idx_orders_receivables_tenant_open_issued): the total, the part past the default terms
--- (issued before due_cutoff), the age buckets by whole days since issue (cut_16/31/61 are
--- the instants 16, 31 and 61 days before now), and the distinct customers behind them.
+-- idx_orders_receivables_tenant_open_due): the total, the part past its due date, the ageing
+-- by whole days PAST DUE (not due, 1-30, 31-60, 61-90, over 90; `today` is the business date),
+-- and the distinct customers behind them. `>= 1` spells the index's predicate.
 SELECT COALESCE(sum(outstanding_paise), 0)::bigint AS to_collect,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz), 0))::bigint AS overdue,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at > sqlc.arg('cut_16')::timestamptz), 0))::bigint AS age_0_15,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_16')::timestamptz AND issued_at > sqlc.arg('cut_31')::timestamptz), 0))::bigint AS age_16_30,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz AND issued_at > sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_31_60,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= sqlc.arg('cut_61')::timestamptz), 0))::bigint AS age_over_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date), 0))::bigint AS overdue,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on >= sqlc.arg('today')::date), 0))::bigint AS age_not_due,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date AND due_on >= sqlc.arg('today')::date - 30), 0))::bigint AS age_1_30,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 30 AND due_on >= sqlc.arg('today')::date - 60), 0))::bigint AS age_31_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 60 AND due_on >= sqlc.arg('today')::date - 90), 0))::bigint AS age_61_90,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 90), 0))::bigint AS age_over_90,
        (count(*))::bigint AS open_invoices,
-       (count(*) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_invoices,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at < sqlc.arg('due_cutoff')::timestamptz))::bigint AS overdue_customers,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at <= sqlc.arg('cut_31')::timestamptz))::bigint AS customers_over_30
+       (count(*) FILTER (WHERE due_on < sqlc.arg('today')::date))::bigint AS overdue_invoices,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < sqlc.arg('today')::date))::bigint AS overdue_customers,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < sqlc.arg('today')::date - 30))::bigint AS customers_over_30
 FROM   orders.receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    outstanding_paise > 0
+AND    outstanding_paise >= 1
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
 
 -- name: HomeOverdueReceivables :many
--- The oldest invoices past the default terms: the same partial index, oldest first, LIMIT.
-SELECT invoice_id, invoice_number, customer_lead_id, issued_at, outstanding_paise
+-- The longest-overdue invoices: the same partial index, due date order, LIMIT. An invoice a cheque in
+-- hand or at the bank already covers (outstanding <= in_cheques_paise) needs no reminder: it is not here.
+SELECT invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    outstanding_paise > 0
-AND    issued_at < sqlc.arg('due_cutoff')::timestamptz
+AND    outstanding_paise >= 1
+AND    outstanding_paise > in_cheques_paise
+AND    due_on < sqlc.arg('today')::date
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-ORDER  BY issued_at, invoice_id
+ORDER  BY due_on, invoice_id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeCollectedByDay :many
 -- What came in per business day over [received_from, received_to): the payments window
--- is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
+-- is a short range of idx_orders_payments_tenant_received. Refunds are not collections; a cheque that
+-- comes back after it cleared (`cheque_return`) takes its money back on the day it came back, so it
+-- counts negative that day.
 -- The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
 -- the commerce policy's offset, the conversion of the orders list's placed days too):
 -- day_zero is the first instant of a business day, and a payment's day is the whole days
 -- since it (a fixed UTC offset has 24-hour days). No timestamptz is cast to a date, so the
 -- database session's TimeZone never matters (review RG1-I5).
 SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
-       sum(p.amount_paise)::bigint AS paise
+       sum(CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
 AND    p.kind <> 'refund'
@@ -106,7 +111,7 @@ SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
 FROM   orders.payments p
 JOIN   orders.orders   o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    p.kind <> 'refund'
+AND    p.kind NOT IN ('refund', 'cheque_return')
 ORDER  BY p.received_at DESC, p.id DESC
 LIMIT  sqlc.arg('row_limit');
 
@@ -124,7 +129,7 @@ CROSS  JOIN LATERAL (
     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
     WHERE  o.tenant_id = sqlc.arg('tenant_id')
     AND    o.customer_lead_id = l.id
-    AND    p.kind <> 'refund'
+    AND    p.kind NOT IN ('refund', 'cheque_return')
     ORDER  BY p.received_at DESC, p.id DESC
     LIMIT  sqlc.arg('row_limit')
 ) x
@@ -269,3 +274,73 @@ AND    state <> 'cancelled'
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 GROUP  BY 1
 ORDER  BY 1;
+
+-- name: HomeChequeTotals :one
+-- The four counters of the cheques widget in ONE pass over the cheques that are in play (in hand,
+-- at the bank, bounced), through idx_orders_cheques_tenant_state: what is to deposit (in hand, its
+-- date has arrived and it is not stale: dated on or after fresh_from, cheque.FreshFrom in Go),
+-- post-dated inside the next week, in clearing, and bounced and still open. A stale cheque is not
+-- "to deposit": it can only be handed back (the register's `stale` view lists it).
+SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date AND cheque_date >= sqlc.arg('fresh_from')::date))::bigint AS to_deposit_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date AND cheque_date >= sqlc.arg('fresh_from')::date), 0))::bigint AS to_deposit_paise,
+       (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > sqlc.arg('today')::date AND cheque_date <= sqlc.arg('week_end')::date))::bigint AS post_dated_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date > sqlc.arg('today')::date AND cheque_date <= sqlc.arg('week_end')::date), 0))::bigint AS post_dated_paise,
+       (count(*) FILTER (WHERE state = 'deposited'))::bigint AS in_clearing_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'deposited'), 0))::bigint AS in_clearing_paise,
+       (count(*) FILTER (WHERE state = 'bounced'))::bigint AS bounced_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'bounced'), 0))::bigint AS bounced_paise
+FROM   orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state IN ('in_hand', 'deposited', 'bounced')
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
+
+-- name: HomeFirstChequeToDeposit :many
+-- The in-hand cheque that has waited longest since its date and is not stale, through the partial
+-- index on in-hand cheques by date walked in order from fresh_from (no sort): the row the "cheques to
+-- deposit" kind shows. One bound only (a two-sided range let the generic plan sort): the earliest fresh
+-- cheque is to deposit when it is dated on or before today, which the adapter checks (the caller asks
+-- only when the counters say there is one).
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state = 'in_hand'
+AND    cheque_date >= sqlc.arg('fresh_from')::date
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY cheque_date, id
+LIMIT  1;
+
+-- name: HomeLatestOpenBounce :many
+-- The open bounced cheque with the latest date, through idx_orders_cheques_tenant_state walked in its own
+-- order (no sort): the owner Home's "cheques bounced" row (its count and total are HomeChequeTotals').
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state = 'bounced'
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY cheque_date DESC, id DESC
+LIMIT  1;
+
+-- name: HomeChequeNoticesDue :many
+-- Bounced cheques whose open Section 138 return has no demand notice yet and whose 30 days have not run
+-- out (memo + 30 >= today: a lapsed notice window is not "due" for ever), the longest-waiting first, and
+-- how many there are (window count over the matches: the set is the bounced cheques, a handful). A
+-- settled bounce is state `settled`, so it is not here. The open bounces are read through
+-- idx_orders_cheques_tenant_state, then each one's current return by its unique key (a LATERAL with
+-- LIMIT 1, so the planner does not turn it into a walk over every return of the company once the memo
+-- window narrows them).
+SELECT c.id, c.customer_lead_id, c.cheque_number, r.memo_received_on,
+       (count(*) OVER ())::bigint AS total
+FROM   orders.cheques c
+CROSS  JOIN LATERAL (
+         SELECT x.memo_received_on, x.s138_eligible, x.notice_sent_on
+         FROM   orders.cheque_returns x
+         WHERE  x.tenant_id = c.tenant_id AND x.cheque_id = c.id AND x.presentation = c.presentations
+         LIMIT  1) r
+WHERE  c.tenant_id = sqlc.arg('tenant_id')
+AND    c.state = 'bounced'
+AND    r.s138_eligible
+AND    r.notice_sent_on IS NULL
+AND    r.memo_received_on >= sqlc.arg('today')::date - 30
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR c.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY r.memo_received_on, c.id
+LIMIT  1;

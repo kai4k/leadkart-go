@@ -30,6 +30,7 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	no, err := invoicenumber.New(invoicenumber.KindInvoice, "2026-27", 1)
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
+		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no, LineItems: scopeItems(),
 		SubtotalPaise: 10000, TaxPaise: 1200, GrandTotalPaise: 11200, IssuedAt: issued, IssuedByMembershipID: scopeMe,
 	})

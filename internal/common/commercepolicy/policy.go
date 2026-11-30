@@ -114,6 +114,11 @@ type Payment struct {
 	Overpayment    string `json:"overpayment"`
 	DispatchGate   string `json:"dispatch_gate"`
 	CompletionRule string `json:"completion_rule"`
+	// ChequeBounceChargePaise is the fixed amount a customer owes per bounced cheque (0 = none).
+	ChequeBounceChargePaise int64 `json:"cheque_bounce_charge_paise"`
+	// ChequeInHandMeetsGate lets a cheque in hand count toward the dispatch gate only; money still
+	// counts at clearance.
+	ChequeInHandMeetsGate bool `json:"cheque_in_hand_meets_gate"`
 }
 
 // Credit rules. Money is integer paise.
@@ -124,6 +129,8 @@ type Credit struct {
 	DefaultTermsDays  int    `json:"default_terms_days"`
 	BlockOnOverdue    bool   `json:"block_on_overdue"`
 	OverdueGraceDays  int    `json:"overdue_grace_days"`
+	// DueSoonDays is how many days before its due date an invoice reads "due soon" (0 turns it off).
+	DueSoonDays int `json:"due_soon_days"`
 }
 
 // DrugSchedule is whether the product form records a drug schedule (Mode) and
@@ -226,7 +233,7 @@ func Default() Policy {
 		},
 		Credit: Credit{
 			Enabled: false, Enforcement: CreditBlock, DefaultLimitPaise: 0,
-			DefaultTermsDays: 30, BlockOnOverdue: true, OverdueGraceDays: 0,
+			DefaultTermsDays: 30, BlockOnOverdue: true, OverdueGraceDays: 0, DueSoonDays: 3,
 		},
 		DrugSchedule: DrugSchedule{Mode: DrugScheduleOptional, Classes: defaultData().scheduleClasses()},
 		Targets:      Targets{Basis: TargetsBilled},

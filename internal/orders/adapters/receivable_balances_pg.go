@@ -19,7 +19,7 @@ import (
 // ReceivableBalances reads the receivables projection: an order's outstanding balance for the
 // write-off ([command.BalanceReader]; every writer of the order keeps the projection under the order
 // lock, so a caller holding the lock reads a final figure) and an invoice's receivable for the order
-// read ([query.ReceivableReader]).
+// read ([query.OrderReceivableReader]).
 type ReceivableBalances struct {
 	tx *pg.Transactor
 	q  *db.Queries
@@ -31,27 +31,27 @@ func NewReceivableBalances(pool *pgxpool.Pool, tx *pg.Transactor) *ReceivableBal
 }
 
 var (
-	_ command.BalanceReader  = (*ReceivableBalances)(nil)
-	_ query.ReceivableReader = (*ReceivableBalances)(nil)
+	_ command.BalanceReader       = (*ReceivableBalances)(nil)
+	_ query.OrderReceivableReader = (*ReceivableBalances)(nil)
 )
 
-// ReceivableOf satisfies [query.ReceivableReader]: one primary-key probe of the projection;
-// [query.ErrReceivableNotFound] when it holds no row for the invoice.
-func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, invoiceID string) (*query.ReceivableView, error) {
+// ReceivableOf satisfies [query.OrderReceivableReader]: one primary-key probe of the projection;
+// [query.ErrOrderReceivableNotFound] when it holds no row for the invoice.
+func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, invoiceID string) (*query.OrderReceivableView, error) {
 	tp, ip, err := tenantAndID(tid, invoiceID)
 	if err != nil {
 		return nil, err
 	}
-	var out *query.ReceivableView
+	var out *query.OrderReceivableView
 	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).ReceivableOfInvoice(ctx, db.ReceivableOfInvoiceParams{TenantID: tp, InvoiceID: ip})
 		if errors.Is(qerr, pgx.ErrNoRows) {
-			return query.ErrReceivableNotFound
+			return query.ErrOrderReceivableNotFound
 		}
 		if qerr != nil {
 			return fmt.Errorf("orders repo: receivable of invoice: %w", qerr)
 		}
-		out = &query.ReceivableView{
+		out = &query.OrderReceivableView{
 			BilledPaise: row.BilledPaise, ReceivedPaise: row.ReceivedPaise, CreditedPaise: row.CreditedPaise,
 			WrittenOffPaise: row.WrittenOffPaise, OutstandingPaise: row.OutstandingPaise,
 		}

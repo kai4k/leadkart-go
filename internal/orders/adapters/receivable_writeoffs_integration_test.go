@@ -7,27 +7,30 @@ package adapters_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
-// TestReceivables_AWriteOffSettlesTheBalance (APR-I9, the write-off half of the merged formula): the
-// projection answers outstanding = billed − net received − credited − written off, each part on its
-// own column, the same figure through the order (the write-off check) and the invoice (the order
-// read); another company reads nothing. The receivables branch adds the bounce-charge half (+ bounce
-// charges, cheque returns negative): the integrator extends this walk with a bounce charge.
+// TestReceivables_AWriteOffSettlesTheBalance (APR-I9, the merged formula): the projection answers
+// outstanding = billed − net received − credited − written off + bounce charges, each part on its
+// own column, the same figure through the order (the write-off check), the invoice (the order read)
+// and the receivables list row; another company reads nothing.
 func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
@@ -51,6 +54,24 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, adapters.NewWriteOffRepository(pool, tx).Add(ctx, w))
 
+	// a cheque for part of it comes back unpaid: the customer's bounce charge is owed on top
+	cheques, policy := adapters.NewChequeRepository(pool, tx), adapters.NewPolicyReplicaRepository(pool, tx)
+	ord, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, orderID)
+	require.NoError(t, err)
+	chequeID, err := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil,
+		func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: ord.CustomerLeadID().String(), Number: "000777", DraweeBank: "SBI", DrawerName: "Sharma Medicos",
+		AmountPaise: 100, ChequeDate: expiry.BusinessDay(time.Now(), 330),
+		Allocations: []command.AllocationInput{{OrderID: orderID.String(), AmountPaise: 100}}, By: actor,
+	})
+	require.NoError(t, err)
+	require.NoError(t, command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil).
+		Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: chequeID}))
+	charge := int64(250)
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+	require.NoError(t, command.NewBounceChequeHandler(tx, cheques, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderRepository(pool, tx), policy, nil, newPayID).
+		Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: chequeID, Reason: cheque.ReasonInsufficientFunds, CustomerChargePaise: &charge}))
+
 	got, err := balances.ReceivableOf(ctx, tid, invID.String())
 	require.NoError(t, err)
 	require.NotNil(t, got)
@@ -58,13 +79,18 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 	require.EqualValues(t, 800, got.ReceivedPaise, "a refund is negative")
 	require.EqualValues(t, 500, got.CreditedPaise)
 	require.EqualValues(t, 300, got.WrittenOffPaise)
-	require.Equal(t, billed-800-500-300, got.OutstandingPaise, "billed − net − credited − written off")
+	require.Equal(t, billed-800-500-300+charge, got.OutstandingPaise, "billed − net − credited − written off + bounce charges")
 
 	invoiceOf, owed, err := balances.Outstanding(ctx, tid, order.ID(orderID.String()))
 	require.NoError(t, err)
 	require.Equal(t, invID.String(), invoiceOf)
 	require.Equal(t, got.OutstandingPaise, owed, "the write-off check reads the same figure")
 
+	row, err := adapters.NewReceivableStore(pool, tx).Get(ctx, tid, invID.String())
+	require.NoError(t, err)
+	require.EqualValues(t, 300, row.WrittenOffPaise, "the receivables list row names the write-off")
+	require.Equal(t, got.OutstandingPaise, row.OutstandingPaise, "and owes the same figure")
+
 	_, err = balances.ReceivableOf(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, invID.String())
-	require.ErrorIs(t, err, query.ErrReceivableNotFound, "another company reads nothing")
+	require.ErrorIs(t, err, query.ErrOrderReceivableNotFound, "another company reads nothing")
 }

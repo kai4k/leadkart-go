@@ -250,6 +250,7 @@ type gathered struct {
 	sellers     []homefacts.SellerSale
 	todayCounts []homefacts.StateCount
 	members     int64
+	cheques     homefacts.Cheques
 	targetFacts
 }
 
@@ -371,6 +372,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		sellers     []homefacts.SellerSale
 		todayCounts []homefacts.StateCount
 		members     int64
+		cheques     homefacts.Cheques
 	)
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
@@ -402,9 +404,16 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.receivables {
 		group.Go(func() error {
-			v, err := h.orders.Receivables(gctx, q.TenantID, r, clk.started, clk.policy.CreditTermsDays, n.receivableRows)
+			v, err := h.orders.Receivables(gctx, q.TenantID, r, clk.today, n.receivableRows)
 			recv = v
 			return wrap("receivables", err)
+		})
+	}
+	if n.cheques {
+		group.Go(func() error {
+			v, err := h.orders.Cheques(gctx, q.TenantID, r, clk.today)
+			cheques = v
+			return wrap("cheques", err)
 		})
 	}
 	if n.collected {
@@ -486,7 +495,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		targetFacts: t,
 		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
 		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: teamRowsOf(sellers, t),
-		todayCounts: todayCounts, members: members,
+		todayCounts: todayCounts, members: members, cheques: cheques,
 	}, name, nil
 }
 
@@ -577,6 +586,15 @@ func (g gathered) leadIDs() []string {
 	}
 	for _, p := range g.payments {
 		ids = appendUnique(ids, p.CustomerLeadID)
+	}
+	if f := g.cheques.FirstToDeposit; f != nil {
+		ids = appendUnique(ids, f.CustomerLeadID)
+	}
+	if f := g.cheques.FirstNoticeDue; f != nil {
+		ids = appendUnique(ids, f.CustomerLeadID)
+	}
+	if f := g.cheques.LatestBounced; f != nil {
+		ids = appendUnique(ids, f.CustomerLeadID)
 	}
 	return ids
 }

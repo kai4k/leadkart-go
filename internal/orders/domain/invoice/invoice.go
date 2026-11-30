@@ -76,7 +76,12 @@ type Invoice struct {
 	grandTotalPaise      int64
 	issuedAt             time.Time
 	issuedByMembershipID membership.ID
+	termsDays            int
+	dueOn                time.Time
 }
+
+// MaxTermsDays bounds the credit terms of an invoice (the column's CHECK).
+const MaxTermsDays = 365
 
 // NewInput carries all fields for [New]. Assembled by the command handler
 // after allocating the Number via [invoicenumber.Allocator].
@@ -92,6 +97,11 @@ type NewInput struct {
 	GrandTotalPaise      int64
 	IssuedAt             time.Time
 	IssuedByMembershipID membership.ID
+	// TermsDays is the credit terms the invoice was issued on; DueOn is the printed due date
+	// (the invoice's business date plus the terms, a date at midnight UTC). Both are written
+	// once and never change.
+	TermsDays int
+	DueOn     time.Time
 }
 
 // New constructs an Invoice. Validates every invariant.
@@ -144,6 +154,12 @@ func New(in NewInput) (*Invoice, error) {
 	if in.IssuedByMembershipID == "" {
 		return nil, fmt.Errorf("%w: issued_by_membership_id required", ErrInvalid)
 	}
+	if in.TermsDays < 0 || in.TermsDays > MaxTermsDays {
+		return nil, fmt.Errorf("%w: terms_days must be 0..%d (got %d)", ErrInvalid, MaxTermsDays, in.TermsDays)
+	}
+	if in.DueOn.IsZero() {
+		return nil, fmt.Errorf("%w: due_on required", ErrInvalid)
+	}
 
 	items := make([]quotation.LineItem, len(in.LineItems))
 	copy(items, in.LineItems)
@@ -162,6 +178,8 @@ func New(in NewInput) (*Invoice, error) {
 		grandTotalPaise:      in.GrandTotalPaise,
 		issuedAt:             in.IssuedAt,
 		issuedByMembershipID: in.IssuedByMembershipID,
+		termsDays:            in.TermsDays,
+		dueOn:                in.DueOn,
 	}, nil
 }
 
@@ -178,6 +196,8 @@ type Snapshot struct {
 	GrandTotalPaise      int64
 	IssuedAt             time.Time
 	IssuedByMembershipID membership.ID
+	TermsDays            int
+	DueOn                time.Time
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating.
@@ -198,6 +218,8 @@ func UnmarshalFromDB(s Snapshot) *Invoice {
 		grandTotalPaise:      s.GrandTotalPaise,
 		issuedAt:             s.IssuedAt,
 		issuedByMembershipID: s.IssuedByMembershipID,
+		termsDays:            s.TermsDays,
+		dueOn:                s.DueOn,
 	}
 }
 
@@ -238,6 +260,12 @@ func (inv *Invoice) GrandTotalPaise() int64 { return inv.grandTotalPaise }
 
 // IssuedAt returns the issue timestamp.
 func (inv *Invoice) IssuedAt() time.Time { return inv.issuedAt }
+
+// TermsDays returns the credit terms the invoice was issued on.
+func (inv *Invoice) TermsDays() int { return inv.termsDays }
+
+// DueOn returns the printed due date (a date at midnight UTC); it never changes.
+func (inv *Invoice) DueOn() time.Time { return inv.dueOn }
 
 // IssuedByMembershipID returns the membership that issued this invoice.
 func (inv *Invoice) IssuedByMembershipID() membership.ID { return inv.issuedByMembershipID }

@@ -49,6 +49,32 @@ type Commands struct {
 	PostWriteOff command.PostWriteOffHandler
 	// DecideApproval approves, rejects or withdraws a discount or write-off request.
 	DecideApproval command.DecideApprovalHandler
+	// ChangeDueDate moves an invoice's current due date, with a reason and a history row.
+	ChangeDueDate command.ChangeDueDateHandler
+	// LogReminder records a reminder sent to a customer about an invoice.
+	LogReminder command.LogReminderHandler
+	// SetCustomerAccount changes a customer's credit terms, limit and hold, with a history row.
+	SetCustomerAccount command.SetCustomerAccountHandler
+	// The cheque register (design cheque-deposits-design.md): a cheque is logged, allocated to the
+	// orders it pays, deposited, then cleared (which writes the payments) or bounced.
+	RecordCheque command.RecordChequeHandler
+	// RecordChequeSeries logs several PDCs of one drawer in one transaction.
+	RecordChequeSeries   command.RecordChequeSeriesHandler
+	SetChequeAllocations command.SetChequeAllocationsHandler
+	DepositCheque        command.DepositChequeHandler
+	ClearCheque          command.ClearChequeHandler
+	BounceCheque         command.BounceChequeHandler
+	RepresentCheque      command.RepresentChequeHandler
+	ReturnCheque         command.ReturnChequeHandler
+	ChequeNotice         command.ChequeNoticeHandler
+	FileChequeComplaint  command.FileChequeComplaintHandler
+	SettleCheque         command.SettleChequeHandler
+	// Deposit slips batch in-hand cheques for one company bank account: made, changed while draft,
+	// deposited (every cheque on it goes to the bank) and cleared (every cheque but the excepted).
+	CreateDepositSlip     command.CreateDepositSlipHandler
+	SetDepositSlipCheques command.SetDepositSlipChequesHandler
+	DepositSlip           command.DepositSlipHandler
+	ClearDepositSlip      command.ClearDepositSlipHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -79,4 +105,18 @@ type Queries struct {
 	OrderReceivable query.OrderReceivableHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
+	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's
+	// row with its reminder log.
+	ListReceivables query.ListReceivablesPageHandler
+	GetReceivable   query.GetReceivableHandler
+	// GetCustomerAccount is a customer's credit account with the exposure the gate judges it by.
+	GetCustomerAccount query.GetCustomerAccountHandler
+	// ListCheques is the register by list (to deposit, post-dated, in clearing, bounced, ...);
+	// GetCheque is one cheque with its allocations, returns and derived Section 138 clock.
+	ListCheques query.ListChequesPageHandler
+	GetCheque   query.GetChequeHandler
+	// ListDepositSlips is the slips newest first with their cheque count and total; GetDepositSlip is
+	// one slip with the cheques a printed slip lists.
+	ListDepositSlips query.ListDepositSlipsPageHandler
+	GetDepositSlip   query.GetDepositSlipHandler
 }

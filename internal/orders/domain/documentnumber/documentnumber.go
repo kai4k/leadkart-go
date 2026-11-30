@@ -31,15 +31,20 @@ const (
 	KindSalesOrder Kind = "sales_order"
 	// KindWriteOff numbers the non-GST write-off vouchers (WO-0001); never a fiscal series.
 	KindWriteOff Kind = "write_off"
+	// KindDepositSlip numbers a bank deposit slip (DS-0001).
+	KindDepositSlip Kind = "deposit_slip"
 )
 
 // String returns the wire form.
 func (k Kind) String() string { return string(k) }
 
 // IsValid reports whether k is a known kind.
-func (k Kind) IsValid() bool { return k == KindQuotation || k == KindSalesOrder || k == KindWriteOff }
+func (k Kind) IsValid() bool {
+	return k == KindQuotation || k == KindSalesOrder || k == KindWriteOff || k == KindDepositSlip
+}
 
-// Prefix is the short display prefix: QT for a quotation, SO for a sales order, WO for a write-off.
+// Prefix is the short display prefix: QT for a quotation, SO for a sales order, WO for a write-off,
+// DS for a deposit slip.
 func (k Kind) Prefix() string {
 	switch k {
 	case KindQuotation:
@@ -48,6 +53,8 @@ func (k Kind) Prefix() string {
 		return "SO"
 	case KindWriteOff:
 		return "WO"
+	case KindDepositSlip:
+		return "DS"
 	}
 	return ""
 }

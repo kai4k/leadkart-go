@@ -67,16 +67,17 @@ type BusinessPolicy struct {
 	Basis           string
 }
 
-// ReceivableBuckets is how many paise are owed, by the age of the invoice in whole days
-// since it was issued: 0-15, 16-30, 31-60 and over 60.
-type ReceivableBuckets struct{ D0to15, D16to30, D31to60, Over60 int64 }
+// ReceivableBuckets is how many paise are owed, by whole days past the invoice's due date:
+// not yet due, 1-30, 31-60, 61-90 and over 90.
+type ReceivableBuckets struct{ NotDue, D1to30, D31to60, D61to90, Over90 int64 }
 
-// ReceivableRow is one invoice that is overdue by the default credit terms.
+// ReceivableRow is one invoice that is past its due date.
 type ReceivableRow struct {
 	InvoiceID      string
 	InvoiceNumber  string
 	CustomerLeadID string
-	IssuedAt       time.Time
+	// DueOn is the invoice's stored due date (a UTC-midnight calendar date).
+	DueOn time.Time
 	// OutstandingPaise is what is still owed on the invoice.
 	OutstandingPaise int64
 }
@@ -93,6 +94,47 @@ type Receivables struct {
 	OverdueCustomers int64
 	CustomersOver30  int64
 	Oldest           []ReceivableRow
+}
+
+// ChequeTotal is how many cheques and how many paise they add up to.
+type ChequeTotal struct{ Count, Paise int64 }
+
+// ChequeRow is the first cheque of a list, as a Home row shows it.
+type ChequeRow struct {
+	ID             string
+	CustomerLeadID string
+	Number         string
+	DraweeBank     string
+	// ChequeDate is the date on the cheque; StaleOn is when it stops being presentable (three months on).
+	ChequeDate  time.Time
+	StaleOn     time.Time
+	AmountPaise int64
+}
+
+// NoticeRow is the first bounced cheque whose Section 138 demand notice has not gone out.
+type NoticeRow struct {
+	ChequeID       string
+	CustomerLeadID string
+	Number         string
+	// NoticeDueBy is the day the notice must go out by: the bank's return memo plus 30 days.
+	NoticeDueBy time.Time
+}
+
+// Cheques is what the cheque register states for the Home: the four counters of the accounts
+// widget and the two "today" lists. Each is read from a partial index (never a scan of the register).
+type Cheques struct {
+	// ToDeposit are cheques in hand whose date has arrived; PostDated7d are in hand and dated within
+	// the next 7 days; InClearing are at the bank; BouncedOpen came back and are not yet re-presented,
+	// handed back or settled.
+	ToDeposit, PostDated7d, InClearing, BouncedOpen ChequeTotal
+	// FirstToDeposit is the in-hand cheque that has waited longest since its date (nil when none).
+	FirstToDeposit *ChequeRow
+	// NoticesDue counts the bounced cheques with a Section 138 reason and no demand notice yet.
+	NoticesDue     int64
+	FirstNoticeDue *NoticeRow
+	// LatestBounced is the open bounced cheque with the latest date (nil when none): the owner Home's
+	// "cheques bounced" row.
+	LatestBounced *ChequeRow
 }
 
 // DayAmount is what came in on one business day (date is YYYY-MM-DD).
@@ -133,9 +175,11 @@ type OrdersFacts interface {
 	Queues(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, cutoff time.Time, states []string, perState int) (map[string]WaitingOrders, error)
 	// Recent returns the newest orders placed, at most limit.
 	Recent(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, limit int) ([]OrderRow, error)
-	// Receivables reads what is owed as of the instant, ageing it by the invoice's
-	// age and calling an invoice overdue once termsDays have passed since it was issued.
-	Receivables(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, asOf time.Time, termsDays, rows int) (Receivables, error)
+	// Receivables reads what is owed as of the business day today (a UTC-midnight date), ageing it by
+	// days past each invoice's stored due date; an invoice is overdue once its due date has passed.
+	Receivables(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, today time.Time, rows int) (Receivables, error)
+	// Cheques reads the cheque register's counters and first rows as of the business day today.
+	Cheques(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, today time.Time) (Cheques, error)
 	// CollectedByDay is what came in per business day over [from, to), days with
 	// nothing left out; refunds are not collections.
 	CollectedByDay(ctx context.Context, tenantID tenancy.ID, r LeadRestriction, from, to time.Time, offsetMinutes int) ([]DayAmount, error)

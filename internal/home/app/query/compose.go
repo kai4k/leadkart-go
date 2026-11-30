@@ -48,9 +48,11 @@ var orderStateRank = map[string]int{
 // wanted is which widgets the kind shows AND the caller may see.
 type wanted struct {
 	ordersMonth, myOrders, invoices, paymentsAge, collections, reminders, activity, packing bool
-	onTheRoad, stockAlerts, topProducts                                                     bool
-	followUps, nextVisit, approvals, teamPerf                                               bool
-	campus                                                                                  bool
+	// cheques is the accounts widget of the cheque register's counters.
+	cheques                                   bool
+	onTheRoad, stockAlerts, topProducts       bool
+	followUps, nextVisit, approvals, teamPerf bool
+	campus                                    bool
 	// salesTarget is the owner's sales against the month's goal; target the rep's own.
 	salesTarget, target bool
 	// today are the kinds of "today" the caller may see on this Home, in the order shown.
@@ -112,6 +114,7 @@ func (w *wanted) accountsWidgets(has func(string) bool) {
 	w.paymentsAge = has(permPaymentsRead)
 	w.collections = has(permPaymentsRead)
 	w.reminders = has(permPaymentsRead)
+	w.cheques = has(permPaymentsRead)
 }
 
 // compose builds each wanted widget from what was gathered.
@@ -130,6 +133,9 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 	}
 	if want.collections {
 		w.Collections = collections(clk, g.collected)
+	}
+	if want.cheques {
+		w.Cheques = chequesWidget(g.cheques)
 	}
 	if want.reminders {
 		w.PaymentReminders = paymentReminders(clk, g.recv, nm)
@@ -350,16 +356,22 @@ func invoicesToRaise(clk clock, w homefacts.WaitingOrders, nm resolved) *Invoice
 	return out
 }
 
-// paymentsAge reads what is owed. The buckets are the age of the invoice since it was
-// issued; "overdue" is past the company's default credit terms (the only due date Go has).
+// paymentsAge reads what is owed. The buckets are days past each invoice's stored due date
+// (not_due, 1-30, 31-60, 61-90, 90+); "overdue" is every past-due bucket.
 func paymentsAge(rc homefacts.Receivables) *PaymentsAge {
 	return &PaymentsAge{
 		ToCollectPaise: rc.ToCollectPaise, OverduePaise: rc.OverduePaise, CustomersOver30: rc.CustomersOver30,
 		Buckets: []Bucket{
-			{ID: "0-15", Paise: rc.Buckets.D0to15}, {ID: "16-30", Paise: rc.Buckets.D16to30},
-			{ID: "31-60", Paise: rc.Buckets.D31to60}, {ID: "60+", Paise: rc.Buckets.Over60},
+			{ID: "not_due", Paise: rc.Buckets.NotDue}, {ID: "1-30", Paise: rc.Buckets.D1to30},
+			{ID: "31-60", Paise: rc.Buckets.D31to60}, {ID: "61-90", Paise: rc.Buckets.D61to90}, {ID: "90+", Paise: rc.Buckets.Over90},
 		},
 	}
+}
+
+// chequesWidget is the four counters of the cheque register, each a count and the paise behind it.
+func chequesWidget(c homefacts.Cheques) *Cheques {
+	tot := func(t homefacts.ChequeTotal) ChequeTotal { return ChequeTotal{Count: t.Count, Paise: t.Paise} }
+	return &Cheques{ToDeposit: tot(c.ToDeposit), PostDated7d: tot(c.PostDated7d), InClearing: tot(c.InClearing), BouncedOpen: tot(c.BouncedOpen)}
 }
 
 // collections lays the seven business days out oldest first; a day with nothing is 0.
@@ -381,15 +393,15 @@ func collections(clk clock, got []homefacts.DayAmount) *Collections {
 	return out
 }
 
-// paymentReminders lists the overdue invoices, oldest first: due is issued plus the default
-// terms (business time), days is how many whole days past it.
+// paymentReminders lists the overdue invoices, longest overdue first: due is the stored due
+// date, days is how many whole days past it.
 func paymentReminders(clk clock, rc homefacts.Receivables, nm resolved) *PaymentReminders {
 	oldest := head(rc.Oldest, HomeListRows)
 	out := &PaymentReminders{Count: rc.OverdueInvoices, Items: make([]PaymentReminder, 0, len(oldest))}
 	for _, r := range oldest {
 		out.Items = append(out.Items, PaymentReminder{
 			ID: r.InvoiceID, Ref: r.InvoiceNumber, Name: nm.lead(r.CustomerLeadID).Name,
-			Due: dueDate(clk, r.IssuedAt).Format(time.DateOnly), Days: daysOverdue(clk, r.IssuedAt), AmountPaise: r.OutstandingPaise,
+			Due: r.DueOn.Format(time.DateOnly), Days: daysOverdue(clk, r.DueOn), AmountPaise: r.OutstandingPaise,
 		})
 	}
 	return out

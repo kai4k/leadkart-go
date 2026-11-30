@@ -1,0 +1,111 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
+// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
+
+// The cheque register over HTTP (backlog receivables): who may log, who may move a cheque
+// through the bank, what clearance writes, and the errors each step names.
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+)
+
+func TestE2E_Cheques_LogDepositClear_AndWhoMayDoWhat(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "cheques")
+	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	_, orderID := f.quoteAndOrder(t, owner.AccessToken, lead)
+	rep := f.createMember(t, owner, "rep")
+	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	repTok := f.loginToken(t, rep.email, rep.password)
+
+	body := ordersports.RecordChequeRequest{
+		CustomerLeadID: lead, Number: "004521", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", AmountPaise: 100000,
+		ChequeDate: "2020-01-01", ReceivedOn: "2020-01-01", Allocations: []ordersports.ChequeAllocationDto{{OrderID: orderID, AmountPaise: 60000}},
+	}
+
+	// a cheque dated years ago can be logged, but can never be put to the bank
+	body.Number = "004520"
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques", owner.AccessToken, body)
+	var stale ordersports.ChequeDto
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &stale) != nil {
+		t.Fatalf("log stale cheque: %d %s", r.status, r.body)
+	}
+	if d := f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques/"+stale.ID+"/deposits", owner.AccessToken, nil); d.status != http.StatusUnprocessableEntity || errorCode(t, d.body) != "cheque_stale" {
+		t.Fatalf("deposit a stale cheque: %d %s", d.status, d.body)
+	}
+	body.Number = "004521"
+
+	body.ChequeDate, body.ReceivedOn = time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly), time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	r = f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques", owner.AccessToken, body)
+	var c ordersports.ChequeDto
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil || c.State != "in_hand" || c.UnallocatedPaise != 40000 {
+		t.Fatalf("log cheque: %d %s", r.status, r.body)
+	}
+	base := "/api/v1/orders/cheques/" + c.ID
+
+	if d := f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques", owner.AccessToken, body); d.status != http.StatusConflict || errorCode(t, d.body) != "cheque_duplicate" {
+		t.Errorf("duplicate: %d %s", d.status, d.body)
+	}
+	// the sales executive may log (payments.record) but not move a cheque through the bank
+	if d := f.authedJSON(t, http.MethodPost, base+"/deposits", repTok, nil); d.status != http.StatusForbidden {
+		t.Errorf("rep deposit: %d %s, want 403", d.status, d.body)
+	}
+	if d := f.authedJSON(t, http.MethodPost, base+"/clearances", owner.AccessToken, nil); d.status != http.StatusConflict || errorCode(t, d.body) != "invalid_cheque_transition" {
+		t.Errorf("clear before deposit: %d %s", d.status, d.body)
+	}
+
+	r = f.authedJSON(t, http.MethodPost, base+"/deposits", owner.AccessToken, nil)
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &c) != nil || c.State != "deposited" {
+		t.Fatalf("deposit: %d %s", r.status, r.body)
+	}
+	if l := f.authedJSON(t, http.MethodGet, "/api/v1/orders/cheques?view=in_clearing", owner.AccessToken, nil); l.status != http.StatusOK {
+		t.Fatalf("list: %d %s", l.status, l.body)
+	} else {
+		var page ordersports.ListChequesResponse
+		if json.Unmarshal(l.body, &page) != nil || len(page.Items) != 1 || page.Items[0].ID != c.ID {
+			t.Errorf("in_clearing list: %s", l.body)
+		}
+	}
+	if l := f.authedJSON(t, http.MethodGet, "/api/v1/orders/cheques?view=nonsense", owner.AccessToken, nil); l.status != http.StatusBadRequest || errorCode(t, l.body) != "invalid_cheque_view" {
+		t.Errorf("bad view: %d %s", l.status, l.body)
+	}
+
+	// no payment yet: the cheque is not money until it clears
+	pay := func() ordersports.ListPaymentsResponse {
+		pr := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID+"/payments", owner.AccessToken, nil)
+		var l ordersports.ListPaymentsResponse
+		if pr.status != http.StatusOK || json.Unmarshal(pr.body, &l) != nil {
+			t.Fatalf("payments: %d %s", pr.status, pr.body)
+		}
+		return l
+	}
+	if n := len(pay().Payments); n != 0 {
+		t.Fatalf("payments before clearance = %d", n)
+	}
+	r = f.authedJSON(t, http.MethodPost, base+"/clearances", owner.AccessToken, nil)
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &c) != nil || c.State != "cleared" {
+		t.Fatalf("clear: %d %s", r.status, r.body)
+	}
+	got := pay().Payments
+	if len(got) != 1 || got[0].AmountPaise != 60000 || got[0].Method != "cheque" {
+		t.Fatalf("payments after clearance: %+v", got)
+	}
+
+	// another company's cheque id is the 404 of a cheque that does not exist
+	other := f.registerAndLogin(t, "cheques-other")
+	if d := f.authedJSON(t, http.MethodGet, base, other.AccessToken, nil); d.status != http.StatusNotFound || errorCode(t, d.body) != "cheque_not_found" {
+		t.Errorf("another company reads it: %d %s", d.status, d.body)
+	}
+}

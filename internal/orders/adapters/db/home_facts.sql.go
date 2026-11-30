@@ -11,9 +11,144 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const homeChequeNoticesDue = `-- name: HomeChequeNoticesDue :many
+SELECT c.id, c.customer_lead_id, c.cheque_number, r.memo_received_on,
+       (count(*) OVER ())::bigint AS total
+FROM   orders.cheques c
+CROSS  JOIN LATERAL (
+         SELECT x.memo_received_on, x.s138_eligible, x.notice_sent_on
+         FROM   orders.cheque_returns x
+         WHERE  x.tenant_id = c.tenant_id AND x.cheque_id = c.id AND x.presentation = c.presentations
+         LIMIT  1) r
+WHERE  c.tenant_id = $1
+AND    c.state = 'bounced'
+AND    r.s138_eligible
+AND    r.notice_sent_on IS NULL
+AND    r.memo_received_on >= $2::date - 30
+AND    (NOT $3::boolean OR c.customer_lead_id = ANY($4::uuid[]))
+ORDER  BY r.memo_received_on, c.id
+LIMIT  1
+`
+
+type HomeChequeNoticesDueParams struct {
+	TenantID      pgtype.UUID
+	Today         pgtype.Date
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeChequeNoticesDueRow struct {
+	ID             pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	ChequeNumber   string
+	MemoReceivedOn pgtype.Date
+	Total          int64
+}
+
+// Bounced cheques whose open Section 138 return has no demand notice yet and whose 30 days have not run
+// out (memo + 30 >= today: a lapsed notice window is not "due" for ever), the longest-waiting first, and
+// how many there are (window count over the matches: the set is the bounced cheques, a handful). A
+// settled bounce is state `settled`, so it is not here. The open bounces are read through
+// idx_orders_cheques_tenant_state, then each one's current return by its unique key (a LATERAL with
+// LIMIT 1, so the planner does not turn it into a walk over every return of the company once the memo
+// window narrows them).
+func (q *Queries) HomeChequeNoticesDue(ctx context.Context, arg HomeChequeNoticesDueParams) ([]HomeChequeNoticesDueRow, error) {
+	rows, err := q.db.Query(ctx, homeChequeNoticesDue,
+		arg.TenantID,
+		arg.Today,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeChequeNoticesDueRow
+	for rows.Next() {
+		var i HomeChequeNoticesDueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.MemoReceivedOn,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeChequeTotals = `-- name: HomeChequeTotals :one
+SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date AND cheque_date >= $2::date))::bigint AS to_deposit_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= $1::date AND cheque_date >= $2::date), 0))::bigint AS to_deposit_paise,
+       (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $3::date))::bigint AS post_dated_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date > $1::date AND cheque_date <= $3::date), 0))::bigint AS post_dated_paise,
+       (count(*) FILTER (WHERE state = 'deposited'))::bigint AS in_clearing_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'deposited'), 0))::bigint AS in_clearing_paise,
+       (count(*) FILTER (WHERE state = 'bounced'))::bigint AS bounced_count,
+       (COALESCE(sum(amount_paise) FILTER (WHERE state = 'bounced'), 0))::bigint AS bounced_paise
+FROM   orders.cheques
+WHERE  tenant_id = $4
+AND    state IN ('in_hand', 'deposited', 'bounced')
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
+`
+
+type HomeChequeTotalsParams struct {
+	Today         pgtype.Date
+	FreshFrom     pgtype.Date
+	WeekEnd       pgtype.Date
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeChequeTotalsRow struct {
+	ToDepositCount  int64
+	ToDepositPaise  int64
+	PostDatedCount  int64
+	PostDatedPaise  int64
+	InClearingCount int64
+	InClearingPaise int64
+	BouncedCount    int64
+	BouncedPaise    int64
+}
+
+// The four counters of the cheques widget in ONE pass over the cheques that are in play (in hand,
+// at the bank, bounced), through idx_orders_cheques_tenant_state: what is to deposit (in hand, its
+// date has arrived and it is not stale: dated on or after fresh_from, cheque.FreshFrom in Go),
+// post-dated inside the next week, in clearing, and bounced and still open. A stale cheque is not
+// "to deposit": it can only be handed back (the register's `stale` view lists it).
+func (q *Queries) HomeChequeTotals(ctx context.Context, arg HomeChequeTotalsParams) (HomeChequeTotalsRow, error) {
+	row := q.db.QueryRow(ctx, homeChequeTotals,
+		arg.Today,
+		arg.FreshFrom,
+		arg.WeekEnd,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
+	var i HomeChequeTotalsRow
+	err := row.Scan(
+		&i.ToDepositCount,
+		&i.ToDepositPaise,
+		&i.PostDatedCount,
+		&i.PostDatedPaise,
+		&i.InClearingCount,
+		&i.InClearingPaise,
+		&i.BouncedCount,
+		&i.BouncedPaise,
+	)
+	return i, err
+}
+
 const homeCollectedByDay = `-- name: HomeCollectedByDay :many
 SELECT (floor(extract(epoch FROM (p.received_at - $1::timestamptz)) / 86400))::int AS day_index,
-       sum(p.amount_paise)::bigint AS paise
+       sum(CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = $2
 AND    p.kind <> 'refund'
@@ -42,7 +177,9 @@ type HomeCollectedByDayRow struct {
 }
 
 // What came in per business day over [received_from, received_to): the payments window
-// is a short range of idx_orders_payments_tenant_received. Refunds are not collections.
+// is a short range of idx_orders_payments_tenant_received. Refunds are not collections; a cheque that
+// comes back after it cleared (`cheque_return`) takes its money back on the day it came back, so it
+// counts negative that day.
 // The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
 // the commerce policy's offset, the conversion of the orders list's placed days too):
 // day_zero is the first instant of a business day, and a payment's day is the whole days
@@ -65,6 +202,124 @@ func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDay
 	for rows.Next() {
 		var i HomeCollectedByDayRow
 		if err := rows.Scan(&i.DayIndex, &i.Paise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeFirstChequeToDeposit = `-- name: HomeFirstChequeToDeposit :many
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = $1
+AND    state = 'in_hand'
+AND    cheque_date >= $2::date
+AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
+ORDER  BY cheque_date, id
+LIMIT  1
+`
+
+type HomeFirstChequeToDepositParams struct {
+	TenantID      pgtype.UUID
+	FreshFrom     pgtype.Date
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeFirstChequeToDepositRow struct {
+	ID             pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	ChequeNumber   string
+	DraweeBank     string
+	ChequeDate     pgtype.Date
+	AmountPaise    int64
+}
+
+// The in-hand cheque that has waited longest since its date and is not stale, through the partial
+// index on in-hand cheques by date walked in order from fresh_from (no sort): the row the "cheques to
+// deposit" kind shows. One bound only (a two-sided range let the generic plan sort): the earliest fresh
+// cheque is to deposit when it is dated on or before today, which the adapter checks (the caller asks
+// only when the counters say there is one).
+func (q *Queries) HomeFirstChequeToDeposit(ctx context.Context, arg HomeFirstChequeToDepositParams) ([]HomeFirstChequeToDepositRow, error) {
+	rows, err := q.db.Query(ctx, homeFirstChequeToDeposit,
+		arg.TenantID,
+		arg.FreshFrom,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeFirstChequeToDepositRow
+	for rows.Next() {
+		var i HomeFirstChequeToDepositRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.ChequeDate,
+			&i.AmountPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeLatestOpenBounce = `-- name: HomeLatestOpenBounce :many
+SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
+FROM   orders.cheques
+WHERE  tenant_id = $1
+AND    state = 'bounced'
+AND    (NOT $2::boolean OR customer_lead_id = ANY($3::uuid[]))
+ORDER  BY cheque_date DESC, id DESC
+LIMIT  1
+`
+
+type HomeLatestOpenBounceParams struct {
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeLatestOpenBounceRow struct {
+	ID             pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	ChequeNumber   string
+	DraweeBank     string
+	ChequeDate     pgtype.Date
+	AmountPaise    int64
+}
+
+// The open bounced cheque with the latest date, through idx_orders_cheques_tenant_state walked in its own
+// order (no sort): the owner Home's "cheques bounced" row (its count and total are HomeChequeTotals').
+func (q *Queries) HomeLatestOpenBounce(ctx context.Context, arg HomeLatestOpenBounceParams) ([]HomeLatestOpenBounceRow, error) {
+	rows, err := q.db.Query(ctx, homeLatestOpenBounce, arg.TenantID, arg.RestrictLeads, arg.LeadIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeLatestOpenBounceRow
+	for rows.Next() {
+		var i HomeLatestOpenBounceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.ChequeDate,
+			&i.AmountPaise,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -203,19 +458,20 @@ func (q *Queries) HomeOrderStateCounts(ctx context.Context, arg HomeOrderStateCo
 }
 
 const homeOverdueReceivables = `-- name: HomeOverdueReceivables :many
-SELECT invoice_id, invoice_number, customer_lead_id, issued_at, outstanding_paise
+SELECT invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id = $1
-AND    outstanding_paise > 0
-AND    issued_at < $2::timestamptz
+AND    outstanding_paise >= 1
+AND    outstanding_paise > in_cheques_paise
+AND    due_on < $2::date
 AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
-ORDER  BY issued_at, invoice_id
+ORDER  BY due_on, invoice_id
 LIMIT  $5
 `
 
 type HomeOverdueReceivablesParams struct {
 	TenantID      pgtype.UUID
-	DueCutoff     pgtype.Timestamptz
+	Today         pgtype.Date
 	RestrictLeads bool
 	LeadIds       []pgtype.UUID
 	RowLimit      int32
@@ -225,15 +481,16 @@ type HomeOverdueReceivablesRow struct {
 	InvoiceID        pgtype.UUID
 	InvoiceNumber    string
 	CustomerLeadID   pgtype.UUID
-	IssuedAt         pgtype.Timestamptz
+	DueOn            pgtype.Date
 	OutstandingPaise int64
 }
 
-// The oldest invoices past the default terms: the same partial index, oldest first, LIMIT.
+// The longest-overdue invoices: the same partial index, due date order, LIMIT. An invoice a cheque in
+// hand or at the bank already covers (outstanding <= in_cheques_paise) needs no reminder: it is not here.
 func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueReceivablesParams) ([]HomeOverdueReceivablesRow, error) {
 	rows, err := q.db.Query(ctx, homeOverdueReceivables,
 		arg.TenantID,
-		arg.DueCutoff,
+		arg.Today,
 		arg.RestrictLeads,
 		arg.LeadIds,
 		arg.RowLimit,
@@ -249,7 +506,7 @@ func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueRec
 			&i.InvoiceID,
 			&i.InvoiceNumber,
 			&i.CustomerLeadID,
-			&i.IssuedAt,
+			&i.DueOn,
 			&i.OutstandingPaise,
 		); err != nil {
 			return nil, err
@@ -354,26 +611,24 @@ func (q *Queries) HomeQueues(ctx context.Context, arg HomeQueuesParams) ([]HomeQ
 
 const homeReceivablesTotals = `-- name: HomeReceivablesTotals :one
 SELECT COALESCE(sum(outstanding_paise), 0)::bigint AS to_collect,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at < $1::timestamptz), 0))::bigint AS overdue,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at > $2::timestamptz), 0))::bigint AS age_0_15,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= $2::timestamptz AND issued_at > $3::timestamptz), 0))::bigint AS age_16_30,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= $3::timestamptz AND issued_at > $4::timestamptz), 0))::bigint AS age_31_60,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE issued_at <= $4::timestamptz), 0))::bigint AS age_over_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date), 0))::bigint AS overdue,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on >= $1::date), 0))::bigint AS age_not_due,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date AND due_on >= $1::date - 30), 0))::bigint AS age_1_30,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date - 30 AND due_on >= $1::date - 60), 0))::bigint AS age_31_60,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date - 60 AND due_on >= $1::date - 90), 0))::bigint AS age_61_90,
+       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < $1::date - 90), 0))::bigint AS age_over_90,
        (count(*))::bigint AS open_invoices,
-       (count(*) FILTER (WHERE issued_at < $1::timestamptz))::bigint AS overdue_invoices,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at < $1::timestamptz))::bigint AS overdue_customers,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE issued_at <= $3::timestamptz))::bigint AS customers_over_30
+       (count(*) FILTER (WHERE due_on < $1::date))::bigint AS overdue_invoices,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < $1::date))::bigint AS overdue_customers,
+       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < $1::date - 30))::bigint AS customers_over_30
 FROM   orders.receivables
-WHERE  tenant_id = $5
-AND    outstanding_paise > 0
-AND    (NOT $6::boolean OR customer_lead_id = ANY($7::uuid[]))
+WHERE  tenant_id = $2
+AND    outstanding_paise >= 1
+AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
 `
 
 type HomeReceivablesTotalsParams struct {
-	DueCutoff     pgtype.Timestamptz
-	Cut16         pgtype.Timestamptz
-	Cut31         pgtype.Timestamptz
-	Cut61         pgtype.Timestamptz
+	Today         pgtype.Date
 	TenantID      pgtype.UUID
 	RestrictLeads bool
 	LeadIds       []pgtype.UUID
@@ -382,10 +637,11 @@ type HomeReceivablesTotalsParams struct {
 type HomeReceivablesTotalsRow struct {
 	ToCollect        int64
 	Overdue          int64
-	Age015           int64
-	Age1630          int64
+	AgeNotDue        int64
+	Age130           int64
 	Age3160          int64
-	AgeOver60        int64
+	Age6190          int64
+	AgeOver90        int64
 	OpenInvoices     int64
 	OverdueInvoices  int64
 	OverdueCustomers int64
@@ -393,15 +649,12 @@ type HomeReceivablesTotalsRow struct {
 }
 
 // What is owed, from the receivables projection (the rows still owed only, through
-// idx_orders_receivables_tenant_open_issued): the total, the part past the default terms
-// (issued before due_cutoff), the age buckets by whole days since issue (cut_16/31/61 are
-// the instants 16, 31 and 61 days before now), and the distinct customers behind them.
+// idx_orders_receivables_tenant_open_due): the total, the part past its due date, the ageing
+// by whole days PAST DUE (not due, 1-30, 31-60, 61-90, over 90; `today` is the business date),
+// and the distinct customers behind them. `>= 1` spells the index's predicate.
 func (q *Queries) HomeReceivablesTotals(ctx context.Context, arg HomeReceivablesTotalsParams) (HomeReceivablesTotalsRow, error) {
 	row := q.db.QueryRow(ctx, homeReceivablesTotals,
-		arg.DueCutoff,
-		arg.Cut16,
-		arg.Cut31,
-		arg.Cut61,
+		arg.Today,
 		arg.TenantID,
 		arg.RestrictLeads,
 		arg.LeadIds,
@@ -410,10 +663,11 @@ func (q *Queries) HomeReceivablesTotals(ctx context.Context, arg HomeReceivables
 	err := row.Scan(
 		&i.ToCollect,
 		&i.Overdue,
-		&i.Age015,
-		&i.Age1630,
+		&i.AgeNotDue,
+		&i.Age130,
 		&i.Age3160,
-		&i.AgeOver60,
+		&i.Age6190,
+		&i.AgeOver90,
 		&i.OpenInvoices,
 		&i.OverdueInvoices,
 		&i.OverdueCustomers,
@@ -548,7 +802,7 @@ SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
 FROM   orders.payments p
 JOIN   orders.orders   o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
 WHERE  p.tenant_id = $1
-AND    p.kind <> 'refund'
+AND    p.kind NOT IN ('refund', 'cheque_return')
 ORDER  BY p.received_at DESC, p.id DESC
 LIMIT  $2
 `
@@ -601,7 +855,7 @@ CROSS  JOIN LATERAL (
     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
     WHERE  o.tenant_id = $2
     AND    o.customer_lead_id = l.id
-    AND    p.kind <> 'refund'
+    AND    p.kind NOT IN ('refund', 'cheque_return')
     ORDER  BY p.received_at DESC, p.id DESC
     LIMIT  $3
 ) x

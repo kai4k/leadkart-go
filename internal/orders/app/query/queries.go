@@ -70,6 +70,12 @@ type OrderView struct {
 	CancelledAt        *time.Time
 	CancellationReason string
 	CreatedAt          time.Time
+	// CreditTermsDays is the credit terms the order was confirmed under (nil before confirm);
+	// CreditOverrideReason / CreditOverrideAt are set when it was confirmed past a credit hold.
+	CreditTermsDays      *int
+	CreditOverrideBy     string
+	CreditOverrideReason string
+	CreditOverrideAt     *time.Time
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -91,6 +97,8 @@ type QuotationView struct {
 	GrandTotalPaise int64
 	RejectionReason string
 	CreatedAt       time.Time
+	// CreditTermsDays is the credit terms the quotation asks for (nil = the customer's standard terms).
+	CreditTermsDays *int
 }
 
 // InvoiceView is the read projection of an Invoice aggregate.
@@ -358,28 +366,33 @@ func (h ListPaymentsByOrderHandler) Handle(ctx context.Context, q ListPaymentsBy
 // OrderViewOf maps an Order aggregate to its read model. The list readers use
 // it too, so the list and the single read can never disagree on a field.
 func OrderViewOf(o *order.Order) OrderView {
+	overrideBy, overrideReason, overrideAt := o.CreditOverride()
 	return OrderView{
-		ID:                  o.ID().String(),
-		TenantID:            o.TenantID().String(),
-		NumberDisplay:       documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()),
-		ApprovedQuotationID: o.ApprovedQuotationID().String(),
-		CustomerLeadID:      o.CustomerLeadID().String(),
-		State:               o.State().String(),
-		Items:               lineItemsView(o.ConfirmedItems()),
-		SubtotalPaise:       o.SubtotalPaise(),
-		TaxPaise:            o.TaxPaise(),
-		GrandTotalPaise:     o.GrandTotalPaise(),
-		InvoiceID:           o.InvoiceID(),
-		ConsignmentNoteID:   o.ConsignmentNoteID(),
-		ConfirmedAt:         o.ConfirmedAt(),
-		PackedAt:            o.PackedAt(),
-		InvoicedAt:          o.InvoicedAt(),
-		DispatchedAt:        o.DispatchedAt(),
-		DeliveredAt:         o.DeliveredAt(),
-		CompletedAt:         o.CompletedAt(),
-		CancelledAt:         o.CancelledAt(),
-		CancellationReason:  o.CancellationReason(),
-		CreatedAt:           o.CreatedAt(),
+		CreditTermsDays:      o.CreditTermsDays(),
+		CreditOverrideBy:     overrideBy.String(),
+		CreditOverrideReason: overrideReason,
+		CreditOverrideAt:     overrideAt,
+		ID:                   o.ID().String(),
+		TenantID:             o.TenantID().String(),
+		NumberDisplay:        documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()),
+		ApprovedQuotationID:  o.ApprovedQuotationID().String(),
+		CustomerLeadID:       o.CustomerLeadID().String(),
+		State:                o.State().String(),
+		Items:                lineItemsView(o.ConfirmedItems()),
+		SubtotalPaise:        o.SubtotalPaise(),
+		TaxPaise:             o.TaxPaise(),
+		GrandTotalPaise:      o.GrandTotalPaise(),
+		InvoiceID:            o.InvoiceID(),
+		ConsignmentNoteID:    o.ConsignmentNoteID(),
+		ConfirmedAt:          o.ConfirmedAt(),
+		PackedAt:             o.PackedAt(),
+		InvoicedAt:           o.InvoicedAt(),
+		DispatchedAt:         o.DispatchedAt(),
+		DeliveredAt:          o.DeliveredAt(),
+		CompletedAt:          o.CompletedAt(),
+		CancelledAt:          o.CancelledAt(),
+		CancellationReason:   o.CancellationReason(),
+		CreatedAt:            o.CreatedAt(),
 	}
 }
 
@@ -400,5 +413,6 @@ func QuotationViewOf(quo *quotation.Quotation) QuotationView {
 		Items:           lineItemsView(rev.Items),
 		RejectionReason: quo.RejectionReason(),
 		CreatedAt:       quo.CreatedAt(),
+		CreditTermsDays: quo.CreditTermsDays(),
 	}
 }

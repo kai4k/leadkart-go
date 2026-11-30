@@ -66,6 +66,18 @@ const (
 	// request was approved, rejected or superseded (ApprovalDecidedV1
 	// subscriber).
 	CategoryApprovalDecided Category = "approval_decided"
+
+	// CategoryInvoiceDueSoon — an open invoice is due soon or due today
+	// (InvoiceDueSoonV1 subscriber). Routed to accounts and the customer's lead owner.
+	CategoryInvoiceDueSoon Category = "invoice_due_soon"
+
+	// CategoryInvoiceOverdue — an open invoice is past its due date
+	// (InvoiceOverdueV1 subscriber; repeats weekly). Routed like invoice_due_soon.
+	CategoryInvoiceOverdue Category = "invoice_overdue"
+
+	// CategoryChequeBounced — a customer's cheque came back
+	// (ChequeBouncedV1 subscriber). Routed to the rep who owns the customer.
+	CategoryChequeBounced Category = "cheque_bounced"
 )
 
 // String returns the wire form.
@@ -77,7 +89,8 @@ func (c Category) IsValid() bool {
 	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
-		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided:
+		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
+		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced:
 		return true
 	}
 	return false

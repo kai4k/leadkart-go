@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -138,7 +139,22 @@ func insertPaymentParams(p *payment.Payment) (db.InsertPaymentParams, error) {
 	if err != nil {
 		return db.InsertPaymentParams{}, fmt.Errorf("orders repo: parse recorded_by: %w", err)
 	}
+	var chequeID pgtype.UUID
+	if p.ChequeID() != "" {
+		cid, perr := uuid.Parse(p.ChequeID())
+		if perr != nil {
+			return db.InsertPaymentParams{}, fmt.Errorf("orders repo: parse cheque id: %w", perr)
+		}
+		chequeID = pgconv.PgUUID(cid)
+	}
+	var presentation *int32
+	if n := p.ChequePresentation(); n > 0 {
+		v := int32(n) //nolint:gosec // a presentation count is small
+		presentation = &v
+	}
 	return db.InsertPaymentParams{
+		ChequeID:               chequeID,
+		ChequePresentation:     presentation,
 		ID:                     pgconv.PgUUID(pid),
 		TenantID:               pgconv.PgUUID(tid),
 		OrderID:                pgconv.PgUUID(oid),
@@ -154,7 +170,17 @@ func insertPaymentParams(p *payment.Payment) (db.InsertPaymentParams, error) {
 }
 
 func paymentRowToAggregate(row db.OrdersPayment) (*payment.Payment, error) {
+	chequeID := ""
+	if row.ChequeID.Valid {
+		chequeID = pgconv.UUIDFromPg(row.ChequeID).String()
+	}
+	presentation := 0
+	if row.ChequePresentation != nil {
+		presentation = int(*row.ChequePresentation)
+	}
 	return payment.UnmarshalFromDB(payment.Snapshot{
+		ChequeID:             chequeID,
+		ChequePresentation:   presentation,
 		ID:                   payment.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:              order.ID(pgconv.UUIDFromPg(row.OrderID).String()),

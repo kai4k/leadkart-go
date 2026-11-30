@@ -95,6 +95,11 @@ type CreateQuotationCommand struct {
 	CreatedByMembershipID membership.ID
 	// MayOverrideRate is whether the caller holds orders.quotations.override_rate (a typed rate).
 	MayOverrideRate bool
+	// CreditTermsDays asks for credit terms for the order (nil = the customer's standard terms). Longer
+	// than the customer's standard needs CanManageCredit (orders.credit.manage), so the rep learns it
+	// where they typed it; the confirm checks again, against the confirmer (RCV-I11).
+	CreditTermsDays *int
+	CanManageCredit bool
 }
 
 // CreateQuotationHandler creates the draft.
@@ -104,21 +109,29 @@ type CreateQuotationHandler struct {
 	numbers    documentnumber.Allocator
 	prices     CatalogReader
 	policy     PolicyReader
+	standard   StandardTermsReader
 	now        func() time.Time
 	newID      func() quotation.ID
 }
 
 // NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
 // transaction that stores it, so a create that fails gives its number back (LB-8). The lines are
-// priced from the product master (prices) under the company's discount rules (policy).
-func NewCreateQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, prices CatalogReader, policy PolicyReader, now func() time.Time, newID func() quotation.ID) CreateQuotationHandler {
-	if uow == nil || quotations == nil || numbers == nil || prices == nil || policy == nil || newID == nil {
-		panic("command: NewCreateQuotationHandler uow, quotations, numbers, prices, policy and newID required")
+// priced from the product master (prices) under the company's discount rules (policy); the credit
+// terms asked are judged against the customer's standard terms (standard).
+func NewCreateQuotationHandler(
+	uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, prices CatalogReader,
+	policy PolicyReader, standard StandardTermsReader, now func() time.Time, newID func() quotation.ID,
+) CreateQuotationHandler {
+	if uow == nil || quotations == nil || numbers == nil || prices == nil || policy == nil || standard == nil || newID == nil {
+		panic("command: NewCreateQuotationHandler uow, quotations, numbers, prices, policy, standard terms and newID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return CreateQuotationHandler{uow: uow, quotations: quotations, numbers: numbers, prices: prices, policy: policy, now: now, newID: newID}
+	return CreateQuotationHandler{
+		uow: uow, quotations: quotations, numbers: numbers, prices: prices, policy: policy, standard: standard,
+		now: now, newID: newID,
+	}
 }
 
 // Handle creates + persists the quotation, returning its new ID. The number is allocated and the
@@ -134,6 +147,9 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 	}
 	id := h.newID()
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := checkAskedTerms(ctx, h.standard, cmd.TenantID, cmd.CustomerLeadID, cmd.CreditTermsDays, cmd.CanManageCredit); err != nil {
+			return err
+		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindQuotation)
 		if err != nil {
 			return fmt.Errorf("allocate number: %w", err)
@@ -147,6 +163,7 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 			CreatedByMembershipID: cmd.CreatedByMembershipID,
 			Now:                   h.now().UTC(),
 			NumberSeq:             seq,
+			CreditTermsDays:       cmd.CreditTermsDays,
 		})
 		if err != nil {
 			return err
@@ -170,6 +187,10 @@ type ReviseQuotationCommand struct {
 	RevisedByMembership membership.ID
 	// MayOverrideRate is whether the caller holds orders.quotations.override_rate (a typed rate).
 	MayOverrideRate bool
+	// CreditTermsDays is the credit terms the revision asks for: a revision is whole, like its items, so
+	// nil goes back to the customer's standard terms. Longer than the standard needs CanManageCredit.
+	CreditTermsDays *int
+	CanManageCredit bool
 }
 
 // ReviseQuotationHandler runs the revise transition.
@@ -179,23 +200,29 @@ type ReviseQuotationHandler struct {
 	approvals  approval.Repository
 	prices     CatalogReader
 	policy     PolicyReader
+	standard   StandardTermsReader
 	now        func() time.Time
 }
 
 // NewReviseQuotationHandler wires the handler. A discount approval is tied to one revision, so a
-// revision supersedes the quotation's open approval requests in the same transaction.
-func NewReviseQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repository, approvals approval.Repository, prices CatalogReader, policy PolicyReader, now func() time.Time) ReviseQuotationHandler {
-	if uow == nil || quotations == nil || approvals == nil || prices == nil || policy == nil {
-		panic("command: NewReviseQuotationHandler uow, quotations, approvals, prices and policy required")
+// revision supersedes the quotation's open approval requests in the same transaction. The credit
+// terms asked are judged against the customer's standard terms (standard).
+func NewReviseQuotationHandler(
+	uow pg.UnitOfWork, quotations quotation.Repository, approvals approval.Repository, prices CatalogReader,
+	policy PolicyReader, standard StandardTermsReader, now func() time.Time,
+) ReviseQuotationHandler {
+	if uow == nil || quotations == nil || approvals == nil || prices == nil || policy == nil || standard == nil {
+		panic("command: NewReviseQuotationHandler uow, quotations, approvals, prices, policy and standard terms required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ReviseQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, prices: prices, policy: policy, now: now}
+	return ReviseQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, prices: prices, policy: policy, standard: standard, now: now}
 }
 
 // Handle prices the lines from the product master, appends the revision and supersedes the open
-// approval requests, in one transaction.
+// approval requests, in one transaction; [ErrTermsNeedManage] for terms beyond the customer's
+// standard from a caller without orders.credit.manage.
 func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationCommand) error {
 	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items, cmd.MayOverrideRate)
 	if err != nil {
@@ -204,11 +231,15 @@ func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationC
 	now := h.now().UTC()
 	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
+			if err := checkAskedTerms(ctx, h.standard, cmd.TenantID, string(q.CustomerLeadID()), cmd.CreditTermsDays, cmd.CanManageCredit); err != nil {
+				return false, fmt.Errorf("orders revise_quotation: %w", err)
+			}
 			if err := q.Revise(quotation.ReviseInput{
 				Items:               items,
 				Note:                cmd.Note,
 				RevisedByMembership: cmd.RevisedByMembership,
 				Now:                 now,
+				CreditTermsDays:     cmd.CreditTermsDays,
 			}); err != nil {
 				return false, fmt.Errorf("orders revise_quotation: %w", err)
 			}

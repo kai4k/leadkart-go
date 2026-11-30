@@ -1,0 +1,111 @@
+package subscribers_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
+	"github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
+	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+)
+
+type fixedReceivableRecipients struct {
+	accounts []membership.ID
+	owner    membership.ID
+	hasOwner bool
+}
+
+func (f fixedReceivableRecipients) AccountsRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+	return f.accounts, nil
+}
+
+func (f fixedReceivableRecipients) LeadOwner(context.Context, tenant.ID, string) (membership.ID, bool, error) {
+	return f.owner, f.hasOwner, nil
+}
+
+func newReceivableSub(repo *notificationtest.FakeRepository, r command.ReceivableAlertRecipientResolver) *subscribers.ReceivableAlertSubscriber {
+	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
+	return subscribers.NewReceivableAlertSubscriber(create, r, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func inbox(t *testing.T, repo *notificationtest.FakeRepository, tid uuid.UUID, m membership.ID) []*notification.Notification {
+	t.Helper()
+	page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
+	require.NoError(t, err)
+	return page.Items
+}
+
+func TestReceivableAlerts_OverdueReachesAccountsAndTheLeadOwnerOnce(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct, owner := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct, owner}, owner: owner, hasOwner: true})
+
+	err := sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
+		InvoiceID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/2026-27/00007",
+		DueOn: time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), DaysPastDue: 14, OutstandingPaise: 123456, ScannedAtUTC: alertNow,
+	})
+	require.NoError(t, err)
+	for _, m := range []membership.ID{acct, owner} {
+		items := inbox(t, repo, tid, m)
+		require.Len(t, items, 1, "one notification each; the owner who is also in accounts is told once")
+		require.Equal(t, notification.CategoryInvoiceOverdue, items[0].Category())
+		require.Contains(t, items[0].Title(), "14 days overdue")
+		require.Contains(t, items[0].Body(), "Rs 1234.56")
+	}
+}
+
+func TestReceivableAlerts_DueTodayAndDueSoonTitles(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct := membership.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
+	for _, days := range []int{0, 3} {
+		require.NoError(t, sub.HandleDueSoon(t.Context(), &ordersevents.InvoiceDueSoonV1{
+			InvoiceID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/9",
+			DueOn: alertNow, DaysToDue: days, OutstandingPaise: 100, ScannedAtUTC: alertNow,
+		}))
+	}
+	titles := map[string]bool{}
+	for _, n := range inbox(t, repo, tid, acct) {
+		titles[n.Title()] = true
+	}
+	require.True(t, titles["Invoice INV/9 is due today"])
+	require.True(t, titles["Invoice INV/9 is due in 3 days"])
+}
+
+func TestReceivableAlerts_ABouncedChequeGoesToTheOwnerOnly(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct, owner := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}, owner: owner, hasOwner: true})
+	require.NoError(t, sub.HandleChequeBounced(t.Context(), &ordersevents.ChequeBouncedV1{
+		ChequeID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(), Reason: "insufficient_funds", AmountPaise: 500000, BouncedAtUTC: alertNow,
+	}))
+	require.Len(t, inbox(t, repo, tid, owner), 1)
+	require.Empty(t, inbox(t, repo, tid, acct), "the rep who owns the customer is told; accounts see it in the register")
+}
+
+func TestReceivableAlerts_NobodyToTellIsAcknowledged(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	sub := newReceivableSub(repo, fixedReceivableRecipients{})
+	require.NoError(t, sub.HandleChequeBounced(t.Context(), &ordersevents.ChequeBouncedV1{
+		ChequeID: uuid.NewString(), TenantID: uuid.NewString(), CustomerLeadID: uuid.NewString(), Reason: "technical", AmountPaise: 1, BouncedAtUTC: alertNow,
+	}))
+}

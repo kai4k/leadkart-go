@@ -106,6 +106,7 @@ import (
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	ordersjobs "github.com/leadkart/leadkart-go/internal/orders/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
@@ -344,6 +345,9 @@ func run(ctx context.Context, stdout *os.File) error {
 	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
+	// A Section 138 bounce asks the member who recorded it for the demand notice; a served notice
+	// opens the payment window (orders.cheque_bounced.v1, orders.cheque_notice_sent.v1).
+	tasksChequeSub := taskssubscribers.NewChequeSubscriber(taskscommand.NewAutoCreateChequeFollowUpHandler(tasksRepo, time.Now, newWorkItemID), tasksAutoComplete, logger)
 
 	// Dispatch module (ADR 0063 — BRD §6.6). Consumes the Orders
 	// `orders.order_packed.v1` event → mint a pending ConsignmentNote slot;
@@ -376,7 +380,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	ordersStockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
 		inventoryadapters.NewStockMovementRepository(pool, tx),
 		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now))}
-	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, ordersStockGuard, time.Now, newOrdersInvoiceID)
+	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, ordersStockGuard, ordersadapters.NewPolicyReplicaRepository(pool, tx), time.Now, newOrdersInvoiceID)
 	ordersAttach := orderscommand.NewAttachConsignmentHandler(ordersOrderRepo)
 	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, time.Now)
 	ordersMint := orderscommand.NewMintCreditNoteHandler(tx, ordersCreditNoteRepo, ordersInvoiceRepo, ordersOrderRepo, ordersAllocator, time.Now, newOrdersCreditNoteID)
@@ -444,6 +448,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	notificationsApprovalSub := notificationssubscribers.NewApprovalSubscriber(notificationsCreate, bridges.Approvers{
 		Tree: reminderTree, Holders: adapters.NewPermissionHolderReader(pool, tx), Policy: ordersPolicyReplica,
 	}, logger)
+	// Receivable alerts (invoice due soon, overdue, a bounced cheque) go to accounts and to the
+	// member who owns the customer lead: an Identity read and a CRM read, both bound here.
+	notificationsReceivableAlertSub := notificationssubscribers.NewReceivableAlertSubscriber(notificationsCreate,
+		receivableAlertRecipients{holders: adapters.NewPermissionHolderReader(pool, tx), leads: bridges.LeadOwner{Tx: tx}}, logger)
 
 	router, err := messaging.NewRouter(messaging.Deps{
 		Subscriber:       pubsub,
@@ -481,10 +489,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub, handover.Tasks)...)
+	cqrsHandlers = append(cqrsHandlers, taskssubscribers.ChequeHandlers(tasksChequeSub)...)
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)
@@ -523,6 +533,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	}
 	if err := river.AddWorkerSafely(workers, inventoryjobs.NewReorderScanWorker(inventoryAlertScan, inventoryWindow, logger, time.Now)); err != nil {
 		return fmt.Errorf("register inventory reorder scan worker: %w", err)
+	}
+	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
+	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {
+		return fmt.Errorf("register orders receivable scan worker: %w", err)
 	}
 	// companysettings: daily republish of every stored commerce policy (ADR 0070).
 	if err := river.AddWorkerSafely(workers, companysettingsjobs.NewRepublishWorker(companysettingsStoredTenants, companysettingsRepublish, logger)); err != nil {
@@ -570,6 +584,7 @@ func run(ctx context.Context, stdout *os.File) error {
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.
 		inventoryjobs.ExpiryPeriodicJob(),
 		inventoryjobs.ReorderPeriodicJob(),
+		ordersjobs.ReceivableScanPeriodicJob(),
 		companysettingsjobs.PeriodicJob(),
 		river.NewPeriodicJob(
 			river.PeriodicInterval(tasksjobs.OverdueScanInterval),
@@ -733,6 +748,22 @@ type stockAlertRecipients struct {
 func (r stockAlertRecipients) StockAlertRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
 	p := permission.IdentityPermissions
 	return r.holders.ActiveMembershipsHoldingAny(ctx, tenantID, []string{p.Meta.TenantAdmin, p.Inventory.Stock.Manage})
+}
+
+// receivableAlertRecipients binds the Notifications port of the receivable alert addressees to the
+// Identity read of who holds the receivables permissions and the CRM read of who owns a lead.
+type receivableAlertRecipients struct {
+	holders *adapters.PermissionHolderReader
+	leads   bridges.LeadOwner
+}
+
+func (r receivableAlertRecipients) AccountsRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+	p := permission.IdentityPermissions
+	return r.holders.ActiveMembershipsHoldingAny(ctx, tenantID, []string{p.Meta.TenantAdmin, p.Orders.Credit.Manage, p.Orders.Cheques.Reconcile})
+}
+
+func (r receivableAlertRecipients) LeadOwner(ctx context.Context, tenantID tenant.ID, leadID string) (membership.ID, bool, error) {
+	return r.leads.OwnerOf(ctx, tenantID, leadID)
 }
 
 // riverRescanEnqueuer enqueues the per-tenant expiry rescan on the River client,

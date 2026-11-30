@@ -23,17 +23,17 @@ import (
 
 // Error codes of the sales-targets routes. Wire-stable.
 const (
-	errCodeInvalidPeriod     = "invalid_period"
-	errCodeInvalidMemberID   = "invalid_membership_id"
-	errCodeTargetNotFound    = "target_not_found"
-	errCodeMemberNotFound    = "member_not_found"
-	errCodeVersionConflict   = "target_version_conflict"
-	errCodeMemberNotEligible = "member_not_eligible"
-	errCodePeriodLocked      = "period_locked"
-	errCodeSelfModification  = "self_modification_forbidden"
-	errCodeTooManyPlans      = "too_many_plans"
-	errCodeTooManyPeriods    = "too_many_periods"
-	errCodeInvalidTargetPlan = "invalid_target_plan"
+	errCodeInvalidPeriod         = "invalid_period"
+	errCodeInvalidMemberID       = "invalid_membership_id"
+	errCodeTargetNotFound        = "target_not_found"
+	errCodeMemberNotFound        = "member_not_found"
+	errCodeTargetVersionConflict = "target_version_conflict"
+	errCodeMemberNotEligible     = "member_not_eligible"
+	errCodePeriodLocked          = "period_locked"
+	errCodeSelfModification      = "self_modification_forbidden"
+	errCodeTooManyPlans          = "too_many_plans"
+	errCodeTooManyPeriods        = "too_many_periods"
+	errCodeInvalidTargetPlan     = "invalid_target_plan"
 )
 
 // AddTargetRoutes registers the sales-target routes (api/v1/sales-targets):
@@ -317,7 +317,7 @@ func writeTargetsError(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 	)
 	switch {
 	case errors.As(err, &vc):
-		body := refusal(http.StatusConflict, errCodeVersionConflict, "the target changed since it was loaded; reload and apply the change again")
+		body := refusal(http.StatusConflict, errCodeTargetVersionConflict, "the target changed since it was loaded; reload and apply the change again")
 		body.MembershipID, body.Period, body.CurrentVersion = vc.MembershipID, vc.Period, &vc.CurrentVersion
 		httpanswer.WriteJSON(w, http.StatusConflict, body)
 	case errors.As(err, &nf):

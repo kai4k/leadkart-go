@@ -1,0 +1,141 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:sql-contract — the receivables list, the due-date extension and the reminder log on real Postgres under RLS.
+// arch-test:raw-sql-justified — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
+// invoice graph, is under test) for the list's plan gate.
+
+package adapters_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
+)
+
+// An invoice's due date lands on its receivable; the list is keyset on (due_on, invoice_id) under
+// RLS; an extension rewrites only the receivable and leaves a history row; a reminder is logged.
+func TestReceivableStore_ListExtendRemind(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	store := adapters.NewReceivableStore(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invA := seedInvoiceGraph(t, tx, tid, actor)
+	invB := seedInvoiceGraph(t, tx, tid, actor)
+	seedInvoiceGraph(t, tx, other, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+
+	page, err := store.ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, page, 2, "the other company's receivable is invisible")
+	require.Equal(t, "2027-01-01", page[0].DueOn.Format(time.DateOnly), "the invoice's printed due date reached the projection")
+	require.Positive(t, page[0].OutstandingPaise)
+
+	first, err := store.ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	rest, err := store.ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{SortValue: first[0].DueOn, ID: first[0].InvoiceID}, 10)
+	require.NoError(t, err)
+	require.Len(t, rest, 1)
+	require.NotEqual(t, first[0].InvoiceID, rest[0].InvoiceID, "keyset paging moves past the cursor row")
+
+	from := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+	late, err := store.ListOpen(ctx, tid, query.ReceivableFilter{DueFrom: &from}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, late, "a due-date range excludes both rows")
+
+	// extension
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	newID := func() string { return uuid.NewString() }
+	change := command.NewChangeDueDateHandler(tx, store, policy, nil, newID)
+	to := time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, change.Handle(ctx, command.ChangeDueDateCommand{TenantID: tid, InvoiceID: invA.String(), DueOn: to, Reason: "customer asked", By: actor}))
+	got, err := store.Get(ctx, tid, invA.String())
+	require.NoError(t, err)
+	require.Equal(t, "2027-03-15", got.DueOn.Format(time.DateOnly))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invA)
+	require.NoError(t, err)
+	require.Equal(t, "2027-01-01", inv.DueOn().Format(time.DateOnly), "the printed due date never changes")
+	require.ErrorIs(t, change.Handle(ctx, command.ChangeDueDateCommand{TenantID: tid, InvoiceID: invA.String(), DueOn: to, Reason: "again", By: actor}), receivable.ErrInvalid, "unchanged date")
+	otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.String()))
+	require.ErrorIs(t, change.Handle(otherCtx, command.ChangeDueDateCommand{TenantID: other, InvoiceID: invA.String(), DueOn: from, Reason: "x", By: actor}), receivable.ErrNotFound, "another company's invoice is not found")
+
+	// reminder
+	remind := command.NewLogReminderHandler(tx, store, nil, newID)
+	_, err = remind.Handle(ctx, command.LogReminderCommand{TenantID: tid, InvoiceID: invB.String(), Channel: receivable.ChannelWhatsApp, Note: "sent link", By: actor})
+	require.NoError(t, err)
+	got, err = store.Get(ctx, tid, invB.String())
+	require.NoError(t, err)
+	require.NotNil(t, got.LastRemindedAt)
+	log, err := store.Reminders(ctx, tid, invB.String())
+	require.NoError(t, err)
+	require.Len(t, log, 1)
+	require.Equal(t, "whatsapp", log[0].Channel)
+
+	_, err = remind.Handle(ctx, command.LogReminderCommand{TenantID: tid, InvoiceID: uuid.NewString(), Channel: receivable.ChannelCall, By: actor})
+	require.ErrorIs(t, err, receivable.ErrNotFound)
+}
+
+// TestReceivablesList_UsesTheOpenDueIndex pins the plan of the shipped list statement under RLS
+// and a generic plan: the keyset page is served by the open-due partial index, no Sort, no Seq Scan.
+func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
+	pool := ordersPool(t)
+	// Realistic statistics (5 companies, 12,000 receivables each, a third of them paid), seeded as the schema
+	// owner with the foreign keys off (the plan, not the invoice graph, is under test) and given back after.
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(t.Context())
+		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('rl' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
+		       1000, 0, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
+		FROM generate_series(1, 60000) g`)
+	require.NoError(t, err)
+	var tid uuid.UUID
+	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5('rl1')::uuid`).Scan(&tid))
+	conn, err := pool.Acquire(t.Context())
+	require.NoError(t, err)
+	defer conn.Release()
+	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid.String())
+	for _, stmt := range []string{"ANALYZE orders.receivables", "SET enable_bitmapscan = off", "SET plan_cache_mode = force_generic_plan"} {
+		_, err = conn.Exec(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+	stmt := generatedStatement(t, "db/receivables_list.sql.go", "listReceivablesPage")
+	_, err = conn.Exec(t.Context(), "PREPARE rec_page AS "+stmt)
+	require.NoError(t, err)
+	defer func() { _, _ = conn.Exec(t.Context(), "DEALLOCATE rec_page") }()
+	var raw []byte
+	// tid is a uuid this test just generated; EXPLAIN EXECUTE cannot take bind parameters
+	explain := fmt.Sprintf(`EXPLAIN (FORMAT JSON) EXECUTE rec_page('%s'::uuid, false, '{}'::uuid[], NULL::uuid, NULL::date, NULL::date,
+		false, '1970-01-01'::date, '00000000-0000-0000-0000-000000000000'::uuid, 51)`, tid.String())
+	require.NoError(t, conn.QueryRow(t.Context(), explain).Scan(&raw))
+	plan := string(raw)
+	require.True(t, strings.Contains(plan, "idx_orders_receivables_tenant_open_due"), "plan does not use the open-due index:\n%s", plan)
+	require.False(t, strings.Contains(plan, `"Node Type": "Sort"`) || strings.Contains(plan, `"Node Type": "Seq Scan"`), "plan sorts or seq-scans:\n%s", plan)
+}

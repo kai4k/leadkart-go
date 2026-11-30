@@ -91,14 +91,9 @@ func vans(clk clock, road []homefacts.Consignment, nm resolved) []Van {
 	return out
 }
 
-// dueDate is when an invoice falls due: issued plus the default credit terms, business time.
-func dueDate(clk clock, issued time.Time) time.Time {
-	return issued.In(clk.loc).AddDate(0, 0, clk.policy.CreditTermsDays)
-}
-
-// daysOverdue is how many whole days past the default credit terms an invoice is.
-func daysOverdue(clk clock, issued time.Time) int64 {
-	return int64(clk.started.Sub(dueDate(clk, issued)).Hours() / 24)
+// daysOverdue is how many whole days past its stored due date an invoice is (both are calendar dates).
+func daysOverdue(clk clock, due time.Time) int64 {
+	return int64(clk.today.Sub(due).Hours() / 24)
 }
 
 func paymentsPeek(clk clock, g gathered, nm resolved) *PaymentsPeek {
@@ -106,7 +101,7 @@ func paymentsPeek(clk clock, g gathered, nm resolved) *PaymentsPeek {
 	for _, r := range g.recv.Oldest {
 		rows = append(rows, PeekRow{
 			ID: r.InvoiceID, Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber,
-			Days: new(daysOverdue(clk, r.IssuedAt)), AmountPaise: new(r.OutstandingPaise),
+			Days: new(daysOverdue(clk, r.DueOn)), AmountPaise: new(r.OutstandingPaise),
 		})
 	}
 	var today int64
@@ -181,6 +176,65 @@ var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resol
 		}
 		return Row{ID: kind, Kind: kind, Subject: Subject{Items: &g.toSet}}, true
 	},
+	todayChequesToDeposit: chequeToDepositRow,
+	todayChequeNotices:    chequeNoticeRow,
+	todayChequesBounced:   chequeBouncedRow,
+}
+
+// chequeBouncedRow is the owner's "cheques bounced": the open bounced cheque with the latest date, how many
+// bounced cheques are still open and what they add up to. A count is neutral: no flag (the notices row is
+// the one with a deadline).
+func chequeBouncedRow(kind string, _ clock, g gathered, nm resolved) (Row, bool) {
+	c := g.cheques
+	if c.BouncedOpen.Count == 0 || c.LatestBounced == nil {
+		return Row{}, false
+	}
+	f := c.LatestBounced
+	return Row{ID: f.ID, Kind: kind, AmountPaise: new(c.BouncedOpen.Paise), Subject: Subject{
+		Name: nm.lead(f.CustomerLeadID).Name, Ref: f.Number, Place: f.DraweeBank, Items: new(c.BouncedOpen.Count),
+	}}, true
+}
+
+// chequeToDepositRow is the in-hand cheque that has waited longest since its date and how many are due to
+// deposit. Amber ("late") once its date is more than 2 days past; red ("overdue") within 7 days of going
+// stale (a cheque is valid three months from its date).
+func chequeToDepositRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	c := g.cheques
+	if c.ToDeposit.Count == 0 || c.FirstToDeposit == nil {
+		return Row{}, false
+	}
+	f := c.FirstToDeposit
+	waited := int64(clk.today.Sub(f.ChequeDate).Hours() / 24)
+	row := Row{ID: f.ID, Kind: kind, AmountPaise: new(c.ToDeposit.Paise), Subject: Subject{
+		Name: nm.lead(f.CustomerLeadID).Name, Ref: f.Number, Place: f.DraweeBank, Days: new(waited), Items: new(c.ToDeposit.Count),
+	}}
+	switch {
+	case f.StaleOn.Sub(clk.today) <= 7*24*time.Hour:
+		row.Flag = new("overdue")
+	case waited > 2:
+		row.Flag = new("late")
+	}
+	return row, true
+}
+
+// chequeNoticeRow is the bounced cheque whose Section 138 demand notice has waited longest and how many
+// wait. Subject.days is how many days are left to send it (negative once the 30 days have passed); red
+// ("overdue") when it is past, amber ("late") within 5 days.
+func chequeNoticeRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
+	c := g.cheques
+	if c.NoticesDue == 0 || c.FirstNoticeDue == nil {
+		return Row{}, false
+	}
+	f := c.FirstNoticeDue
+	left := int64(f.NoticeDueBy.Sub(clk.today).Hours() / 24)
+	row := Row{ID: f.ChequeID, Kind: kind, Subject: Subject{Name: nm.lead(f.CustomerLeadID).Name, Ref: f.Number, Days: new(left), Items: new(c.NoticesDue)}}
+	switch {
+	case left < 0:
+		row.Flag = new("overdue")
+	case left <= 5:
+		row.Flag = new("late")
+	}
+	return row, true
 }
 
 func todayRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
@@ -221,7 +275,7 @@ func overdueRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
 	}
 	r := rc.Oldest[0]
 	return Row{ID: r.InvoiceID, Kind: kind, Flag: new("overdue"), AmountPaise: new(rc.OverduePaise), Subject: Subject{
-		Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.IssuedAt)), Items: new(rc.OverdueInvoices),
+		Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.DueOn)), Items: new(rc.OverdueInvoices),
 	}}, true
 }
 

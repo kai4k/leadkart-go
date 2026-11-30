@@ -217,6 +217,16 @@ type ordersDiscountsPermissions struct{ Approve string }
 // Administrator tier's must-hold set.
 type ordersWriteOffsPermissions struct{ Manage, Approve string }
 
+// ordersCreditPermissions cover a customer's credit terms: Manage = move an invoice's due date
+// and a customer's terms, limit and hold. It is conferred by role, never admin-tier-only.
+// Override = confirm an order past a credit hold, with a reason.
+type ordersCreditPermissions struct{ Manage, Override string }
+
+// ordersChequesPermissions cover the cheque register: Reconcile = deposit, clear, bounce and
+// settle a cheque. It is separate from payments.record so the person who collected a cheque
+// does not also clear it.
+type ordersChequesPermissions struct{ Reconcile string }
+
 // ordersPermissions groups the Orders bounded context surface (ADR 0063).
 type ordersPermissions struct {
 	Quotations ordersQuotationsPermissions
@@ -226,6 +236,8 @@ type ordersPermissions struct {
 	Targets    ordersTargetsPermissions
 	Discounts  ordersDiscountsPermissions
 	WriteOffs  ordersWriteOffsPermissions
+	Credit     ordersCreditPermissions
+	Cheques    ordersChequesPermissions
 }
 
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
@@ -424,6 +436,8 @@ var IdentityPermissions = struct {
 			Manage:  "orders.write_offs.manage",
 			Approve: "orders.write_offs.approve",
 		},
+		Credit:  ordersCreditPermissions{Manage: "orders.credit.manage", Override: "orders.credit.override"},
+		Cheques: ordersChequesPermissions{Reconcile: "orders.cheques.reconcile"},
 	},
 
 	Notifications: notificationsPermissions{
@@ -485,6 +499,7 @@ func allNames() []string {
 		p.Orders.Targets.Manage,
 		p.Orders.Discounts.Approve,
 		p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve,
+		p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile,
 
 		// Notifications bounded context (BRD §6.9).
 		p.Notifications.Inbox.Read, p.Notifications.Inbox.Manage,

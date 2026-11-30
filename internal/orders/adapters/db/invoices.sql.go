@@ -15,7 +15,7 @@ const getInvoiceByID = `-- name: GetInvoiceByID :one
 SELECT id, tenant_id, order_id,
        number_kind, number_financial_year, number_seq, number_display,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
-       issued_at, issued_by_membership_id
+       issued_at, issued_by_membership_id, terms_days, due_on
 FROM   orders.invoices
 WHERE  id = $1
 `
@@ -38,6 +38,8 @@ func (q *Queries) GetInvoiceByID(ctx context.Context, id pgtype.UUID) (OrdersInv
 		&i.GrandTotalPaise,
 		&i.IssuedAt,
 		&i.IssuedByMembershipID,
+		&i.TermsDays,
+		&i.DueOn,
 	)
 	return i, err
 }
@@ -46,7 +48,7 @@ const getInvoiceByOrderID = `-- name: GetInvoiceByOrderID :one
 SELECT id, tenant_id, order_id,
        number_kind, number_financial_year, number_seq, number_display,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
-       issued_at, issued_by_membership_id
+       issued_at, issued_by_membership_id, terms_days, due_on
 FROM   orders.invoices
 WHERE  order_id = $1
 `
@@ -69,6 +71,8 @@ func (q *Queries) GetInvoiceByOrderID(ctx context.Context, orderID pgtype.UUID) 
 		&i.GrandTotalPaise,
 		&i.IssuedAt,
 		&i.IssuedByMembershipID,
+		&i.TermsDays,
+		&i.DueOn,
 	)
 	return i, err
 }
@@ -79,12 +83,12 @@ INSERT INTO orders.invoices (
     id, tenant_id, order_id,
     number_kind, number_financial_year, number_seq, number_display,
     line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
-    issued_at, issued_by_membership_id
+    issued_at, issued_by_membership_id, terms_days, due_on
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
-    $13, $14
+    $13, $14, $15, $16
 )
 `
 
@@ -103,6 +107,8 @@ type InsertInvoiceParams struct {
 	GrandTotalPaise      int64
 	IssuedAt             pgtype.Timestamptz
 	IssuedByMembershipID pgtype.UUID
+	TermsDays            int32
+	DueOn                pgtype.Date
 }
 
 // Orders module — Invoice queries (BRD §A-014). Append-only. Tenant scoping
@@ -123,6 +129,8 @@ func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) er
 		arg.GrandTotalPaise,
 		arg.IssuedAt,
 		arg.IssuedByMembershipID,
+		arg.TermsDays,
+		arg.DueOn,
 	)
 	return err
 }

@@ -1,0 +1,273 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:sql-contract — customer accounts, the credit exposure read and the credit gate on real Postgres under RLS.
+// arch-test:raw-sql-justified — counts the append-only history and plans the SHIPPED exposure statement as the schema owner.
+
+package adapters_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+)
+
+func intPtr(v int) *int { return &v }
+
+// An account is stored once a person sets something; every change appends a history row, a stale
+// version is refused, and a customer nobody set anything for reads as all defaults.
+func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	lead := uuid.NewString()
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+
+	a, err := repo.Get(ctx, tid, lead)
+	require.NoError(t, err)
+	require.Zero(t, a.Version())
+	require.Nil(t, a.TermsDays())
+
+	change := func(expected int64, in customeraccount.ChangeInput) error {
+		in.Reason, in.By, in.Now = "agreed", actor, time.Now()
+		return repo.UpdateByID(ctx, tid, lead, expected, func(a *customeraccount.Account) (bool, error) {
+			return true, a.Change(in)
+		})
+	}
+	limit := int64(500_000)
+	require.NoError(t, change(0, customeraccount.ChangeInput{TermsDays: intPtr(60), LimitPaise: &limit, Hold: customeraccount.HoldOn, HoldReason: "disputed"}))
+	require.ErrorIs(t, change(0, customeraccount.ChangeInput{Hold: customeraccount.HoldAuto}), customeraccount.ErrVersionConflict)
+	require.NoError(t, change(1, customeraccount.ChangeInput{Hold: customeraccount.HoldAuto}))
+
+	a, err = repo.Get(ctx, tid, lead)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, a.Version())
+	require.Nil(t, a.TermsDays(), "null restores the company default")
+	require.Equal(t, customeraccount.HoldAuto, a.Hold())
+
+	// the other company's lead of the same id reads as defaults (RLS + the tenant predicate)
+	other := tenant.ID(uuid.NewString())
+	b, err := repo.Get(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead)
+	require.NoError(t, err)
+	require.Zero(t, b.Version())
+
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+	var rows int
+	require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FROM orders.customer_account_history WHERE tenant_id = $1 AND customer_lead_id = $2`, tid.String(), lead).Scan(&rows))
+	require.Equal(t, 2, rows, "one history row per change")
+}
+
+// The exposure is what the customer owes now: the open receivables, their oldest due date, the part
+// past a cutoff; nothing of another company.
+func TestCustomerExposure_OpenReceivables(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	seedInvoiceGraph(t, tx, other, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	lead := o.CustomerLeadID().String()
+
+	due := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) // seedInvoiceGraph's invoices fall due on 2027-01-01
+	ex, err := repo.Exposure(ctx, tid, lead, time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, inv.GrandTotalPaise(), ex.ReceivablePaise)
+	require.Equal(t, ex.ReceivablePaise, ex.OverduePaise, "due before the cutoff")
+	require.NotNil(t, ex.OldestDueOn)
+	require.True(t, ex.OldestDueOn.Equal(due), "oldest due on %s", ex.OldestDueOn)
+	require.Zero(t, ex.UnbilledPaise)
+
+	ex, err = repo.Exposure(ctx, tid, lead, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Zero(t, ex.OverduePaise, "not yet due at the cutoff")
+
+	none, err := repo.Exposure(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead, time.Now())
+	require.NoError(t, err)
+	require.Zero(t, none.ReceivablePaise, "another company's customer of the same id owes nothing here")
+}
+
+// storeCreditPolicy writes the company's policy replica with the credit gate on.
+func storeCreditPolicy(t *testing.T, tx *pg.Transactor, tid tenant.ID, limit int64) {
+	t.Helper()
+	pol := commercepolicy.Default()
+	pol.Credit.Enabled, pol.Credit.Enforcement, pol.Credit.DefaultLimitPaise = true, commercepolicy.CreditBlock, limit
+	repo := adapters.NewPolicyReplicaRepository(ordersPool(t), tx)
+	stored, err := repo.StoreIfNewer(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, commercepolicy.Versioned{Version: 1, Policy: pol})
+	require.NoError(t, err)
+	require.True(t, stored)
+}
+
+// tokenPaidOrder stores a token-paid order of the customer for the credit gate to judge.
+func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenant.ID, lead string, actor membership.ID) order.ID {
+	t.Helper()
+	o, err := order.New(order.NewInput{
+		NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
+		CustomerLeadID: quotation.CustomerLeadID(lead), ConfirmedItems: []quotation.LineItem{sampleLineItem()},
+		CreatedByMembershipID: actor, Now: nowUTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, o.RecordTokenPayment(actor, nowUTC()))
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	require.NoError(t, tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return adapters.NewOrderRepository(ordersPool(t), tx).Add(ctx, o)
+	}))
+	return o.ID()
+}
+
+// Two confirms of two orders of ONE customer, each alone within the limit and both together over it,
+// run at the same time: the customer's credit lock serialises them, so exactly one is confirmed and the
+// other is held. Without the lock both read an exposure of nothing and both pass.
+func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	lead := uuid.NewString()
+	const limit = 150_000 // one order is 100,800; two are 201,600
+	storeCreditPolicy(t, tx, tid, limit)
+	orders := adapters.NewOrderRepository(pool, tx)
+	accounts := adapters.NewCustomerAccountRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewPaymentRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, policy, time.Now)
+
+	ids := []order.ID{tokenPaidOrder(t, tx, tid, lead, actor), tokenPaidOrder(t, tx, tid, lead, actor)}
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	errs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: id, ConfirmedByMembership: actor})
+		}()
+	}
+	wg.Wait()
+
+	held := 0
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		var hold *command.CreditHoldError
+		require.ErrorAs(t, err, &hold)
+		require.Equal(t, []customeraccount.Reason{customeraccount.ReasonOverLimit}, hold.Reasons)
+		held++
+	}
+	require.Equal(t, 1, held, "exactly one of the two confirms is held: %v", errs)
+}
+
+// The gate judges what is still unpaid of the order, read in the confirm's own transaction: an order paid
+// in advance asks for no credit (RCV-I5). Unpaid, the 100,800 order breaks a 90,000 limit; paid in full
+// in advance, the same confirm goes through.
+func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	lead := uuid.NewString()
+	storeCreditPolicy(t, tx, tid, 90_000)
+	orders := adapters.NewOrderRepository(pool, tx)
+	accounts := adapters.NewCustomerAccountRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), payments, adapters.NewOutboxEnqueuer(), accounts, accounts, adapters.NewPolicyReplicaRepository(pool, tx), time.Now)
+	id := tokenPaidOrder(t, tx, tid, lead, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+
+	_, err := confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: id, ConfirmedByMembership: actor})
+	var hold *command.CreditHoldError
+	require.ErrorAs(t, err, &hold, "unpaid, the order is over the limit")
+
+	p, err := payment.New(payment.NewInput{
+		ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: id, Kind: payment.KindFull, Method: payment.MethodUPI, AmountPaise: 100_800,
+		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: actor,
+	})
+	require.NoError(t, err)
+	require.NoError(t, payments.Add(ctx, p))
+	_, err = confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: id, ConfirmedByMembership: actor})
+	require.NoError(t, err, "paid in advance, it asks for no credit")
+}
+
+// The shipped exposure statement reads each part through its own index under a custom and a generic
+// plan, with realistic statistics (5 companies, 12,000 receivables and 8,000 orders over 4,000 customers each).
+func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM orders.orders WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
+		// give the seeded pages back: the Home's own plan gates share these tables
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.orders`)
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
+		       1000, 0, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90)
+		FROM generate_series(1, 60000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
+			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq)
+		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid,
+		       (ARRAY['complete','complete','complete','complete','confirmed','packed','cancelled'])[1 + g % 7], '[]'::jsonb,
+		       1000, 0, 1000, now(), gen_random_uuid(), g
+		FROM generate_series(1, 40000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.orders`)
+	require.NoError(t, err)
+	var tid, lead uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ce1')::uuid, md5('cl1')::uuid`).Scan(&tid, &lead))
+
+	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "CustomerExposure")
+	args := st.Args(nil, map[string]any{"tenant_id": tid.String(), "customer_lead_id": lead.String(), "overdue_before": "2027-01-01"})
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+	} {
+		dbtx, err := ordersPool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		got, err := plan(dbtx)
+		require.NoError(t, dbtx.Rollback(ctx))
+		require.NoError(t, err)
+		names := pgtest.IndexNames(got)
+		require.Contains(t, names, "idx_orders_receivables_customer", "%s plan: the receivables part reads another index:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_orders_customer_unbilled", "%s plan: the unbilled-orders part reads another index:\n%s", mode, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
+	}
+}

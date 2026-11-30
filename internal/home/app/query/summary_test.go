@@ -41,6 +41,7 @@ type fakeOrders struct {
 	gotMembers  []homefacts.MemberRestriction
 	gotSales    []homefacts.MemberRestriction
 	gotBases    []string
+	cheques     homefacts.Cheques
 	err         error
 	gotR        []homefacts.LeadRestriction
 	gotFrom     time.Time
@@ -76,10 +77,14 @@ func (f *fakeOrders) Recent(_ context.Context, _ tenancy.ID, r homefacts.LeadRes
 	defer f.touch(r)()
 	return f.recent, f.err
 }
-func (f *fakeOrders) Receivables(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, asOf time.Time, _, _ int) (homefacts.Receivables, error) {
+func (f *fakeOrders) Receivables(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, asOf time.Time, _ int) (homefacts.Receivables, error) {
 	defer f.touch(r)()
 	f.gotAsOf = asOf
 	return f.recv, f.err
+}
+func (f *fakeOrders) Cheques(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ time.Time) (homefacts.Cheques, error) {
+	defer f.touch(r)()
+	return f.cheques, f.err
 }
 func (f *fakeOrders) CollectedByDay(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, _ int) ([]homefacts.DayAmount, error) {
 	defer f.touch(r)()

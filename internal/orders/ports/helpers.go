@@ -259,7 +259,7 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 			return OrderDto{}, err
 		}
 		if rv != nil {
-			dto.Receivable = &ReceivableDto{
+			dto.Receivable = &OrderReceivableDto{
 				BilledPaise: rv.BilledPaise, ReceivedPaise: rv.ReceivedPaise, CreditedPaise: rv.CreditedPaise,
 				WrittenOffPaise: rv.WrittenOffPaise, OutstandingPaise: rv.OutstandingPaise,
 			}
@@ -327,6 +327,8 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 	case errors.Is(err, quotation.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case mapPricing(w, err):
+	case errors.Is(err, command.ErrTermsNeedManage):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -363,7 +365,24 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 
 // mapOrderMutation maps a failed order write (err is never nil).
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
+	var hold *command.CreditHoldError
 	switch {
+	case errors.As(err, &hold):
+		reasons := make([]string, len(hold.Reasons))
+		for i, rs := range hold.Reasons {
+			reasons[i] = string(rs)
+		}
+		httpanswer.WriteJSON(w, http.StatusConflict, CreditHoldProblem{
+			Problem: httpanswer.Problem{
+				Type: httpanswer.ProblemType(errCodeCreditHold), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+				Detail: "the customer's credit is on hold", Error: errCodeCreditHold, Message: "the customer's credit is on hold",
+			},
+			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise,
+		})
+	case errors.Is(err, command.ErrTermsNeedManage):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
+	case errors.Is(err, command.ErrCreditOverrideDenied):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeCreditOverrideDenied, err.Error())
 	case errors.Is(err, order.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 	case errors.Is(err, order.ErrTokenAlreadyRecorded):
@@ -381,6 +400,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		var pe *parcel.Error
 		errors.As(err, &pe)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, pe.Code, pe.Detail)
+	case errors.Is(err, payment.ErrChequeUseRegister):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeChequeUseRegister, "log the cheque with POST /orders/cheques: it becomes a payment when it clears")
 	case errors.Is(err, order.ErrInvalid), errors.Is(err, payment.ErrInvalid):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
 	default:
@@ -454,12 +475,17 @@ func quotationToDto(v query.QuotationView) QuotationDto {
 		CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164, State: v.State,
 		RevisionNumber: v.RevisionNumber, Items: viewItemsToDto(v.Items),
 		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise,
-		RejectionReason: v.RejectionReason, CreatedAt: v.CreatedAt,
+		RejectionReason: v.RejectionReason, CreatedAt: v.CreatedAt, CreditTermsDays: v.CreditTermsDays,
 	}
 }
 
 func orderToDto(v query.OrderView) OrderDto {
+	var override *CreditOverrideDto
+	if v.CreditOverrideAt != nil {
+		override = &CreditOverrideDto{ByMembershipID: v.CreditOverrideBy, Reason: v.CreditOverrideReason, At: *v.CreditOverrideAt}
+	}
 	return OrderDto{
+		CreditTermsDays: v.CreditTermsDays, CreditOverride: override,
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, ApprovedQuotationID: v.ApprovedQuotationID,
 		CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
 		State: v.State, Items: viewItemsToDto(v.Items),

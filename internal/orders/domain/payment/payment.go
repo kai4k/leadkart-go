@@ -35,6 +35,11 @@ const (
 // ErrInvalid is the sentinel for ctor invariant violations.
 var ErrInvalid = errors.New("payment: invalid")
 
+// ErrChequeUseRegister is returned for a receipt by cheque that no cheque's clearance wrote: a cheque is
+// logged in the cheque register and becomes a payment only when it clears (uncleared money is never
+// counted as received). A refund paid out by cheque is still recorded here. Map to HTTP 422.
+var ErrChequeUseRegister = errors.New("payment: a cheque is logged in the cheque register and becomes a payment when it clears")
+
 // ID is a UUIDv7.
 type ID string
 
@@ -56,6 +61,9 @@ const (
 	// KindRefund — refund post-cancellation. AmountPaise is positive; the sign
 	// in the derived paid_amount is applied at query time.
 	KindRefund Kind = "refund"
+	// KindChequeReturn — a cleared cheque that came back late (the bank's return memo after
+	// clearance). Written by the cheque bounce, never recorded by hand; it counts negative, like a refund.
+	KindChequeReturn Kind = "cheque_return"
 )
 
 // String returns the wire form.
@@ -64,10 +72,27 @@ func (k Kind) String() string { return string(k) }
 // IsValid reports whether k is a known catalogue entry.
 func (k Kind) IsValid() bool {
 	switch k {
-	case KindToken, KindFull, KindRefund:
+	case KindToken, KindFull, KindRefund, KindChequeReturn:
 		return true
 	}
 	return false
+}
+
+// IsNegative reports whether the kind takes money out of what an order has received.
+func (k Kind) IsNegative() bool { return k == KindRefund || k == KindChequeReturn }
+
+// NetPaise is what payments add up to for an order: receipts less refunds and cheque returns (the
+// receivables projection's `net`, in Go).
+func NetPaise(payments []*Payment) int64 {
+	var net int64
+	for _, p := range payments {
+		if p.Kind().IsNegative() {
+			net -= p.AmountPaise()
+		} else {
+			net += p.AmountPaise()
+		}
+	}
+	return net
 }
 
 // Method is the payment instrument used.
@@ -110,6 +135,8 @@ type Payment struct {
 	receivedAt           time.Time
 	recordedAt           time.Time
 	recordedByMembership membership.ID
+	chequeID             string
+	chequePresentation   int
 }
 
 // NewInput is the ctor input.
@@ -125,6 +152,11 @@ type NewInput struct {
 	ReceivedAt           time.Time
 	RecordedAt           time.Time
 	RecordedByMembership membership.ID
+	// ChequeID is the cheque whose clearance wrote this payment ("" for every other receipt).
+	ChequeID string
+	// ChequePresentation is which presentation of that cheque it was (a cheque that bounces and is
+	// re-presented clears more than once); 0 when ChequeID is empty.
+	ChequePresentation int
 }
 
 // New constructs a Payment.
@@ -143,6 +175,9 @@ func New(in NewInput) (*Payment, error) {
 	}
 	if !in.Method.IsValid() {
 		return nil, fmt.Errorf("%w: method %q not in catalogue", ErrInvalid, in.Method)
+	}
+	if in.Method == MethodCheque && in.ChequeID == "" && !in.Kind.IsNegative() {
+		return nil, ErrChequeUseRegister
 	}
 	if in.AmountPaise <= 0 {
 		return nil, fmt.Errorf("%w: amount_paise must be positive (got %d)", ErrInvalid, in.AmountPaise)
@@ -181,6 +216,8 @@ func New(in NewInput) (*Payment, error) {
 		receivedAt:           in.ReceivedAt,
 		recordedAt:           in.RecordedAt,
 		recordedByMembership: in.RecordedByMembership,
+		chequeID:             in.ChequeID,
+		chequePresentation:   in.ChequePresentation,
 	}, nil
 }
 
@@ -197,6 +234,8 @@ type Snapshot struct {
 	ReceivedAt           time.Time
 	RecordedAt           time.Time
 	RecordedByMembership membership.ID
+	ChequeID             string
+	ChequePresentation   int
 }
 
 // UnmarshalFromDB rehydrates the aggregate.
@@ -213,8 +252,16 @@ func UnmarshalFromDB(s Snapshot) *Payment {
 		receivedAt:           s.ReceivedAt,
 		recordedAt:           s.RecordedAt,
 		recordedByMembership: s.RecordedByMembership,
+		chequeID:             s.ChequeID,
+		chequePresentation:   s.ChequePresentation,
 	}
 }
+
+// ChequeID is the cheque whose clearance wrote this payment, or empty.
+func (p *Payment) ChequeID() string { return p.chequeID }
+
+// ChequePresentation is which presentation of the cheque wrote this payment (0 = no cheque).
+func (p *Payment) ChequePresentation() int { return p.chequePresentation }
 
 // ----- Getters --------------------------------------------------------------
 

@@ -87,6 +87,21 @@ type CommonOutbox struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// The company's bank accounts a deposit slip is paid into; deactivated, never deleted.
+type CompanysettingsBankAccount struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Name                  string
+	Bank                  string
+	Branch                string
+	Ifsc                  string
+	AccountNumber         string
+	Active                bool
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 // One versioned commerce policy per tenant (ADR 0070). No row = defaults at version 0. Tenant-scoped, FORCE RLS.
 type CompanysettingsCommercePolicy struct {
 	TenantID              pgtype.UUID
@@ -660,6 +675,60 @@ type OrdersApprovalRequest struct {
 	CustomerLeadID        pgtype.UUID
 }
 
+// The cheque register: an instrument with a life (in_hand, deposited, cleared, bounced, returned) before it is money. A payment row is written at clearance, one per allocation.
+type OrdersCheque struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	ChequeNumber          string
+	DraweeBank            string
+	DraweeKey             string
+	DraweeIfsc            string
+	DraweeMicr            string
+	DrawerName            string
+	AmountPaise           int64
+	ChequeDate            pgtype.Date
+	ReceivedOn            pgtype.Date
+	State                 string
+	Presentations         int32
+	DepositedOn           pgtype.Date
+	ClearedOn             pgtype.Date
+	BouncedOn             pgtype.Date
+	ReturnedOn            pgtype.Date
+	ReturnedReason        string
+	Notes                 string
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type OrdersChequeAllocation struct {
+	TenantID              pgtype.UUID
+	ChequeID              pgtype.UUID
+	OrderID               pgtype.UUID
+	AmountPaise           int64
+	CreatedByMembershipID pgtype.UUID
+}
+
+type OrdersChequeReturn struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	ChequeID              pgtype.UUID
+	Presentation          int32
+	Reason                string
+	S138Eligible          bool
+	MemoReceivedOn        pgtype.Date
+	BankChargePaise       int64
+	CustomerChargePaise   int64
+	NoticeSentOn          pgtype.Date
+	NoticeServedOn        pgtype.Date
+	SettledOn             pgtype.Date
+	ComplaintFiledOn      pgtype.Date
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+	ChargedOrderID        pgtype.UUID
+}
+
 // CreditNote aggregate per BRD §A-014. Append-only; credit_note (post-delivery) stacks, cancellation_note (pre-delivery) at most one per invoice.
 type OrdersCreditNote struct {
 	ID                   pgtype.UUID
@@ -673,6 +742,57 @@ type OrdersCreditNote struct {
 	AmountPaise          int64
 	IssuedAt             pgtype.Timestamptz
 	IssuedByMembershipID pgtype.UUID
+}
+
+// Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
+type OrdersCustomerAccount struct {
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	TermsDays             *int32
+	LimitPaise            *int64
+	Hold                  string
+	HoldReason            string
+	Version               int64
+	CreatedByMembershipID pgtype.UUID
+	UpdatedByMembershipID pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type OrdersCustomerAccountHistory struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	Version               int64
+	TermsDays             *int32
+	LimitPaise            *int64
+	Hold                  string
+	HoldReason            string
+	Reason                string
+	CreatedByMembershipID pgtype.UUID
+	ChangedAt             pgtype.Timestamptz
+}
+
+// A bank deposit slip (DS-0001): the in-hand cheques paid into one company bank account on one day.
+type OrdersDepositSlip struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             int64
+	BankAccountID         pgtype.UUID
+	BankLabel             string
+	State                 string
+	DepositOn             pgtype.Date
+	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type OrdersDepositSlipCheque struct {
+	TenantID              pgtype.UUID
+	SlipID                pgtype.UUID
+	ChequeID              pgtype.UUID
+	AmountPaise           int64
+	Draft                 bool
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Gap-free QT-/SO- counters per (tenant, kind). The allocator upserts last_used + 1 inside the document's own transaction; rollback gives the number back (LB-8).
@@ -698,6 +818,20 @@ type OrdersInvoice struct {
 	GrandTotalPaise      int64
 	IssuedAt             pgtype.Timestamptz
 	IssuedByMembershipID pgtype.UUID
+	TermsDays            int32
+	// The printed due date: invoice business date plus terms_days, written at issue and never changed. An extension lives in invoice_due_date_changes and receivables.due_on.
+	DueOn pgtype.Date
+}
+
+type OrdersInvoiceDueDateChange struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	InvoiceID             pgtype.UUID
+	FromDueOn             pgtype.Date
+	ToDueOn               pgtype.Date
+	Reason                string
+	CreatedByMembershipID pgtype.UUID
+	ChangedAt             pgtype.Timestamptz
 }
 
 // Gapless invoice-number counters per (tenant, financial_year, kind) per ADR 0063 §3. Allocator increments last_used inside the order UoW tx; rollback rolls back the increment.
@@ -710,29 +844,33 @@ type OrdersInvoiceNumberSequence struct {
 
 // Order aggregate per BRD §6.4 + ADR 0063 fulfillment saga. Strict state machine quotation_approved → … → complete | cancelled. Confirmed items + totals snapshotted at creation.
 type OrdersOrder struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	ApprovedQuotationID   pgtype.UUID
-	CustomerLeadID        pgtype.UUID
-	State                 string
-	ConfirmedItems        []byte
-	SubtotalPaise         int64
-	TaxPaise              int64
-	GrandTotalPaise       int64
-	InvoiceID             pgtype.UUID
-	ConsignmentNoteID     pgtype.UUID
-	ConfirmedAt           pgtype.Timestamptz
-	PackedAt              pgtype.Timestamptz
-	InvoicedAt            pgtype.Timestamptz
-	DispatchedAt          pgtype.Timestamptz
-	DeliveredAt           pgtype.Timestamptz
-	CompletedAt           pgtype.Timestamptz
-	CancelledAt           pgtype.Timestamptz
-	CancellationReason    string
-	CreatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	NumberSeq             int64
-	SellerMembershipID    pgtype.UUID
+	ID                           pgtype.UUID
+	TenantID                     pgtype.UUID
+	ApprovedQuotationID          pgtype.UUID
+	CustomerLeadID               pgtype.UUID
+	State                        string
+	ConfirmedItems               []byte
+	SubtotalPaise                int64
+	TaxPaise                     int64
+	GrandTotalPaise              int64
+	InvoiceID                    pgtype.UUID
+	ConsignmentNoteID            pgtype.UUID
+	ConfirmedAt                  pgtype.Timestamptz
+	PackedAt                     pgtype.Timestamptz
+	InvoicedAt                   pgtype.Timestamptz
+	DispatchedAt                 pgtype.Timestamptz
+	DeliveredAt                  pgtype.Timestamptz
+	CompletedAt                  pgtype.Timestamptz
+	CancelledAt                  pgtype.Timestamptz
+	CancellationReason           string
+	CreatedAt                    pgtype.Timestamptz
+	CreatedByMembershipID        pgtype.UUID
+	NumberSeq                    int64
+	SellerMembershipID           pgtype.UUID
+	CreditTermsDays              *int32
+	CreditOverrideByMembershipID pgtype.UUID
+	CreditOverrideReason         *string
+	CreditOverrideAt             pgtype.Timestamptz
 }
 
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
@@ -748,6 +886,18 @@ type OrdersPayment struct {
 	ReceivedAt             pgtype.Timestamptz
 	RecordedAt             pgtype.Timestamptz
 	RecordedByMembershipID pgtype.UUID
+	ChequeID               pgtype.UUID
+	ChequePresentation     *int32
+}
+
+type OrdersPaymentReminderLog struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	InvoiceID             pgtype.UUID
+	Channel               string
+	Note                  string
+	CreatedByMembershipID pgtype.UUID
+	RemindedAt            pgtype.Timestamptz
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -773,6 +923,7 @@ type OrdersQuotation struct {
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
+	CreditTermsDays        *int32
 }
 
 // What customers owe, one row per invoice: billed, received (payments less refunds), credited and outstanding. A projection written in the transaction of the invoice, payment or credit note that changes it; read by the Home summary.
@@ -790,6 +941,11 @@ type OrdersReceivable struct {
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	WrittenOffPaise       int64
+	DueOn                 pgtype.Date
+	LastRemindedAt        pgtype.Timestamptz
+	InChequesPaise        int64
+	AlertTier             *string
+	AlertOn               pgtype.Date
 }
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.

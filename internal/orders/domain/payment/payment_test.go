@@ -34,6 +34,28 @@ func sampleNewInput(t *testing.T) payment.NewInput {
 	}
 }
 
+// A receipt by cheque is written only by the cheque's clearance (it carries the cheque id): recorded by
+// hand it would count uncleared money as received (RCV-I13). A refund paid out by cheque is fine.
+func TestPayment_ChequeReceiptsComeFromTheRegister(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []payment.Kind{payment.KindToken, payment.KindFull} {
+		in := sampleNewInput(t)
+		in.Kind, in.Method = kind, payment.MethodCheque
+		if _, err := payment.New(in); !errors.Is(err, payment.ErrChequeUseRegister) {
+			t.Fatalf("%s by cheque by hand: err = %v", kind, err)
+		}
+		in.ChequeID, in.ChequePresentation = ids.NewV7().String(), 1
+		if _, err := payment.New(in); err != nil {
+			t.Fatalf("%s written by a clearance: %v", kind, err)
+		}
+	}
+	refund := sampleNewInput(t)
+	refund.Kind, refund.Method = payment.KindRefund, payment.MethodCheque
+	if _, err := payment.New(refund); err != nil {
+		t.Fatalf("a refund paid by cheque: %v", err)
+	}
+}
+
 func TestPayment_New_HappyPath(t *testing.T) {
 	t.Parallel()
 	p, err := payment.New(sampleNewInput(t))

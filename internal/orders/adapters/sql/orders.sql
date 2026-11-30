@@ -23,9 +23,24 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq, seller_membership_id
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  id = $1;
+
+-- name: GetOrdersByIDs :many
+-- A handful of orders by primary key in one read (a cheque's allocated orders), in id order.
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY(sqlc.arg('ids')::uuid[])
+ORDER  BY id;
 
 -- name: GetOrderByIDForUpdate :one
 -- Row-locks the order for the UpdateFn transaction so concurrent lifecycle
@@ -35,7 +50,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq, seller_membership_id
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE;
@@ -54,7 +70,11 @@ UPDATE orders.orders SET
     delivered_at        = $9,
     completed_at        = $10,
     cancelled_at        = $11,
-    cancellation_reason = $12
+    cancellation_reason = $12,
+    credit_terms_days   = $13,
+    credit_override_by_membership_id = $14,
+    credit_override_reason = $15,
+    credit_override_at  = $16
 WHERE id = $1;
 
 -- name: ListOrderNumbersByIDs :many
@@ -75,7 +95,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq, seller_membership_id
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))

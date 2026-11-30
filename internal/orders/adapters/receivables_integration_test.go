@@ -58,10 +58,10 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 	total := inv.GrandTotalPaise()
 	require.Positive(t, total)
 
-	asOf := nowUTC().AddDate(0, 0, 40) // the invoice is 40 days old; default terms 30 days
+	asOf := time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC) // the fixture invoice is due on 2027-01-01: 10 days past due
 	read := func(t *testing.T) homefacts.Receivables {
 		t.Helper()
-		got, rerr := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, asOf, 30, 3)
+		got, rerr := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, asOf, 3)
 		require.NoError(t, rerr)
 		return got
 	}
@@ -69,11 +69,12 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 	got := read(t)
 	require.Equal(t, total, got.ToCollectPaise)
 	require.Equal(t, total, got.OverduePaise, "40 days old against 30-day terms is overdue")
-	require.Equal(t, total, got.Buckets.D31to60)
+	require.Equal(t, total, got.Buckets.D1to30, "10 days past due")
+	require.Equal(t, 10, int(asOf.Sub(got.Oldest[0].DueOn).Hours()/24), "the row carries the stored due date")
 	require.EqualValues(t, 1, got.OpenInvoices)
 	require.EqualValues(t, 1, got.OverdueInvoices)
 	require.EqualValues(t, 1, got.OverdueCustomers)
-	require.EqualValues(t, 1, got.CustomersOver30)
+	require.Zero(t, got.CustomersOver30, "only 10 days past due: not over 30")
 	require.Len(t, got.Oldest, 1)
 	require.Equal(t, inv.Number().String(), got.Oldest[0].InvoiceNumber)
 
@@ -86,15 +87,15 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 	require.NoError(t, mintNote(t, tx, notes, tid, invID, invoicenumber.KindCreditNote, 500))
 	require.Equal(t, total-1100, read(t).ToCollectPaise, "a credit note lowers it too")
 
-	notYet := asOf.AddDate(0, 0, -30) // 10 days old: owed but not overdue, in the first bucket
-	young, err := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, notYet, 30, 3)
+	notYet := asOf.AddDate(0, 0, -30) // 10 days old: owed but not due yet, in the first bucket
+	young, err := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, notYet, 3)
 	require.NoError(t, err)
 	require.Equal(t, total-1100, young.ToCollectPaise)
 	require.Zero(t, young.OverduePaise)
 	require.Empty(t, young.Oldest)
-	require.Equal(t, total-1100, young.Buckets.D0to15)
+	require.Equal(t, total-1100, young.Buckets.NotDue)
 
-	none, err := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{Restricted: true}, asOf, 30, 3)
+	none, err := facts.Receivables(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{Restricted: true}, asOf, 3)
 	require.NoError(t, err)
 	require.Zero(t, none.ToCollectPaise, "a restricted scope with no leads reaches nothing")
 

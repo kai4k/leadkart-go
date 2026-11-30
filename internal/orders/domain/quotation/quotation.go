@@ -195,8 +195,24 @@ type Quotation struct {
 	// numberSeq is the quotation's place in the company's quotation sequence (LB-8): QT-0935 is seq 935.
 	numberSeq int64
 
+	// creditTermsDays is the credit terms the quotation asks for (nil = the customer's standard terms).
+	creditTermsDays *int
+
 	events []Event
 }
+
+// MaxCreditTermsDays is the longest credit terms a quotation may ask for.
+const MaxCreditTermsDays = 365
+
+func validTerms(days *int) error {
+	if days != nil && (*days < 0 || *days > MaxCreditTermsDays) {
+		return fmt.Errorf("%w: credit_terms_days must be between 0 and %d", ErrInvalid, MaxCreditTermsDays)
+	}
+	return nil
+}
+
+// CreditTermsDays is the credit terms the quotation asks for, nil for the standard terms.
+func (q *Quotation) CreditTermsDays() *int { return q.creditTermsDays }
 
 // NewInput is the constructor input for a fresh draft quotation.
 type NewInput struct {
@@ -209,6 +225,8 @@ type NewInput struct {
 	Now                   time.Time
 	// NumberSeq is the allocated quotation number (documentnumber.Allocator), positive.
 	NumberSeq int64
+	// CreditTermsDays asks for credit terms for this quotation's order (nil = the standard terms).
+	CreditTermsDays *int
 }
 
 // New constructs a draft Quotation seeded with revision 1. A nil error
@@ -231,6 +249,9 @@ func New(in NewInput) (*Quotation, error) {
 	}
 	if in.NumberSeq <= 0 {
 		return nil, fmt.Errorf("%w: number_seq required (allocate via documentnumber.Allocator)", ErrInvalid)
+	}
+	if err := validTerms(in.CreditTermsDays); err != nil {
+		return nil, err
 	}
 	if len(in.InitialItems) == 0 || len(in.InitialItems) > MaxLineItems {
 		return nil, fmt.Errorf("%w: initial_items must hold 1..%d lines", ErrInvalid, MaxLineItems)
@@ -262,6 +283,7 @@ func New(in NewInput) (*Quotation, error) {
 		createdAt:             in.Now,
 		createdByMembershipID: in.CreatedByMembershipID,
 		numberSeq:             in.NumberSeq,
+		creditTermsDays:       in.CreditTermsDays,
 	}
 	q.recordEvent(CreatedEvent{
 		QuotationID:           q.id,
@@ -289,6 +311,7 @@ type Snapshot struct {
 	CreatedAt              time.Time
 	CreatedByMembershipID  membership.ID
 	NumberSeq              int64
+	CreditTermsDays        *int
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating; the
@@ -310,6 +333,7 @@ func UnmarshalFromDB(s Snapshot) *Quotation {
 		createdAt:              s.CreatedAt,
 		createdByMembershipID:  s.CreatedByMembershipID,
 		numberSeq:              s.NumberSeq,
+		creditTermsDays:        s.CreditTermsDays,
 	}
 }
 
@@ -370,6 +394,9 @@ type ReviseInput struct {
 	Note                string
 	RevisedByMembership membership.ID
 	Now                 time.Time
+	// CreditTermsDays is the credit terms the revision asks for, like its items: a revision is whole,
+	// so nil goes back to the customer's standard terms (RCV-M12).
+	CreditTermsDays *int
 }
 
 // MaxRevisions caps the negotiation history. The full revision list persists
@@ -398,6 +425,9 @@ func (q *Quotation) Revise(in ReviseInput) error {
 	if err := textlimit.NoNUL("note", in.Note); err != nil { // stored in the jsonb revision
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	if err := validTerms(in.CreditTermsDays); err != nil {
+		return err
+	}
 	if in.RevisedByMembership == "" {
 		return fmt.Errorf("%w: revised_by required", ErrInvalid)
 	}
@@ -415,6 +445,7 @@ func (q *Quotation) Revise(in ReviseInput) error {
 		RevisedByMembership: in.RevisedByMembership,
 	}
 	q.revisions = append(q.revisions, rev)
+	q.creditTermsDays = in.CreditTermsDays
 	q.recordEvent(RevisedEvent{
 		QuotationID:         q.id,
 		TenantID:            q.tenantID,

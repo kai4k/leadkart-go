@@ -191,7 +191,11 @@ func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTime
 	// 23rd is 20:00 there, still the 23rd.
 	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 100, time.Date(2026, 11, 23, 20, 0, 0, 0, time.UTC))
 	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 7, time.Date(2026, 11, 23, 14, 30, 0, 0, time.UTC))
-	want := []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7}, {Date: "2026-11-24", Paise: 100}}
+	// a cleared cheque that came back on the 25th takes its money back that day (RCV-M9); a refund is not a collection
+	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 60, time.Date(2026, 11, 25, 6, 0, 0, 0, time.UTC))
+	addPayment(t, payments, tid, o.ID().String(), payment.KindChequeReturn, 25, time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC))
+	addPayment(t, payments, tid, o.ID().String(), payment.KindRefund, 5, time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC))
+	want := []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7}, {Date: "2026-11-24", Paise: 100}, {Date: "2026-11-25", Paise: 35}}
 	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
 	for _, zone := range []string{"UTC", "Asia/Kolkata", "America/New_York"} {
 		require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
@@ -252,8 +256,8 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		        WHEN g % 100 < 98 THEN 'invoiced' ELSE 'dispatched' END AS state) st
 		 CROSS JOIN LATERAL (SELECT st.state, CASE st.state WHEN 'quotation_approved' THEN 1 WHEN 'token_paid' THEN 2 WHEN 'confirmed' THEN 3
 		        WHEN 'packed' THEN 4 WHEN 'invoiced' THEN 5 WHEN 'dispatched' THEN 6 WHEN 'complete' THEN 8 ELSE 0 END AS rank) s`,
-		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id)
-		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid
+		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on)
+		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid, 30, o.invoiced_at::date + 30
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state IN ('complete', 'invoiced', 'dispatched')`,
 		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity, created_by_membership_id)
@@ -264,9 +268,9 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
-		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id)
+		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
 		 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, i.grand_total_paise,
-		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid
+		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid, i.due_on
 		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		 LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
 		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
@@ -341,8 +345,8 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			"tenant_id": tid.String(), "placed_from": monthFrom, "placed_to": monthFrom.AddDate(0, 1, 0), "cutoff": newest.AddDate(0, 0, -1),
 			"restrict_leads": restricted, "lead_ids": leads, "row_limit": int32(4), "order_ids": someOrders,
 			"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
-			"due_cutoff": newest.AddDate(0, 0, -30), "cut_16": newest.AddDate(0, 0, -16), "cut_31": newest.AddDate(0, 0, -31), "cut_61": newest.AddDate(0, 0, -61),
-			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": monthFrom,
+			"today":         time.Date(newest.Year(), newest.Month(), newest.Day(), 0, 0, 0, 0, time.UTC),
+			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": newest.AddDate(0, 0, -7),
 			// the sales targets' statements: the same month, a rep's own members, the plans of a few months
 			"from_at": monthFrom, "to_at": monthFrom.AddDate(0, 1, 0), "restrict_members": restricted, "member_ids": repLeads,
 			"product_ids": repLeads, "period_from": "2026-07", "period_to": "2026-09", "period": "2026-09",
@@ -378,10 +382,13 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"}, restricted: true}},
 		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
-		"HomeReceivablesTotals":     {{indexes: []string{"idx_orders_receivables_tenant_open_issued"}}, {indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true}},
+		"HomeReceivablesTotals": {
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true},
+		},
 		"HomeOverdueReceivables": {
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, noSort: true},
-			{indexes: []string{"idx_orders_receivables_tenant_open_issued"}, restricted: true, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true, noSort: true},
 		},
 		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true}},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},

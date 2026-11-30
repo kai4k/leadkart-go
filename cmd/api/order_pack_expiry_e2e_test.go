@@ -119,7 +119,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	stockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
 		movements, inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now))}
 	invoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, orderRepo, ordersadapters.NewInvoiceRepository(pool, tx),
-		ordersadapters.NewInvoiceNumberAllocator(pool), stockGuard, time.Now, func() invoice.ID { return invoice.ID(ids.NewV7().String()) })
+		ordersadapters.NewInvoiceNumberAllocator(pool), stockGuard, ordersadapters.NewPolicyReplicaRepository(pool, tx), time.Now, func() invoice.ID { return invoice.ID(ids.NewV7().String()) })
 	attach := orderscommand.NewAttachConsignmentHandler(orderRepo)
 
 	release := inventorysubscribers.NewReleaseStockSubscriber(

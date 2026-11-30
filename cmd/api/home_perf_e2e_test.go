@@ -94,9 +94,9 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		     CROSS JOIN LATERAL (SELECT st.state, CASE st.state WHEN 'quotation_approved' THEN 1 WHEN 'token_paid' THEN 2 WHEN 'confirmed' THEN 3
 		            WHEN 'packed' THEN 4 WHEN 'invoiced' THEN 5 WHEN 'dispatched' THEN 6 WHEN 'complete' THEN 8 ELSE 0 END AS rank) s
 		     JOIN perf_leads l ON l.rn = 1 + (g % 2000)`,
-		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id)
+		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on)
 		   SELECT gen_random_uuid(), $1::uuid, x.id, 'invoice', '2025-26', row_number() OVER (ORDER BY x.created_at), 'INV/' || row_number() OVER (ORDER BY x.created_at),
-		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid
+		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid, 30, x.invoiced_at::date + 30
 		   FROM orders.orders x
 		   WHERE x.tenant_id = $1::uuid AND x.state IN ('complete', 'invoiced', 'dispatched')`,
 		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity, created_by_membership_id)
@@ -108,9 +108,9 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'upi', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid
 		   FROM orders.orders x WHERE x.tenant_id = $1::uuid AND x.state = 'complete' AND x.completed_at IS NOT NULL
 		   AND (extract(epoch FROM x.created_at)::bigint / 1500) % 7 <> 0`,
-		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id)
+		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
 		   SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, i.grand_total_paise,
-		          COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), i.issued_by_membership_id
+		          COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), i.issued_by_membership_id, i.due_on
 		   FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		   LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
 		   WHERE i.tenant_id = $1::uuid`,
@@ -183,7 +183,7 @@ func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 			_, err := orders.Queues(t.Context(), tid, all, now.AddDate(0, 0, -1), []string{"confirmed", "packed", "invoiced"}, 4)
 			return err
 		},
-		"orders.Receivables(3 rows)": func() error { _, err := orders.Receivables(t.Context(), tid, all, now, 30, 3); return err },
+		"orders.Receivables(3 rows)": func() error { _, err := orders.Receivables(t.Context(), tid, all, now, 3); return err },
 		"orders.CollectedByDay(week)": func() error {
 			_, err := orders.CollectedByDay(t.Context(), tid, all, now.AddDate(0, 0, -7), now, 330)
 			return err

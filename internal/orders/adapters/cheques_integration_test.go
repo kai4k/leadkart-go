@@ -1,0 +1,392 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:sql-contract — the cheque register, its allocations and the receivables it feeds, on real Postgres under RLS.
+
+package adapters_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+)
+
+// A cheque is promised money until it clears: in_cheques_paise shows it on the receivable while it
+// is in hand or deposited, and only clearance writes the payment (and so lowers what is owed).
+func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	store := adapters.NewReceivableStore(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	seedInvoiceGraph(t, tx, other, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	lead := o.CustomerLeadID().String()
+	total := inv.GrandTotalPaise()
+	today := expiry.BusinessDay(time.Now(), 330) // the default company runs on IST
+
+	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
+	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil, newID)
+	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil)
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
+	represent := command.NewRepresentChequeHandler(cheques, policy, nil)
+
+	cmd := command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: lead, Number: "004521", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
+		AmountPaise: total, ChequeDate: today, Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: total}}, By: actor,
+	}
+	id, err := record.Handle(ctx, cmd)
+	require.NoError(t, err)
+	_, err = record.Handle(ctx, cmd)
+	require.ErrorIs(t, err, cheque.ErrDuplicate, "the same bank and number is refused while the cheque is in play")
+	dup := cmd
+	dup.DraweeBank = "  hdfc   bank "
+	_, err = record.Handle(ctx, dup)
+	require.ErrorIs(t, err, cheque.ErrDuplicate, "the bank is compared without case or spacing")
+
+	// what the allocation pays is named in one read: the order and its invoice (RCV-I16)
+	refs, err := cheques.OrderRefs(ctx, tid, []string{inv.OrderID().String(), uuid.NewString()})
+	require.NoError(t, err)
+	require.Len(t, refs, 1, "an unknown order is absent")
+	ref := refs[inv.OrderID().String()]
+	require.Regexp(t, `^SO-\d{4,}$`, ref.OrderNumber)
+	require.NotEmpty(t, ref.InvoiceNumber)
+
+	r, err := store.Get(ctx, tid, invID.String())
+	require.NoError(t, err)
+	require.Equal(t, total, r.InChequesPaise, "a cheque in hand is promised money")
+	require.Equal(t, total, r.OutstandingPaise, "and is not subtracted from what is owed")
+
+	require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	charge := int64(700)
+	require.NoError(t, bounce.Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, BankChargePaise: 500, CustomerChargePaise: &charge}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Zero(t, r.InChequesPaise, "a bounced cheque is no longer promised money")
+	require.Equal(t, total+charge, r.OutstandingPaise, "the customer's bounce charge is owed on top of the bill")
+	got, err := cheques.GetByID(ctx, tid, id)
+	require.NoError(t, err)
+	require.Len(t, got.Returns(), 1)
+	require.EqualValues(t, 500, got.Returns()[0].BankChargePaise)
+	require.Equal(t, inv.OrderID().String(), got.Returns()[0].ChargedOrderID, "the charge is fixed on the invoiced order at the bounce")
+
+	// re-allocating the bounced cheque never drops or moves the charge (RCV-I3)
+	setAlloc := command.NewSetChequeAllocationsHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), policy, nil, newPayID)
+	require.NoError(t, setAlloc.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Equal(t, total+charge, r.OutstandingPaise, "the charge stays owed with no allocation left")
+	require.NoError(t, setAlloc.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor,
+		Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: total}}}))
+
+	require.NoError(t, represent.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Equal(t, total, r.InChequesPaise, "re-presented: promised again")
+	require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, clear.Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Zero(t, r.InChequesPaise)
+	require.Equal(t, total, r.ReceivedPaise, "clearance wrote the payment")
+	require.Equal(t, charge, r.OutstandingPaise, "the bill is paid; the bounce charge is still owed")
+
+	// the company writes the charge off: the write-off settles what the bounce left owed (the merged
+	// formula: billed − net − credited − written off + bounce charges)
+	w, err := writeoff.New(writeoff.NewInput{
+		ID: writeoff.ID(uuid.NewString()), TenantID: tid, OrderID: inv.OrderID().String(), InvoiceID: invID.String(), NumberSeq: 1,
+		AmountPaise: charge, Reason: "bounce charge waived after payment", IssuedBy: actor, IssuedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, adapters.NewWriteOffRepository(pool, tx).Add(ctx, w))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Equal(t, charge, r.WrittenOffPaise)
+	require.Zero(t, r.OutstandingPaise, "nothing is owed once the charge is written off")
+	paid, err := payments.ListByOrder(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	require.Len(t, paid, 1)
+	require.Equal(t, payment.MethodCheque, paid[0].Method())
+	require.Equal(t, id.String(), paid[0].ChequeID())
+
+	// every persisted step wrote its event to the outbox, in the same transaction: recorded, deposited,
+	// bounced, re-presented, deposited again, cleared (the allocation event is intra-module)
+	var published []string
+	var bounced integrationevents.ChequeBouncedV1
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		var probe struct {
+			ChequeID string `json:"cheque_id"`
+		}
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &probe))
+		if probe.ChequeID != id.String() {
+			continue // another test's event on the shared relay
+		}
+		topic := row.Message.Metadata.Get(messaging.HeaderEventType)
+		published = append(published, topic)
+		if topic == integrationevents.TopicChequeBouncedV1 {
+			require.NoError(t, json.Unmarshal(row.Message.Payload, &bounced))
+		}
+	}
+	require.Equal(t, []string{
+		integrationevents.TopicChequeRecordedV1, integrationevents.TopicChequeDepositedV1, integrationevents.TopicChequeBouncedV1,
+		integrationevents.TopicChequeRepresentedV1, integrationevents.TopicChequeDepositedV1, integrationevents.TopicChequeClearedV1,
+	}, published, "every persisted step wrote its event to the outbox, in order")
+	require.True(t, bounced.S138Eligible, "the bounce event carries the Section 138 flag")
+	require.Equal(t, 1, bounced.Presentation, "and the presentation that came back (it names the follow-ups)")
+	require.Equal(t, lead, bounced.CustomerLeadID)
+
+	otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.String()))
+	_, err = cheques.GetByID(otherCtx, other, id)
+	require.ErrorIs(t, err, cheque.ErrNotFound, "another company cannot read it")
+
+	// the list reads: cleared view, keyset
+	rows, err := cheques.ListCheques(ctx, tid, query.ChequeFilter{State: string(cheque.StateCleared)}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Len(t, rows[0].Allocations(), 1)
+	rows, err = cheques.ListCheques(ctx, tid, query.ChequeFilter{State: string(cheque.StateInHand)}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, rows)
+}
+
+// A return memo that arrives after the cheque cleared takes the money back in the same transaction: the
+// receivable owes it again; clearing the re-presented cheque a second time pays it again; the unique
+// payment index (cheque, order, kind, presentation) lets both clearances and the reversal coexist.
+func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	store := adapters.NewReceivableStore(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	orders := adapters.NewOrderRepository(pool, tx)
+	o, err := orders.GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	total := inv.GrandTotalPaise()
+	today := expiry.BusinessDay(time.Now(), 330)
+
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+	record := command.NewRecordChequeHandler(cheques, orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil)
+	clear := command.NewClearChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID)
+	represent := command.NewRepresentChequeHandler(cheques, policy, nil)
+
+	id, err := record.Handle(ctx, command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "007001", DraweeBank: "ICICI Bank", DrawerName: "Verma Pharma",
+		AmountPaise: total, ChequeDate: today, Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: total}}, By: actor,
+	})
+	require.NoError(t, err)
+	require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, clear.Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+	r, err := store.Get(ctx, tid, invID.String())
+	require.NoError(t, err)
+	require.Zero(t, r.OutstandingPaise, "cleared: paid")
+
+	require.NoError(t, bounce.Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: actor}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Equal(t, total, r.OutstandingPaise, "the late return memo took the money back: owed again")
+	require.Zero(t, r.ReceivedPaise)
+	paid, err := payments.ListByOrder(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	require.Len(t, paid, 2)
+
+	require.NoError(t, represent.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, clear.Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+	r, _ = store.Get(ctx, tid, invID.String())
+	require.Zero(t, r.OutstandingPaise, "cleared a second time: paid again")
+	paid, _ = payments.ListByOrder(ctx, tid, inv.OrderID())
+	require.Len(t, paid, 3)
+
+	var afterClearance bool
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != integrationevents.TopicChequeBouncedV1 {
+			continue
+		}
+		var ev integrationevents.ChequeBouncedV1
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
+		if ev.ChequeID == id.String() {
+			afterClearance = ev.AfterClearance
+			require.Equal(t, actor.String(), ev.RecordedByMembershipID)
+		}
+	}
+	require.True(t, afterClearance, "the event says the cheque had cleared")
+}
+
+// The unallocated rest of a cleared cheque goes to another order of the customer, and its payment is
+// written in the same transaction as the allocation (RCV-I1), on the presentation that cleared.
+func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	orders := adapters.NewOrderRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	first, err := orders.GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	second, err := order.New(order.NewInput{NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid,
+		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(first.CustomerLeadID().String()),
+		ConfirmedItems: []quotation.LineItem{sampleLineItem()}, CreatedByMembershipID: actor, Now: nowUTC()})
+	require.NoError(t, err)
+	require.NoError(t, orders.Add(ctx, second))
+	today := expiry.BusinessDay(time.Now(), 330)
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+
+	id, err := command.NewRecordChequeHandler(cheques, orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: first.CustomerLeadID().String(), Number: "007101", DraweeBank: "Axis Bank", DrawerName: "Verma Pharma",
+		AmountPaise: inv.GrandTotalPaise() + 25000, ChequeDate: today,
+		Allocations: []command.AllocationInput{{OrderID: first.ID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,
+	})
+	require.NoError(t, err)
+	require.NoError(t, command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, command.NewClearChequeHandler(tx, cheques, payments, orders, policy, nil, newPayID).Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+
+	set := command.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, policy, nil, newPayID)
+	require.NoError(t, set.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor, Allocations: []command.AllocationInput{
+		{OrderID: first.ID().String(), AmountPaise: inv.GrandTotalPaise()}, {OrderID: second.ID().String(), AmountPaise: 25000},
+	}}))
+	paid, err := payments.ListByOrder(ctx, tid, second.ID())
+	require.NoError(t, err)
+	require.Len(t, paid, 1, "the rest's payment is written with the allocation")
+	require.EqualValues(t, 25000, paid[0].AmountPaise())
+	require.Equal(t, payment.KindToken, paid[0].Kind(), "the second order had no token yet: the rest pays it")
+	got, err := orders.GetByID(ctx, tid, second.ID())
+	require.NoError(t, err)
+	require.Equal(t, order.StateTokenPaid, got.State())
+	c, err := cheques.GetByID(ctx, tid, id)
+	require.NoError(t, err)
+	require.Zero(t, c.UnallocatedPaise())
+	require.ErrorIs(t, set.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor, Allocations: []command.AllocationInput{
+		{OrderID: second.ID().String(), AmountPaise: 25000},
+	}}), cheque.ErrClearedLineFixed, "a cleared line cannot be dropped")
+}
+
+// A series of PDCs is one transaction: a number already in play refuses the whole series and logs none
+// of it (RCV-I14).
+func TestChequeSeries_ADuplicateRefusesTheWholeSeries(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	today := expiry.BusinessDay(time.Now(), 330)
+	lead := uuid.NewString()
+	series := command.NewRecordChequeSeriesHandler(tx, cheques, adapters.NewOrderRepository(pool, tx), policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	cmd := func(numbers ...string) command.RecordChequeSeriesCommand {
+		c := command.RecordChequeSeriesCommand{TenantID: tid, CustomerLeadID: lead, DraweeBank: "SBI", DrawerName: "Gupta Pharma", By: actor}
+		for i, n := range numbers {
+			c.Cheques = append(c.Cheques, command.SeriesCheque{Number: n, ChequeDate: today.AddDate(0, i, 0), AmountPaise: 30000})
+		}
+		return c
+	}
+	res, err := series.Handle(ctx, cmd("400001", "400002"))
+	require.NoError(t, err)
+	require.Len(t, res.ChequeIDs, 2)
+	_, err = series.Handle(ctx, cmd("400003", "400004", "400002"))
+	require.ErrorIs(t, err, cheque.ErrDuplicate)
+	rows, err := cheques.ListCheques(ctx, tid, query.ChequeFilter{State: string(cheque.StateInHand)}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "nothing of the refused series was logged")
+}
+
+// A history list (here: handed back) reads newest cheque date first, keyset descending (RCV-M7).
+func TestCheque_HistoryListsAreNewestFirst(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	today := expiry.BusinessDay(time.Now(), 330)
+	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	handBack := command.NewReturnChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil)
+	var ids []cheque.ID
+	for i, n := range []string{"500001", "500002", "500003"} {
+		id, err := record.Handle(ctx, command.RecordChequeCommand{
+			TenantID: tid, CustomerLeadID: uuid.NewString(), Number: n, DraweeBank: "SBI", DrawerName: "X", AmountPaise: 100,
+			ChequeDate: today.AddDate(0, 0, -i), ReceivedOn: today.AddDate(0, 0, -5), By: actor,
+		})
+		require.NoError(t, err)
+		require.NoError(t, handBack.Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "paid by UPI"}))
+		ids = append(ids, id)
+	}
+	f := query.ChequeFilter{State: string(cheque.StateReturned), Newest: true}
+	first, err := cheques.ListCheques(ctx, tid, f, pagination.Cursor{}, 2)
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	require.Equal(t, ids[0], first[0].ID(), "the latest date first")
+	require.Equal(t, ids[1], first[1].ID())
+	next, err := cheques.ListCheques(ctx, tid, f, pagination.Cursor{SortValue: first[1].ChequeDate(), ID: first[1].ID().String()}, 2)
+	require.NoError(t, err)
+	require.Len(t, next, 1)
+	require.Equal(t, ids[2], next[0].ID(), "the keyset walks back")
+}
+
+// A handed-back cheque frees its (bank, number); a cheque dated in the future cannot be deposited.
+func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	today := expiry.BusinessDay(time.Now(), 330)
+	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
+	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil, newID)
+	cmd := command.RecordChequeCommand{
+		TenantID: tid, CustomerLeadID: uuid.NewString(), Number: "009999", DraweeBank: "SBI", DrawerName: "Gupta Pharma",
+		AmountPaise: 5000, ChequeDate: today.AddDate(0, 0, 20), By: actor,
+	}
+	id, err := record.Handle(ctx, cmd)
+	require.NoError(t, err)
+	slips := adapters.NewDepositSlipRepository(pool, tx)
+	require.ErrorIs(t, command.NewDepositChequeHandler(tx, cheques, slips, policy, nil).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}), cheque.ErrNotDue)
+
+	require.NoError(t, command.NewReturnChequeHandler(tx, cheques, slips, policy, nil).Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "customer paid by UPI"}))
+	_, err = record.Handle(ctx, cmd)
+	require.NoError(t, err, "the number is free again once the cheque was handed back")
+}

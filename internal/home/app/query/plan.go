@@ -2,15 +2,17 @@ package query
 
 import "slices"
 
-// The kinds of the "today" widget (web contract A-1). Go cannot compute cheques_to_deposit
-// (there is no deposit state) so that kind is never sent.
+// The kinds of the "today" widget (web contract A-1).
 const (
-	todayFollowUps       = "follow_ups_to_call"
-	todayOrdersToPack    = "orders_to_pack"
-	todayParcelsNeedNote = "parcels_need_note"
-	todayOverdueCollect  = "overdue_to_collect"
-	todayBatchExpiring   = "batch_expiring"
-	todayPermissions     = "permission_requests"
+	todayChequesToDeposit = "cheques_to_deposit"
+	todayChequeNotices    = "cheque_notices_due"
+	todayChequesBounced   = "cheques_bounced"
+	todayFollowUps        = "follow_ups_to_call"
+	todayOrdersToPack     = "orders_to_pack"
+	todayParcelsNeedNote  = "parcels_need_note"
+	todayOverdueCollect   = "overdue_to_collect"
+	todayBatchExpiring    = "batch_expiring"
+	todayPermissions      = "permission_requests"
 	// The discount and write-off requests the caller may decide (approvals design 2026-11-29): one
 	// row per kind of request, each with its own count, beside the permission requests.
 	todayDiscounts       = "discount_requests"
@@ -35,15 +37,19 @@ var todayGate = map[string]string{
 	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
-	todayTargetsToSet: permTargetsManage,
+	todayTargetsToSet:     permTargetsManage,
+	todayChequesToDeposit: permPaymentsRead, todayChequeNotices: permPaymentsRead, todayChequesBounced: permPaymentsRead,
 }
 
 // todayByKind is the kinds each Home lists, in the order it shows them.
 var todayByKind = map[Kind][]string{
-	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions, todayDiscounts, todayWriteOffs, todayTargetsToSet},
+	KindOwner: {
+		todayWaitInvoice, todayOverdueCollect, todayChequesToDeposit, todayChequeNotices, todayChequesBounced, todayLateDeliveries,
+		todayBatchExpiring, todayPermissions, todayDiscounts, todayWriteOffs, todayTargetsToSet,
+	},
 	KindOffice:   {todayOrdersToPack, todayParcelsNeedNote, todayLateDeliveries, todayBatchExpiring, todayBatchesHeld, todayWaitInvoice},
 	KindRep:      {todayFollowUps, todayTargetsToSet},
-	KindAccounts: {todayInvoicesToRaise, todayRemindersToSend},
+	KindAccounts: {todayChequesToDeposit, todayChequeNotices, todayInvoicesToRaise, todayRemindersToSend},
 }
 
 // todayKinds is the kinds of this Home the caller may see.
@@ -98,6 +104,7 @@ type needs struct {
 	salesByDay       bool // the month and the one before, day by day (the owner's pace)
 	ownTarget        bool // the caller's own target and sales
 	nextTargets      bool // the members still without next month's target ("today": targets to set)
+	cheques          bool // the cheque register's counters and first rows
 }
 
 // leadScoped reports whether any needed fact reads inside the caller's lead scope (the
@@ -106,7 +113,7 @@ type needs struct {
 func (n needs) leadScoped() bool {
 	return n.stateCounts || n.stateCountsToday || len(n.queueStates) > 0 || n.recent > 0 || n.receivables ||
 		n.collected || n.payments > 0 || n.topProducts > 0 || n.sellerRows > 0 || n.dispatchRoad > 0 || n.dispatchWaiting > 0 ||
-		n.salesByDay
+		n.salesByDay || n.cheques
 }
 
 // targetNeeds is what the widgets measured against targets read: the members' goals, the month
@@ -166,6 +173,7 @@ func (w wanted) needs() needs {
 	if w.paymentsAge {
 		n.receivable(0)
 	}
+	w.chequeNeeds(&n)
 	if w.reminders {
 		n.receivable(HomeListRows)
 	}
@@ -193,6 +201,12 @@ func (w wanted) needs() needs {
 		}
 	}
 	return n
+}
+
+// chequeNeeds is whether the register's counters are read: by the widget, or by either cheque kind of "today".
+func (w wanted) chequeNeeds(n *needs) {
+	n.cheques = w.cheques || slices.Contains(w.today, todayChequesToDeposit) || slices.Contains(w.today, todayChequeNotices) ||
+		slices.Contains(w.today, todayChequesBounced)
 }
 
 // campusNeeds adds what the stations and peeks the caller may open read.

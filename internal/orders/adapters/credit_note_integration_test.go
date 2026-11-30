@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -56,6 +57,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 			return err
 		}
 		inv, err := invoice.New(invoice.NewInput{
+			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: o.ID(), Number: num,
 			LineItems: o.ConfirmedItems(), SubtotalPaise: o.SubtotalPaise(),
 			TaxPaise: o.TaxPaise(), GrandTotalPaise: o.GrandTotalPaise(),

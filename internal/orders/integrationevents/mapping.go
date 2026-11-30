@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
@@ -99,6 +100,56 @@ func FromDomainEvent(d any) (Event, error) {
 			InvoiceID: e.InvoiceID, NumberSeq: e.NumberSeq, AmountPaise: e.AmountPaise,
 			ApprovalRequestID: e.ApprovalRequestID, IssuedBy: e.IssuedBy.String(), IssuedAtUTC: e.IssuedAt.UTC(),
 		}, nil
+
+	// ----- Cheque -----------------------------------------------------------
+	// Eight cheque events cross modules (Tasks and Notifications react to a bounce and a notice, and a
+	// settlement, a filed complaint or a re-presentation closes the bounce's follow-ups); the allocation
+	// and hand-back events are intra-module.
+	case cheque.RecordedEvent:
+		return ChequeRecordedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			AmountPaise: e.AmountPaise, PostDated: e.PostDated, RecordedAtUTC: e.OccurredAt().UTC(),
+		}, nil
+	case cheque.DepositedEvent:
+		return ChequeDepositedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, DepositedAtUTC: e.OccurredAt().UTC(),
+		}, nil
+	case cheque.ClearedEvent:
+		return ChequeClearedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			AmountPaise: e.AmountPaise, ClearedAtUTC: e.OccurredAt().UTC(),
+		}, nil
+	case cheque.BouncedEvent:
+		return ChequeBouncedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, Reason: string(e.Reason), S138Eligible: e.S138Eligible, AmountPaise: e.AmountPaise,
+			MemoReceivedOn: e.MemoReceivedOn.UTC(), BouncedAtUTC: e.OccurredAt().UTC(),
+			RecordedByMembershipID: e.By.String(), AfterClearance: e.AfterClearance,
+		}, nil
+	case cheque.NoticeSentEvent:
+		return ChequeNoticeSentV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, SentOn: e.SentOn.UTC(), ServedOn: e.ServedOn, RecordedByMembershipID: e.By.String(),
+		}, nil
+	case cheque.SettledEvent:
+		return ChequeSettledV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, SettledOn: e.SettledOn.UTC(), RecordedByMembershipID: e.By.String(),
+		}, nil
+	case cheque.ComplaintFiledEvent:
+		return ChequeComplaintFiledV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, FiledOn: e.FiledOn.UTC(), RecordedByMembershipID: e.By.String(),
+		}, nil
+	case cheque.RepresentedEvent:
+		return ChequeRepresentedV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, BouncedPresentation: e.BouncedPresentation, RepresentedAtUTC: e.OccurredAt().UTC(),
+			RecordedByMembershipID: e.By.String(),
+		}, nil
+	case cheque.AllocatedEvent, cheque.ReturnedToDrawerEvent:
+		return nil, nil //nolint:nilnil // intentional suppression — intra-module cheque events
 
 	default:
 		panic(fmt.Sprintf("orders integrationevents: unmapped domain event %T", d))

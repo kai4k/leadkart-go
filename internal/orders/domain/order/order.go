@@ -96,7 +96,48 @@ type Order struct {
 	// numberSeq is the order's place in the company's sales-order sequence (LB-8): SO-1042 is seq 1042.
 	numberSeq int64
 
+	// creditTermsDays is the credit terms the order was confirmed under (nil until confirm); the
+	// invoice copies them. creditOverride* record a confirm past a credit hold.
+	creditTermsDays      *int
+	creditOverrideBy     membership.ID
+	creditOverrideReason string
+	creditOverrideAt     *time.Time
+
 	events []Event
+}
+
+// MaxCreditOverrideReason bounds the override reason (the column's CHECK).
+const MaxCreditOverrideReason = 300
+
+// CreditTermsDays is the credit terms snapshotted at confirm, nil before.
+func (o *Order) CreditTermsDays() *int { return o.creditTermsDays }
+
+// CreditOverride is who confirmed the order past a credit hold, why and when; the reason is empty
+// when there was no override.
+func (o *Order) CreditOverride() (by membership.ID, reason string, at *time.Time) {
+	return o.creditOverrideBy, o.creditOverrideReason, o.creditOverrideAt
+}
+
+// SnapshotCreditTerms records the credit terms the order is confirmed under. Once only: a confirm
+// is the moment the terms are resolved, and a later change of the customer's terms never moves them.
+func (o *Order) SnapshotCreditTerms(days int) error {
+	if days < 0 || days > 365 {
+		return fmt.Errorf("%w: credit terms are 0 to 365 days", ErrInvalid)
+	}
+	if o.creditTermsDays == nil {
+		o.creditTermsDays = &days
+	}
+	return nil
+}
+
+// RecordCreditOverride records that actor confirmed the order past a credit hold, with a reason.
+func (o *Order) RecordCreditOverride(actor membership.ID, reason string, now time.Time) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" || len([]rune(reason)) > MaxCreditOverrideReason {
+		return fmt.Errorf("%w: a credit override needs a reason of 1 to %d characters", ErrInvalid, MaxCreditOverrideReason)
+	}
+	o.creditOverrideBy, o.creditOverrideReason, o.creditOverrideAt = actor, reason, &now
+	return nil
 }
 
 // NewInput is the [New] constructor input, supplied by the
@@ -209,6 +250,10 @@ type Snapshot struct {
 	CreatedByMembershipID membership.ID
 	SellerMembershipID    membership.ID
 	NumberSeq             int64
+	CreditTermsDays       *int
+	CreditOverrideBy      membership.ID
+	CreditOverrideReason  string
+	CreditOverrideAt      *time.Time
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -239,6 +284,10 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		createdByMembershipID: s.CreatedByMembershipID,
 		sellerMembershipID:    s.SellerMembershipID,
 		numberSeq:             s.NumberSeq,
+		creditTermsDays:       s.CreditTermsDays,
+		creditOverrideBy:      s.CreditOverrideBy,
+		creditOverrideReason:  s.CreditOverrideReason,
+		creditOverrideAt:      s.CreditOverrideAt,
 	}
 }
 
@@ -324,6 +373,27 @@ func (o *Order) CancellationReason() string { return o.cancellationReason }
 // RecordTokenPayment transitions quotation_approved → token_paid. Idempotent on self.
 func (o *Order) RecordTokenPayment(actor membership.ID, now time.Time) error {
 	return o.advance(StateTokenPaid, actor, now)
+}
+
+// ReopenToken takes a token payment back: token_paid → quotation_approved, when the cheque that paid
+// the token bounced after it cleared. Any other state is left alone (the order has moved on, or never
+// had the token) and false is returned.
+func (o *Order) ReopenToken(actor membership.ID, now time.Time) (bool, error) {
+	if o.state != StateTokenPaid {
+		return false, nil
+	}
+	if actor == "" {
+		return false, fmt.Errorf("%w: actor required", ErrInvalid)
+	}
+	if now.IsZero() {
+		return false, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	o.state = StateQuotationApproved
+	o.recordEvent(AdvancedEvent{
+		OrderID: o.id, TenantID: o.tenantID, PriorState: StateTokenPaid, NewState: StateQuotationApproved,
+		TransitionedAt: now, TransitionedByMembership: actor,
+	})
+	return true, nil
 }
 
 // Confirm transitions token_paid → confirmed, stamping confirmedAt. Idempotent

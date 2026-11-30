@@ -26,6 +26,10 @@ type Repository interface {
 	// GetByID returns the aggregate or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Order, error)
 
+	// GetByIDs returns the aggregates of ids that exist in the tenant, in id order, in one read
+	// (an unknown id is simply absent).
+	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Order, error)
+
 	// UpdateByID runs mutator against a freshly-loaded aggregate: (true, nil)
 	// persists state and drains events in the same tx; (false, nil) is a no-op;
 	// a non-nil error rolls back.

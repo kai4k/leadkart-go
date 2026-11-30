@@ -25,6 +25,13 @@ type StockExpiryChecker interface {
 	HoldsExpiredStock(ctx context.Context, tenantID tenant.ID, orderID order.ID) (bool, error)
 }
 
+// InvoiceTermsReader answers the two company rules an invoice's due date is made from: the
+// default credit terms (days) and the business day's UTC offset (minutes). Orders reads them
+// from its replica of the commerce policy; the pg adapter joins the transaction on ctx.
+type InvoiceTermsReader interface {
+	InvoiceTerms(ctx context.Context, tenantID tenant.ID) (termsDays, offsetMinutes int, err error)
+}
+
 // OutboxEnqueuer emits integration events the aggregate's own domain event
 // cannot carry: OrderConfirmedV1 (line snapshot for Inventory) + OrderPackedV1
 // (carrier logistics for Dispatch) hold derived data, so the confirming /
