@@ -292,8 +292,24 @@ func varies(rate, refRate int64, tolBps int) bool {
 	return diff*10000 > refRate*int64(tolBps)
 }
 
+// check refuses terms a bill cannot be judged by: negative terms or tolerances, an invoice tolerance
+// past [MaxRoundOffPaise], a missing state code.
+func (t Terms) check() error {
+	if t.PaymentTermsDays < 0 || t.RateToleranceBps < 0 {
+		return fmt.Errorf("%w: terms must be >= 0", ErrInvalid)
+	}
+	if t.InvoiceTotalTolerancePaise < 0 || t.InvoiceTotalTolerancePaise > MaxRoundOffPaise {
+		return fmt.Errorf("%w: the invoice total tolerance must be 0..%d paise", ErrInvalid, MaxRoundOffPaise)
+	}
+	if t.SupplierState == "" || t.CompanyState == "" {
+		return fmt.Errorf("%w: the supplier's and the company's state codes are required", ErrInvalid)
+	}
+	return nil
+}
+
 // New constructs a bill. It is held for review when a rate varies from its reference beyond the
-// tolerance; it is refused when the supplier's invoice total is more than a rupee from the lines.
+// tolerance; it is refused when the supplier's invoice total is further from the lines than the
+// company's tolerance.
 func New(in NewInput) (*Bill, error) {
 	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
@@ -315,14 +331,8 @@ func New(in NewInput) (*Bill, error) {
 	if key == "" || in.NumberSeq <= 0 || in.BillDate.IsZero() {
 		return nil, fmt.Errorf("%w: invoice_no with a letter or digit, number_seq and bill_date are required", ErrInvalid)
 	}
-	if in.Terms.PaymentTermsDays < 0 || in.Terms.RateToleranceBps < 0 {
-		return nil, fmt.Errorf("%w: terms must be >= 0", ErrInvalid)
-	}
-	if tol := in.Terms.InvoiceTotalTolerancePaise; tol < 0 || tol > MaxRoundOffPaise {
-		return nil, fmt.Errorf("%w: the invoice total tolerance must be 0..%d paise", ErrInvalid, MaxRoundOffPaise)
-	}
-	if in.Terms.SupplierState == "" || in.Terms.CompanyState == "" {
-		return nil, fmt.Errorf("%w: the supplier's and the company's state codes are required", ErrInvalid)
+	if err := in.Terms.check(); err != nil {
+		return nil, err
 	}
 	if err := validate.NonNegative(ErrInvalid, "invoice_total_paise", in.InvoiceTotalPaise); err != nil {
 		return nil, err
