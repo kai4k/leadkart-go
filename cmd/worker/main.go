@@ -431,6 +431,8 @@ func run(ctx context.Context, stdout *os.File) error {
 	notificationsWorkItemCreatedSub := notificationssubscribers.NewWorkItemCreatedSubscriber(notificationsCreate, logger)
 	notificationsWorkItemOverdueSub := notificationssubscribers.NewWorkItemOverdueSubscriber(notificationsCreate, logger)
 	notificationsOrderConfirmedSub := notificationssubscribers.NewOrderConfirmedSubscriber(notificationsCreate, logger)
+	//   orders.target_plan_set.v1   → the member whose target it is
+	notificationsTargetSetSub := notificationssubscribers.NewTargetSetSubscriber(notificationsCreate, logger)
 	// Stock alerts (expiring soon, expired on hand, below reorder) go to the people who
 	// manage stock: the company administrators and the holders of inventory.stock.manage,
 	// resolved through an Identity read bound here (Notifications cannot read the identity schema).
@@ -476,7 +478,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
-	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger))...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub)...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)

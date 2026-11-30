@@ -66,6 +66,9 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 		}
 		return fmt.Errorf("orders repo: insert credit note: %w", err)
 	}
+	if err := q.InsertSalesLedgerForCreditNote(ctx, db.InsertSalesLedgerForCreditNoteParams{TenantID: params.TenantID, CreditNoteID: params.ID}); err != nil {
+		return fmt.Errorf("orders repo: sales ledger of credit note: %w", err)
+	}
 	return refreshReceivable(ctx, q, params.TenantID, orderID)
 }
 

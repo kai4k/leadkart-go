@@ -34,6 +34,19 @@ func ParseUUID(what, s string) (pgtype.UUID, error) {
 	return PgUUID(id), nil
 }
 
+// ParseUUIDs is [ParseUUID] over a list (an `= ANY($n::uuid[])` argument): every id must parse.
+func ParseUUIDs(what string, ids []string) ([]pgtype.UUID, error) {
+	out := make([]pgtype.UUID, 0, len(ids))
+	for _, s := range ids {
+		u, err := ParseUUID(what, s)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, nil
+}
+
 // PgUUIDOrNull wraps an optional uuid.UUID. uuid.Nil maps to Valid=false
 // (SQL NULL) — used for nullable FK / actor columns.
 func PgUUIDOrNull(id uuid.UUID) pgtype.UUID {

@@ -653,7 +653,7 @@ func newServer(
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
 	if cfg.home != nil {
-		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, verifier, validator)
+		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, ordersports.TargetReach, verifier, validator)
 	}
 	if verifier == nil {
 		return mux
@@ -1354,13 +1354,26 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
 	leadAssignments := newCrmLeadAssignments(pool, tx)
 
+	// Sales targets: the tree's people are Identity's and the product names Inventory's, so the
+	// composition root binds them; the business day (which month is past) is the company's policy.
+	policyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
+	targetReader := ordersadapters.NewTargetReader(pool, tx)
+	people, products := newTargetPeople(pool, tx), targetProducts{tx: tx}
+	businessOffset := func(ctx context.Context, tenantID tenant.ID) (int, error) {
+		v, err := policyReplica.ReadPolicy(ctx, tenantID)
+		if err != nil {
+			return 0, fmt.Errorf("read policy: %w", err)
+		}
+		return v.Policy.Expiry.BusinessDayUTCOffsetMinutes, nil
+	}
+
 	return ordersapp.Application{
 		LeadTeam: newProductionHierarchyReader(tx),
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
 			CreateQuotation:    orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, now, newQuotationID),
 			ReviseQuotation:    orderscommand.NewReviseQuotationHandler(quotations, now),
-			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, now, newOrderID),
+			ApproveQuotation:   orderscommand.NewApproveQuotationHandler(tx, quotations, orders, documentNumbers, leadAssignments, now, newOrderID),
 			RejectQuotation:    orderscommand.NewRejectQuotationHandler(quotations, now),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, enqueuer, now),
@@ -1372,6 +1385,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			CancelOrder:        orderscommand.NewCancelOrderHandler(orders, now),
 			RecordPayment:      orderscommand.NewRecordPaymentHandler(orders, payments, now, newPaymentID),
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
+			SetTargets:         orderscommand.NewSetTargetsHandler(tx, ordersadapters.NewTargetPlanRepository(pool, tx), people, products, businessOffset, now),
 		},
 		Queries: ordersapp.Queries{
 			GetOrder:               ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
@@ -1382,6 +1396,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ListPaymentsByOrder:    ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
 			ListCreditNotesByOrder: ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
 			GetPolicy:              ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			GetTargets:             ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
+			GetTargetHistory:       ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),
 		},
 	}
 }

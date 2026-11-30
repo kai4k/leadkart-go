@@ -25,11 +25,17 @@ func Handlers(
 	orderConfirmed *OrderConfirmedSubscriber,
 	stockAlerts *StockAlertSubscriber,
 	memberHandover *MemberHandoverSubscriber,
+	targetSet *TargetSetSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if memberHandover != nil {
 		// Replay-safe like the others: a digest says a handover finished, which does not un-happen.
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberHandover, memberHandover.Handle)))
+	}
+	if targetSet != nil {
+		// Replay-safe: one inbox line saying a target was set; the dedup window keeps a double
+		// delivery to one row.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerTargetSet, targetSet.Handle)))
 	}
 	if leadAssigned != nil {
 		// Replay-safe (also the next two and order-confirmed): the handler only writes one

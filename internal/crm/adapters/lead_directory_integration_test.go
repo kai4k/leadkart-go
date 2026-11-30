@@ -183,6 +183,10 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	contacts := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadContactsByIDs")
 	search := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByName")
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
+	// who holds leads (the sales targets' people): one probe per member of an index that starts
+	// with (tenant, assignee); the three such indexes answer it alike
+	owners := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListMembersHoldingLeads")
+	byAssignee := []string{"idx_crm_leads_tenant_assignee", "idx_crm_leads_tenant_assignee_name_key", "idx_crm_leads_tenant_assignee_created"}
 	byName := map[string]any{"name_prefix": "Store A", "row_limit": 2001}
 	withMembers := func(members []string) map[string]any {
 		named := maps.Clone(byName)
@@ -199,6 +203,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		{"search, all scope", search, search.Args([]any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}},
 		{"search, own scope", scoped, scoped.Args([]any{tenantID}, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}},
 		{"search, team scope", scoped, scoped.Args([]any{tenantID}, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}},
+		{"lead owners of a team", owners, owners.Args(nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee},
 	}
 	for _, tc := range cases {
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){

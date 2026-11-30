@@ -167,6 +167,12 @@ var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resol
 		return stockRow(kind, homefacts.AlertBatchHeld, "held", clk, g)
 	},
 	todayPermissions: permissionRow,
+	todayTargetsToSet: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		if g.toSet == 0 {
+			return Row{}, false
+		}
+		return Row{ID: kind, Kind: kind, Subject: Subject{Items: &g.toSet}}, true
+	},
 }
 
 func todayRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {

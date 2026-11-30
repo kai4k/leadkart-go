@@ -52,6 +52,10 @@ const (
 	// CategoryMemberHandover — a leaver's work was handed on (ADR 0077): the digests the admin, the
 	// team lead, the moved reports and the new approver get once the handover finishes.
 	CategoryMemberHandover Category = "member_handover"
+
+	// CategoryTargetSet — the recipient's sales target for a month was set or changed
+	// (TargetPlanSetV1 subscriber).
+	CategoryTargetSet Category = "target_set"
 )
 
 // String returns the wire form.
@@ -62,7 +66,8 @@ func (c Category) IsValid() bool {
 	switch c {
 	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
-		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover:
+		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
+		CategoryTargetSet:
 		return true
 	}
 	return false

@@ -36,11 +36,12 @@ func TestQuotationHandlers_PanicOnAMissingDependency(t *testing.T) {
 		"create, no store":     func() { command.NewCreateQuotationHandler(fakeUoW{}, nil, numbers, nil, qid) },
 		"create, no numbers":   func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, nil, nil, qid) },
 		"create, no ids":       func() { command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, nil, nil) },
-		"approve, no uow":      func() { command.NewApproveQuotationHandler(nil, quotes, orders, numbers, nil, oid) },
-		"approve, no quotes":   func() { command.NewApproveQuotationHandler(fakeUoW{}, nil, orders, numbers, nil, oid) },
-		"approve, no orders":   func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, nil, numbers, nil, oid) },
-		"approve, no numbers":  func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, nil, nil, oid) },
-		"approve, no order id": func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, nil, nil) },
+		"approve, no uow":      func() { command.NewApproveQuotationHandler(nil, quotes, orders, numbers, noSellers, nil, oid) },
+		"approve, no quotes":   func() { command.NewApproveQuotationHandler(fakeUoW{}, nil, orders, numbers, noSellers, nil, oid) },
+		"approve, no orders":   func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, nil, numbers, noSellers, nil, oid) },
+		"approve, no numbers":  func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, nil, noSellers, nil, oid) },
+		"approve, no sellers":  func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, nil, nil, oid) },
+		"approve, no order id": func() { command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, noSellers, nil, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -57,7 +58,7 @@ func TestDocumentNumbers_QuotationsAndOrdersCountSeparately(t *testing.T) {
 	quotes, orders := quotationtest.NewFakeRepository(), ordertest.NewFakeRepository()
 	numbers := documentnumbertest.NewFakeAllocator()
 	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, now, func() quotation.ID { return quotation.ID(uuid.NewString()) })
-	approve := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, now, func() order.ID { return order.ID(uuid.NewString()) })
+	approve := command.NewApproveQuotationHandler(fakeUoW{}, quotes, orders, numbers, noSellers, now, func() order.ID { return order.ID(uuid.NewString()) })
 
 	first, err := create.Handle(t.Context(), quoteCommand(tid, actor))
 	require.NoError(t, err)

@@ -19,6 +19,7 @@ import (
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // homeWiring is what newServer needs to serve the Home summary.
@@ -50,7 +51,10 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 			// the customer lead it carries (RG2-I2), as the dispatch list does.
 			Dispatch:  dispatchadapters.NewHomeFacts(pool, tx),
 			Inventory: inventoryadapters.NewHomeFacts(pool, tx),
-			Now:       now,
+			// "targets to set" counts exactly the people the targets grid offers (Orders' count over
+			// Identity's members and CRM's lead owners)
+			Targets: homeTargets{count: ordersquery.NewCountTargetsToSetHandler(ordersadapters.NewTargetReader(pool, tx), newTargetPeople(pool, tx))},
+			Now:     now,
 		}),
 		team: newProductionHierarchyReader(tx),
 	}

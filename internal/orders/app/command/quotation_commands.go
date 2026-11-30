@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -188,21 +189,30 @@ type ApproveQuotationHandler struct {
 	numbers    documentnumber.Allocator
 	now        func() time.Time
 	newOrderID func() order.ID
+	sellers    SellerResolver
+}
+
+// SellerResolver answers which member a customer lead is assigned to: the member who gets the
+// sales credit for the lead's orders (sales targets). leadscope.LeadSource satisfies it.
+type SellerResolver interface {
+	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
 }
 
 // NewApproveQuotationHandler wires the handler. The order's human number is allocated in the same
-// transaction that approves the quotation and stores the order (LB-8).
+// transaction that approves the quotation and stores the order (LB-8). sellers credits each new
+// order to its customer lead's assignee at that moment (an unassigned lead: the creator); it is
+// required, so no wiring can silently credit the office clerk who keyed the order.
 func NewApproveQuotationHandler(
 	uow pg.UnitOfWork, quotations quotation.Repository, orders order.Repository, numbers documentnumber.Allocator,
-	now func() time.Time, newOrderID func() order.ID,
+	sellers SellerResolver, now func() time.Time, newOrderID func() order.ID,
 ) ApproveQuotationHandler {
-	if uow == nil || quotations == nil || orders == nil || numbers == nil || newOrderID == nil {
-		panic("command: NewApproveQuotationHandler uow, quotations, orders, numbers and newOrderID required")
+	if uow == nil || quotations == nil || orders == nil || numbers == nil || sellers == nil || newOrderID == nil {
+		panic("command: NewApproveQuotationHandler uow, quotations, orders, numbers, sellers and newOrderID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ApproveQuotationHandler{uow: uow, quotations: quotations, orders: orders, numbers: numbers, now: now, newOrderID: newOrderID}
+	return ApproveQuotationHandler{uow: uow, quotations: quotations, orders: orders, numbers: numbers, sellers: sellers, now: now, newOrderID: newOrderID}
 }
 
 // Handle approves the quotation + creates the Order atomically.
@@ -230,7 +240,12 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 		if err != nil {
 			return fmt.Errorf("allocate number: %w", err)
 		}
+		assignee, _, err := h.sellers.AssigneeOf(ctx, tenancy.ID(string(cmd.TenantID)), leadID.String())
+		if err != nil {
+			return fmt.Errorf("resolve seller: %w", err)
+		}
 		o, err := order.New(order.NewInput{
+			SellerMembershipID:    membership.ID(assignee),
 			NumberSeq:             seq,
 			ID:                    h.newOrderID(),
 			TenantID:              cmd.TenantID,

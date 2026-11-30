@@ -17,7 +17,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, seller_membership_id
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -48,6 +48,7 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
+		&i.SellerMembershipID,
 	)
 	return i, err
 }
@@ -58,7 +59,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, seller_membership_id
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE
@@ -92,6 +93,7 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
+		&i.SellerMembershipID,
 	)
 	return i, err
 }
@@ -104,14 +106,14 @@ INSERT INTO orders.orders (
     invoice_id, consignment_note_id,
     confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
     completed_at, cancelled_at, cancellation_reason,
-    created_at, created_by_membership_id, number_seq
+    created_at, created_by_membership_id, number_seq, seller_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16,
     $17, $18, $19,
-    $20, $21, $22
+    $20, $21, $22, $23
 )
 `
 
@@ -138,6 +140,7 @@ type InsertOrderParams struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	NumberSeq             int64
+	SellerMembershipID    pgtype.UUID
 }
 
 // Orders module — Order queries (ADR 0063). Tenant scoping via RLS.
@@ -165,6 +168,7 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
 		arg.NumberSeq,
+		arg.SellerMembershipID,
 	)
 	return err
 }
@@ -214,7 +218,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        invoice_id, consignment_note_id,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq
+       created_at, created_by_membership_id, number_seq, seller_membership_id
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -287,6 +291,7 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 			&i.NumberSeq,
+			&i.SellerMembershipID,
 		); err != nil {
 			return nil, err
 		}

@@ -183,6 +183,16 @@ WHERE  tenant_id = $1
   AND  assignee_membership_id = $2
 GROUP  BY stage;
 
+-- name: ListMembersHoldingLeads :many
+-- Which of the members are the assignee of at least one lead: one probe of the
+-- (tenant, assignee, name key) index per member, never a walk of the leads.
+SELECT m.id::uuid AS membership_id
+FROM   unnest(sqlc.arg('member_ids')::uuid[]) AS m(id)
+WHERE  EXISTS (
+    SELECT 1 FROM crm.crm_leads l
+    WHERE  l.tenant_id = sqlc.arg('tenant_id')
+      AND  l.assignee_membership_id = m.id);
+
 -- name: CountPendingRemindersOnLeadsOf :one
 -- Pending reminders on the leads one member holds, whoever each reminds.
 SELECT count(*)::bigint

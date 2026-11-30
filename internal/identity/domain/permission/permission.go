@@ -200,12 +200,18 @@ type ordersPaymentsPermissions struct{ Read, Record string }
 // ordersInvoicesPermissions cover the Invoice / CreditNote read surface.
 type ordersInvoicesPermissions struct{ Read string }
 
+// ordersTargetsPermissions cover sales targets: Manage = set the monthly targets of the
+// members strictly inside the caller's team scope (never one's own). Reading the targets
+// follows the caller's orders scope (orders.orders.read / read_team / read_all).
+type ordersTargetsPermissions struct{ Manage string }
+
 // ordersPermissions groups the Orders bounded context surface (ADR 0063).
 type ordersPermissions struct {
 	Quotations ordersQuotationsPermissions
 	Orders     ordersOrdersPermissions
 	Payments   ordersPaymentsPermissions
 	Invoices   ordersInvoicesPermissions
+	Targets    ordersTargetsPermissions
 }
 
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
@@ -392,6 +398,9 @@ var IdentityPermissions = struct {
 		Invoices: ordersInvoicesPermissions{
 			Read: "orders.invoices.read",
 		},
+		Targets: ordersTargetsPermissions{
+			Manage: "orders.targets.manage",
+		},
 	},
 
 	Notifications: notificationsPermissions{
@@ -450,6 +459,7 @@ func allNames() []string {
 		p.Orders.Orders.ReadTeam, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
+		p.Orders.Targets.Manage,
 
 		// Notifications bounded context (BRD §6.9).
 		p.Notifications.Inbox.Read, p.Notifications.Inbox.Manage,

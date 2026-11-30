@@ -20,6 +20,8 @@ type Widgets struct {
 	Approvals        *Approvals        `json:"approvals,omitzero"`
 	TopProducts      *TopProducts      `json:"top_products,omitzero"`
 	TeamPerformance  *TeamPerformance  `json:"team_performance,omitzero"`
+	SalesTarget      *SalesTarget      `json:"sales_target,omitzero"`
+	Target           *Target           `json:"target,omitzero"`
 	OrdersMonth      *OrdersMonth      `json:"orders_month,omitzero"`
 	RecentActivity   *RecentActivity   `json:"recent_activity,omitzero"`
 	PackingProgress  *PackingProgress  `json:"packing_progress,omitzero"`
@@ -174,17 +176,42 @@ type TopProducts struct {
 	Items  []Bar  `json:"items"`
 }
 
-// TeamPerformance is what each team member sold this month; Go stores no targets.
+// TeamPerformance is what each team member sold this month, against the member's target
+// when one is set.
 type TeamPerformance struct {
 	Period string       `json:"period"`
 	Items  []TeamMember `json:"items"`
 }
 
-// TeamMember is one team member's sales.
+// TeamMember is one team member's sales. TargetPaise is the member's target for the month,
+// absent when none is set.
 type TeamMember struct {
-	PersonID  string `json:"person_id"`
-	Name      string `json:"name"`
-	SoldPaise int64  `json:"sold_paise"`
+	PersonID    string `json:"person_id"`
+	Name        string `json:"name"`
+	SoldPaise   int64  `json:"sold_paise"`
+	TargetPaise *int64 `json:"target_paise,omitzero"`
+}
+
+// SalesTarget is the owner's sales against the month's goal. GoalPaise is the sum of the
+// targets set inside the caller's scope and is absent while none is set. Series is what had
+// been sold at the end of each business day so far this month (cumulative, Day entries);
+// PreviousPacePaise is what the month before had sold by the same day.
+type SalesTarget struct {
+	Period            string  `json:"period"`
+	Day               int     `json:"day"`
+	Days              int     `json:"days"`
+	SoldPaise         int64   `json:"sold_paise"`
+	GoalPaise         *int64  `json:"goal_paise,omitzero"`
+	PreviousPacePaise int64   `json:"previous_pace_paise"`
+	Series            []int64 `json:"series"`
+}
+
+// Target is a rep's own target for the month: present only when a target is set for them.
+type Target struct {
+	Period      string `json:"period"`
+	SoldPaise   int64  `json:"sold_paise"`
+	TargetPaise int64  `json:"target_paise"`
+	DaysLeft    int    `json:"days_left"`
 }
 
 // OrdersMonth is how the month's orders stand, by state.

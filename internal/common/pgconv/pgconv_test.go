@@ -26,6 +26,22 @@ func TestParseUUID(t *testing.T) {
 	}
 }
 
+// ParseUUIDs parses a whole list or nothing: one malformed id is the error, named.
+func TestParseUUIDs(t *testing.T) {
+	t.Parallel()
+	a, b := uuid.New(), uuid.New()
+	got, err := pgconv.ParseUUIDs("member id", []string{a.String(), b.String()})
+	if err != nil || len(got) != 2 || got[0].Bytes != a || got[1].Bytes != b {
+		t.Fatalf("ParseUUIDs(valid) = %+v, %v", got, err)
+	}
+	if got, err := pgconv.ParseUUIDs("member id", nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("ParseUUIDs(nil) = %+v, %v; want an empty, non-nil array argument", got, err)
+	}
+	if _, err := pgconv.ParseUUIDs("member id", []string{a.String(), "x"}); err == nil || !strings.Contains(err.Error(), "member id") {
+		t.Fatalf("ParseUUIDs(bad) error = %v", err)
+	}
+}
+
 // TestZeroToNil_EmptyReturnsNil pins the load-bearing invariant relocated
 // from crm/adapters: ZeroToNil is used for every nullable filter on the
 // CRM/inventory listing queries. A bug returning &"" for empty input would

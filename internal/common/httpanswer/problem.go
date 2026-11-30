@@ -49,10 +49,19 @@ func WriteProblem(w http.ResponseWriter, status int, code, message string) {
 // WriteFieldProblem is [WriteProblem] with the field-level errors extension (key = the JSON
 // field name, value = its messages); nil errs leaves it out.
 func WriteFieldProblem(w http.ResponseWriter, status int, code, message string, errs map[string][]string) {
-	WriteJSON(w, status, Problem{
+	p := NewProblem(status, code, message)
+	p.Errors = errs
+	WriteJSON(w, status, p)
+}
+
+// NewProblem is the problem body of code with status, for a module whose refusal carries
+// members of its own: it embeds the Problem in its envelope and writes it with [WriteJSON], so
+// the RFC members are built in one place.
+func NewProblem(status int, code, message string) Problem {
+	return Problem{
 		Type: problemTypeBase + code, Title: http.StatusText(status), Status: status,
-		Detail: message, Error: code, Message: message, Errors: errs,
-	})
+		Detail: message, Error: code, Message: message,
+	}
 }
 
 // MessageFieldsInvalid is the fixed human text of a refusal that names its fields.

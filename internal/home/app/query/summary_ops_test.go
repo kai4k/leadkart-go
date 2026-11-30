@@ -67,7 +67,7 @@ func handlerFull(f deps) query.SummaryHandler {
 	return query.NewSummaryHandler(query.Deps{
 		Orders: cmpOr(f.o, &fakeOrders{offset: 330}), Leads: cmpOr(f.l, &fakeLeads{}), Companies: fakeCompanies{}, Assigned: &fakeAssigned{},
 		Dispatch: cmpOr(f.d, &fakeDispatch{}), Inventory: cmpOr(f.i, &fakeInventory{}),
-		Reminders: cmpOr(f.r, &fakeReminders{}), Identity: cmpOr(f.id, &fakeIdentity{}),
+		Reminders: cmpOr(f.r, &fakeReminders{}), Identity: cmpOr(f.id, &fakeIdentity{}), Targets: &fakeTargets{},
 		Now: func() time.Time { return now },
 	})
 }
@@ -117,7 +117,7 @@ func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
 	a := &fakeAssigned{ids: []string{"l1"}}
 	_, err = query.NewSummaryHandler(query.Deps{
 		Orders: o, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: &fakeInventory{},
-		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
+		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, Now: func() time.Time { return now },
 	}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindOffice, Has: has("dispatch.consignment_notes.read"), Scope: own, Tier: "own",
 	})
@@ -135,7 +135,7 @@ func TestTheScopeIsNotResolved_WhenNoWantedFactReadsInsideIt(t *testing.T) {
 	a := &fakeAssigned{ids: []string{"l1"}}
 	_, err = query.NewSummaryHandler(query.Deps{
 		Orders: &fakeOrders{offset: 330}, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: &fakeDispatch{},
-		Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Now: func() time.Time { return now },
+		Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, Now: func() time.Time { return now },
 	}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindOffice, Has: has("inventory.stock.read"), Scope: own, Tier: "own",
 	})

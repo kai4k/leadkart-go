@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
 
 // ErrInvalidUUID is returned when a domain ID string fails to parse as a UUID.
@@ -62,6 +63,14 @@ func FromDomainEvent(d any) (Event, error) {
 	case quotation.CreatedEvent, quotation.RevisedEvent,
 		quotation.ApprovedEvent, quotation.RejectedEvent:
 		return nil, nil //nolint:nilnil // intentional suppression — quotation lifecycle is intra-module
+
+	// ----- Target plan -------------------------------------------------------
+	case targetplan.SetEvent:
+		return TargetPlanSetV1{
+			TenantID: e.TenantID.String(), PlanID: e.PlanID, MembershipID: e.MembershipID.String(), Period: e.Period.String(),
+			ValuePaise: e.ValuePaise, PreviousValuePaise: e.PreviousValuePaise, MemberActive: e.MemberActive,
+			Version: e.Version, ChangedByMembershipID: e.ChangedBy.String(), SetAtUTC: e.At.UTC(),
+		}, nil
 
 	default:
 		panic(fmt.Sprintf("orders integrationevents: unmapped domain event %T", d))

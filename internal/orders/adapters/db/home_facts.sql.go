@@ -652,16 +652,127 @@ func (q *Queries) HomeRecentPaymentsOfLeads(ctx context.Context, arg HomeRecentP
 	return items, nil
 }
 
+const homeSalesByDayBilled = `-- name: HomeSalesByDayBilled :many
+SELECT (floor(extract(epoch FROM (occurred_at - $1::timestamptz)) / 86400))::int AS day_index,
+       (sum(paise))::bigint AS paise
+FROM   orders.sales_ledger
+WHERE  tenant_id = $2
+AND    occurred_at >= $3::timestamptz
+AND    occurred_at <  $4::timestamptz
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
+GROUP  BY 1
+ORDER  BY 1
+`
+
+type HomeSalesByDayBilledParams struct {
+	DayZero       pgtype.Timestamptz
+	TenantID      pgtype.UUID
+	FromAt        pgtype.Timestamptz
+	ToAt          pgtype.Timestamptz
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeSalesByDayBilledRow struct {
+	DayIndex int32
+	Paise    int64
+}
+
+// What was billed per business day over [from_at, to_at): the whole days since day_zero (the
+// first instant of a business day; a fixed UTC offset has 24-hour days), the same conversion
+// HomeCollectedByDay uses.
+func (q *Queries) HomeSalesByDayBilled(ctx context.Context, arg HomeSalesByDayBilledParams) ([]HomeSalesByDayBilledRow, error) {
+	rows, err := q.db.Query(ctx, homeSalesByDayBilled,
+		arg.DayZero,
+		arg.TenantID,
+		arg.FromAt,
+		arg.ToAt,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeSalesByDayBilledRow
+	for rows.Next() {
+		var i HomeSalesByDayBilledRow
+		if err := rows.Scan(&i.DayIndex, &i.Paise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeSalesByDayBooked = `-- name: HomeSalesByDayBooked :many
+SELECT (floor(extract(epoch FROM (created_at - $1::timestamptz)) / 86400))::int AS day_index,
+       (sum(subtotal_paise))::bigint AS paise
+FROM   orders.orders
+WHERE  tenant_id = $2
+AND    created_at >= $3::timestamptz
+AND    created_at <  $4::timestamptz
+AND    state <> 'cancelled'
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
+GROUP  BY 1
+ORDER  BY 1
+`
+
+type HomeSalesByDayBookedParams struct {
+	DayZero       pgtype.Timestamptz
+	TenantID      pgtype.UUID
+	FromAt        pgtype.Timestamptz
+	ToAt          pgtype.Timestamptz
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+}
+
+type HomeSalesByDayBookedRow struct {
+	DayIndex int32
+	Paise    int64
+}
+
+// The "booked" twin: the orders placed per business day, cancelled ones left out.
+func (q *Queries) HomeSalesByDayBooked(ctx context.Context, arg HomeSalesByDayBookedParams) ([]HomeSalesByDayBookedRow, error) {
+	rows, err := q.db.Query(ctx, homeSalesByDayBooked,
+		arg.DayZero,
+		arg.TenantID,
+		arg.FromAt,
+		arg.ToAt,
+		arg.RestrictLeads,
+		arg.LeadIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeSalesByDayBookedRow
+	for rows.Next() {
+		var i HomeSalesByDayBookedRow
+		if err := rows.Scan(&i.DayIndex, &i.Paise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const homeSalesBySeller = `-- name: HomeSalesBySeller :many
-SELECT created_by_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
+SELECT seller_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    created_at >= $2::timestamptz
 AND    created_at <  $3::timestamptz
 AND    state <> 'cancelled'
 AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
-GROUP  BY created_by_membership_id
-ORDER  BY sold_paise DESC, created_by_membership_id
+GROUP  BY seller_membership_id
+ORDER  BY sold_paise DESC, seller_membership_id
 LIMIT  $6
 `
 
@@ -675,8 +786,8 @@ type HomeSalesBySellerParams struct {
 }
 
 type HomeSalesBySellerRow struct {
-	CreatedByMembershipID pgtype.UUID
-	SoldPaise             int64
+	SellerMembershipID pgtype.UUID
+	SoldPaise          int64
 }
 
 // What each team member's orders of the month sold for, best first: the value of the lines
@@ -698,7 +809,64 @@ func (q *Queries) HomeSalesBySeller(ctx context.Context, arg HomeSalesBySellerPa
 	var items []HomeSalesBySellerRow
 	for rows.Next() {
 		var i HomeSalesBySellerRow
-		if err := rows.Scan(&i.CreatedByMembershipID, &i.SoldPaise); err != nil {
+		if err := rows.Scan(&i.SellerMembershipID, &i.SoldPaise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeSalesBySellerBilled = `-- name: HomeSalesBySellerBilled :many
+SELECT seller_membership_id, (sum(paise))::bigint AS sold_paise
+FROM   orders.sales_ledger
+WHERE  tenant_id = $1
+AND    occurred_at >= $2::timestamptz
+AND    occurred_at <  $3::timestamptz
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+GROUP  BY seller_membership_id
+ORDER  BY sold_paise DESC, seller_membership_id
+LIMIT  $6
+`
+
+type HomeSalesBySellerBilledParams struct {
+	TenantID      pgtype.UUID
+	FromAt        pgtype.Timestamptz
+	ToAt          pgtype.Timestamptz
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+	RowLimit      int32
+}
+
+type HomeSalesBySellerBilledRow struct {
+	SellerMembershipID pgtype.UUID
+	SoldPaise          int64
+}
+
+// The "billed" twin of HomeSalesBySeller: what each member billed in the window (invoice lines
+// less credit notes, pre-tax) from the sales ledger, inside the lead restriction. Like the booked
+// twin, every member with a row is listed, a member whose credit notes outweigh their invoices
+// (net negative) included: the two bases show the same people.
+func (q *Queries) HomeSalesBySellerBilled(ctx context.Context, arg HomeSalesBySellerBilledParams) ([]HomeSalesBySellerBilledRow, error) {
+	rows, err := q.db.Query(ctx, homeSalesBySellerBilled,
+		arg.TenantID,
+		arg.FromAt,
+		arg.ToAt,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeSalesBySellerBilledRow
+	for rows.Next() {
+		var i HomeSalesBySellerBilledRow
+		if err := rows.Scan(&i.SellerMembershipID, &i.SoldPaise); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -756,6 +924,61 @@ func (q *Queries) HomeTopProducts(ctx context.Context, arg HomeTopProductsParams
 	var items []HomeTopProductsRow
 	for rows.Next() {
 		var i HomeTopProductsRow
+		if err := rows.Scan(&i.ProductID, &i.SoldPaise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const homeTopProductsBilled = `-- name: HomeTopProductsBilled :many
+SELECT (product_id)::text AS product_id, (sum(paise))::bigint AS sold_paise
+FROM   orders.sales_ledger
+WHERE  tenant_id = $1
+AND    product_id IS NOT NULL
+AND    occurred_at >= $2::timestamptz
+AND    occurred_at <  $3::timestamptz
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+GROUP  BY product_id
+ORDER  BY sold_paise DESC, product_id
+LIMIT  $6
+`
+
+type HomeTopProductsBilledParams struct {
+	TenantID      pgtype.UUID
+	FromAt        pgtype.Timestamptz
+	ToAt          pgtype.Timestamptz
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+	RowLimit      int32
+}
+
+type HomeTopProductsBilledRow struct {
+	ProductID string
+	SoldPaise int64
+}
+
+// The "billed" twin of HomeTopProducts: boxes' value per product from the sales ledger.
+func (q *Queries) HomeTopProductsBilled(ctx context.Context, arg HomeTopProductsBilledParams) ([]HomeTopProductsBilledRow, error) {
+	rows, err := q.db.Query(ctx, homeTopProductsBilled,
+		arg.TenantID,
+		arg.FromAt,
+		arg.ToAt,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeTopProductsBilledRow
+	for rows.Next() {
+		var i HomeTopProductsBilledRow
 		if err := rows.Scan(&i.ProductID, &i.SoldPaise); err != nil {
 			return nil, err
 		}

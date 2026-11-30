@@ -2,6 +2,7 @@ package query
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"time"
 
@@ -23,6 +24,7 @@ const (
 	teamRows       = 5
 	kindPayment    = "payment_received"
 	kindPermission = "permission"
+	tierTeam       = "team"
 )
 
 // HomeListRows is how many rows a Home list card shows: the top of its list, the rest one click away
@@ -49,6 +51,8 @@ type wanted struct {
 	onTheRoad, stockAlerts, topProducts                                                     bool
 	followUps, nextVisit, approvals, teamPerf                                               bool
 	campus                                                                                  bool
+	// salesTarget is the owner's sales against the month's goal; target the rep's own.
+	salesTarget, target bool
 	// today are the kinds of "today" the caller may see on this Home, in the order shown.
 	today []string
 	has   func(string) bool
@@ -68,6 +72,9 @@ func (h SummaryHandler) widgetsFor(q Query) wanted {
 		w.officeWidgets(q.Has)
 	case KindRep:
 		w.repWidgets(q.Has)
+		// A member who has a team (the Sales Manager, the Team Lead) sees how it does: the
+		// numbers of the members under them, inside the same orders scope.
+		w.teamPerf = q.Tier == tierTeam && q.Has(permUsersView) && q.Has(permOrdersRead)
 	case KindAccounts:
 		w.accountsWidgets(q.Has)
 	}
@@ -83,6 +90,7 @@ func (w *wanted) ownerWidgets(has func(string) bool) {
 	w.activity = has(permPaymentsRead)
 	w.teamPerf = has(permUsersView) && has(permOrdersRead)
 	w.topProducts = has(permCatalogRead) && has(permOrdersReadAll)
+	w.salesTarget = has(permOrdersReadAll)
 }
 
 func (w *wanted) officeWidgets(has func(string) bool) {
@@ -96,6 +104,7 @@ func (w *wanted) repWidgets(has func(string) bool) {
 	w.myOrders = has(permOrdersRead)
 	w.followUps = has(permLeadsRead)
 	w.nextVisit = has(permLeadsRead)
+	w.target = has(permOrdersRead)
 }
 
 func (w *wanted) accountsWidgets(has func(string) bool) {
@@ -149,9 +158,7 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 	if want.approvals {
 		w.Approvals = approvals(clk, g.approvals)
 	}
-	if want.teamPerf {
-		w.TeamPerformance = teamPerformance(clk, g.sellers, nm)
-	}
+	composeTargets(w, want, clk, g, nm)
 	if want.campus {
 		w.Campus = campus(want, clk, g, nm)
 	}
@@ -191,16 +198,100 @@ func approvals(clk clock, a homefacts.Approvals) *Approvals {
 	return out
 }
 
-// teamPerformance is what each member sold this month; Go stores no targets, so none is sent.
-// A seller whose name does not resolve is left out.
-func teamPerformance(clk clock, sales []homefacts.SellerSale, nm resolved) *TeamPerformance {
+// composeTargets builds the widgets that measure sales against targets.
+func composeTargets(w *Widgets, want wanted, clk clock, g gathered, nm resolved) {
+	if want.teamPerf {
+		w.TeamPerformance = teamPerformance(clk, g.sellers, g.goals, nm)
+	}
+	if want.salesTarget {
+		w.SalesTarget = salesTarget(clk, g)
+	}
+	if want.target {
+		w.Target = ownTarget(clk, g)
+	}
+}
+
+// teamRowsOf is who the team card shows. Once targets are set in the scope, it is the members
+// who have one, the furthest behind first (the smallest share of their target sold; the card's
+// purpose is "who needs a push"), each measured against their own target, so one card never
+// mixes two scales; a member with a target and no sale is the first shown, not left out. With
+// no target set it is the best sellers of the month (each measured against the best).
+func teamRowsOf(sellers []homefacts.SellerSale, t targetFacts) []homefacts.SellerSale {
+	if len(t.goals) == 0 || t.teamSales == nil {
+		return sellers
+	}
+	rows := make([]homefacts.SellerSale, 0, len(t.goals))
+	for m := range t.goals {
+		rows = append(rows, homefacts.SellerSale{MembershipID: m, SoldPaise: t.teamSales[m]})
+	}
+	share := func(s homefacts.SellerSale) float64 {
+		if goal := t.goals[s.MembershipID]; goal > 0 {
+			return float64(s.SoldPaise) / float64(goal)
+		}
+		return math.Inf(1) // a zero target is met: never "behind"
+	}
+	slices.SortFunc(rows, func(a, b homefacts.SellerSale) int {
+		return cmp.Or(cmp.Compare(share(a), share(b)), cmp.Compare(a.MembershipID, b.MembershipID))
+	})
+	return rows[:min(len(rows), teamRows)]
+}
+
+// teamPerformance is what each member sold this month, with the member's target when one is
+// set. A seller whose name does not resolve is left out.
+func teamPerformance(clk clock, sales []homefacts.SellerSale, goals map[string]int64, nm resolved) *TeamPerformance {
 	out := &TeamPerformance{Period: clk.monthStart.Format(periodLayout), Items: make([]TeamMember, 0, len(sales))}
 	for _, s := range sales {
 		if m, ok := nm.members[s.MembershipID]; ok {
-			out.Items = append(out.Items, TeamMember{PersonID: m.PersonID, Name: m.Name, SoldPaise: s.SoldPaise})
+			item := TeamMember{PersonID: m.PersonID, Name: m.Name, SoldPaise: s.SoldPaise}
+			if goal, has := goals[s.MembershipID]; has {
+				item.TargetPaise = &goal
+			}
+			out.Items = append(out.Items, item)
 		}
 	}
 	return out
+}
+
+// salesTarget is the month so far against the goal: what had been sold at the end of each
+// business day (cumulative), what last month had sold by the same day, and the sum of the
+// targets set inside the caller's scope (absent while none is set).
+func salesTarget(clk clock, g gathered) *SalesTarget {
+	day := clk.today.Day()
+	prevDays := clk.prevMonthDays
+	byDay := make(map[int]int64, len(g.byDay))
+	for _, d := range g.byDay {
+		byDay[d.Day] += d.Paise
+	}
+	out := &SalesTarget{Period: clk.monthStart.Format(periodLayout), Day: day, Days: clk.monthDays, Series: make([]int64, 0, day)}
+	var run, prev int64
+	for i := range min(prevDays, day) {
+		prev += byDay[i]
+	}
+	out.PreviousPacePaise = prev
+	for i := range day {
+		run += byDay[prevDays+i]
+		out.Series = append(out.Series, run)
+	}
+	out.SoldPaise = run
+	if len(g.goals) > 0 {
+		var goal int64
+		for _, v := range g.goals {
+			goal += v
+		}
+		out.GoalPaise = &goal
+	}
+	return out
+}
+
+// ownTarget is the caller's own month against their own target: absent when none is set.
+func ownTarget(clk clock, g gathered) *Target {
+	if g.ownGoal == nil {
+		return nil
+	}
+	return &Target{
+		Period: clk.monthStart.Format(periodLayout), SoldPaise: g.ownSold, TargetPaise: *g.ownGoal,
+		DaysLeft: clk.monthDays - clk.today.Day(),
+	}
 }
 
 func ordersMonth(clk clock, g gathered) *OrdersMonth {

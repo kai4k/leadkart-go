@@ -41,6 +41,8 @@ type Commands struct {
 	CancelOrder        command.CancelOrderHandler
 	RecordPayment      command.RecordPaymentHandler
 	MintCreditNote     command.MintCreditNoteHandler
+	// SetTargets saves a month's sales-target plans (the grid).
+	SetTargets command.SetTargetsHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -55,4 +57,8 @@ type Queries struct {
 	ListCreditNotesByOrder query.ListCreditNotesByOrderHandler
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	GetPolicy query.GetPolicyHandler
+	// GetTargets is the sales-target board of a range of months: the caller's scope as a tree.
+	GetTargets query.GetTargetsHandler
+	// GetTargetHistory is the trail of one member-month's plan.
+	GetTargetHistory query.GetTargetHistoryHandler
 }

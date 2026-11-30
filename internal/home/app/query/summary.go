@@ -66,6 +66,7 @@ const (
 	permCatalogRead   = "inventory.catalog.read"
 	permDispatchRead  = "dispatch.consignment_notes.read"
 	permLeadsRead     = "crm.leads.read"
+	permTargetsManage = "orders.targets.manage"
 
 	fanOut = 4
 )
@@ -87,6 +88,10 @@ type Query struct {
 	// The approvals widget and the permission-requests row of "today" follow it exactly
 	// (review RG1-I2), never a permission alone.
 	Approvals homefacts.ApprovalQueue
+	// TargetReach resolves whom the caller sets sales targets for (authn.ResolveReach over
+	// orders.targets.manage), bound by the port and read only when the "targets to set" row is
+	// asked (from day 25); nil reaches nobody.
+	TargetReach func(ctx context.Context) (leadscope.Reach, error)
 }
 
 // decides reports whether the caller may decide any permission request.
@@ -113,11 +118,14 @@ type Deps struct {
 	Inventory homefacts.InventoryFacts
 	Reminders homefacts.ReminderReader
 	Identity  homefacts.IdentityReader
-	Now       func() time.Time
+	// Targets counts the members still without next month's target (the "targets to set" row).
+	Targets homefacts.TargetCounter
+	Now     func() time.Time
 }
 
 // SummaryHandler composes the Home.
 type SummaryHandler struct {
+	targets   homefacts.TargetCounter
 	orders    homefacts.OrdersFacts
 	leads     leadcontact.ContactReader
 	companies homefacts.CompanyNamer
@@ -131,14 +139,14 @@ type SummaryHandler struct {
 
 // NewSummaryHandler wires the handler.
 func NewSummaryHandler(d Deps) SummaryHandler {
-	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil {
+	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil || d.Targets == nil {
 		panic("query: NewSummaryHandler needs its facts and the lead source")
 	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
 	return SummaryHandler{
-		orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
+		targets: d.Targets, orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
 		dispatch: d.Dispatch, inventory: d.Inventory, reminders: d.Reminders, identity: d.Identity, now: d.Now,
 	}
 }
@@ -149,9 +157,14 @@ type clock struct {
 	loc        *time.Location
 	monthStart time.Time // start of this month, business time
 	monthEnd   time.Time
-	dayStart   time.Time // start of today, business time
-	weekStart  time.Time // start of the day six days ago: the collections week
-	dayEnd     time.Time
+	// prevMonthStart is the start of last month; the day counts of both months (the sales
+	// pace compares the same number of days of each).
+	prevMonthStart time.Time
+	monthDays      int
+	prevMonthDays  int
+	dayStart       time.Time // start of today, business time
+	weekStart      time.Time // start of the day six days ago: the collections week
+	dayEnd         time.Time
 	// cutoff is a day before the request began: what "waited over 24 h" means.
 	cutoff time.Time
 	// today is the business date as a UTC midnight (stock expiry is a printed date).
@@ -171,6 +184,8 @@ func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
 	return clock{
 		started: started, loc: loc, policy: p,
 		monthStart: at(month), monthEnd: at(month.AddDate(0, 1, 0)),
+		prevMonthStart: at(month.AddDate(0, -1, 0)),
+		monthDays:      month.AddDate(0, 1, -1).Day(), prevMonthDays: month.AddDate(0, 0, -1).Day(),
 		dayStart: at(today), dayEnd: at(today.AddDate(0, 0, 1)), weekStart: at(today.AddDate(0, 0, -6)),
 		cutoff: started.AddDate(0, 0, -1), today: today,
 	}
@@ -235,6 +250,106 @@ type gathered struct {
 	sellers     []homefacts.SellerSale
 	todayCounts []homefacts.StateCount
 	members     int64
+	targetFacts
+}
+
+// targetFacts are the sales-target facts of an answer.
+type targetFacts struct {
+	// goals are the targets of the members in scope for this month (a member with none is absent).
+	goals map[string]int64
+	// teamSales is what each member in scope sold this month (the team card measured against
+	// the targets); a member with no sale is absent.
+	teamSales map[string]int64
+	// byDay is what was sold per business day from the start of last month to now.
+	byDay []homefacts.DayIndexAmount
+	// ownGoal and ownSold are the caller's own target and sales this month.
+	ownGoal *int64
+	ownSold int64
+	// toSet is how many members the caller sets targets for still have none for next month
+	// (asked from day 25).
+	toSet int64
+}
+
+// memberScope is the caller's orders scope as a restriction on members (whose targets and
+// sales count): the whole company, or the members the scope holds.
+func (q Query) memberScope() homefacts.MemberRestriction {
+	return homefacts.MemberRestriction{All: q.Scope.Unrestricted(), Members: q.Scope.Members()}
+}
+
+// gatherTargets starts the target facts the wanted widgets need, each goroutine writing its own
+// variable; the returned function composes them and is called after the group has waited. The
+// caller's own target and sales come out of the scope's reads when those run (every scope holds
+// the caller), so the Home reads each fact once.
+func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group, q Query, r homefacts.LeadRestriction, clk clock, n needs) func() targetFacts {
+	var (
+		goals, teamSales   map[string]int64
+		ownGoals, ownSales map[string]int64
+		byDay              []homefacts.DayIndexAmount
+		toSet              int64
+	)
+	period := clk.monthStart.Format(periodLayout)
+	basis := clk.policy.Basis
+	if n.goals {
+		group.Go(func() error {
+			v, err := h.orders.Goals(ctx, q.TenantID, period, q.memberScope())
+			goals = v
+			return wrap("targets", err)
+		})
+	}
+	if n.teamSales {
+		group.Go(func() error {
+			v, err := h.orders.MemberSales(ctx, q.TenantID, q.memberScope(), basis, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			teamSales = v
+			return wrap("team sales", err)
+		})
+	}
+	if n.salesByDay {
+		group.Go(func() error {
+			v, err := h.orders.SalesByDay(ctx, q.TenantID, r, basis, clk.prevMonthStart.UTC(), clk.monthEnd.UTC())
+			byDay = v
+			return wrap("sales by day", err)
+		})
+	}
+	own := homefacts.MemberRestriction{Members: []string{q.MembershipID}}
+	if n.ownTarget && !n.goals {
+		group.Go(func() error {
+			v, err := h.orders.Goals(ctx, q.TenantID, period, own)
+			ownGoals = v
+			return wrap("own target", err)
+		})
+	}
+	if n.ownTarget && !n.teamSales {
+		group.Go(func() error {
+			v, err := h.orders.MemberSales(ctx, q.TenantID, own, basis, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			ownSales = v
+			return wrap("own sales", err)
+		})
+	}
+	if n.nextTargets && clk.today.Day() >= targetsToSetFromDay && q.TargetReach != nil {
+		group.Go(func() error {
+			reach, err := q.TargetReach(ctx)
+			if err != nil {
+				return wrap("targets reach", err)
+			}
+			v, err := h.targets.ToSet(ctx, q.TenantID, reach, clk.monthEnd.Format(periodLayout))
+			toSet = v
+			return wrap("targets to set", err)
+		})
+	}
+	return func() targetFacts {
+		f := targetFacts{goals: goals, teamSales: teamSales, byDay: byDay, toSet: toSet}
+		if n.goals {
+			ownGoals = goals
+		}
+		if n.teamSales {
+			ownSales = teamSales
+		}
+		if g, ok := ownGoals[q.MembershipID]; ok && n.ownTarget {
+			f.ownGoal = &g
+		}
+		f.ownSold = ownSales[q.MembershipID]
+		return f
+	}
 }
 
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
@@ -308,7 +423,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.topProducts > 0 {
 		group.Go(func() error {
-			v, err := h.orders.TopProducts(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.topProducts)
+			v, err := h.orders.TopProducts(gctx, q.TenantID, r, clk.policy.Basis, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.topProducts)
 			topSales = v
 			return wrap("top products", err)
 		})
@@ -357,17 +472,20 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.sellerRows > 0 {
 		group.Go(func() error {
-			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.sellerRows)
+			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.policy.Basis, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.sellerRows)
 			sellers = v
 			return wrap("sales by seller", err)
 		})
 	}
+	targets := h.gatherTargets(gctx, group, q, r, clk, n)
 	if err := group.Wait(); err != nil {
 		return gathered{}, "", err
 	}
+	t := targets()
 	return gathered{
+		targetFacts: t,
 		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
-		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: sellers,
+		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: teamRowsOf(sellers, t),
 		todayCounts: todayCounts, members: members,
 	}, name, nil
 }

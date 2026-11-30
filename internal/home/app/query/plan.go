@@ -16,7 +16,12 @@ const (
 	todayBatchesHeld     = "batches_held"
 	todayInvoicesToRaise = "invoices_to_raise"
 	todayRemindersToSend = "reminders_to_send"
+	// todayTargetsToSet: from day 25, the members in scope who have no target for next month.
+	todayTargetsToSet = "targets_to_set"
 )
+
+// targetsToSetFromDay is the day of the month the Home starts asking for next month's targets.
+const targetsToSetFromDay = 25
 
 // todayGate is the permission each kind of "today" needs: its own app's read permission.
 // The permission requests are not here: they follow the caller's approver queue
@@ -26,13 +31,14 @@ var todayGate = map[string]string{
 	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
+	todayTargetsToSet: permTargetsManage,
 }
 
 // todayByKind is the kinds each Home lists, in the order it shows them.
 var todayByKind = map[Kind][]string{
-	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions},
+	KindOwner:    {todayWaitInvoice, todayOverdueCollect, todayLateDeliveries, todayBatchExpiring, todayPermissions, todayTargetsToSet},
 	KindOffice:   {todayOrdersToPack, todayParcelsNeedNote, todayLateDeliveries, todayBatchExpiring, todayBatchesHeld, todayWaitInvoice},
-	KindRep:      {todayFollowUps},
+	KindRep:      {todayFollowUps, todayTargetsToSet},
 	KindAccounts: {todayInvoicesToRaise, todayRemindersToSend},
 }
 
@@ -77,6 +83,11 @@ type needs struct {
 	approvalRows     int
 	sellerRows       int
 	members          bool
+	goals            bool // the targets set inside the caller's scope (the goal, the team meters)
+	teamSales        bool // what each member in scope sold (the team card against the targets)
+	salesByDay       bool // the month and the one before, day by day (the owner's pace)
+	ownTarget        bool // the caller's own target and sales
+	nextTargets      bool // the members still without next month's target ("today": targets to set)
 }
 
 // leadScoped reports whether any needed fact reads inside the caller's lead scope (the
@@ -84,7 +95,18 @@ type needs struct {
 // caller's own reminders, the approvals and the member count do not.
 func (n needs) leadScoped() bool {
 	return n.stateCounts || n.stateCountsToday || len(n.queueStates) > 0 || n.recent > 0 || n.receivables ||
-		n.collected || n.payments > 0 || n.topProducts > 0 || n.sellerRows > 0 || n.dispatchRoad > 0 || n.dispatchWaiting > 0
+		n.collected || n.payments > 0 || n.topProducts > 0 || n.sellerRows > 0 || n.dispatchRoad > 0 || n.dispatchWaiting > 0 ||
+		n.salesByDay
+}
+
+// targetNeeds is what the widgets measured against targets read: the members' goals, the month
+// day by day, and the caller's own target and sales.
+func (n *needs) targetNeeds(w wanted) {
+	n.goals = w.teamPerf || w.salesTarget
+	n.teamSales = w.teamPerf
+	n.salesByDay = w.salesTarget
+	n.ownTarget = w.target
+	n.nextTargets = slices.Contains(w.today, todayTargetsToSet)
 }
 
 func (n *needs) queues(rows int, states ...string) {
@@ -118,6 +140,7 @@ func (w wanted) needs() needs {
 	n.stockPerKind = pick(w.stockAlerts, HomeListRows)
 	n.approvalRows = pick(w.approvals, HomeListRows)
 	n.sellerRows = pick(w.teamPerf, teamRows)
+	n.targetNeeds(w)
 	if w.followUps || w.nextVisit {
 		n.remind(HomeListRows)
 	}

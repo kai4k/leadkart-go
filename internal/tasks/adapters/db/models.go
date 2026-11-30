@@ -708,6 +708,7 @@ type OrdersOrder struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	NumberSeq             int64
+	SellerMembershipID    pgtype.UUID
 }
 
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
@@ -763,6 +764,58 @@ type OrdersReceivable struct {
 	CreditedPaise         int64
 	OutstandingPaise      int64
 	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
+// What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.
+type OrdersSalesLedger struct {
+	TenantID              pgtype.UUID
+	SourceID              pgtype.UUID
+	LineNo                int32
+	Kind                  string
+	SellerMembershipID    pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	ProductID             pgtype.UUID
+	OccurredAt            pgtype.Timestamptz
+	Paise                 int64
+	Quantity              int64
+	CreatedByMembershipID pgtype.UUID
+}
+
+// A member's sales target for one month: a value in paise (NULL = cleared) and product lines. Never deleted; a team's target is the sum of its subtree, computed by the reads.
+type OrdersTargetPlan struct {
+	TenantID              pgtype.UUID
+	ID                    pgtype.UUID
+	MembershipID          pgtype.UUID
+	Period                string
+	ValuePaise            *int64
+	Version               int32
+	UpdatedBy             pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
+// Append-only: every version of every target plan (value, lines, who, why, when). Never updated, never deleted.
+type OrdersTargetPlanHistory struct {
+	TenantID              pgtype.UUID
+	ID                    pgtype.UUID
+	PlanID                pgtype.UUID
+	MembershipID          pgtype.UUID
+	Period                string
+	Version               int32
+	ValuePaise            *int64
+	Lines                 []byte
+	CreatedByMembershipID pgtype.UUID
+	ActSub                string
+	Reason                string
+	ChangedAt             pgtype.Timestamptz
+}
+
+type OrdersTargetPlanLine struct {
+	TenantID              pgtype.UUID
+	PlanID                pgtype.UUID
+	ProductID             pgtype.UUID
+	Quantity              int64
 	CreatedByMembershipID pgtype.UUID
 }
 

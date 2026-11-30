@@ -4882,9 +4882,9 @@ paths:
         each in its own short tenant transaction: they can differ by the milliseconds the request took.
 
         Every widget is described under `HomeSummary.widgets`. NOT answered (and never sent as `null`):
-        `sales_target` and `target` (Go stores no sales goals), `route` (no geo data), `cheques_to_deposit`
-        (no deposit state), the `discount_override` and `write_off` kinds of `approvals`, and
-        `team_performance.target_paise`. "Overdue" means past the company's default credit terms
+        `route` (no geo data), `cheques_to_deposit` (no deposit state) and the `discount_override`
+        and `write_off` kinds of `approvals`. `sales_target`, `target` and `team_performance.target_paise`
+        come from the sales targets (`/sales-targets`) and are absent while none is set. "Overdue" means past the company's default credit terms
         (`credit.default_terms_days`): invoices carry no due date of their own. Money owed is read from
         a projection kept in the transaction of every invoice, payment and credit note, never a scan
         of the invoices.
@@ -5299,6 +5299,180 @@ paths:
         '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/sales-targets:
+    get:
+      tags: [orders]
+      summary: The sales-target board of a range of months (a tree)
+      description: |
+        The caller's scope as a tree of members, the caller's own tree first, then by name: each
+        member's own target over the range, what they achieved, and the roll-up of their subtree
+        (`team_target_paise`, `team_achieved_paise`, computed by Go from today's reporting tree). The
+        scope is the caller's orders scope (ADR 0075/0076): `orders.orders.read_all` is every member
+        (the Owner and Administrator tier through `tenant.admin`, and also the functional dispatch and
+        accounts roles, which hold `read_all` to see every order: they see every rep's target too),
+        `read_team` is the caller and everyone under them, otherwise only the caller. `member=me`
+        narrows it to the caller alone.
+
+        The tree holds the people a target is for: the active members who sell (their roles hold
+        `crm.leads.manage`, or a lead is assigned to them now: the order's credit goes to the
+        customer's rep), anyone with a target or sales in the range (a leaver stays while they have
+        either, so a manager's roll-up still adds up), the caller, and the managers above them. A
+        dispatcher or an accountant with none of those is left out.
+
+        `can_set` marks the members the caller may set a target for (the two `PUT` saves): never
+        the caller; a holder of `orders.targets.manage` sets the members under them in the reporting
+        tree (reading every order through `read_all` widens nothing); `tenant.admin` sets every
+        member they strictly outrank (ADR 0069); platform staff any member.
+
+        No `from` and `to` is the company's current business month. `current_period` and
+        `current_day` are the company's month and day of month at `as_of` (its business-day offset),
+        the clock "this month", the quarter and the days left run on.
+
+        `achieved_paise` is what the member sold, credited to the order's seller (the customer lead's
+        assignee when the order was created, stored on the order), measured on the company setting
+        `targets.basis`: `billed` (the default) is the invoices issued in the range less credit
+        notes, before tax; `booked` is the non-cancelled orders placed. A target is a month; a
+        range sums its months (`from` and `to` are inclusive, at most twelve months). `version` is
+        the plan's version when the range is one month (the `expected_version` of the next save),
+        0 otherwise or when the member has no plan. `products` are the member's product lines
+        (boxes) with the boxes sold.
+
+        Gate `orders.orders.read`. 400 `invalid_period`.
+      parameters:
+        - { name: from, in: query, required: false, description: 'First month, YYYY-MM; given with `to` (neither is the current month).', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - { name: to, in: query, required: false, description: 'Last month, YYYY-MM, not before from and within twelve months; given with `from`.', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - { name: member, in: query, required: false, description: '`me` narrows the board to the caller.', schema: { type: string, enum: [me] } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The board
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesTargetsResponse' }
+        '400': { description: "`invalid_period`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [orders]
+      summary: Save targets across months (a quarter spread over its months, all or nothing)
+      description: |
+        The save of `PUT /sales-targets/{periodId}` for plans of up to three months (each plan names
+        its `period`), in ONE transaction: every month is saved or none is. Each plan is checked
+        against its own month's version, so a month that changed since it was read is `409
+        target_version_conflict` naming the member and the month, and nothing is written. The rules
+        of the month save apply to every month (who, the past-month lock and its reason).
+
+        Answers `200` with the board of the months saved (the first to the last) exactly as
+        `GET /sales-targets?from=&to=` returns it to this caller (ADR 0074), or `204` when the caller
+        may write but not read it (`orders.orders.read`).
+      x-required-permissions: [orders.targets.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSalesTargetMonthsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The board of the months saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesTargetsResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_period`, `invalid_membership_id`, `invalid_body`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`self_modification_forbidden` — a plan for the caller's own membership; or the tenant scope is read-only", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`member_not_found` — a member the caller may not set a target for, or not in the company (the body names the `membership_id`); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`target_version_conflict` — a plan changed since it was read; the body names the `membership_id`, the `period` and its `current_version`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`too_many_periods` (more than three months), and every refusal of the month save", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/sales-targets/{periodId}:
+    put:
+      tags: [orders]
+      summary: Save a month's targets (the grid, all or nothing)
+      description: |
+        Sets the plans of up to 500 members for one month in one transaction: each plan is a money
+        value (`value_paise`, null clears it, the plan is never deleted) and optionally product lines
+        (boxes; omitted keeps the stored lines, given replaces them). A plan identical to the stored
+        one changes nothing and keeps its version. `expected_version` is the plan's version when the
+        caller read it (0 for a member with none). Two first saves of the same member-month at once:
+        one wins, the other is `409 target_version_conflict`.
+
+        Who (`can_set` on the board): never the caller (`403 self_modification_forbidden`). A holder of
+        `orders.targets.manage` (seeded on Team Lead, Sales Manager, Senior Manager) sets the members
+        under them in the reporting tree, at any depth; reading every order (`read_all`) widens
+        nothing. `tenant.admin` (the Owner and Administrator tier) sets every member they strictly
+        outrank (ADR 0069); platform staff any member. Anyone else, a member above or beside the
+        caller, or a member not in the company: `404 member_not_found`, alike.
+
+        A past month is locked (`period_locked`) unless the caller holds `tenant.admin` (or is
+        platform staff), who then need a `reason` (trimmed; spaces are no reason). An inactive member
+        keeps their plan but gets no new one (`member_not_eligible`). A product line must name an
+        active product (`product_inactive` names it in `product_id`): a member whose stored lines
+        include a product deactivated since cannot have their lines sent again until that line is
+        removed.
+
+        Answers `200` with the board of that month exactly as `GET /sales-targets?from=&to=` returns
+        it to this caller (ADR 0074), or `204` when the caller may write but not read it
+        (`orders.orders.read`).
+      x-required-permissions: [orders.targets.manage]
+      parameters:
+        - { name: periodId, in: path, required: true, description: 'The month, YYYY-MM.', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSalesTargetsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The board of that month
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesTargetsResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_period`, `invalid_membership_id`, `invalid_body`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`self_modification_forbidden` — a plan for the caller's own membership; or the tenant scope is read-only", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`member_not_found` — a member the caller may not set a target for, or not in the company (the body names the `membership_id`); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`target_version_conflict` — a plan changed since it was read; the body names the `membership_id`, the `period` and its `current_version`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`member_not_eligible` (the body names the `membership_id`: inactive with no plan for the month), `period_locked`, `reason_required`, `reason_too_long` (over 500 characters), `reason_invalid_characters` (U+0000), `product_inactive` (the body names the `product_id`), `too_many_plans`, `invalid_target_plan` (negative value, a line with no positive quantity, a product twice, more than 200 lines, a member twice)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/sales-targets/{membershipId}/{periodId}/history:
+    get:
+      tags: [orders]
+      summary: The versions of one member's target for a month
+      description: |
+        Every version of the plan, newest first (at most 200): value, product lines, who changed it,
+        why and when (`changed_by` is absent when platform staff made the change). The member must
+        be inside the caller's orders scope, else 404 `target_not_found` (as a member with no plan).
+        Gate `orders.orders.read`.
+      parameters:
+        - { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: periodId, in: path, required: true, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The versions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesTargetHistoryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/lose:
     post:
       tags: [crm]
@@ -5521,7 +5695,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -6390,7 +6564,10 @@ components:
         current_version:
           type: integer
           format: int64
-          description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`). Absent everywhere else.'
+          description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`) and `409 target_version_conflict` (the stored version of the sales-target plan named by `membership_id`). Absent everywhere else.'
+        membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves: the member whose plan is at fault.' }
+        period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
+        product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
         errors:
           type: object
           description: 'Field-level errors (RFC 9457 §3.1 extension). Key = JSON field name; value = list of error strings.'
@@ -6405,7 +6582,7 @@ components:
       description: |
         A company's commerce policy, grouped as the PATCH `changes` are. Integer
         money is paise; `*_bps` are basis points (500 is 5%). Dates are `YYYY-MM-DD`.
-      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule]
+      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule, targets]
       properties:
         expiry:
           type: object
@@ -6491,6 +6668,11 @@ components:
           properties:
             mode: { type: string, enum: [off, optional, required], description: 'Whether the product form records a drug schedule. Default optional. Turning it off is refused (`errors["drug_schedule.mode"]: [schedule_in_use]`) while any product carries a class.' }
             classes: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/CompanyScheduleClassDto' }, description: 'The classes a product may carry. Read-only here: it changes through /company/drug-schedule-classes (`managed_elsewhere` on the settings PATCH).' }
+        targets:
+          type: object
+          required: [basis]
+          properties:
+            basis: { type: string, enum: [billed, booked], description: 'What counts as achieved for a sales target and the Home sales numbers. `billed` (the default): invoices issued in the period less credit notes, before tax. `booked`: the non-cancelled orders placed in the period.' }
 
     CompanySettingOption:
       type: object
@@ -8823,7 +9005,7 @@ components:
                           items: { $ref: '#/components/schemas/HomePeekRow' }
             today:
               type: object
-              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` is never sent (Go has no deposit state).'
+              description: 'All four Homes. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`, `targets_to_set` (`orders.targets.manage`, from day 25 of the month: the members in the caller''s scope with no target for next month; `id` is the kind)); `subject.items` is how many there are. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` is never sent (Go has no deposit state).'
               required: [items, count]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
@@ -8883,7 +9065,7 @@ components:
                       of_paise: { type: [integer, 'null'] }
             team_performance:
               type: object
-              description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member''s orders sold this month, at most five; `sold_paise` is the value of the lines before tax (the orders'' subtotal), the same measure as `top_products.value_paise`, so the two compare. There is NO `target_paise`: Go stores no sales targets.'
+              description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member sold this month, at most five, credited to the order''s seller and measured on the company''s `targets.basis` (billed or booked), the value of the lines before tax, the same measure as `top_products.value_paise`, so the two compare. Also on the rep Home for a caller with the team scope. `target_paise` is the member''s target for the month, absent when none is set.'
               required: [period, items]
               properties:
                 period: { type: string, example: '2026-11' }
@@ -8897,6 +9079,28 @@ components:
                       person_id: { type: string, format: uuid }
                       name: { type: string }
                       sold_paise: { type: integer, format: int64 }
+                      target_paise: { type: integer, format: int64 }
+            sales_target:
+              type: object
+              description: 'Owner, `orders.orders.read_all`. The month so far against the goal. `goal_paise` is the sum of the monthly targets set inside the caller''s scope and is absent while none is set. `series` is what had been sold at the end of each business day so far (cumulative, `day` entries); `previous_pace_paise` is what the month before had sold by the same day. Sold is credited to the order''s seller on the company''s `targets.basis`.'
+              required: [period, day, days, sold_paise, previous_pace_paise, series]
+              properties:
+                period: { type: string, example: '2026-11' }
+                day: { type: integer, description: 'The business day of the month, 1-based.' }
+                days: { type: integer, description: 'Days in the month.' }
+                sold_paise: { type: integer, format: int64 }
+                goal_paise: { type: integer, format: int64 }
+                previous_pace_paise: { type: integer, format: int64 }
+                series: { type: array, items: { type: integer, format: int64 } }
+            target:
+              type: object
+              description: 'Rep, `orders.orders.read`. The caller''s own month against their own target; absent when no target is set for them.'
+              required: [period, sold_paise, target_paise, days_left]
+              properties:
+                period: { type: string, example: '2026-11' }
+                sold_paise: { type: integer, format: int64 }
+                target_paise: { type: integer, format: int64 }
+                days_left: { type: integer }
             recent_activity:
               type: object
               description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope; other kinds are not produced yet.'
@@ -9095,6 +9299,106 @@ components:
         cancellation_reason: { type: string }
         created_at:          { type: string, format: date-time }
 
+    SalesTargetProduct:
+      type: object
+      required: [product_id, target_qty, sold_qty]
+      properties:
+        product_id: { type: string, format: uuid }
+        name: { type: string }
+        target_qty: { type: integer, format: int64, description: 'Boxes asked.' }
+        sold_qty: { type: integer, format: int64, description: 'Boxes sold in the range (always 0 in a history version).' }
+
+    SalesTargetNode:
+      type: object
+      required: [membership_id, person_id, name, active, depth, target_paise, achieved_paise, team_target_paise, team_achieved_paise, version, products, can_set]
+      properties:
+        membership_id: { type: string, format: uuid }
+        person_id: { type: string, format: uuid }
+        name: { type: string }
+        active: { type: boolean }
+        reports_to: { type: string, format: uuid, description: 'The manager''s membership id, absent for a member with no manager. A root of the tree shown (depth 0) can still carry it: the caller''s own manager is outside their scope and not in the list.' }
+        depth: { type: integer, description: '0 for a root; the list is in tree order (a member, then their reports).' }
+        target_paise: { type: [integer, 'null'], format: int64, description: 'The member''s own target over the range; null when none is set.' }
+        achieved_paise: { type: integer, format: int64 }
+        team_target_paise: { type: [integer, 'null'], format: int64, description: 'The member and everyone under them; null when none has a target.' }
+        team_achieved_paise: { type: integer, format: int64 }
+        version: { type: integer }
+        products: { type: array, items: { $ref: '#/components/schemas/SalesTargetProduct' } }
+        can_set: { type: boolean, description: 'Whether the caller may set this member''s target (never their own): the members of the "Set targets" grid.' }
+
+    SalesTargetsResponse:
+      type: object
+      required: [basis, from, to, as_of, current_period, current_day, may_edit_past, nodes]
+      properties:
+        basis: { type: string, enum: [billed, booked] }
+        from: { type: string, example: '2026-11' }
+        to: { type: string, example: '2026-11' }
+        as_of: { type: string, format: date-time }
+        current_period: { type: string, example: '2026-11', description: 'The company''s business month at as_of (its business-day offset).' }
+        current_day: { type: integer, minimum: 1, maximum: 31, description: 'The company''s business day of that month at as_of.' }
+        may_edit_past: { type: boolean, description: 'Whether the caller may change a past month''s targets, with a reason (`tenant.admin` or platform staff); everyone else gets `422 period_locked`.' }
+        nodes: { type: array, items: { $ref: '#/components/schemas/SalesTargetNode' } }
+
+    SetSalesTargetLine:
+      type: object
+      required: [product_id, quantity]
+      properties:
+        product_id: { type: string, format: uuid }
+        quantity: { type: integer, format: int64, minimum: 1, description: 'Boxes.' }
+
+    SetSalesTargetPlan:
+      type: object
+      required: [membership_id, expected_version]
+      properties:
+        membership_id: { type: string, format: uuid }
+        value_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: 'Null (or absent) clears the money target.' }
+        lines: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/SetSalesTargetLine' }, description: 'Replaces the product lines; omitted keeps them.' }
+        expected_version: { type: integer, minimum: 0 }
+
+    SetSalesTargetsRequest:
+      type: object
+      required: [plans]
+      properties:
+        reason: { type: string, maxLength: 500, description: 'Required of the Owner and Admin tier for a past month.' }
+        plans: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/SetSalesTargetPlan' } }
+
+    SetSalesTargetMonthPlan:
+      type: object
+      required: [period, membership_id, expected_version]
+      properties:
+        period: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', example: '2027-01' }
+        membership_id: { type: string, format: uuid }
+        value_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: 'Null (or absent) clears the money target.' }
+        lines: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/SetSalesTargetLine' }, description: 'Replaces the product lines; omitted keeps them.' }
+        expected_version: { type: integer, minimum: 0, description: 'The plan''s version for that month when it was read.' }
+
+    SetSalesTargetMonthsRequest:
+      type: object
+      required: [plans]
+      properties:
+        reason: { type: string, maxLength: 500, description: 'Required of the Owner and Admin tier when a month is past.' }
+        plans: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/SetSalesTargetMonthPlan' }, description: 'Plans of at most three months; a member once per month.' }
+
+    SalesTargetVersion:
+      type: object
+      required: [version, value_paise, products, changed_at]
+      properties:
+        version: { type: integer }
+        value_paise: { type: [integer, 'null'], format: int64 }
+        products: { type: array, items: { $ref: '#/components/schemas/SalesTargetProduct' } }
+        changed_by: { type: string, format: uuid, description: 'Absent when platform staff made the change.' }
+        changed_by_name: { type: string }
+        reason: { type: string }
+        changed_at: { type: string, format: date-time }
+
+    SalesTargetHistoryResponse:
+      type: object
+      required: [membership_id, period, versions]
+      properties:
+        membership_id: { type: string, format: uuid }
+        period: { type: string, example: '2026-11' }
+        versions: { type: array, items: { $ref: '#/components/schemas/SalesTargetVersion' } }
+
     RecordTokenPaymentRequest:
       type: object
       required: [method, amount_paise]
@@ -9212,7 +9516,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }

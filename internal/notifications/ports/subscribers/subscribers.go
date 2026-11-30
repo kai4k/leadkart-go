@@ -15,9 +15,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/money"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -191,6 +194,66 @@ func (h *WorkItemOverdueSubscriber) Handle(ctx context.Context, evt *tasksevents
 	}
 	return nil
 }
+
+// HandlerTargetSet is the CI-stable name of the target-set handler.
+const HandlerTargetSet = "notifications.subscribers.TargetSet"
+
+// TargetSetSubscriber tells a member their sales target for a month was set.
+type TargetSetSubscriber struct {
+	create command.CreateNotificationHandler
+	log    *slog.Logger
+}
+
+// NewTargetSetSubscriber wires the subscriber. log is required.
+func NewTargetSetSubscriber(create command.CreateNotificationHandler, log *slog.Logger) *TargetSetSubscriber {
+	if log == nil {
+		panic("subscribers: NewTargetSetSubscriber log required")
+	}
+	return &TargetSetSubscriber{create: create, log: log}
+}
+
+// Handle is the typed cqrs handler for orders.target_plan_set.v1. Only a new money target
+// says anything, and only to a member still with the company: a cleared target, a change of the
+// product lines alone (the amount is the one they were told) and a leaver's corrected month say
+// nothing. The notification names the month and the amount.
+func (h *TargetSetSubscriber) Handle(ctx context.Context, evt *ordersevents.TargetPlanSetV1) error {
+	if evt.MembershipID == "" || !evt.MemberActive || evt.ValuePaise == nil ||
+		(evt.PreviousValuePaise != nil && *evt.PreviousValuePaise == *evt.ValuePaise) {
+		return nil
+	}
+	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+		TenantID:              tenant.ID(evt.TenantID),
+		RecipientMembershipID: membership.ID(evt.MembershipID),
+		Category:              notification.CategoryTargetSet,
+		Title:                 TargetSetTitle(evt.Period, *evt.ValuePaise),
+		SourceModule:          "orders",
+		SourceEntityType:      "target_plan",
+		SourceEntityID:        evt.PlanID + "@" + strconv.Itoa(evt.Version),
+		DeepLink:              "/reports/targets/month",
+		CreatedByMembershipID: membership.ID(evt.ChangedByMembershipID),
+	})
+	if err != nil {
+		return fmt.Errorf("notifications target-set: %w", err)
+	}
+	return nil
+}
+
+// TargetSetTitle is the line the member reads: "Your December 2026 target: ₹6,50,000.00", the
+// month by name and the amount as every invoice writes rupees (money.FormatPaiseINR). A period
+// that is not YYYY-MM is named as it came.
+func TargetSetTitle(period string, paise int64) string {
+	month := period
+	if t, err := time.Parse(periodLayout, period); err == nil {
+		month = t.UTC().Format(monthNameLayout)
+	}
+	return fmt.Sprintf("Your %s target: %s", month, money.FormatPaiseINR(paise))
+}
+
+// periodLayout is a target's month on the wire (YYYY-MM); monthNameLayout how a member reads it.
+const (
+	periodLayout    = "2006-01"
+	monthNameLayout = "January 2006"
+)
 
 // OrderConfirmedSubscriber notifies the order confirmer that the order is set.
 type OrderConfirmedSubscriber struct {

@@ -877,6 +877,42 @@ func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmL
 	return items, nil
 }
 
+const listMembersHoldingLeads = `-- name: ListMembersHoldingLeads :many
+SELECT m.id::uuid AS membership_id
+FROM   unnest($1::uuid[]) AS m(id)
+WHERE  EXISTS (
+    SELECT 1 FROM crm.crm_leads l
+    WHERE  l.tenant_id = $2
+      AND  l.assignee_membership_id = m.id)
+`
+
+type ListMembersHoldingLeadsParams struct {
+	MemberIds []pgtype.UUID
+	TenantID  pgtype.UUID
+}
+
+// Which of the members are the assignee of at least one lead: one probe of the
+// (tenant, assignee, name key) index per member, never a walk of the leads.
+func (q *Queries) ListMembersHoldingLeads(ctx context.Context, arg ListMembersHoldingLeadsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listMembersHoldingLeads, arg.MemberIds, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var membership_id pgtype.UUID
+		if err := rows.Scan(&membership_id); err != nil {
+			return nil, err
+		}
+		items = append(items, membership_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnassignedCrmLeadsPage = `-- name: ListUnassignedCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
