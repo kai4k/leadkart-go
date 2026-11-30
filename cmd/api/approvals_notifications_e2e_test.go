@@ -31,6 +31,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -121,5 +123,50 @@ func TestE2E_Approvals_TheNearestApproverAndThenTheRequesterAreTold(t *testing.T
 	waitFor(t, "the owner is asked", func() bool { return len(noticesOf(t, w.f, w.owner.AccessToken, "approval_requested")) == 1 })
 	if n := noticesOf(t, w.f, w.leadTok, "approval_requested"); len(n) != 1 {
 		t.Fatalf("the lead was told of a request above their limit: %+v", n)
+	}
+}
+
+// TestE2E_Approvals_TheNoticeFollowsEffectivePermissions (APR-I2): the approver is picked by the
+// rule the decide route reads from the token, so the member told can always decide. A team lead
+// whose orders.discounts.approve is revoked is passed by (the request goes on to the owner); an
+// accounts manager who may decide discounts only through a per-member grant is told, and decides.
+func TestE2E_Approvals_TheNoticeFollowsEffectivePermissions(t *testing.T) {
+	w := newApprovalsWorld(t)
+	runApprovalNotices(t, w.f)
+	approve := permission.IdentityPermissions.Orders.Discounts.Approve
+	ask := func(q, reason string) string {
+		t.Helper()
+		r := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/discount-approvals", w.repTok, ordersports.RequestDiscountApprovalRequest{Reason: reason})
+		var created ordersports.CreatedIDResponse
+		if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
+			t.Fatalf("ask: %d %s", r.status, r.body)
+		}
+		return created.ID
+	}
+
+	// The lead's role grants the permission, but a revoke removes it: they cannot decide, so they
+	// are not told; the owner is.
+	w.f.grantOverrides(t, w.owner.AccessToken, w.lead.membershipID, []string{}, []string{approve})
+	ask(w.quote(t, 800), "matching the distributor's rate")
+	waitFor(t, "the owner is asked", func() bool { return len(noticesOf(t, w.f, w.owner.AccessToken, "approval_requested")) == 1 })
+	leadTok := w.f.loginToken(t, w.lead.email, w.lead.password)
+	if n := noticesOf(t, w.f, leadTok, "approval_requested"); len(n) != 0 {
+		t.Fatalf("a lead whose approving permission is revoked was told: %+v", n)
+	}
+
+	// An accounts manager (whose role does not approve discounts) granted the permission alone, now
+	// the rep's manager: they are the nearest who may decide, so they are told, and they decide.
+	acct := w.f.createMember(t, w.owner, "acct")
+	w.f.assignRole(t, w.owner.AccessToken, acct.membershipID, w.f.roleIDByName(t, w.owner.AccessToken, role.SystemRoles.Tenant.AccountsManager))
+	w.f.grantOverrides(t, w.owner.AccessToken, acct.membershipID, []string{approve}, nil)
+	w.f.setManager(t, w.owner.AccessToken, w.rep.membershipID, acct.membershipID)
+	acctTok := w.f.loginToken(t, acct.email, acct.password)
+	id := ask(w.quote(t, 800), "a second store of the same chain")
+	waitFor(t, "the grant-only approver is asked", func() bool { return len(noticesOf(t, w.f, acctTok, "approval_requested")) == 1 })
+	if n := noticesOf(t, w.f, w.owner.AccessToken, "approval_requested"); len(n) != 1 {
+		t.Fatalf("the owner was told of a request the grant-only approver may decide: %+v", n)
+	}
+	if ap := w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/approvals/"+id+"/approve", acctTok, nil); ap.status != http.StatusOK {
+		t.Fatalf("the approver told decides: %d %s", ap.status, ap.body)
 	}
 }

@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -36,17 +37,20 @@ type RankedHolder struct {
 	Rank int
 }
 
-// ActiveHoldersWithRank returns the active memberships of the tenant whose roles grant at least one
-// of permissions (or are super-admin roles), each with their rank, ordered by id. One read.
+// ActiveHoldersWithRank returns the active memberships of the tenant that effectively hold at least
+// one of permissions, each with their rank, ordered by id. One read. "Effectively" is the token's
+// rule (Membership.EffectivePermissions): a live role or an unexpired granted override, less a
+// revoked override of the same permission; a super-admin role holds everything.
 func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("ranked holders: tenant id: %w", err)
 	}
+	now := pgconv.PgRequiredTimestamp(time.Now().UTC())
 	var out []RankedHolder
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListActiveHoldersWithRank(ctx, db.ListActiveHoldersWithRankParams{
-			TenantID: pgconv.PgUUID(tid), Permissions: permissions,
+			TenantID: pgconv.PgUUID(tid), Permissions: permissions, Now: now,
 		})
 		if qerr != nil {
 			return qerr
