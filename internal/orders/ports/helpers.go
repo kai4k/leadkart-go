@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -102,22 +103,32 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 // decodeQuotationBody reads a quotation create or revise body strictly: an unknown field is a 400.
 // That is the price-integrity guard: a line carrying unit_sale_paise, unit_mrp_paise, gst_rate_bps,
 // sku or description is refused, never trusted, because every price comes from the product master.
+// The body is exactly one JSON object: anything after it (a second object, stray text) is a 400 too.
+// The refusal never depends on the standard library's message: any decode error is a 400; the
+// message only words the detail when it names the unknown field.
 func decodeQuotationBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		detail := "request body is not valid JSON"
-		if strings.HasPrefix(err.Error(), "json: unknown field") {
-			detail = err.Error()[len("json: "):] + ": a line names its product, quantity and discount_bps only; every price comes from the product master"
+		if msg, ok := strings.CutPrefix(err.Error(), "json: unknown field"); ok {
+			detail = "unknown field" + msg + ": a line names its product, quantity and discount_bps only; every price comes from the product master"
 		}
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, detail)
+		return false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body carries data after the JSON object")
 		return false
 	}
 	return true
 }
 
-// callerOf is the acting member as the verified token states it, for the approval rule.
-func callerOf(r *http.Request) decide.Caller {
+// CallerOf is the acting member as the verified token states it, for the approval rule: its
+// membership, rank, impersonation, and the kinds it may approve (authn.Satisfies, the token's
+// effective permissions). The one reading of the token for Orders' decide rule: the approvals routes
+// use it, and so does the composition root's Home bridge.
+func CallerOf(r *http.Request) decide.Caller {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok || c == nil {
 		return decide.Caller{}
@@ -272,7 +283,7 @@ func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 			return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Quotations.Read)
 		},
 		Read: func(ctx context.Context) (QuotationDto, error) {
-			return readQuotationDto(ctx, a, tid, id, callerOf(r))
+			return readQuotationDto(ctx, a, tid, id, CallerOf(r))
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrQuotationNotFound) },
 		WriteJSON: httpanswer.WriteJSON,

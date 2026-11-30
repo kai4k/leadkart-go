@@ -284,7 +284,7 @@ func handleGetQuotation(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		dto, err := readQuotationDto(r.Context(), a, tid, id, callerOf(r))
+		dto, err := readQuotationDto(r.Context(), a, tid, id, CallerOf(r))
 		switch {
 		case errors.Is(err, query.ErrQuotationNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
@@ -331,7 +331,7 @@ func handleApproveQuotation(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		res, err := a.Commands.ApproveQuotation.Handle(r.Context(), command.ApproveQuotationCommand{
-			TenantID: tid, QuotationID: id, ApprovedByMembership: actor, ApproverRank: callerOf(r).Rank,
+			TenantID: tid, QuotationID: id, ApprovedByMembership: actor, ApproverRank: CallerOf(r).Rank,
 		})
 		switch {
 		case err == nil:

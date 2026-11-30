@@ -93,7 +93,7 @@ func handleRequestDiscountApproval(log *slog.Logger, a app.Application) http.Han
 			return
 		}
 		reqID, err := a.Commands.RequestDiscountApproval.Handle(r.Context(), command.RequestDiscountApprovalCommand{
-			TenantID: tid, QuotationID: id, Requester: callerOf(r), Reason: req.Reason,
+			TenantID: tid, QuotationID: id, Requester: CallerOf(r), Reason: req.Reason,
 		})
 		if err != nil {
 			mapApproval(w, log, r, err, "request discount approval")
@@ -117,7 +117,7 @@ func handlePostWriteOff(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		res, err := a.Commands.PostWriteOff.Handle(r.Context(), command.PostWriteOffCommand{
-			TenantID: tid, OrderID: orderID, AmountPaise: req.AmountPaise, Reason: req.Reason, PostedBy: callerOf(r),
+			TenantID: tid, OrderID: orderID, AmountPaise: req.AmountPaise, Reason: req.Reason, PostedBy: CallerOf(r),
 		})
 		if err != nil {
 			mapApproval(w, log, r, err, "post write-off")
@@ -210,7 +210,7 @@ func handleListApprovals(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		page, err := a.Queries.ListApprovals.Handle(r.Context(), query.ListApprovalsQuery{
-			TenantID: tid, Caller: callerOf(r), Box: box, Kind: kind, Cursor: cursor, PageSize: size,
+			TenantID: tid, Caller: CallerOf(r), Box: box, Kind: kind, Cursor: cursor, PageSize: size,
 		})
 		if err != nil {
 			internal(w, log, r, "list approvals", err)
@@ -226,7 +226,7 @@ func handleListApprovals(log *slog.Logger, a app.Application) http.Handler {
 
 // readApprovalDto is the single read shared by GET approvals/{id} and the decide answers.
 func readApprovalDto(r *http.Request, a app.Application, tid tenant.ID, id approval.ID) (ApprovalDto, error) {
-	v, err := a.Queries.GetApproval.Handle(r.Context(), query.GetApprovalQuery{TenantID: tid, ID: id, Caller: callerOf(r)})
+	v, err := a.Queries.GetApproval.Handle(r.Context(), query.GetApprovalQuery{TenantID: tid, ID: id, Caller: CallerOf(r)})
 	if err != nil {
 		return ApprovalDto{}, err
 	}
@@ -274,7 +274,7 @@ func handleDecideApproval(log *slog.Logger, a app.Application, action command.De
 			reason = req.Reason
 		}
 		err := a.Commands.DecideApproval.Handle(r.Context(), command.DecideApprovalCommand{
-			TenantID: tid, RequestID: id, Action: action, Reason: reason, Caller: callerOf(r),
+			TenantID: tid, RequestID: id, Action: action, Reason: reason, Caller: CallerOf(r),
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[ApprovalDto]{
 			Log: log, What: "orders: read approval after " + string(action), Status: http.StatusOK, Err: err,

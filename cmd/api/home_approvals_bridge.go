@@ -21,13 +21,12 @@ import (
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	ordersdecide "github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
 // ordersApprovalWindow is how many of each kind's oldest pending requests the Home reads: the
@@ -46,31 +45,12 @@ type homeApprovals struct {
 func (a homeApprovals) For(r *http.Request) homefacts.ApprovalQueue {
 	return approverQueue{
 		queue: a.queue, orders: a.orders, names: a.names,
-		actor: authn.AuthorityFrom(r.Context()), caller: ordersCaller(r),
+		// the caller as Orders' decide rule reads it: the orders port's one reading of the token
+		actor: authn.AuthorityFrom(r.Context()), caller: ordersports.CallerOf(r),
 	}
 }
 
 var _ homeports.ApprovalsFor = homeApprovals{}.For
-
-// ordersCaller is the caller as Orders' decide rule reads it (the orders port's own reading of the
-// token, restated here because the Home may not import that port).
-func ordersCaller(r *http.Request) ordersdecide.Caller {
-	c, ok := authn.ClaimsFromContext(r.Context())
-	if !ok || c == nil {
-		return ordersdecide.Caller{}
-	}
-	ctx := r.Context()
-	p := permission.IdentityPermissions.Orders
-	return ordersdecide.Caller{
-		MembershipID: membership.ID(c.MembershipID), Rank: c.Rank, Impersonating: c.IsImpersonation(),
-		MayApprove: func(k approval.Kind) bool {
-			if k == approval.KindDiscount {
-				return authn.Satisfies(ctx, p.Discounts.Approve)
-			}
-			return authn.Satisfies(ctx, p.WriteOffs.Approve)
-		},
-	}
-}
 
 // approverQueue is one caller's queue.
 type approverQueue struct {
