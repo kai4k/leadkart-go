@@ -61,7 +61,7 @@ type world struct {
 	orders    *ordertest.FakeRepository
 	approvals *approvaltest.FakeRepository
 	writeOffs *writeofftest.FakeRepository
-	numbers  *documentnumbertest.FakeAllocator
+	numbers   *documentnumbertest.FakeAllocator
 	catalog   *quotationtest.FakeCatalog
 	policy    quotationtest.Policy
 	team      fakeTeam

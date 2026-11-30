@@ -33,7 +33,8 @@ func ordersSampleItems(t *testing.T, f e2eFixture, tok string) []ordersports.Quo
 	return []ordersports.QuotationLineRequest{{ProductID: f.seedPricedProduct(t, tenantOfToken(t, tok), 10000, 9000), Quantity: 10}}
 }
 
-// seedPricedProduct inserts a product with the given list rate and one empty batch printing mrp.
+// seedPricedProduct inserts a product with the given list rate and one sellable batch printing mrp (the
+// quotation's MRP is the lowest among the batches that can ship).
 func (f e2eFixture) seedPricedProduct(t *testing.T, tenantID string, mrp, listRate int64) string {
 	t.Helper()
 	id, batch := uuid.NewString(), uuid.NewString()
@@ -46,7 +47,7 @@ VALUES ($1, $2, $3, 'Paracetamol 500mg', 'Tablet', '10', '30049099', 1200, $4, n
 		_, err := tx.Exec(ctx, `
 INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
        manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at)
-VALUES ($1, $2, $3, $4, current_date - 30, (date_trunc('month', current_date) + interval '13 months' - interval '1 day')::date, 'Acme', 'ML-1', $5, 5000, 0, now(), now())`,
+VALUES ($1, $2, $3, $4, current_date - 30, (date_trunc('month', current_date) + interval '13 months' - interval '1 day')::date, 'Acme', 'ML-1', $5, 5000, 1000, now(), now())`,
 			batch, id, tenantID, "LOT-"+batch[:8], mrp)
 		return err
 	})

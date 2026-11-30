@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 
 	"github.com/google/uuid"
@@ -45,7 +47,7 @@ var (
 )
 
 // ProductPrices satisfies [query.ProductPriceReader]: one statement for every product of a quote.
-func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.ProductPrice, error) {
+func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string, minSellable time.Time) ([]query.ProductPrice, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -60,7 +62,7 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 	}
 	var out []query.ProductPrice
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListProductPrices(ctx, db.ListProductPricesParams{TenantID: tid, Ids: pids})
+		rows, qerr := r.q.WithTx(tx).ListProductPrices(ctx, db.ListProductPricesParams{TenantID: tid, Ids: pids, MinSellable: pgconv.PgDate(minSellable)})
 		if qerr != nil {
 			return fmt.Errorf("product reader: prices: %w", qerr)
 		}

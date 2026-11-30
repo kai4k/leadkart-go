@@ -1326,7 +1326,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	team := newProductionHierarchyReader(tx)
 
 	// Price integrity: every price on a quotation line comes from Inventory's product master.
-	prices := bridges.CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx))}
+	prices := bridges.CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx),
+		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now))}
 	policy := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	approvals := ordersadapters.NewApprovalRepository(pool, tx)
 	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)

@@ -204,18 +204,22 @@ LIMIT  sqlc.arg('limit');
 -- name: ListProductPrices :many
 -- What the product master says each product sells for, for Orders' quotation pricing (price
 -- integrity: a quotation line's prices come from here, never from the caller). One statement for
--- the whole quote. mrp_paise is the MRP of the product's newest batch (by manufacture date), 0 when
--- it has none; the lateral reads one product's batches through idx_batches_product.
+-- the whole quote. mrp_paise is the LOWEST printed MRP among the product's sellable batches — the
+-- batches FEFO may allocate: free units (on hand less reserved less quarantined) and an expiry on
+-- or after min_sellable, the one expiry bound (common/expiry.MinSellableExpiry) — so a rate that
+-- passes "sale <= MRP" here is at most the MRP of any pack that can ship (DPCO). 0 when the product
+-- has no sellable batch. The lateral is one product's batches through idx_batches_product
+-- (product_id, then expiry_date bounded below by min_sellable); MIN needs no order.
 SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
        COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise
 FROM   inventory.products p
 LEFT   JOIN LATERAL (
-           SELECT nb.mrp_paise
-           FROM   inventory.batches nb
-           WHERE  nb.tenant_id  = p.tenant_id
-           AND    nb.product_id = p.id
-           ORDER  BY nb.manufacture_date DESC, nb.created_at DESC, nb.id DESC
-           LIMIT  1
+           SELECT min(sb.mrp_paise) AS mrp_paise
+           FROM   inventory.batches sb
+           WHERE  sb.tenant_id   = p.tenant_id
+           AND    sb.product_id  = p.id
+           AND    sb.expiry_date >= sqlc.arg('min_sellable')::date
+           AND    sb.quantity_on_hand - sb.quantity_reserved - sb.quantity_quarantined > 0
        ) b ON true
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
 AND    p.id = ANY(sqlc.arg('ids')::uuid[]);

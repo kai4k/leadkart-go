@@ -65,11 +65,17 @@ func (r *stockRig) product(t *testing.T, spec product.Spec) product.ID {
 // which reserved are held for orders and quarantined are set apart.
 func (r *stockRig) batch(t *testing.T, productID product.ID, expiry time.Time, onHand, reserved, quarantined int64) {
 	t.Helper()
+	r.batchAt(t, productID, expiry, 25000, onHand, reserved, quarantined)
+}
+
+// batchAt is [stockRig.batch] with a printed MRP.
+func (r *stockRig) batchAt(t *testing.T, productID product.ID, expiry time.Time, mrpPaise, onHand, reserved, quarantined int64) {
+	t.Helper()
 	b, err := batch.New(batch.ID(ids.NewV7().String()), productID, r.tid, r.actor, batch.Spec{
 		BatchNumber:      "LOT-" + ids.NewV7().String()[24:],
 		ManufactureDate:  time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 		ExpiryDate:       expiry,
-		ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1", MRPPaise: 25000, PurchasePricePaise: 18000,
+		ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1", MRPPaise: mrpPaise, PurchasePricePaise: min(18000, mrpPaise),
 	}, fixedNow)
 	require.NoError(t, err)
 	if onHand > 0 {

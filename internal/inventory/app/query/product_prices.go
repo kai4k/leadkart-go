@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 )
 
 // MaxPricedProducts bounds one price read (a quotation's distinct products).
@@ -17,29 +19,34 @@ type ProductPrice struct {
 	SKU       string
 	Name      string
 	Active    bool
-	// MrpPaise is the MRP of the newest live batch; 0 when the product has none.
+	// MrpPaise is the lowest printed MRP among the product's sellable batches (free units, an
+	// expiry the company may still sell): the batches FEFO may allocate, so a rate at most this
+	// MRP is at most the MRP of any pack that can ship (DPCO). 0 when the product has none.
 	MrpPaise             int64
 	DefaultSaleRatePaise int64
 	GstRateBps           int32
 }
 
-// ProductPriceReader reads the prices of a set of products in one statement.
+// ProductPriceReader reads the prices of a set of products in one statement; minSellable is the
+// one expiry bound (a batch is sellable exactly when its expiry is on or after it).
 type ProductPriceReader interface {
-	ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string) ([]ProductPrice, error)
+	ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string, minSellable time.Time) ([]ProductPrice, error)
 }
 
 // ProductPricesHandler answers Orders' pricing question: the composition root binds Orders'
 // catalogue port to it, so every price on a quotation line comes from the product master.
 type ProductPricesHandler struct {
 	reader ProductPriceReader
+	window sellability.Resolver
 }
 
-// NewProductPricesHandler wires the handler.
-func NewProductPricesHandler(reader ProductPriceReader) ProductPricesHandler {
+// NewProductPricesHandler wires the handler. window resolves the company's expiry bound, the same
+// one FEFO allocation applies.
+func NewProductPricesHandler(reader ProductPriceReader, window sellability.Resolver) ProductPricesHandler {
 	if reader == nil {
 		panic("query: NewProductPricesHandler reader required")
 	}
-	return ProductPricesHandler{reader: reader}
+	return ProductPricesHandler{reader: reader, window: window}
 }
 
 // ProductPricesQuery names the products to price.
@@ -60,7 +67,11 @@ func (h ProductPricesHandler) Handle(ctx context.Context, q ProductPricesQuery) 
 	if len(q.ProductIDs) == 0 {
 		return out, nil
 	}
-	rows, err := h.reader.ProductPrices(ctx, q.TenantID, q.ProductIDs)
+	w, err := h.window.Resolve(ctx, q.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("product prices: %w", err)
+	}
+	rows, err := h.reader.ProductPrices(ctx, q.TenantID, q.ProductIDs, w.MinSellable)
 	if err != nil {
 		return nil, fmt.Errorf("product prices: %w", err)
 	}

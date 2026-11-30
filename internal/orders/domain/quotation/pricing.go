@@ -41,7 +41,8 @@ type CatalogPrice struct {
 	SKU       string
 	Name      string
 	Active    bool
-	// MrpPaise is the printed MRP the product sells under (its newest batch); 0 when no batch exists.
+	// MrpPaise is the lowest printed MRP among the product's sellable batches (the batches stock can
+	// be allocated from); 0 when it has none. Allocation re-checks each batch's MRP (DPCO).
 	MrpPaise int64
 	// DefaultSaleRatePaise is the product's list rate (PTR); 0 when the company has not set one.
 	DefaultSaleRatePaise int64
