@@ -68,7 +68,7 @@ func (s server) postReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	receivedOn, ok := dateField(w, "received_on", req.ReceivedOn)
-	if !ok {
+	if !ok || !s.notAfterToday(w, "received_on", receivedOn) {
 		return
 	}
 	lines, ok := receiptLines(w, req.Lines)

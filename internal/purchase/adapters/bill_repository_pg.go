@@ -54,7 +54,7 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 		if err != nil {
 			return err
 		}
-		lines, err := mustJSON(b.Lines())
+		lines, err := marshalJSON(b.Lines())
 		if err != nil {
 			return err
 		}

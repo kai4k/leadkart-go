@@ -8,6 +8,7 @@ const (
 	errCodeInvalidCursor    = "invalid_cursor"
 	errCodeInvalidFilter    = "invalid_filter"
 	errCodeInvalidDate      = "invalid_date"
+	errCodeDateInFuture     = "date_in_future"
 	errCodeDirectNotAllowed = "direct_receipt_not_allowed"
 	errCodeForbidden        = "forbidden"
 	errCodeUnauthenticated  = "unauthenticated"

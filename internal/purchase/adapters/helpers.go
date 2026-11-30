@@ -93,8 +93,8 @@ func toAny[E any](evs []E) []any { // arch-test:bare-any-generic — a slice wid
 	return out
 }
 
-// mustJSON marshals a document's lines. The inputs are plain structs, so a failure is a programmer error.
-func mustJSON(v any) ([]byte, error) {
+// marshalJSON marshals a document's lines for a jsonb column; a failure is returned, never a panic.
+func marshalJSON(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("purchase adapters: marshal: %w", err)

@@ -49,7 +49,7 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 		if err != nil {
 			return err
 		}
-		allocs, err := mustJSON(p.Allocations())
+		allocs, err := marshalJSON(p.Allocations())
 		if err != nil {
 			return err
 		}
@@ -98,7 +98,7 @@ func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
-			allocs, perr := mustJSON(p.Allocations())
+			allocs, perr := marshalJSON(p.Allocations())
 			if perr != nil {
 				return perr
 			}

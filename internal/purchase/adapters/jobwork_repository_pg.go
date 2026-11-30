@@ -49,11 +49,11 @@ func (r *JobWorkRepository) Add(ctx context.Context, c *jobwork.Challan) error {
 		if err != nil {
 			return err
 		}
-		lines, err := mustJSON(c.Lines())
+		lines, err := marshalJSON(c.Lines())
 		if err != nil {
 			return err
 		}
-		receipts, err := mustJSON(c.Receipts())
+		receipts, err := marshalJSON(c.Receipts())
 		if err != nil {
 			return err
 		}
@@ -103,11 +103,11 @@ func (r *JobWorkRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, c *jobwork.Challan) error {
-			lines, perr := mustJSON(c.Lines())
+			lines, perr := marshalJSON(c.Lines())
 			if perr != nil {
 				return perr
 			}
-			receipts, perr := mustJSON(c.Receipts())
+			receipts, perr := marshalJSON(c.Receipts())
 			if perr != nil {
 				return perr
 			}

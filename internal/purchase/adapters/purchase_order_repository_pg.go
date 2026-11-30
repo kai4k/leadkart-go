@@ -49,7 +49,7 @@ func (r *PurchaseOrderRepository) Add(ctx context.Context, po *purchaseorder.Pur
 		if err != nil {
 			return err
 		}
-		lines, err := mustJSON(po.Lines())
+		lines, err := marshalJSON(po.Lines())
 		if err != nil {
 			return err
 		}
@@ -103,7 +103,7 @@ func (r *PurchaseOrderRepository) UpdateByID(ctx context.Context, tenantID tenan
 			if perr != nil {
 				return perr
 			}
-			lines, perr := mustJSON(po.Lines())
+			lines, perr := marshalJSON(po.Lines())
 			if perr != nil {
 				return perr
 			}

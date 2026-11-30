@@ -52,7 +52,7 @@ func (s server) sendJobWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	date, ok := dateField(w, "challan_date", req.ChallanDate)
-	if !ok {
+	if !ok || !s.notAfterToday(w, "challan_date", date) {
 		return
 	}
 	lines := make([]command.JobWorkLine, 0, len(req.Lines))
@@ -99,7 +99,7 @@ func (s server) receiveJobWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	on, ok := dateField(w, "received_on", req.ReceivedOn)
-	if !ok {
+	if !ok || !s.notAfterToday(w, "received_on", on) {
 		return
 	}
 	var jwDate time.Time

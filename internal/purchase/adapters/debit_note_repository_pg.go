@@ -58,7 +58,7 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 			}
 			billID = pgconv.PgUUID(b)
 		}
-		lines, err := mustJSON(d.Lines())
+		lines, err := marshalJSON(d.Lines())
 		if err != nil {
 			return err
 		}

@@ -58,7 +58,7 @@ func (r *GoodsReceiptRepository) Add(ctx context.Context, g *goodsreceipt.GoodsR
 			}
 			po = pgconv.PgUUID(pid)
 		}
-		lines, err := mustJSON(g.Lines())
+		lines, err := marshalJSON(g.Lines())
 		if err != nil {
 			return err
 		}
@@ -210,7 +210,7 @@ func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, g *goodsreceipt.GoodsReceipt) error {
-			lines, perr := mustJSON(g.Lines())
+			lines, perr := marshalJSON(g.Lines())
 			if perr != nil {
 				return perr
 			}

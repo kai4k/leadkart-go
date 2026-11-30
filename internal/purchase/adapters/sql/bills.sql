@@ -120,7 +120,8 @@ SELECT kind, doc_id, number_seq, doc_date, debit_paise, credit_paise, created_at
     FROM   purchase.supplier_payments p
     WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')
     UNION ALL
-    SELECT 'debit_note'::text, d.id, d.number_seq, d.created_at::date, d.amount_paise, 0::bigint, d.created_at
+    -- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
+    SELECT 'debit_note'::text, d.id, d.number_seq, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
     FROM   purchase.debit_notes d
     WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
 ) AS ledger
@@ -129,8 +130,12 @@ ORDER  BY created_at DESC, doc_id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: SupplierBalance :one
--- What the company owes one supplier: the outstanding amount of its bills less the advances paid on account.
+-- What the company owes one supplier: the outstanding amount of its bills, and what stands to the company's
+-- credit: the advances paid on account plus the debit notes that lowered no bill (the statement lists both,
+-- so the two always agree).
 SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
                   WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')), 0))::bigint AS outstanding_paise,
        (coalesce((SELECT sum(p.on_account_paise) FROM purchase.supplier_payments p
-                  WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')), 0))::bigint AS on_account_paise;
+                  WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')), 0)
+        + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
+                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL), 0))::bigint AS on_account_paise;

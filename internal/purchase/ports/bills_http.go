@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -52,7 +54,7 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	billDate, ok := dateField(w, "bill_date", req.BillDate)
-	if !ok {
+	if !ok || !s.notAfterToday(w, "bill_date", billDate) {
 		return
 	}
 	itc := true
@@ -129,17 +131,27 @@ func (s server) listBills(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, listOf(page, billRowDto))
 }
 
-// istZone is the business day of an Indian company: payables age by days past due on the IST calendar.
-var istZone = time.FixedZone("IST", 5*3600+30*60)
+// businessToday is the business day of now: the date at the market default offset of the company policy
+// (commercepolicy's defaults, the one source of that number; IST for an Indian company).
+func businessToday(now time.Time) time.Time {
+	return expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
+}
 
-// today is the day the payables are aged at: today on the IST calendar, as a date, or the date the
-// caller passes as ?as_of= (a date).
+// today is the day the payables are aged at: the business day, or the date the caller passes as ?as_of=.
 func (s server) today(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
 	raw := r.URL.Query().Get("as_of")
 	if raw == "" {
-		n := s.a.Now().In(istZone)
-		return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC), true
+		return businessToday(s.a.Now()), true
 	}
 	d, ok := dateField(w, "as_of", raw)
 	return d, ok && !d.IsZero()
+}
+
+// notAfterToday refuses a document date after the business day (PUR-M6): 422 date_in_future.
+func (s server) notAfterToday(w http.ResponseWriter, field string, d time.Time) bool {
+	if d.After(businessToday(s.a.Now())) {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeDateInFuture, map[string][]string{field: {"after today"}})
+		return false
+	}
+	return true
 }

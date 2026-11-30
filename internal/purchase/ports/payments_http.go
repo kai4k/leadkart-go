@@ -41,7 +41,7 @@ func (s server) recordPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	paidOn, ok := dateField(w, "paid_on", req.PaidOn)
-	if !ok {
+	if !ok || !s.notAfterToday(w, "paid_on", paidOn) {
 		return
 	}
 	allocs := make([]payment.Allocation, 0, len(req.Allocations))
