@@ -47,7 +47,8 @@ type CreateQuotationResponse struct {
 type ReviseQuotationRequest struct {
 	Items []LineItemDto `json:"items"`
 	Note  string        `json:"note,omitzero"`
-	// CreditTermsDays replaces the credit terms the quotation asks for; absent keeps them.
+	// CreditTermsDays is the credit terms the revision asks for: a revision is whole, so absent goes back
+	// to the customer's standard terms.
 	CreditTermsDays *int `json:"credit_terms_days,omitzero"`
 }
 
@@ -116,10 +117,11 @@ type OrderDto struct {
 	CreditWarnings  []string           `json:"credit_warnings,omitzero"`
 }
 
-// CreditOverrideDto records a confirm past a credit hold.
+// CreditOverrideDto records a confirm past a credit hold: who, why and when.
 type CreditOverrideDto struct {
-	Reason string    `json:"reason"`
-	At     time.Time `json:"at"`
+	ByMembershipID string    `json:"by_membership_id"`
+	Reason         string    `json:"reason"`
+	At             time.Time `json:"at"`
 }
 
 // ConfirmOrderRequest is the optional body of POST /orders/orders/{id}/confirm.

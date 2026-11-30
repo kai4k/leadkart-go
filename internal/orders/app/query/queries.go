@@ -70,6 +70,7 @@ type OrderView struct {
 	// CreditTermsDays is the credit terms the order was confirmed under (nil before confirm);
 	// CreditOverrideReason / CreditOverrideAt are set when it was confirmed past a credit hold.
 	CreditTermsDays      *int
+	CreditOverrideBy     string
 	CreditOverrideReason string
 	CreditOverrideAt     *time.Time
 }
@@ -361,9 +362,10 @@ func (h ListPaymentsByOrderHandler) Handle(ctx context.Context, q ListPaymentsBy
 // OrderViewOf maps an Order aggregate to its read model. The list readers use
 // it too, so the list and the single read can never disagree on a field.
 func OrderViewOf(o *order.Order) OrderView {
-	_, overrideReason, overrideAt := o.CreditOverride()
+	overrideBy, overrideReason, overrideAt := o.CreditOverride()
 	return OrderView{
 		CreditTermsDays:      o.CreditTermsDays(),
+		CreditOverrideBy:     overrideBy.String(),
 		CreditOverrideReason: overrideReason,
 		CreditOverrideAt:     overrideAt,
 		ID:                   o.ID().String(),

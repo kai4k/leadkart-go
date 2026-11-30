@@ -9955,9 +9955,10 @@ components:
         credit_terms_days:   { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the order was confirmed under; the invoice copies them. Absent before confirm.' }
         credit_override:
           type: object
-          description: 'Set when the order was confirmed past a credit hold.'
-          required: [reason, at]
+          description: 'Set when the order was confirmed past a credit hold: who, why and when.'
+          required: [by_membership_id, reason, at]
           properties:
+            by_membership_id: { type: string, format: uuid }
             reason: { type: string }
             at: { type: string, format: date-time }
         credit_warnings:
