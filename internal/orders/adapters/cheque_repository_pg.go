@@ -518,7 +518,7 @@ func (r *ChequeRepository) ListCheques(ctx context.Context, tenantID tenant.ID, 
 
 // listChequeRows reads one page: oldest date first, or newest first for a history list (one state).
 func listChequeRows(ctx context.Context, q *db.Queries, f query.ChequeFilter, p db.ListChequesPageParams) ([]db.OrdersCheque, error) {
-	if f.Newest && f.State != "" {
+	if f.Newest { // a history list always names its state
 		rows, err := q.ListChequesPageNewest(ctx, db.ListChequesPageNewestParams{
 			TenantID: p.TenantID, State: p.State, CustomerLeadID: p.CustomerLeadID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds,
 			HasCursor: p.HasCursor, CursorDate: p.CursorDate, CursorID: p.CursorID, RowLimit: p.RowLimit,
