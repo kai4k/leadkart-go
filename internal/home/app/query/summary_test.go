@@ -151,6 +151,7 @@ func (f *fakeTargets) ToSet(_ context.Context, _ tenancy.ID, reach leadscope.Rea
 type leadNames = map[string]leadcontact.Contact
 
 type fakeLeads struct {
+	mu    sync.Mutex // parallel subtests may share one fake
 	names map[string]leadcontact.Contact
 	calls atomic.Int32
 	asked []string
@@ -158,6 +159,8 @@ type fakeLeads struct {
 
 func (f *fakeLeads) Contacts(_ context.Context, _ tenancy.ID, ids []string) (map[string]leadcontact.Contact, error) {
 	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.asked = ids
 	return f.names, nil
 }
