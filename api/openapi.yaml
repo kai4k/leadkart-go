@@ -7913,7 +7913,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`po_not_receivable`, `over_receipt` (accepted units above the order, or free units above the scheme), `batch_mismatch` (the batch exists with another expiry or MRP), `batch_expired`, `batch_conflict` (another receipt created the same new batch at the same moment: post again), `insufficient_material_stock`, `duplicate_receipt` (this challan's line is already booked; `existing_number` names the receipt)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`po_not_receivable`, `over_receipt` (accepted units above the order plus the company's `purchase.over_receipt_bps` allowance, default 0, or free units above the scheme), `batch_mismatch` (the batch exists with another expiry or MRP), `batch_expired`, `batch_conflict` (another receipt created the same new batch at the same moment: post again), `insufficient_material_stock`, `duplicate_receipt` (this challan's line is already booked; `existing_number` names the receipt)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `licence_required`, `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -7982,7 +7982,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`duplicate_bill`, `over_billed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise` and `computed_total_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `company_state_unknown` (set the company GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `company_state_unknown` (set the company GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -8986,7 +8986,7 @@ components:
       description: |
         A company's commerce policy, grouped as the PATCH `changes` are. Integer
         money is paise; `*_bps` are basis points (500 is 5%). Dates are `YYYY-MM-DD`.
-      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule, targets, approvals]
+      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule, targets, approvals, purchase]
       properties:
         expiry:
           type: object
@@ -9087,6 +9087,14 @@ components:
           properties:
             discount_limit_bps: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
             write_off_limit_paise: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
+        purchase:
+          type: object
+          description: 'PUR-M4: how far a supplier''s goods and documents may stray from the order before Purchase holds or refuses them. PATCH keys `purchase.<name>` (`company_settings.manage`).'
+          required: [over_receipt_bps, rate_tolerance_bps, invoice_total_tolerance_paise]
+          properties:
+            over_receipt_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Accepted units a goods receipt may take in above the ordered quantity, in basis points of it (default 0: none). Beyond it: 409 `over_receipt`.' }
+            rate_tolerance_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Variance of a billed rate against its reference rate (the order''s, else the receipt''s) a bill accepts without review (default 200 = 2%).' }
+            invoice_total_tolerance_paise: { type: integer, format: int64, minimum: 0, maximum: 10000, description: 'How far the supplier''s invoice total may be from the lines and their tax; the difference is the bill''s round-off line (default 100 = one rupee). Beyond it: 422 `invoice_total_mismatch`.' }
 
     CompanyApprovalTierLimits:
       type: object
@@ -12946,8 +12954,11 @@ components:
           minimum: 0
           description: |
             The total printed on the supplier's invoice. The lines and their tax (each head on its own) must
-            come within one rupee of it; the difference is `round_off_paise` and the bill owes exactly this
-            total. Beyond a rupee: 422 `invoice_total_mismatch` with `invoice_total_paise` and `computed_total_paise`.
+            come within the company's `purchase.invoice_total_tolerance_paise` of it (commerce policy, default
+            100 = one rupee, at most 10000); the difference is `round_off_paise` and the bill owes exactly this
+            total. Beyond it: 422 `invoice_total_mismatch` with `invoice_total_paise`, `computed_total_paise`
+            and `tolerance_paise`. A rate further than `purchase.rate_tolerance_bps` (default 200) from its
+            reference rate holds the bill for review.
         lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/PurchaseBillLineRequest' } }
 
     PurchaseBillLine:

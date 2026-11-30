@@ -28,9 +28,9 @@ func input(terms bill.Terms, total int64, lines ...bill.LineInput) bill.NewInput
 }
 
 var (
-	inState      = bill.Terms{SupplierState: "29", CompanyState: "29", SupplierRegistered: true, TaxOf: taxOf("29", "29"), PaymentTermsDays: 30, RateToleranceBps: 200}
-	otherState   = bill.Terms{SupplierState: "06", CompanyState: "29", SupplierRegistered: true, TaxOf: taxOf("06", "29"), PaymentTermsDays: 30, RateToleranceBps: 200}
-	unregistered = bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, RateToleranceBps: 200}
+	inState      = bill.Terms{SupplierState: "29", CompanyState: "29", SupplierRegistered: true, TaxOf: taxOf("29", "29"), PaymentTermsDays: 30, RateToleranceBps: 200, InvoiceTotalTolerancePaise: 100}
+	otherState   = bill.Terms{SupplierState: "06", CompanyState: "29", SupplierRegistered: true, TaxOf: taxOf("06", "29"), PaymentTermsDays: 30, RateToleranceBps: 200, InvoiceTotalTolerancePaise: 100}
+	unregistered = bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, RateToleranceBps: 200, InvoiceTotalTolerancePaise: 100}
 )
 
 // taxOf is the rule the app layer injects: common/gsttax for the two states.
@@ -113,6 +113,24 @@ func TestNew_InvoiceTotalAndRoundOff(t *testing.T) {
 	require.ErrorAs(t, err, &mm)
 	require.EqualValues(t, 2700, mm.InvoiceTotalPaise)
 	require.EqualValues(t, 2506, mm.ComputedTotalPaise)
+	require.EqualValues(t, 100, mm.TolerancePaise)
+
+	// PUR-M4: the tolerance is the company's: ₹2 lets 2700 through, 0 asks for the exact figure
+	wide := inState
+	wide.InvoiceTotalTolerancePaise = 200
+	b, err = bill.New(input(wide, 2700, l))
+	require.NoError(t, err)
+	require.EqualValues(t, 194, b.RoundOff())
+	exact := inState
+	exact.InvoiceTotalTolerancePaise = 0
+	_, err = bill.New(input(exact, 2500, l))
+	require.ErrorIs(t, err, bill.ErrTotalMismatch)
+	_, err = bill.New(input(exact, 2506, l))
+	require.NoError(t, err)
+	tooWide := inState
+	tooWide.InvoiceTotalTolerancePaise = bill.MaxRoundOffPaise + 1
+	_, err = bill.New(input(tooWide, 2506, l))
+	require.ErrorIs(t, err, bill.ErrInvalid)
 }
 
 func TestNew_RateVarianceHoldsTheBill(t *testing.T) {

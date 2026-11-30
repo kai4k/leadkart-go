@@ -108,6 +108,10 @@ var registry = []Setting{
 
 	{Key: "drug_schedule.mode", TaxManage: true, Kind: KindEnum, Options: []string{DrugScheduleOff, DrugScheduleOptional, DrugScheduleRequired}, ptr: func(p *Policy) any { return &p.DrugSchedule.Mode }},
 
+	{Key: "purchase.over_receipt_bps", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.OverReceiptBps }},
+	{Key: "purchase.rate_tolerance_bps", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.RateToleranceBps }},
+	{Key: "purchase.invoice_total_tolerance_paise", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.InvoiceTotalTolerancePaise }},
+
 	{Key: "targets.basis", Kind: KindEnum, Options: []string{TargetsBilled, TargetsBooked}, ptr: func(p *Policy) any { return &p.Targets.Basis }},
 
 	// The approval limits per rank tier (orders.approval_requests). Tiers are monotone (validated);

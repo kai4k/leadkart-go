@@ -198,7 +198,9 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	wrongTotal := int64(225000)
 	wrong.InvoiceTotalPaise = &wrongTotal
 	if st, out = r.post(t, "/bills", wrong); st != http.StatusUnprocessableEntity || codeOf(out) != "invoice_total_mismatch" ||
-		out["invoice_total_paise"].(float64) != 225000 || out["computed_total_paise"].(float64) != 224000 {
+		out["invoice_total_paise"].(float64) != 225000 || out["computed_total_paise"].(float64) != 224000 ||
+		out["tolerance_paise"].(float64) != 100 { // PUR-M4: the company's tolerance (the policy default) is named
+
 		t.Fatalf("invoice total mismatch: %d %v", st, out)
 	}
 	st, out = r.post(t, "/bills", billReq)
