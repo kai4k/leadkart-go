@@ -22,6 +22,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"sync"
@@ -107,7 +108,9 @@ func startHandoverStack(t *testing.T, pool *pgxpool.Pool, running bool) *handove
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_ = forwarder.Run(ctx)
+			if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				t.Logf("forwarder: %v", err)
+			}
 		}()
 		s.stop = func() { cancel(); <-done; _ = forwarder.Close(); s.stop = func() {} }
 	}
