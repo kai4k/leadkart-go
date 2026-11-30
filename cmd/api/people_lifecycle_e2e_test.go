@@ -70,7 +70,10 @@ func TestE2E_LeaverLifecycle_DeactivateNeverBlocksAndOneCallMovesTheReports(t *t
 		ports.CreatePermissionRequestRequest{Permission: p.Crm.Leads.ReadAll, DurationDays: 7, Reason: elevationReason}); r.status != http.StatusCreated {
 		t.Fatalf("the leaver raises a request: %d %s", r.status, r.body)
 	}
+	// the receiver's role is named, not left to createMember's default (LVR-M18): a Sales Executive is
+	// exactly as senior as the reports, so the skip rests on that rule and no other
 	peer := f.createMember(t, owner, "peer")
+	f.assignRole(t, owner.AccessToken, peer.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
 	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken,
 		ports.DeactivateUserRequest{
 			Reason:   "left the company",

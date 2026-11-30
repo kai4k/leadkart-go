@@ -77,7 +77,9 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 	// the flag: a deactivation moves the reports to the team lead (ADR 0077), so the state "reports
 	// to an inactive manager" is what a hand-over leaves when a report cannot move. Name a receiver
 	// who is no more senior than the reports: the call is accepted, each report is skipped and stays.
+	// the receiver's role is named, not left to createMember's default (LVR-M18): as senior as the reports
 	peer := f.createMember(t, owner, "peer")
+	f.assignRole(t, owner.AccessToken, peer.membershipID, execRole)
 	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
 		Reason:   "left",
 		Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},

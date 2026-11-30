@@ -69,13 +69,11 @@ import (
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identityjobs "github.com/leadkart/leadkart-go/internal/identity/app/jobs"
-	identitypermissions "github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -311,21 +309,9 @@ func run(ctx context.Context, stdout *os.File) error {
 	reminderTree := hierarchypg.New(tx, logger, otel.Meter(hierarchypg.MeterName))
 	reminderCustody := crmadapters.NewReminderCustodyPG(pool, tx)
 	crmMembershipCustody := crmsubscribers.NewMembershipCustodySubscriber(crmjobs.NewCustodyRefresher(reminderCustody, reminderTree), logger)
-	// ADR 0077: a deactivation's handover plan moves the leaver's leads, then reports the result.
-	crmAssign := crmcommand.NewAssignLeadHandler(crmLeads, crmadapters.NewAssignmentHistoryRepository(pool, tx), crmReminders, tx, reminderTree, time.Now,
-		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
-	// The receiver is re-checked when the work moves (ADR 0077, LVR-I6): identity answers who may work
-	// leads and tasks now, through the one bridge both modules ask.
-	identityMemberships := adapters.NewMembershipRepository(pool, tx)
-	workPermissions := bridges.WorkPermissions{
-		Memberships: identityMemberships,
-		Resolver:    identitypermissions.NewResolver(identityMemberships, adapters.NewRoleRepository(pool, tx), time.Now),
-	}
-	crmMemberHandover := crmsubscribers.NewMemberHandoverSubscriber(crmcommand.NewMemberHandoverHandler(crmcommand.MemberHandoverDeps{
-		Bulk:  crmcommand.NewBulkAssignLeadsHandler(crmAssign, crmLeads, tx, func() string { return ids.NewV7().String() }),
-		Reads: crmadapters.NewHandoverReadsPG(pool, tx), Reminders: crmReminders, Perms: workPermissions, Team: reminderTree,
-		UoW: tx, Enqueuer: crmadapters.NewOutboxEnqueuer(), Now: time.Now,
-	}), logger)
+	// ADR 0077: a deactivation's handover plan moves the leaver's leads and open tasks, and identity stores
+	// each module's result; the one wiring the wired e2e proves (cmd/internal/bridges, LVR-I12).
+	handover := bridges.NewHandoverSubscribers(pool, tx, reminderTree, logger)
 
 	// Platform subscriber: identity.tenant_registered.v1 → init a zero-balance
 	// LeadCredit row for the new tenant (BRD §6.2). Cross-module consumer of
@@ -356,14 +342,6 @@ func run(ctx context.Context, stdout *os.File) error {
 	tasksMarkOverdue := taskscommand.NewMarkOverdueHandler(tasksRepo, time.Now)
 	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete, logger)
 	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
-	// ADR 0077: a deactivation's handover plan moves the leaver's open tasks, then reports the result.
-	tasksMemberHandover := taskssubscribers.NewMemberHandoverSubscriber(taskscommand.NewMemberHandoverHandler(taskscommand.MemberHandoverDeps{
-		Bulk: taskscommand.NewBulkReassignWorkItemsHandler(
-			taskscommand.NewReassignWorkItemHandler(tasksRepo, bridges.TaskMembers{Directory: reminderTree}, time.Now),
-			tasksRepo, func() string { return ids.NewV7().String() }),
-		Repo: tasksRepo, Reads: tasksadapters.NewHandoverReadsPG(pool, tx), Perms: workPermissions, Team: reminderTree,
-		UoW: tx, Enqueuer: tasksadapters.NewOutboxEnqueuer(), Now: time.Now,
-	}), logger)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
 
@@ -489,13 +467,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	// only"). CRM consumes the Platform lead-purchased event + its own
 	// call-logged event (callback reminders); Platform consumes the
 	// Identity tenant-registered event.
-	handoverStore := adapters.NewMemberHandoverPG(pool, tx)
 	cqrsHandlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, buildEmailSender(logger), logger, time.Now)
-	cqrsHandlers = append(cqrsHandlers, subscribers.HandoverResultHandlers(subscribers.NewHandoverResults(handoverStore, handoverStore, adapters.NewMemberNamesPG(pool, tx), adapters.NewOutboxEnqueuer(), tx, logger))...)
-	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, crmMemberHandover)...)
+	cqrsHandlers = append(cqrsHandlers, subscribers.HandoverResultHandlers(handover.Results)...)
+	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover.CRM)...)
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
 	cqrsHandlers = append(cqrsHandlers, companysettingssubscribers.Handlers(companysettingsTenantRegistered)...)
-	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub, tasksMemberHandover)...)
+	cqrsHandlers = append(cqrsHandlers, taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub, handover.Tasks)...)
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
