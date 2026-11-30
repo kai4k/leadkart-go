@@ -208,6 +208,11 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("post bill: %d %v", st, out)
 	}
 	bill, _ := out["id"].(string)
+	// the receipt names the bill that covers it (bill_receipts, written with the bill)
+	if covering, _ := r.get(t, "/goods-receipts/"+grn)["bills"].([]any); len(covering) != 1 ||
+		covering[0].(map[string]any)["id"] != bill {
+		t.Fatalf("receipt bills %v, want the one bill %s", covering, bill)
+	}
 	b := r.get(t, "/bills/"+bill)
 	if b["igst_paise"].(float64) != 24000 || b["cgst_paise"].(float64) != 0 || b["total_paise"].(float64) != 224000 {
 		t.Fatalf("bill tax: %v", b)

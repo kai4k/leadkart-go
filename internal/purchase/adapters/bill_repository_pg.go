@@ -73,6 +73,22 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 			}
 			return fmt.Errorf("bill repo: insert: %w", err)
 		}
+		// the receipts the bill covers, in the same transaction: a receipt's bills are read by key
+		seen := map[string]bool{}
+		for _, l := range b.Lines() {
+			if seen[l.GRNID] {
+				continue
+			}
+			seen[l.GRNID] = true
+			grn, perr := parseID("goods receipt id", l.GRNID)
+			if perr != nil {
+				return perr
+			}
+			if err := r.q.WithTx(tx).InsertBillReceipt(ctx, db.InsertBillReceiptParams{TenantID: pgconv.PgUUID(tid), GoodsReceiptID: pgconv.PgUUID(grn),
+				BillID: pgconv.PgUUID(id), CreatedAt: pgconv.PgRequiredTimestamp(b.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by)}); err != nil {
+				return fmt.Errorf("bill repo: link receipt: %w", err)
+			}
+		}
 		return drainEvents(ctx, tx, b.TenantID(), toAny(b.PullEvents()))
 	})
 }

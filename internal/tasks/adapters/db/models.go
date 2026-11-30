@@ -1174,6 +1174,15 @@ type PurchaseBill struct {
 	CreatedByMembershipID          pgtype.UUID
 }
 
+// The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
+type PurchaseBillReceipt struct {
+	TenantID              pgtype.UUID
+	GoodsReceiptID        pgtype.UUID
+	BillID                pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 type PurchaseDebitNote struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID

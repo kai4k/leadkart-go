@@ -33,7 +33,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		for _, table := range []string{"purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
+		for _, table := range []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
 			_, _ = owner.Exec(done, `DELETE FROM purchase.`+table+` WHERE tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`)
 			_, _ = owner.Exec(done, `ANALYZE purchase.`+table)
 		}
@@ -68,6 +68,9 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		          '[]'::jsonb, 100, 0, 0, 0, 100, CASE WHEN g % 10 = 0 THEN 100 ELSE 0 END, 0, CASE WHEN g % 10 = 0 THEN 0 ELSE 100 END, 0,
 		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
+		`INSERT INTO purchase.bill_receipts (tenant_id, goods_receipt_id, bill_id, created_at, created_by_membership_id)
+		   SELECT b.tenant_id, md5('grn' || (b.number_seq % 9000))::uuid, b.id, b.created_at, b.created_by_membership_id
+		   FROM purchase.bills b WHERE b.tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`,
 		`INSERT INTO purchase.item_last_purchases (tenant_id, kind, item_id, supplier_id, rate_paise, received_on, goods_receipt_id, version, updated_at, created_by_membership_id)
 		   SELECT md5('pk' || (g % 5))::uuid, 'product', md5('item' || g)::uuid, md5('sup' || (1 + g % 200))::uuid, 100, current_date,
 		          gen_random_uuid(), 0, now(), gen_random_uuid()
@@ -89,12 +92,12 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		_, err = owner.Exec(ctx, s)
 		require.NoError(t, err)
 	}
-	for _, table := range []string{"purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
+	for _, table := range []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
 		_, err = owner.Exec(ctx, `ANALYZE purchase.`+table)
 		require.NoError(t, err)
 	}
-	var tid, sup, item string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid::text, md5('sup5')::uuid::text, md5('item5')::uuid::text`).Scan(&tid, &sup, &item))
+	var tid, sup, item, grn string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid::text, md5('sup5')::uuid::text, md5('item5')::uuid::text, md5('grn5')::uuid::text`).Scan(&tid, &sup, &item, &grn))
 	farFuture := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 	maxID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
@@ -154,6 +157,10 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		// company's receipt history)
 		{"sql/summary.sql", "LastPurchasesOfItems", map[string]any{"tenant_id": tid, "kind": "product", "item_ids": []string{item}},
 			[]string{"item_last_purchases_pkey"}, nil},
+		// the bills of a receipt (the receipt's detail): the link table by its key, each bill by its own; never the
+		// company's bills (the jsonb probe it replaces could not use its GIN index under row-level security)
+		{"sql/bills.sql", "BillsOfReceipt", map[string]any{"tenant_id": tid, "grn_id": grn, "row_limit": 50},
+			[]string{"bill_receipts_pkey", "bills_pkey"}, nil},
 		// PUR-I24: the search box. A supplier name is an index range over name_key (RLS lets plain comparisons
 		// use an index); the named suppliers' documents then come through each list's (tenant, supplier) index
 		// under a custom plan; a document number is its (tenant, number) key.

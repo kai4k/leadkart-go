@@ -132,9 +132,13 @@ func (r ReceiptReader) BillsOf(ctx context.Context, tenantID tenant.ID, receiptI
 	if err != nil {
 		return nil, err
 	}
+	rid, err := optUUID(receiptID)
+	if err != nil {
+		return nil, err
+	}
 	var out []query.LinkedDoc
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		rows, qerr := q.BillsOfReceipt(ctx, db.BillsOfReceiptParams{TenantID: tid, GrnID: receiptID, RowLimit: 50})
+		rows, qerr := q.BillsOfReceipt(ctx, db.BillsOfReceiptParams{TenantID: tid, GrnID: rid, RowLimit: 50})
 		for _, x := range rows {
 			out = append(out, query.LinkedDoc{Kind: "bill", ID: idStr(x.ID), Number: x.NumberSeq, Label: x.InvoiceNo})
 		}
