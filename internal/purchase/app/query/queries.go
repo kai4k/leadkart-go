@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -27,6 +28,10 @@ var ErrInvalidFilter = errors.New("purchase query: invalid filter")
 type Page struct {
 	Cursor   pagination.Cursor
 	PageSize int
+	// Q is the list's search text as typed (trimmed, 2..100 characters; "" = none); the handler
+	// resolves it into Search before the reader runs (search.go).
+	Q      string
+	Search Search
 }
 
 // SupplierNamer answers the display names of suppliers, for the documents that carry only their id.
@@ -52,6 +57,7 @@ type SupplierFilter struct {
 
 // SupplierReader is the read port behind the supplier queries.
 type SupplierReader interface {
+	SupplierSearcher
 	ListPage(ctx context.Context, tenantID tenant.ID, f SupplierFilter, p Page) (pagination.Page[SupplierRow], error)
 	Options(ctx context.Context, tenantID tenant.ID, limit int) ([]SupplierOption, error)
 	Balance(ctx context.Context, tenantID tenant.ID, supplierID string) (outstanding, onAccount int64, err error)
@@ -80,7 +86,11 @@ func (h ListSuppliersHandler) Handle(ctx context.Context, q ListSuppliersQuery) 
 	if q.Filter.Kind != "" && !supplier.Kind(q.Filter.Kind).IsValid() {
 		return pagination.Page[SupplierRow]{}, fmt.Errorf("%w: kind", ErrInvalidFilter)
 	}
-	return h.r.ListPage(ctx, q.TenantID, q.Filter, q.Page)
+	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, "")
+	if err != nil {
+		return pagination.Page[SupplierRow]{}, err
+	}
+	return h.r.ListPage(ctx, q.TenantID, q.Filter, p)
 }
 
 // SupplierOptionsQuery is the input of GET /purchase/suppliers/options.
@@ -260,6 +270,7 @@ func (f OrderFilter) States() (states []string, ok bool) {
 
 // OrderReader is the read port behind the purchase-order queries.
 type OrderReader interface {
+	SupplierSearcher
 	ListPage(ctx context.Context, tenantID tenant.ID, states []string, supplierID string, p Page) (pagination.Page[OrderRow], error)
 	ReceiptsOf(ctx context.Context, tenantID tenant.ID, orderID string) ([]LinkedDoc, error)
 }
@@ -283,7 +294,11 @@ func (h ListOrdersHandler) Handle(ctx context.Context, q ListOrdersQuery) (pagin
 	if !ok {
 		return pagination.Page[OrderRow]{}, fmt.Errorf("%w: state", ErrInvalidFilter)
 	}
-	return h.r.ListPage(ctx, q.TenantID, states, q.Filter.Supplier, q.Page)
+	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindPurchaseOrder)
+	if err != nil {
+		return pagination.Page[OrderRow]{}, err
+	}
+	return h.r.ListPage(ctx, q.TenantID, states, q.Filter.Supplier, p)
 }
 
 // GetOrderQuery is the input of GET /purchase/orders/{id}.
@@ -331,6 +346,7 @@ type ReceiptFilter struct {
 
 // ReceiptReader is the read port behind the goods-receipt queries.
 type ReceiptReader interface {
+	SupplierSearcher
 	ListPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, p Page) (pagination.Page[ReceiptRow], error)
 	BillsOf(ctx context.Context, tenantID tenant.ID, receiptID string) ([]LinkedDoc, error)
 }
@@ -350,7 +366,11 @@ func NewListReceiptsHandler(r ReceiptReader) ListReceiptsHandler { return ListRe
 
 // Handle returns one page.
 func (h ListReceiptsHandler) Handle(ctx context.Context, q ListReceiptsQuery) (pagination.Page[ReceiptRow], error) {
-	return h.r.ListPage(ctx, q.TenantID, q.Filter, q.Page)
+	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindGoodsReceipt)
+	if err != nil {
+		return pagination.Page[ReceiptRow]{}, err
+	}
+	return h.r.ListPage(ctx, q.TenantID, q.Filter, p)
 }
 
 // GetReceiptQuery is the input of GET /purchase/goods-receipts/{id}.
@@ -392,6 +412,7 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 
 // BillReader is the read port behind the bill and payables queries.
 type BillReader interface {
+	SupplierSearcher
 	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[BillRow], error)
 	Payables(ctx context.Context, tenantID tenant.ID, f PayablesFilter, p Page) (pagination.Page[PayableRow], error)
 	Ageing(ctx context.Context, tenantID tenant.ID, today time.Time) (Ageing, error)
@@ -412,7 +433,11 @@ func NewListBillsHandler(r BillReader) ListBillsHandler { return ListBillsHandle
 
 // Handle returns one page.
 func (h ListBillsHandler) Handle(ctx context.Context, q ListBillsQuery) (pagination.Page[BillRow], error) {
-	return h.r.ListPage(ctx, q.TenantID, q.Supplier, q.Page)
+	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindBill)
+	if err != nil {
+		return pagination.Page[BillRow]{}, err
+	}
+	return h.r.ListPage(ctx, q.TenantID, q.Supplier, p)
 }
 
 // GetBillQuery is the input of GET /purchase/bills/{id}.
@@ -582,6 +607,7 @@ func (h GetPaymentHandler) Handle(ctx context.Context, q GetPaymentQuery) (Payme
 
 // DebitNoteReader is the read port behind the debit-note queries.
 type DebitNoteReader interface {
+	SupplierSearcher
 	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[DebitNoteRow], error)
 }
 
@@ -602,7 +628,11 @@ func NewListDebitNotesHandler(r DebitNoteReader) ListDebitNotesHandler {
 
 // Handle returns one page.
 func (h ListDebitNotesHandler) Handle(ctx context.Context, q ListDebitNotesQuery) (pagination.Page[DebitNoteRow], error) {
-	return h.r.ListPage(ctx, q.TenantID, q.Supplier, q.Page)
+	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindDebitNote)
+	if err != nil {
+		return pagination.Page[DebitNoteRow]{}, err
+	}
+	return h.r.ListPage(ctx, q.TenantID, q.Supplier, p)
 }
 
 // GetDebitNoteQuery is the input of GET /purchase/debit-notes/{id}.
@@ -639,6 +669,7 @@ func (h GetDebitNoteHandler) Handle(ctx context.Context, q GetDebitNoteQuery) (D
 
 // JobWorkReader is the read port behind the job-work queries.
 type JobWorkReader interface {
+	SupplierSearcher
 	ListPage(ctx context.Context, tenantID tenant.ID, openOnly bool, jobWorkerID string, p Page) (pagination.Page[ChallanRow], error)
 	Balances(ctx context.Context, tenantID tenant.ID, jobWorkerID string, limit int) ([]BalanceRow, error)
 	// Itc04 reads at most limit rows of each table, [ErrTooManyRows] beyond (never a silent cut).
@@ -669,7 +700,11 @@ func NewListChallansHandler(r JobWorkReader) ListChallansHandler { return ListCh
 
 // Handle returns one page.
 func (h ListChallansHandler) Handle(ctx context.Context, q ListChallansQuery) (pagination.Page[ChallanRow], error) {
-	return h.r.ListPage(ctx, q.TenantID, q.OpenOnly, q.JobWorker, q.Page)
+	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindJobWork)
+	if err != nil {
+		return pagination.Page[ChallanRow]{}, err
+	}
+	return h.r.ListPage(ctx, q.TenantID, q.OpenOnly, q.JobWorker, p)
 }
 
 // GetChallanQuery is the input of GET /purchase/job-work/{id}.

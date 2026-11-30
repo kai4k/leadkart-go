@@ -56,6 +56,8 @@ FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR b.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR b.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');

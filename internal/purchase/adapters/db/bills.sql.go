@@ -274,17 +274,22 @@ FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = $1
 AND    ($2::uuid IS NULL OR b.supplier_id = $2::uuid)
-AND    (b.created_at, b.id) < ($3::timestamptz, $4::uuid)
+AND    (NOT $3::boolean OR b.supplier_id = ANY($4::uuid[]))
+AND    ($5::bigint IS NULL OR b.number_seq = $5::bigint)
+AND    (b.created_at, b.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
-LIMIT  $5
+LIMIT  $8
 `
 
 type ListBillsPageParams struct {
-	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListBillsPageRow struct {
@@ -306,6 +311,9 @@ func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([
 	rows, err := q.db.Query(ctx, listBillsPage,
 		arg.TenantID,
 		arg.SupplierID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,

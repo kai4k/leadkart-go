@@ -14,7 +14,7 @@ import (
 const getSupplierByID = `-- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key
 FROM   purchase.suppliers
 WHERE  id = $1
 `
@@ -43,6 +43,7 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.NameKey,
 	)
 	return i, err
 }
@@ -50,7 +51,7 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 const getSupplierByIDForUpdate = `-- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE
@@ -80,6 +81,7 @@ func (q *Queries) GetSupplierByIDForUpdate(ctx context.Context, id pgtype.UUID) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.NameKey,
 	)
 	return i, err
 }
@@ -202,15 +204,18 @@ FROM   purchase.suppliers
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR is_active = ($2::text = 'active'))
 AND    ($3::text = '' OR kind = $3)
-AND    (created_at, id) < ($4::timestamptz, $5::uuid)
+AND    (NOT $4::boolean OR id = ANY($5::uuid[]))
+AND    (created_at, id) < ($6::timestamptz, $7::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $6
+LIMIT  $8
 `
 
 type ListSuppliersPageParams struct {
 	TenantID        pgtype.UUID
 	ActiveFilter    string
 	Kind            string
+	RestrictIds     bool
+	Ids             []pgtype.UUID
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -230,12 +235,14 @@ type ListSuppliersPageRow struct {
 }
 
 // The supplier list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter ” = all,
-// 'active' or 'inactive'; kind ” = every kind.
+// 'active' or 'inactive'; kind ” = every kind. restrict_ids narrows to ids (the suppliers a search named).
 func (q *Queries) ListSuppliersPage(ctx context.Context, arg ListSuppliersPageParams) ([]ListSuppliersPageRow, error) {
 	rows, err := q.db.Query(ctx, listSuppliersPage,
 		arg.TenantID,
 		arg.ActiveFilter,
 		arg.Kind,
+		arg.RestrictIds,
+		arg.Ids,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -262,6 +269,46 @@ func (q *Queries) ListSuppliersPage(ctx context.Context, arg ListSuppliersPagePa
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchSupplierIDsByName = `-- name: SearchSupplierIDsByName :many
+SELECT id
+FROM   purchase.suppliers
+WHERE  tenant_id = $1
+  AND  name_key >= lower($2::text)
+  AND  name_key <  (lower($2::text) || chr(1114111))
+ORDER  BY name_key, id
+LIMIT  $3::int
+`
+
+type SearchSupplierIDsByNameParams struct {
+	TenantID   pgtype.UUID
+	NamePrefix string
+	RowLimit   int32
+}
+
+// The suppliers whose name STARTS with the typed text, case-insensitively (the purchase lists' `q`): a
+// range over name_key, lower(btrim(name)) in byte order, [lower(q), lower(q) || U+10FFFF), plain
+// comparisons an index may serve behind row-level security (migration 20261130080003). Served by
+// idx_purchase_suppliers_tenant_name_key. The caller never sends an empty prefix.
+func (q *Queries) SearchSupplierIDsByName(ctx context.Context, arg SearchSupplierIDsByNameParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchSupplierIDsByName, arg.TenantID, arg.NamePrefix, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

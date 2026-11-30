@@ -1323,6 +1323,7 @@ type PurchaseSupplier struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	NameKey               *string
 }
 
 type PurchaseSupplierPayment struct {

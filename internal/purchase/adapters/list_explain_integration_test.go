@@ -99,7 +99,9 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 	maxID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
 	keyset := func(extra map[string]any) map[string]any {
-		m := map[string]any{"tenant_id": tid, "cursor_created_at": farFuture, "cursor_id": maxID, "row_limit": 51}
+		m := map[string]any{"tenant_id": tid, "cursor_created_at": farFuture, "cursor_id": maxID, "row_limit": 51,
+			// no search (`q`): the lists' two search terms at their neutral values
+			"restrict_suppliers": false, "supplier_ids": []string{}, "restrict_ids": false, "ids": []string{}}
 		for k, v := range extra {
 			m[k] = v
 		}
@@ -152,6 +154,30 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		// company's receipt history)
 		{"sql/summary.sql", "LastPurchasesOfItems", map[string]any{"tenant_id": tid, "kind": "product", "item_ids": []string{item}},
 			[]string{"item_last_purchases_pkey"}, nil},
+		// PUR-I24: the search box. A supplier name is an index range over name_key (RLS lets plain comparisons
+		// use an index); the named suppliers' documents then come through each list's (tenant, supplier) index
+		// under a custom plan; a document number is its (tenant, number) key.
+		{"sql/suppliers.sql", "SearchSupplierIDsByName", map[string]any{"tenant_id": tid, "name_prefix": "supplier 12", "row_limit": 501},
+			[]string{"idx_purchase_suppliers_tenant_name_key"}, nil},
+		{"sql/suppliers.sql", "ListSuppliersPage", keyset(map[string]any{"active_filter": "", "kind": "", "restrict_ids": true, "ids": []string{sup}}),
+			// the named suppliers by primary key (drivingIndexes leaves suppliers_pkey out) under a custom plan
+			[]string{}, []string{"idx_purchase_suppliers_tenant_created"}},
+		{"sql/purchase_orders.sql", "ListPurchaseOrdersPage", keyset(map[string]any{"states": []string{}, "restrict_suppliers": true, "supplier_ids": []string{sup}}),
+			[]string{"idx_purchase_po_tenant_supplier_created"}, []string{"idx_purchase_po_tenant_created"}},
+		{"sql/purchase_orders.sql", "ListPurchaseOrdersPage", keyset(map[string]any{"states": []string{}, "number_seq": 4242}),
+			[]string{"purchase_orders_tenant_id_number_seq_key"}, []string{"idx_purchase_po_tenant_created"}},
+		{"sql/goods_receipts.sql", "ListGoodsReceiptsPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": []string{sup}}),
+			[]string{"idx_purchase_grn_tenant_supplier_created"}, []string{"idx_purchase_grn_tenant_created"}},
+		{"sql/goods_receipts.sql", "ListGoodsReceiptsPage", keyset(map[string]any{"number_seq": 4242}),
+			[]string{"goods_receipts_tenant_id_number_seq_key"}, []string{"idx_purchase_grn_tenant_created"}},
+		{"sql/bills.sql", "ListBillsPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": []string{sup}}),
+			[]string{"bills_tenant_id_supplier_id_invoice_key_fiscal_year_key"}, []string{"idx_purchase_bills_tenant_created"}},
+		{"sql/bills.sql", "ListBillsPage", keyset(map[string]any{"number_seq": 4242}),
+			[]string{"bills_tenant_id_number_seq_key"}, []string{"idx_purchase_bills_tenant_created"}},
+		{"sql/payments.sql", "ListDebitNotesPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": []string{sup}}),
+			[]string{"idx_purchase_dn_tenant_supplier_created"}, []string{"idx_purchase_dn_tenant_created"}},
+		{"sql/jobwork.sql", "ListJobworkChallansPage", keyset(map[string]any{"open_only": false, "number_seq": 4242}),
+			[]string{"jobwork_challans_tenant_id_number_seq_key"}, []string{"idx_purchase_jw_tenant_created"}},
 	} {
 		st := pgtest.ShippedStatement(t, tc.file, tc.name)
 		args := st.Args(nil, tc.named)

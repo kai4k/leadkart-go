@@ -112,6 +112,47 @@ func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, p que
 	return pageOf(rows, p, cur), nil
 }
 
+// SupplierIDsByName satisfies [query.SupplierSearcher]: the suppliers whose name starts with prefix,
+// case-insensitively, at most limit of them (one index range, behind row-level security).
+func (r *Reader) SupplierIDsByName(ctx context.Context, tenantID tenant.ID, prefix string, limit int) ([]string, error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		ids, qerr := q.SearchSupplierIDsByName(ctx, db.SearchSupplierIDsByNameParams{TenantID: tid, NamePrefix: prefix, RowLimit: int32(min(limit, 10_000))}) //nolint:gosec // bounded above
+		for _, id := range ids {
+			out = append(out, idStr(id))
+		}
+		return qerr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: supplier search: %w", err)
+	}
+	return out, nil
+}
+
+// searchParams maps a resolved search to the list statements' three search parameters.
+func searchParams(s query.Search) (restrict bool, ids []pgtype.UUID, number *int64, err error) {
+	if s.Number > 0 {
+		n := s.Number
+		number = &n
+	}
+	if !s.Restricted {
+		return false, []pgtype.UUID{}, number, nil
+	}
+	ids = make([]pgtype.UUID, 0, len(s.SupplierIDs))
+	for _, id := range s.SupplierIDs {
+		u, perr := uuid.Parse(id)
+		if perr != nil {
+			return false, nil, nil, fmt.Errorf("purchase reader: search supplier id: %w", perr)
+		}
+		ids = append(ids, pgconv.PgUUID(u))
+	}
+	return true, ids, number, nil
+}
+
 // SupplierNames answers the display names of the given suppliers.
 func (r *Reader) SupplierNames(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]string, error) {
 	uids := make([]pgtype.UUID, 0, len(ids))
@@ -142,8 +183,13 @@ var _ query.SupplierReader = SupplierReader{}
 
 // ListPage lists suppliers, newest first.
 func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.SupplierFilter, p query.Page) (pagination.Page[query.SupplierRow], error) {
+	restrict, ids, _, err := searchParams(p.Search)
+	if err != nil {
+		return pagination.Page[query.SupplierRow]{}, err
+	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.SupplierRow, error) {
-		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind,
+			RestrictIds: restrict, Ids: ids, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.SupplierRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.SupplierRow{ID: idStr(x.ID), Name: x.Name, Kind: x.Kind, GSTIN: derefText(x.Gstin), StateCode: x.StateCode,

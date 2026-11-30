@@ -374,6 +374,53 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 
 // ADR 0072 shape: a goods receipt is ONE transaction. On a pool of one connection a step that opened a
 // transaction (or took a second connection) of its own would wait forever; this must complete.
+// PUR-I24: every purchase list takes `q`: a document number of its kind or the start of a supplier's
+// name, any case; a name no supplier starts with is an empty page, never the whole list.
+func TestE2E_Purchase_ListSearch(t *testing.T) {
+	r := newPurchaseRig(t)
+	po := r.placedOrder(t)
+	st, out := r.post(t, "/goods-receipts", r.receipt(po, 10, 0, 0))
+	if st != http.StatusCreated {
+		t.Fatalf("post receipt: %d %v", st, out)
+	}
+	count := func(path string) int {
+		t.Helper()
+		items, _ := r.get(t, path)["items"].([]any)
+		return len(items)
+	}
+	for path, want := range map[string]int{
+		"/orders?q=sun":            1, // Sun Remedies
+		"/orders?q=SUN%20RE":       1,
+		"/orders?q=PO-0001":        1,
+		"/orders?q=po1":            1,
+		"/orders?q=PO-0002":        0,
+		"/orders?q=remedies":       0, // starts with, like the customer search
+		"/orders?q=zz":             0,
+		"/goods-receipts?q=sun":    1,
+		"/goods-receipts?q=GRN-1":  1,
+		"/goods-receipts?q=zz":     0,
+		"/bills?q=sun":             0, // no bill yet
+		"/debit-notes?q=sun":       0,
+		"/job-work-challans?q=sun": 0,
+		"/suppliers?q=sun":         1,
+		"/suppliers?q=zz":          0,
+	} {
+		if got := count(path); got != want {
+			t.Errorf("GET %s: %d rows, want %d", path, got, want)
+		}
+	}
+	for path, code := range map[string]string{
+		"/orders?q=s": "search_query_too_short",
+		"/suppliers?q=" + strings.Repeat("x", 101): "search_query_too_long",
+	} {
+		x := r.f.authedJSON(t, http.MethodGet, purchaseBase+path, r.tok, nil)
+		var p map[string]any
+		if err := json.Unmarshal(x.body, &p); err != nil || x.status != http.StatusBadRequest || codeOf(p) != code {
+			t.Errorf("GET %s: %d %s, want 400 %s", path, x.status, x.body, code)
+		}
+	}
+}
+
 func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *testing.T) {
 	r := newPurchaseRig(t)
 	cfg := r.f.Pool.Config().Copy()

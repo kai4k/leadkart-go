@@ -32,6 +32,8 @@ JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    (NOT sqlc.arg('open_only')::boolean OR c.state = 'open')
 AND    (sqlc.narg('job_worker_id')::uuid IS NULL OR c.job_worker_id = sqlc.narg('job_worker_id')::uuid)
+AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR c.job_worker_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR c.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (c.created_at, c.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY c.created_at DESC, c.id DESC
 LIMIT  sqlc.arg('row_limit');

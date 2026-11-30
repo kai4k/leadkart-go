@@ -7425,8 +7425,9 @@ paths:
     get:
       tags: [purchase]
       summary: List suppliers
-      description: Newest first, keyset on `(created_at, id)` DESC. Gate `purchase.suppliers.read`.
+      description: Newest first, keyset on `(created_at, id)` DESC. Gate `purchase.suppliers.read`. `q` keeps the suppliers whose name starts with it.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: active
           in: query
           required: false
@@ -7757,8 +7758,9 @@ paths:
     get:
       tags: [purchase]
       summary: List purchase orders
-      description: Newest first (keyset). `view=awaiting` (or `open`) lists the orders placed or part received. Gate `purchase.orders.read`.
+      description: Newest first (keyset). `view=awaiting` (or `open`) lists the orders placed or part received. Gate `purchase.orders.read`. `q` is an order number (`PO-0012`, `po12`, `12`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: view
           in: query
           required: false
@@ -7920,8 +7922,9 @@ paths:
     get:
       tags: [purchase]
       summary: List goods receipts
-      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. Gate `purchase.orders.read`.
+      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: to_bill
           in: query
           required: false
@@ -7988,8 +7991,9 @@ paths:
     get:
       tags: [purchase]
       summary: List bills
-      description: Newest first (keyset). Gate `purchase.bills.read`.
+      description: Newest first (keyset). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: supplier_id
           in: query
           required: false
@@ -8264,8 +8268,9 @@ paths:
     get:
       tags: [purchase]
       summary: List debit notes
-      description: Newest first (keyset). Gate `purchase.bills.read`.
+      description: Newest first (keyset). Gate `purchase.bills.read`. `q` is a debit-note number (`DN-0012`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: supplier_id
           in: query
           required: false
@@ -8349,8 +8354,9 @@ paths:
     get:
       tags: [purchase]
       summary: List job-work challans
-      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. Gate `purchase.jobwork.read`.
+      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. Gate `purchase.jobwork.read`. `q` is a challan number (`JW-0012`) or the start of the job worker's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: open
           in: query
           required: false
@@ -8533,6 +8539,18 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    PurchaseSearch:
+      name: q
+      in: query
+      required: false
+      schema: { type: string, minLength: 2, maxLength: 100 }
+      description: |
+        PUR-I24: the list's search box, trimmed. A document number of the list's kind (the printed form, without its dash or
+        leading zeros, any case, or the bare number) keeps that one document; any other text keeps the documents of the
+        suppliers whose name STARTS with it, any case (the customer search's rule). A name no supplier starts with is an
+        empty page. Shorter than 2 or longer than 100 characters: 400 `search_query_too_short` / `search_query_too_long`;
+        a prefix that starts more than 500 supplier names: 400 `search_too_broad` (type more of it). Combines with the
+        list's other filters.
     StatusFilter:
       name: status
       in: query

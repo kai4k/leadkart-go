@@ -27,8 +27,13 @@ func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, openOnl
 	if err != nil {
 		return pagination.Page[query.ChallanRow]{}, err
 	}
+	restrict, ids, number, err := searchParams(p.Search)
+	if err != nil {
+		return pagination.Page[query.ChallanRow]{}, err
+	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ChallanRow, error) {
-		rows, qerr := q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: openOnly, JobWorkerID: wid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		rows, qerr := q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: openOnly, JobWorkerID: wid,
+			RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.ChallanRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.ChallanRow{ID: idStr(x.ID), Number: x.NumberSeq, JobWorkerID: idStr(x.JobWorkerID), JobWorkerName: x.JobWorkerName,

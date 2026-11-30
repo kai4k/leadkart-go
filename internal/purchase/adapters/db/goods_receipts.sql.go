@@ -268,17 +268,22 @@ FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
 AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
-AND    (g.created_at, g.id) < ($3::timestamptz, $4::uuid)
+AND    (NOT $3::boolean OR g.supplier_id = ANY($4::uuid[]))
+AND    ($5::bigint IS NULL OR g.number_seq = $5::bigint)
+AND    (g.created_at, g.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $5
+LIMIT  $8
 `
 
 type ListGoodsReceiptsPageParams struct {
-	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListGoodsReceiptsPageRow struct {
@@ -298,6 +303,9 @@ func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceip
 	rows, err := q.db.Query(ctx, listGoodsReceiptsPage,
 		arg.TenantID,
 		arg.SupplierID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -338,17 +346,22 @@ JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
 AND    g.billing IN ('unbilled', 'part_billed')
 AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
-AND    (g.created_at, g.id) < ($3::timestamptz, $4::uuid)
+AND    (NOT $3::boolean OR g.supplier_id = ANY($4::uuid[]))
+AND    ($5::bigint IS NULL OR g.number_seq = $5::bigint)
+AND    (g.created_at, g.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $5
+LIMIT  $8
 `
 
 type ListGoodsReceiptsToBillPageParams struct {
-	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListGoodsReceiptsToBillPageRow struct {
@@ -370,6 +383,9 @@ func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoods
 	rows, err := q.db.Query(ctx, listGoodsReceiptsToBillPage,
 		arg.TenantID,
 		arg.SupplierID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,

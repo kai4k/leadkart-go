@@ -31,6 +31,10 @@ func (r OrderReader) ListPage(ctx context.Context, tenantID tenant.ID, states []
 	if states == nil {
 		states = []string{}
 	}
+	restrict, ids, number, err := searchParams(p.Search)
+	if err != nil {
+		return pagination.Page[query.OrderRow]{}, err
+	}
 	awaiting := len(states) == 2 && states[0] == "placed" && states[1] == "part_received"
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.OrderRow, error) {
 		var rows []db.ListPurchaseOrdersPageRow
@@ -38,12 +42,14 @@ func (r OrderReader) ListPage(ctx context.Context, tenantID tenant.ID, states []
 		if awaiting {
 			// the open orders have their own partial index: the list is bounded by them, not by the history
 			var open []db.ListAwaitingOrdersPageRow
-			open, qerr = q.ListAwaitingOrdersPage(ctx, db.ListAwaitingOrdersPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+			open, qerr = q.ListAwaitingOrdersPage(ctx, db.ListAwaitingOrdersPageParams{TenantID: tid, SupplierID: sid,
+				RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 			for _, x := range open {
 				rows = append(rows, db.ListPurchaseOrdersPageRow(x))
 			}
 		} else {
-			rows, qerr = q.ListPurchaseOrdersPage(ctx, db.ListPurchaseOrdersPageParams{TenantID: tid, States: states, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+			rows, qerr = q.ListPurchaseOrdersPage(ctx, db.ListPurchaseOrdersPageParams{TenantID: tid, States: states, SupplierID: sid,
+				RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		}
 		out := make([]query.OrderRow, 0, len(rows))
 		for _, x := range rows {
@@ -88,18 +94,24 @@ func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 	if err != nil {
 		return pagination.Page[query.ReceiptRow]{}, err
 	}
+	restrict, ids, number, err := searchParams(p.Search)
+	if err != nil {
+		return pagination.Page[query.ReceiptRow]{}, err
+	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ReceiptRow, error) {
 		var rows []db.ListGoodsReceiptsPageRow
 		var qerr error
 		if f.ToBill {
 			// the receipts pending for a bill have their own partial index: bounded by them, not by the history
 			var open []db.ListGoodsReceiptsToBillPageRow
-			open, qerr = q.ListGoodsReceiptsToBillPage(ctx, db.ListGoodsReceiptsToBillPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+			open, qerr = q.ListGoodsReceiptsToBillPage(ctx, db.ListGoodsReceiptsToBillPageParams{TenantID: tid, SupplierID: sid,
+				RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 			for _, x := range open {
 				rows = append(rows, db.ListGoodsReceiptsPageRow(x))
 			}
 		} else {
-			rows, qerr = q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+			rows, qerr = q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{TenantID: tid, SupplierID: sid,
+				RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		}
 		out := make([]query.ReceiptRow, 0, len(rows))
 		for _, x := range rows {
@@ -144,8 +156,13 @@ func (r BillReader) ListPage(ctx context.Context, tenantID tenant.ID, supplierID
 	if err != nil {
 		return pagination.Page[query.BillRow]{}, err
 	}
+	restrict, ids, number, err := searchParams(p.Search)
+	if err != nil {
+		return pagination.Page[query.BillRow]{}, err
+	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.BillRow, error) {
-		rows, qerr := q.ListBillsPage(ctx, db.ListBillsPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		rows, qerr := q.ListBillsPage(ctx, db.ListBillsPageParams{TenantID: tid, SupplierID: sid,
+			RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.BillRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.BillRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
@@ -281,8 +298,13 @@ func (r DebitNoteReader) ListPage(ctx context.Context, tenantID tenant.ID, suppl
 	if err != nil {
 		return pagination.Page[query.DebitNoteRow]{}, err
 	}
+	restrict, ids, number, err := searchParams(p.Search)
+	if err != nil {
+		return pagination.Page[query.DebitNoteRow]{}, err
+	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.DebitNoteRow, error) {
-		rows, qerr := q.ListDebitNotesPage(ctx, db.ListDebitNotesPageParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		rows, qerr := q.ListDebitNotesPage(ctx, db.ListDebitNotesPageParams{TenantID: tid, SupplierID: sid,
+			RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.DebitNoteRow, 0, len(rows))
 		for _, x := range rows {
 			bill := ""

@@ -393,18 +393,23 @@ JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = $1
 AND    (NOT $2::boolean OR c.state = 'open')
 AND    ($3::uuid IS NULL OR c.job_worker_id = $3::uuid)
-AND    (c.created_at, c.id) < ($4::timestamptz, $5::uuid)
+AND    (NOT $4::boolean OR c.job_worker_id = ANY($5::uuid[]))
+AND    ($6::bigint IS NULL OR c.number_seq = $6::bigint)
+AND    (c.created_at, c.id) < ($7::timestamptz, $8::uuid)
 ORDER  BY c.created_at DESC, c.id DESC
-LIMIT  $6
+LIMIT  $9
 `
 
 type ListJobworkChallansPageParams struct {
-	TenantID        pgtype.UUID
-	OpenOnly        bool
-	JobWorkerID     pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	OpenOnly          bool
+	JobWorkerID       pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListJobworkChallansPageRow struct {
@@ -425,6 +430,9 @@ func (q *Queries) ListJobworkChallansPage(ctx context.Context, arg ListJobworkCh
 		arg.TenantID,
 		arg.OpenOnly,
 		arg.JobWorkerID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
