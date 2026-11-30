@@ -584,6 +584,22 @@ The pending-owner list in [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority
 
 **The decide rule's "above".** The design asks "is the decider an ancestor of the requester in the reports-to chain". Go answers it with the decider's subtree (one read per caller bounds a page of many requesters); the notification walks the requester's ancestors (`hierarchy.Reader.Ancestors`, one primary-key probe per level, plan-gated). The two are the same relation, pinned against the database by `TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree`.
 
+**Review fix wave (2026-11-30).** What changed on the wire since the rows above:
+
+| Route | What changed | Web must do |
+|---|---|---|
+| `GET /orders/quotations/pricing-rules` (new) | The caller's own rules: `{limit_bps, discount_enabled, cap_bps, rate_override_allowed}` (`rate_override_allowed` = `pricing.rate_override` on AND the caller holds `orders.quotations.override_rate`). Gate `orders.quotations.manage`. | The quote editor shows the limit on a NEW quote too, and offers the Rate field only when `rate_override_allowed`. |
+| Line pricing | `unit_mrp_paise` is the LOWEST printed MRP among the product's sellable batches (free units, sellable expiry), 0 when none. The discount AMOUNT rounds DOWN (199 at 5% sells at 190, not 189). Stock allocation never takes a batch printed below the line's sale rate (DPCO; a shortfall instead). A strict body with anything after the JSON object is 400 `invalid_body`. | Mirror the rounding in the sale-rate preview. |
+| `POST /orders/quotations/{id}/approve` | Re-applies the company's discount switch and cap as they are now: 422 `discount_disabled` / `discount_over_company_cap`. Converting supersedes the quotation's pending discount request (it leaves every decide box). | Show the 422 copy. |
+| `POST /orders/quotations/{id}/discount-approvals` | 0% revision: 409 `within_limit` (was 422). Outside the company's rules now: 422 `discount_disabled` / `discount_over_company_cap`. Impersonation sessions are refused (403). | — |
+| `POST /orders/orders/{id}/write-offs` | Reason 10..1000 always (was 1.. when within the limit): 422 `write_off_invalid`. Impersonation sessions are refused (403). | The schema's 10-character rule already matches. |
+| `POST /orders/approvals/{id}/approve` | A write-off whose balance was settled while it waited: the decision closes it (state `superseded`), nothing is written off, **409 `write_off_outlived`**. | Show the copy; refresh the box. |
+| `GET /orders/approvals`, `GET /orders/approvals/{id}`, `POST …/cancel` | Also reachable with an Orders read permission (`orders.quotations.read`, `orders.orders.read`, `orders.invoices.read`), so a requester who lost the asking permission still sees and withdraws their own. Approve and reject keep the four-permission gate. | — |
+| Notifications | `approval_requested` goes to the nearest member who EFFECTIVELY holds the approving permission (role grants and unexpired per-member grants, less revokes); amounts read in the Indian grouping (₹1,25,000). | — |
+| Schema | `orders.write_offs` and `orders.approval_requests` reference their order, and a write-off's invoice must be that order's. | — |
+
+**For the integrator (receivables merge).** `RefreshReceivable` here subtracts `written_off_paise`; the receivables branch adds `bounce_charges`, `cheque_return` and `in_cheques_paise`. The merged statement must be `outstanding = billed − net(refund and cheque_return negative) − credited − written_off + bounce_charges`, with both column lists (`written_off_paise`; `due_on`, `in_cheques_paise`) and both `ON CONFLICT` sets unioned, then `receivables.sql.go` and `models.go` regenerated. The order read answers `outstanding_paise` and `written_off_paise` from the projection (`OrderDto.receivable`); the web reads Go's figure and no longer re-computes it.
+
 ## 6. Who may call what: the identity route gates (generated)
 
 Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails when this block differs from the code; regenerate with `go test ./internal/architecture -run TestArch_BFFRouteGateTable -update-route-gates`). "Signed in" = a valid, fresh access token and nothing more. A permission listed here is checked against the caller's EFFECTIVE permissions (`capabilities.effective_permissions`); `tenant.admin` implies the permissions of its own tenant. The last column is the `X-Tenant-Id` behaviour for a platform operator (the BFF is its only writer).

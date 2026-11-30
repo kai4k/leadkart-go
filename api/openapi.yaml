@@ -4588,10 +4588,13 @@ paths:
         Price integrity (approvals): a line is `{product_id, quantity, discount_bps}` only, or
         `unit_rate_paise` in place of the discount where the company allows a typed rate and the caller
         holds `orders.quotations.override_rate` (else 422 `rate_override_not_allowed`). Go prices it
-        from the product master: SKU, name, GST rate, MRP (the product's newest live batch) and list
+        from the product master: SKU, name, GST rate, MRP (the LOWEST printed MRP among the product's
+        sellable batches: free units, an expiry the company may still sell; 0 when none) and list
         rate (`default_sale_rate_paise`, else the MRP); the sale rate is the list rate less the
-        discount. A body carrying any other field (a price, an MRP, a GST rate, a SKU, a description)
-        is 400 `invalid_body` naming the field, and nothing is written. The company's discount rules
+        discount, the discount amount rounded down so the sale rate never implies more than the stated
+        `discount_bps`. DPCO: stock allocation never takes a batch whose MRP is below a line's sale rate.
+        A body carrying any other field (a price, an MRP, a GST rate, a SKU, a description), or
+        anything after the JSON object, is 400 `invalid_body`, and nothing is written. The company's discount rules
         bind everyone: with `pricing.discount_enabled` off any discount is 422 `discount_disabled`; a
         line above `pricing.discount_max_bps` is 422 `discount_over_company_cap`. Unknown, inactive
         and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced`.
@@ -4724,7 +4727,12 @@ paths:
         converting member's own limit (their rank tier's `approvals.discount_limit_bps.*`, bounded
         by the company cap) and the revision has no approved request, the answer is 409
         `discount_approval_required` and nothing is written. A manager converting a rep's quote
-        within the manager's own limit is approval by acting, attributed to them.
+        within the manager's own limit is approval by acting, attributed to them. The company's
+        discount rules are re-applied to the current revision as they are NOW: 422
+        `discount_disabled` or `discount_over_company_cap` when the company turned discounts off or
+        lowered the cap after the revision was priced, whatever approval it carries. Converting
+        supersedes any pending discount request on the quotation in the same transaction (an
+        approved one stays approved).
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -4745,7 +4753,33 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+        '422': { description: "`discount_disabled`, `discount_over_company_cap` (the company's rules as they are now), otherwise validation", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/quotations/pricing-rules:
+    get:
+      tags: [orders]
+      summary: The caller's own pricing rules, for the quote editor
+      description: |
+        What the caller may do when they price a line (APR-I8), so the editor shows each line's
+        discount against the caller's limit on a NEW quote (before anything is saved) and offers a
+        typed rate only where it is taken. `limit_bps`: the caller's own limit (their rank tier's
+        `approvals.discount_limit_bps.*`, the cap for the Administrator tier); `discount_enabled` and
+        `cap_bps`: the company's `pricing.discount_enabled` and `pricing.discount_max_bps`;
+        `rate_override_allowed`: the company takes a typed rate (`pricing.rate_override`) AND the
+        caller holds `orders.quotations.override_rate`. It names nothing about other tiers.
+      x-required-permissions: [orders.quotations.manage]
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The caller's rules
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationPricingRulesDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/quotations/{quotationId}/discount-approvals:
@@ -4757,8 +4791,11 @@ paths:
         above the caller's own limit. Any member above the requester in the reporting tree (or of
         the Administrator tier) who strictly outranks them, holds `orders.discounts.approve` and
         whose own limit covers the discount may decide it (`/orders/approvals`). 409 `within_limit`
-        when the caller's own limit covers it (nothing to ask); 409 `approval_pending` when one is
-        already pending; 409 `already_approved`; 409 `invalid_state_transition` on a closed quotation.
+        when the caller's own limit covers it, a 0% revision included (nothing to ask); 409
+        `approval_pending` when one is already pending; 409 `already_approved`; 409
+        `invalid_state_transition` on a closed quotation; 422 `discount_disabled` /
+        `discount_over_company_cap` when the revision is outside the company's rules as they are now
+        (nobody could decide it). An impersonation session is refused (403).
       x-required-permissions: [orders.quotations.manage]
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
@@ -4780,7 +4817,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`within_limit`, `approval_pending`, `already_approved`, `invalid_state_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`approval_invalid` (the reason must be 10 to 1000 characters)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`approval_invalid` (the reason must be 10 to 1000 characters), `discount_disabled`, `discount_over_company_cap`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -4794,10 +4831,13 @@ paths:
         Administrator tier; strictly junior; within the caller's own limit; never their own; the
         kind's approving permission held: `orders.discounts.approve` / `orders.write_offs.approve`).
         A caller who may decide nothing of the kind gets an empty page. `box=mine`: the caller's own
-        requests, any state (`kind` optional). Every approvals route needs one of
-        `orders.quotations.manage`, `orders.write_offs.manage`, `orders.discounts.approve` or
-        `orders.write_offs.approve` (403 `permission_required` otherwise); the caller's own company
-        (no operator scope). 400 `invalid_box`, `invalid_kind`, `invalid_cursor`.
+        requests, any state (`kind` optional). The two reads and the withdraw need one of
+        `orders.quotations.manage`, `orders.write_offs.manage`, `orders.discounts.approve`,
+        `orders.write_offs.approve`, or an Orders read permission (`orders.quotations.read`,
+        `orders.orders.read`, `orders.invoices.read`), so a requester who has lost the asking
+        permission still sees and withdraws their own; approve and reject need one of the first four.
+        403 `permission_required` otherwise; the caller's own company (no operator scope). 400
+        `invalid_box`, `invalid_kind`, `invalid_cursor`.
       parameters:
         - { name: box, in: query, required: true, schema: { type: string, enum: [to_decide, mine] } }
         - { name: kind, in: query, required: false, schema: { type: string, enum: [discount, write_off] } }
@@ -4844,8 +4884,10 @@ paths:
         requester), `over_your_limit`, `permission_required` (`orders.discounts.approve` /
         `orders.write_offs.approve`), `impersonation_cannot_decide`; 404 `approval_not_found` for a
         request outside the caller's chain. Approving a write-off posts it in the same transaction,
-        under the order lock, against the balance still outstanding (422 `exceeds_outstanding` when a
-        payment came in meanwhile). Answers the request as `GET` returns it (ADR 0074), else 204.
+        under the order lock, against the balance still outstanding; when a payment or a credit note
+        settled that balance while the request waited, the decision closes the request (it reads
+        `superseded`, leaving every decide box), nothing is written off, and the answer is 409
+        `write_off_outlived`. Answers the request as `GET` returns it (ADR 0074), else 204.
       parameters:
         - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -4860,7 +4902,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`self_decision`, `not_senior`, `over_your_limit`, `permission_required`, `impersonation_cannot_decide`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`invalid_state_transition` (no longer pending)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`invalid_state_transition` (no longer pending), `write_off_outlived` (the balance was settled while it waited; the request is now closed)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -4898,7 +4940,7 @@ paths:
     post:
       tags: [orders]
       summary: Withdraw your own pending request (it reads `withdrawn`)
-      description: Only the requester (403 `not_requester`); only while pending (409 `invalid_state_transition`). Gated like every approvals route (any of `orders.quotations.manage`, `orders.write_offs.manage`, `orders.discounts.approve`, `orders.write_offs.approve`).
+      description: Only the requester (403 `not_requester`); only while pending (409 `invalid_state_transition`). Gated like the two approvals reads (any of `orders.quotations.manage`, `orders.write_offs.manage`, `orders.discounts.approve`, `orders.write_offs.approve`, or an Orders read permission), so a requester who has lost the asking permission can still withdraw. An impersonation session is refused.
       parameters:
         - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -8758,6 +8800,16 @@ components:
             state:           { type: string, enum: [pending, approved, rejected, withdrawn, superseded] }
             decision_reason: { type: string }
 
+    QuotationPricingRulesDto:
+      type: object
+      description: The caller's own pricing rules (GET /orders/quotations/pricing-rules).
+      required: [limit_bps, discount_enabled, cap_bps, rate_override_allowed]
+      properties:
+        limit_bps:             { type: integer, format: int32, description: "The largest line discount the caller may convert without an approval." }
+        discount_enabled:      { type: boolean, description: "The company's discount switch (`pricing.discount_enabled`)." }
+        cap_bps:               { type: integer, format: int32, description: "The company's cap no approval lifts (`pricing.discount_max_bps`)." }
+        rate_override_allowed: { type: boolean, description: "A typed rate is taken from this caller: the company allows one AND they hold `orders.quotations.override_rate`." }
+
     RequestDiscountApprovalRequest:
       type: object
       required: [reason]
@@ -8775,7 +8827,7 @@ components:
       required: [amount_paise, reason]
       properties:
         amount_paise: { type: integer, format: int64, minimum: 1 }
-        reason:       { type: string, minLength: 1, maxLength: 1000, description: 'At least 10 characters when the write-off goes for approval.' }
+        reason:       { type: string, minLength: 10, maxLength: 1000, description: '10 to 1000 characters, whether the write-off posts at once or goes for approval (422 `write_off_invalid` otherwise).' }
 
     PostWriteOffResponse:
       type: object
@@ -9321,6 +9373,20 @@ components:
         cancelled_at:        { type: string, format: date-time }
         cancellation_reason: { type: string }
         created_at:          { type: string, format: date-time }
+        receivable:
+          $ref: '#/components/schemas/ReceivableDto'
+          description: "What the order's invoice owes, from Go's receivables projection: on the single read and the order write answers once the order is invoiced, to a caller holding `orders.invoices.read`; absent from the list. The web shows it and never re-computes it."
+
+    ReceivableDto:
+      type: object
+      description: "An invoice's receivable: `outstanding_paise` = billed − net received (refunds negative) − credited − written off (and, once the receivables work merges, + bounce charges). It can go negative when a cheque clears after a write-off."
+      required: [billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise]
+      properties:
+        billed_paise:      { type: integer, format: int64 }
+        received_paise:    { type: integer, format: int64 }
+        credited_paise:    { type: integer, format: int64 }
+        written_off_paise: { type: integer, format: int64 }
+        outstanding_paise: { type: integer, format: int64 }
 
     RecordTokenPaymentRequest:
       type: object
