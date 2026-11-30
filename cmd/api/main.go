@@ -1430,6 +1430,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// a quotation is taxed between the company's state (Identity: its GSTIN) and the customer lead's
 	// (CRM: the state on the lead), read when each revision is made (PUR-I26)
 	supplyStates := bridges.SupplyStates{Tenants: adapters.NewTenantRepository(pool, tx), Tx: tx}
+	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
+	overriders := ordersquery.WithMemberNames(bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)})
 
 	return ordersapp.Application{
 		LeadTeam: team,
@@ -1476,8 +1478,8 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ClearDepositSlip:      orderscommand.NewClearDepositSlipHandler(tx, depositSlips, clearCheque),
 		},
 		Queries: ordersapp.Queries{
-			GetOrder:                 ordersquery.NewGetOrderHandler(orders, leadAssignments, customers),
-			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetOrder:                 ordersquery.NewGetOrderHandler(orders, leadAssignments, customers, overriders),
+			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, overriders, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
 			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
@@ -1500,6 +1502,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ListDepositSlips:         ordersquery.NewListDepositSlipsPageHandler(depositSlips),
 			GetDepositSlip:           ordersquery.NewGetDepositSlipHandler(depositSlips, depositSlips),
 			GetCustomerAccount:       ordersquery.NewGetCustomerAccountHandler(customerAccounts, customerAccounts, leadAssignments, customers, businessDay),
+			ListCustomerAccounts:     ordersquery.NewListCustomerAccountsHandler(customerAccounts, leadAssignments, customers, businessDay),
 		},
 	}
 }

@@ -212,9 +212,11 @@ type OrderReceivableDto struct {
 
 // CreditOverrideDto records a confirm past a credit hold: who, why and when.
 type CreditOverrideDto struct {
-	ByMembershipID string    `json:"by_membership_id"`
-	Reason         string    `json:"reason"`
-	At             time.Time `json:"at"`
+	ByMembershipID string `json:"by_membership_id"`
+	// ByName is the overrider's display name ("" for a member gone from the directory).
+	ByName string    `json:"by_name"`
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
 }
 
 // ConfirmOrderRequest is the optional body of POST /orders/orders/{id}/confirm.

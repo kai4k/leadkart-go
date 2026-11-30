@@ -5444,6 +5444,33 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/customer-accounts:
+    get:
+      tags: [orders]
+      summary: List customer accounts
+      description: |
+        RCV-I12, the Payments > Customers list: every customer in the caller's lead scope (ADR 0075/0076; a
+        scope that sees no lead is an empty page) who owes something on an open invoice or whose account was
+        set (terms, limit or hold). Ordered longest overdue first: by the oldest open due date, then the
+        customers who owe nothing, then by lead id (keyset; pass `next_cursor` back as `cursor`).
+        `outstanding_paise` sums the open receivables; `overdue_paise` is the part due before today less the
+        company's `credit.overdue_grace_days`. The unbilled exposure and the credit `state` are on the single
+        read (`GET /orders/customer-accounts/{leadId}`). Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: One page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCustomerAccountsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/customer-accounts/{leadId}:
     get:
       tags: [orders]
@@ -11936,9 +11963,10 @@ components:
         credit_override:
           type: object
           description: 'Set when the order was confirmed past a credit hold: who, why and when.'
-          required: [by_membership_id, reason, at]
+          required: [by_membership_id, by_name, reason, at]
           properties:
             by_membership_id: { type: string, format: uuid }
+            by_name: { type: string, description: 'RCV-M27: the overrider''s display name (as `GET /users/names` says it); empty for a member gone from the directory.' }
             reason: { type: string }
             at: { type: string, format: date-time }
         credit_warnings:
@@ -12191,6 +12219,34 @@ components:
       properties:
         credit_override_reason: { type: string, minLength: 1, maxLength: 300, description: 'Confirms past a credit hold; needs `orders.credit.override`.' }
         credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Credit terms for this order; longer than the customer''s standard needs `orders.credit.manage`.' }
+
+    ListCustomerAccountsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CustomerAccountRowDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string, description: 'Present when has_more is true; pass it back as `cursor`.' }
+
+    CustomerAccountRowDto:
+      type: object
+      description: 'One customer of the Payments > Customers list. A null `terms_days` / `limit_paise` is the company default (the `effective_*` fields say what applies; a limit of 0 is no limit); `version` 0 = never set.'
+      required: [customer_lead_id, customer_name, outstanding_paise, overdue_paise, oldest_due_on, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version]
+      properties:
+        customer_lead_id:      { type: string, format: uuid }
+        customer_name:         { type: string, description: 'The lead''s contact name; empty when the lead is gone.' }
+        outstanding_paise:     { type: integer, format: int64, minimum: 0 }
+        overdue_paise:         { type: integer, format: int64, minimum: 0 }
+        oldest_due_on:         { type: [string, 'null'], format: date, description: 'The oldest open due date; null when nothing is owed.' }
+        terms_days:            { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        effective_terms_days:  { type: integer, minimum: 0, maximum: 365 }
+        limit_paise:           { type: [integer, 'null'], format: int64, minimum: 0 }
+        effective_limit_paise: { type: integer, format: int64, minimum: 0 }
+        hold:                  { type: string, enum: [auto, on, off] }
+        hold_reason:           { type: string }
+        version:               { type: integer, format: int64, minimum: 0 }
 
     CustomerAccountDto:
       type: object

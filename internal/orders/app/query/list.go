@@ -186,6 +186,7 @@ type ListOrdersPageHandler struct {
 	measure   scopedListLog
 	customers customerNames
 	policy    PolicyReader
+	members   MemberNameReader
 }
 
 // NewListOrdersPageHandler wires the handler. leads answers which leads belong to a scope.
@@ -197,7 +198,7 @@ func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource, op
 		panic("query: NewListOrdersPageHandler leads required")
 	}
 	st := newSettings(opts)
-	return ListOrdersPageHandler{orders: orders, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy}
+	return ListOrdersPageHandler{orders: orders, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, members: st.members}
 }
 
 // Handle asks the reader for one row more than the page holds;
@@ -228,6 +229,9 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	}
 	h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, len(leadIDs), started)
 	if err := h.customers.nameOrders(ctx, q.TenantID, rows); err != nil {
+		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
+	}
+	if err := nameOverriders(ctx, h.members, q.TenantID, rows); err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	page := pagination.BuildPage(rows, size, func(v OrderView) pagination.Cursor {

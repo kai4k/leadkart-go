@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -25,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -113,6 +115,113 @@ func TestCustomerExposure_OpenReceivables(t *testing.T) {
 	none, err := repo.Exposure(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead, time.Now())
 	require.NoError(t, err)
 	require.Zero(t, none.ReceivablePaise, "another company's customer of the same id owes nothing here")
+}
+
+// The Payments > Customers list (RCV-I12): who owes (their open receivables summed, the overdue part, the
+// oldest due date) and who has an account, longest overdue first, then those who owe nothing; a lead
+// scope narrows it; another company's rows never show.
+func TestCustomerAccounts_ListOwingFirstThenAccountsOnly(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	seedInvoiceGraph(t, tx, other, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	owing := o.CustomerLeadID().String()
+
+	quiet := uuid.NewString() // owes nothing, but the company set their terms
+	require.NoError(t, repo.UpdateByID(ctx, tid, quiet, 0, func(a *customeraccount.Account) (bool, error) {
+		return true, a.Change(customeraccount.ChangeInput{TermsDays: intPtr(45), Hold: customeraccount.HoldOn, HoldReason: "audit", Reason: "agreed", By: actor, Now: time.Now()})
+	}))
+
+	rows, err := repo.ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "the owing customer and the account; nothing of the other company")
+	require.Equal(t, owing, rows[0].CustomerLeadID, "who owes comes first")
+	require.Equal(t, inv.GrandTotalPaise(), rows[0].OutstandingPaise)
+	require.Equal(t, inv.GrandTotalPaise(), rows[0].OverduePaise, "due 2027-01-01, before the cutoff")
+	require.NotNil(t, rows[0].OldestDueOn)
+	require.Zero(t, rows[0].Version, "no account set")
+	require.Equal(t, "auto", rows[0].Hold)
+	require.Equal(t, quiet, rows[1].CustomerLeadID)
+	require.Zero(t, rows[1].OutstandingPaise)
+	require.Nil(t, rows[1].OldestDueOn)
+	require.Equal(t, intPtr(45), rows[1].TermsDays)
+	require.Equal(t, "on", rows[1].Hold)
+	require.EqualValues(t, 1, rows[1].Version)
+
+	// the keyset: the second page starts after the first row
+	next, err := repo.ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: time.Now()},
+		pagination.Cursor{SortValue: rows[0].SortDueOn, ID: rows[0].CustomerLeadID}, 10)
+	require.NoError(t, err)
+	require.Len(t, next, 1)
+	require.Equal(t, quiet, next[0].CustomerLeadID)
+
+	// a lead scope that holds only the quiet customer
+	scoped, err := repo.ListAccounts(ctx, tid, query.CustomerAccountFilter{RestrictToLeads: true, LeadIDs: []string{quiet}, OverdueBefore: time.Now()}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, scoped, 1)
+	require.Equal(t, quiet, scoped[0].CustomerLeadID)
+}
+
+// The customers list aggregates the company's OPEN receivables only (the partial open-due index), never
+// its invoice history, and reads the accounts by key: no Seq Scan under a custom or a generic plan.
+func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM orders.customer_accounts WHERE tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
+		_, _ = owner.Exec(done, `ANALYZE orders.customer_accounts`)
+		_ = owner.Close(done)
+	})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('ca' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cal' || (g % 4000))::uuid, 'INV/' || g, now(),
+		       1000, 0, 0, CASE WHEN g % 10 = 0 THEN 1000 ELSE 0 END, now(), gen_random_uuid(), current_date + (g % 90)
+		FROM generate_series(1, 60000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.customer_accounts (tenant_id, customer_lead_id, terms_days, hold, version,
+			created_by_membership_id, updated_by_membership_id, updated_at)
+		SELECT md5('ca' || (g % 5))::uuid, md5('cal' || g)::uuid, 30, 'auto', 1, gen_random_uuid(), gen_random_uuid(), now()
+		FROM generate_series(1, 2000) g`)
+	require.NoError(t, err)
+	for _, s := range []string{`ANALYZE orders.receivables`, `ANALYZE orders.customer_accounts`} {
+		_, err = owner.Exec(ctx, s)
+		require.NoError(t, err)
+	}
+	var tid string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ca1')::uuid::text`).Scan(&tid))
+
+	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "ListCustomerAccountsPage")
+	args := st.Args(nil, map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": false, "lead_ids": []string{},
+		"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51})
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+	} {
+		dbtx, err := ordersPool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tid)
+		got, err := plan(dbtx)
+		require.NoError(t, dbtx.Rollback(ctx))
+		require.NoError(t, err)
+		names := pgtest.IndexNames(got)
+		require.Contains(t, names, "idx_orders_receivables_tenant_open_due", "%s plan: the open receivables read another index:\n%s", mode, got)
+		require.Contains(t, names, "customer_accounts_pkey", "%s plan: the accounts are not read by key:\n%s", mode, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
+	}
 }
 
 // storeCreditPolicy writes the company's policy replica with the credit gate on.

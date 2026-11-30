@@ -68,6 +68,28 @@ func TestE2E_CustomerAccount_SetReadAndWhoMay(t *testing.T) {
 	if d := f.authedJSON(t, http.MethodGet, path, other.AccessToken, nil); d.status != http.StatusNotFound {
 		t.Errorf("another company: %d %s, want 404", d.status, d.body)
 	}
+
+	// RCV-I12: the Customers list holds the account the owner set; a rep whose scope holds no such
+	// customer sees an empty page; another company sees nothing of it
+	listOf := func(tok string) ordersports.ListCustomerAccountsResponse {
+		t.Helper()
+		l := f.authedJSON(t, http.MethodGet, "/api/v1/orders/customer-accounts", tok, nil)
+		var page ordersports.ListCustomerAccountsResponse
+		if l.status != http.StatusOK || json.Unmarshal(l.body, &page) != nil {
+			t.Fatalf("list customer accounts: %d %s", l.status, l.body)
+		}
+		return page
+	}
+	if page := listOf(owner.AccessToken); len(page.Items) != 1 || page.Items[0].CustomerLeadID != lead || page.Items[0].EffectiveTermsDays != 60 ||
+		page.Items[0].Version != 1 || page.Items[0].OutstandingPaise != 0 || page.Items[0].OldestDueOn != nil {
+		t.Errorf("owner's customers: %+v", page.Items)
+	}
+	if page := listOf(repTok); page.Items == nil || len(page.Items) != 0 {
+		t.Errorf("rep's customers: %+v, want an empty page", page.Items)
+	}
+	if page := listOf(other.AccessToken); len(page.Items) != 0 {
+		t.Errorf("another company's customers: %+v", page.Items)
+	}
 }
 
 func TestE2E_BankAccountsAndDepositSlips_MakeDepositClear(t *testing.T) {

@@ -96,6 +96,9 @@ type OrderView struct {
 	CreditOverrideBy     string
 	CreditOverrideReason string
 	CreditOverrideAt     *time.Time
+	// CreditOverrideByName is the overrider's display name (filled by the handlers; empty without a
+	// member directory or for a member gone from it).
+	CreditOverrideByName string
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -176,6 +179,7 @@ type GetOrderHandler struct {
 	orders    order.Repository
 	leads     leadscope.LeadSource
 	customers customerNames
+	members   MemberNameReader
 }
 
 // NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
@@ -186,7 +190,8 @@ func NewGetOrderHandler(orders order.Repository, leads leadscope.LeadSource, opt
 	if leads == nil {
 		panic("query: NewGetOrderHandler leads required")
 	}
-	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{newSettings(opts).customers}}
+	st := newSettings(opts)
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -207,6 +212,9 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 	}
 	one := []OrderView{OrderViewOf(o)}
 	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
+		return nil, fmt.Errorf("orders get_order: %w", err)
+	}
+	if err := nameOverriders(ctx, h.members, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
 	return &one[0], nil

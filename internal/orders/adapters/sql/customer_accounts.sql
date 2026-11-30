@@ -27,6 +27,47 @@ ON CONFLICT (tenant_id, customer_lead_id) DO UPDATE SET
     hold_reason = EXCLUDED.hold_reason, version = EXCLUDED.version,
     updated_by_membership_id = EXCLUDED.updated_by_membership_id, updated_at = EXCLUDED.updated_at;
 
+-- name: ListCustomerAccountsPage :many
+-- The Payments > Customers list: every customer who owes something (an open receivable) or whose account
+-- was set (terms, limit or hold), longest overdue first: by the oldest open due date, customers who owe
+-- nothing last, then by lead id (keyset). The open part aggregates the company's OPEN receivables only,
+-- through the partial idx_orders_receivables_tenant_open_due (predicate `outstanding_paise >= 1`, spelled
+-- as the index spells it): bounded by unpaid invoices, never by the invoice history. The accounts are read
+-- by their key. restrict_leads narrows both to the caller's lead scope (ADR 0075/0076).
+WITH open AS (
+    SELECT r.customer_lead_id,
+           SUM(r.outstanding_paise)::bigint AS outstanding_paise,
+           COALESCE(SUM(r.outstanding_paise) FILTER (WHERE r.due_on < sqlc.arg('overdue_before')::date), 0)::bigint AS overdue_paise,
+           MIN(r.due_on)::date AS oldest_due_on
+    FROM   orders.receivables r
+    WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    r.outstanding_paise >= 1
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    GROUP  BY r.customer_lead_id
+), customers AS (
+    SELECT o.customer_lead_id FROM open o
+    UNION
+    SELECT a.customer_lead_id
+    FROM   orders.customer_accounts a
+    WHERE  a.tenant_id = sqlc.arg('tenant_id')
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR a.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+)
+SELECT c.customer_lead_id,
+       COALESCE(o.outstanding_paise, 0)::bigint                  AS outstanding_paise,
+       COALESCE(o.overdue_paise, 0)::bigint                      AS overdue_paise,
+       o.oldest_due_on,
+       COALESCE(o.oldest_due_on, DATE '9999-12-31')::date        AS sort_due_on,
+       a.terms_days, a.limit_paise,
+       COALESCE(a.hold, 'auto')::text                            AS hold,
+       COALESCE(a.hold_reason, '')::text                         AS hold_reason,
+       COALESCE(a.version, 0)::bigint                            AS version
+FROM   customers c
+LEFT   JOIN open o ON o.customer_lead_id = c.customer_lead_id
+LEFT   JOIN orders.customer_accounts a ON a.tenant_id = sqlc.arg('tenant_id') AND a.customer_lead_id = c.customer_lead_id
+WHERE  (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+ORDER  BY 5, 1
+LIMIT  sqlc.arg('row_limit');
+
 -- name: InsertCustomerAccountHistory :exec
 INSERT INTO orders.customer_account_history (
     id, tenant_id, customer_lead_id, version, terms_days, limit_paise, hold, hold_reason, reason,

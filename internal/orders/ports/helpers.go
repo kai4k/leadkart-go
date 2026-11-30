@@ -489,7 +489,7 @@ func quotationToDto(v query.QuotationView) QuotationDto {
 func orderToDto(v query.OrderView) OrderDto {
 	var override *CreditOverrideDto
 	if v.CreditOverrideAt != nil {
-		override = &CreditOverrideDto{ByMembershipID: v.CreditOverrideBy, Reason: v.CreditOverrideReason, At: *v.CreditOverrideAt}
+		override = &CreditOverrideDto{ByMembershipID: v.CreditOverrideBy, ByName: v.CreditOverrideByName, Reason: v.CreditOverrideReason, At: *v.CreditOverrideAt}
 	}
 	return OrderDto{
 		CreditTermsDays: v.CreditTermsDays, CreditOverride: override,

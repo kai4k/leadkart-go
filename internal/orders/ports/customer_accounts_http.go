@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -45,6 +46,32 @@ type CustomerAccountDto struct {
 	State               string  `json:"state"`
 }
 
+// CustomerAccountRowDto is one row of GET /orders/customer-accounts: what the customer owes on open
+// invoices (overdue_paise is the part past due after the company's grace days; oldest_due_on the oldest
+// open due date) and their account (a null terms_days / limit_paise = the company default; version 0 =
+// never set; hold auto|on|off). The credit state and the unbilled exposure are on the single read.
+type CustomerAccountRowDto struct {
+	CustomerLeadID      string  `json:"customer_lead_id"`
+	CustomerName        string  `json:"customer_name"`
+	OutstandingPaise    int64   `json:"outstanding_paise"`
+	OverduePaise        int64   `json:"overdue_paise"`
+	OldestDueOn         *string `json:"oldest_due_on"`
+	TermsDays           *int    `json:"terms_days"`
+	EffectiveTermsDays  int     `json:"effective_terms_days"`
+	LimitPaise          *int64  `json:"limit_paise"`
+	EffectiveLimitPaise int64   `json:"effective_limit_paise"`
+	Hold                string  `json:"hold"`
+	HoldReason          string  `json:"hold_reason"`
+	Version             int64   `json:"version"`
+}
+
+// ListCustomerAccountsResponse is the keyset page of GET /orders/customer-accounts.
+type ListCustomerAccountsResponse struct {
+	Items      []CustomerAccountRowDto `json:"items"`
+	HasMore    bool                    `json:"has_more"`
+	NextCursor string                  `json:"next_cursor"`
+}
+
 // SetCustomerAccountRequest is the body of PUT /orders/customer-accounts/{leadId}: the whole new
 // setting (a null terms_days or limit_paise restores the company default).
 type SetCustomerAccountRequest struct {
@@ -65,6 +92,46 @@ func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
 		Version: a.Version(), ExposurePaise: v.ExposurePaise, OverduePaise: v.OverduePaise, OldestDueOn: dateStr(v.OldestDueOn),
 		State: string(v.State),
 	}
+}
+
+// handleListCustomerAccounts answers GET /orders/customer-accounts: the Payments > Customers list (the
+// customers in the caller's lead scope who owe something or whose account was set), longest overdue first.
+func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		q := r.URL.Query()
+		cursor, err := pagination.Decode(q.Get("cursor"))
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+			return
+		}
+		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		if !ok {
+			return
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "list customer accounts: resolve scope", err)
+			return
+		}
+		page, err := a.Queries.ListCustomerAccounts.Handle(r.Context(), query.ListCustomerAccountsQuery{TenantID: tid, Cursor: cursor, PageSize: size, Scope: scope})
+		if err != nil {
+			internal(w, log, r, "list customer accounts", err)
+			return
+		}
+		out := ListCustomerAccountsResponse{Items: make([]CustomerAccountRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, CustomerAccountRowDto{
+				CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, OutstandingPaise: v.OutstandingPaise, OverduePaise: v.OverduePaise,
+				OldestDueOn: dateStr(v.OldestDueOn), TermsDays: v.TermsDays, EffectiveTermsDays: v.EffectiveTermsDays,
+				LimitPaise: v.LimitPaise, EffectiveLimitPaise: v.EffectiveLimitPaise, Hold: v.Hold, HoldReason: v.HoldReason, Version: v.Version,
+			})
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
 }
 
 func parseLeadID(w http.ResponseWriter, r *http.Request) (string, bool) {

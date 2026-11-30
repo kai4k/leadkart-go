@@ -14,11 +14,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 )
 
@@ -38,6 +40,7 @@ func NewCustomerAccountRepository(pool *pgxpool.Pool, tx *pg.Transactor) *Custom
 var (
 	_ customeraccount.Repository     = (*CustomerAccountRepository)(nil)
 	_ customeraccount.ExposureReader = (*CustomerAccountRepository)(nil)
+	_ query.CustomerAccountLister    = (*CustomerAccountRepository)(nil)
 )
 
 // runInTx joins the transaction on ctx (a second pooled connection taken while the caller holds one
@@ -188,6 +191,54 @@ func (r *CustomerAccountRepository) LockCredit(ctx context.Context, tenantID ten
 		return ErrNoTx
 	}
 	return lockCustomerCredit(ctx, r.q.WithTx(tx), tid, lid)
+}
+
+// customersFirstDue is the sort key before every real one: the first page of the customers list.
+var customersFirstDue = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// ListAccounts satisfies [query.CustomerAccountLister]: the customers who owe something or have an
+// account, oldest open due date first, in one statement.
+func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID tenant.ID, f query.CustomerAccountFilter, cursor pagination.Cursor, limit int) ([]query.CustomerAccountRow, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	leadIDs, err := pgconv.ParseUUIDs("customer accounts: scoped lead id", f.LeadIDs)
+	if err != nil {
+		return nil, err
+	}
+	params := db.ListCustomerAccountsPageParams{
+		TenantID: tid, RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs, OverdueBefore: pgconv.PgDate(f.OverdueBefore),
+		CursorDueOn: pgconv.PgDate(customersFirstDue), CursorID: pgconv.PgUUID(uuid.Nil),
+		RowLimit: int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
+	}
+	if cursor.ID != "" {
+		params.CursorDueOn = pgconv.PgDate(cursor.SortValue)
+		if params.CursorID, err = parseUUID("cursor id", cursor.ID); err != nil {
+			return nil, err
+		}
+	}
+	out := []query.CustomerAccountRow{}
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListCustomerAccountsPage(ctx, params)
+		if qerr != nil {
+			return fmt.Errorf("customer accounts: list: %w", qerr)
+		}
+		for _, x := range rows {
+			row := query.CustomerAccountRow{
+				CustomerLeadID: pgconv.UUIDFromPg(x.CustomerLeadID).String(), OutstandingPaise: x.OutstandingPaise, OverduePaise: x.OverduePaise,
+				TermsDays: termsFromPg(x.TermsDays), LimitPaise: x.LimitPaise, Hold: x.Hold, HoldReason: x.HoldReason, Version: x.Version,
+				SortDueOn: pgconv.TimeFromPgDate(x.SortDueOn),
+			}
+			if x.OldestDueOn.Valid {
+				d := pgconv.TimeFromPgDate(x.OldestDueOn)
+				row.OldestDueOn = &d
+			}
+			out = append(out, row)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // Exposure reads what the customer owes or will owe.
