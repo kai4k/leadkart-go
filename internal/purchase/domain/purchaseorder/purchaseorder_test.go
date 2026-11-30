@@ -93,9 +93,52 @@ func TestApplyReceipt_OverReceiptGuard(t *testing.T) {
 	l, _ := po.Line(1)
 	require.Zero(t, l.ReceivedQty, "a refused receipt changes nothing")
 	require.Equal(t, purchaseorder.StatePlaced, po.State())
-	// 5% excess is tolerated when the company allows it: 110 ordered + free, 115 fits
+	// 5% excess is tolerated when the company allows it: 100 ordered, 105 fits
 	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 105, Free: 10}}, 500, now))
 	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 9, Qty: 1}}, 0, now), purchaseorder.ErrInvalid)
+}
+
+// PUR-I3: paid and free units are capped apart, so scheme units never come in (and get billed) as paid ones.
+func TestApplyReceipt_PaidAndFreeCappedApart(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		qty, free int64
+		ok        bool
+	}{
+		"the order exactly":                       {100, 10, true},
+		"free units booked as paid":               {110, 0, false},
+		"one paid unit over the order":            {101, 9, false},
+		"paid units hidden in the scheme":         {90, 20, false},
+		"fewer free units than the scheme offers": {100, 5, true},
+	} {
+		po := draft(t)
+		require.NoError(t, po.Place(now))
+		err := po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: tc.qty, Free: tc.free}}, 0, now)
+		if tc.ok {
+			require.NoError(t, err, name)
+			continue
+		}
+		require.ErrorIs(t, err, purchaseorder.ErrOverReceipt, name)
+	}
+	// the tolerance applies to each cap on its own: 5% of 10 free is 0 extra units
+	po := draft(t)
+	require.NoError(t, po.Place(now))
+	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 100, Free: 11}}, 500, now), purchaseorder.ErrOverReceipt)
+}
+
+// PUR-M7: a line's quantity and rate are bounded so quantity × rate × GST never overflows.
+func TestNew_BoundsQuantityAndRate(t *testing.T) {
+	t.Parallel()
+	for name, l := range map[string]purchaseorder.LineInput{
+		"quantity over the bound": {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 10_000_001, RatePaise: 1},
+		"free over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, FreeQty: 10_000_001, RatePaise: 1},
+		"rate over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100_000_001},
+	} {
+		_, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+			NumberSeq: 1, Actor: membership.ID(ids.NewV7().String()), Now: now,
+			Details: purchaseorder.Details{SupplierID: ids.NewV7().String(), Lines: []purchaseorder.LineInput{l}}})
+		require.ErrorIs(t, err, purchaseorder.ErrInvalid, name)
+	}
 }
 
 func TestShortClose(t *testing.T) {

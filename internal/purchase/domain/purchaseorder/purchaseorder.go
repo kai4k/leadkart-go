@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -82,10 +83,16 @@ type Line struct {
 // Taxable is the price of the ordered quantity before GST.
 func (l Line) Taxable() int64 { return l.OrderedQty * l.RatePaise }
 
-// Total is the price of the ordered quantity with GST (half-up rounding of the tax).
+// Total is the price of the ordered quantity with GST. An order's place of supply is not fixed (the
+// bill states it), so its tax is one head at the full rate (common/gsttax.Tax); the constructor's
+// bounds keep the line inside gsttax's range, so a refusal cannot happen on a built line.
 func (l Line) Total() int64 {
 	t := l.Taxable()
-	return t + (t*int64(l.GSTRateBps)+5000)/10000
+	tax, err := gsttax.Tax(t, l.GSTRateBps)
+	if err != nil {
+		return t
+	}
+	return t + tax
 }
 
 // LineInput is the editable part of a line.
@@ -159,13 +166,13 @@ func buildLines(in []LineInput) ([]Line, error) {
 		if err := validate.UUID(ErrInvalid, fmt.Sprintf("line %d item_id", i+1), l.ItemID); err != nil {
 			return nil, err
 		}
-		if err := validate.Positive(ErrInvalid, fmt.Sprintf("line %d ordered_qty", i+1), l.OrderedQty); err != nil {
+		if err := validate.Qty(ErrInvalid, fmt.Sprintf("line %d ordered_qty", i+1), l.OrderedQty, 1); err != nil {
 			return nil, err
 		}
-		if err := validate.NonNegative(ErrInvalid, fmt.Sprintf("line %d free_qty", i+1), l.FreeQty); err != nil {
+		if err := validate.Qty(ErrInvalid, fmt.Sprintf("line %d free_qty", i+1), l.FreeQty, 0); err != nil {
 			return nil, err
 		}
-		if err := validate.NonNegative(ErrInvalid, fmt.Sprintf("line %d rate_paise", i+1), l.RatePaise); err != nil {
+		if err := validate.Rate(ErrInvalid, fmt.Sprintf("line %d rate_paise", i+1), l.RatePaise); err != nil {
 			return nil, err
 		}
 		if l.GSTRateBps < 0 || l.GSTRateBps > 2800 {
@@ -300,10 +307,13 @@ func (po *PurchaseOrder) ApplyReceipt(rs []LineReceipt, overBps int, now time.Ti
 		l := &next[r.LineNo-1]
 		l.ReceivedQty += r.Qty
 		l.ReceivedFreeQty += r.Free
-		// the cap is on the whole line: accepted plus scheme units against ordered plus scheme units
-		if l.ReceivedQty+l.ReceivedFreeQty > withExcess(l.OrderedQty+l.FreeQty, overBps) {
-			return fmt.Errorf("%w: line %d: %d received of %d ordered", ErrOverReceipt, r.LineNo,
-				l.ReceivedQty+l.ReceivedFreeQty, l.OrderedQty+l.FreeQty)
+		// paid and scheme units are capped apart: free units never come in as paid ones (a bill takes the
+		// accepted quantity at the rate), and paid units never hide in the scheme
+		if l.ReceivedQty > withExcess(l.OrderedQty, overBps) {
+			return fmt.Errorf("%w: line %d: %d received of %d ordered", ErrOverReceipt, r.LineNo, l.ReceivedQty, l.OrderedQty)
+		}
+		if l.ReceivedFreeQty > withExcess(l.FreeQty, overBps) {
+			return fmt.Errorf("%w: line %d: %d free received of %d free ordered", ErrOverReceipt, r.LineNo, l.ReceivedFreeQty, l.FreeQty)
 		}
 	}
 	po.lines = next

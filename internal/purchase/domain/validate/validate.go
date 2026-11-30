@@ -59,6 +59,33 @@ func NonNegative(base error, name string, v int64) error {
 	return nil
 }
 
+// Bounds of a document line: quantity × rate stays far below int64 (10^7 × 10^8 = 10^15 paise, the
+// taxable bound of common/gsttax), so no line total, tax or document sum can overflow.
+const (
+	// MaxQty is the largest quantity of one line (one crore units).
+	MaxQty int64 = 10_000_000
+	// MaxRatePaise is the largest unit rate (₹10 lakh a unit).
+	MaxRatePaise int64 = 100_000_000
+)
+
+// Qty refuses a quantity below min (0 or 1) or above [MaxQty].
+func Qty(base error, name string, v, minQty int64) error {
+	base = orDefault(base)
+	if v < minQty || v > MaxQty {
+		return fmt.Errorf("%w: %s must be %d..%d (got %d)", base, name, minQty, MaxQty, v)
+	}
+	return nil
+}
+
+// Rate refuses a negative unit rate or one above [MaxRatePaise].
+func Rate(base error, name string, v int64) error {
+	base = orDefault(base)
+	if v < 0 || v > MaxRatePaise {
+		return fmt.Errorf("%w: %s must be 0..%d (got %d)", base, name, MaxRatePaise, v)
+	}
+	return nil
+}
+
 // Positive refuses a zero or negative amount or quantity.
 func Positive(base error, name string, v int64) error {
 	base = orDefault(base)
