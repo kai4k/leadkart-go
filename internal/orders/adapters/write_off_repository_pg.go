@@ -2,7 +2,6 @@ package adapters
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -17,15 +16,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/query"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
-// WriteOffRepository is the pgx/sqlc-backed [command.WriteOffLedger], [query.WriteOffLister] and
-// [command.BalanceReader]. Add keeps the receivables projection in the same transaction (lock the
-// order, insert, recompute), as the invoice, payment and credit-note writers do.
+// WriteOffRepository is the pgx/sqlc-backed [writeoff.Repository]. Add keeps the receivables
+// projection in the same transaction (lock the order, insert, recompute), as the invoice, payment
+// and credit-note writers do.
 type WriteOffRepository struct {
 	tx *pg.Transactor
 	q  *db.Queries
@@ -36,11 +32,7 @@ func NewWriteOffRepository(pool *pgxpool.Pool, tx *pg.Transactor) *WriteOffRepos
 	return &WriteOffRepository{tx: tx, q: db.New(pool)}
 }
 
-var (
-	_ command.WriteOffLedger = (*WriteOffRepository)(nil)
-	_ query.WriteOffLister   = (*WriteOffRepository)(nil)
-	_ command.BalanceReader  = (*WriteOffRepository)(nil)
-)
+var _ writeoff.Repository = (*WriteOffRepository)(nil)
 
 // Add inserts the write-off, refreshes the order's receivable and drains the event, in one tx: the
 // one on ctx when there is one.
@@ -93,7 +85,7 @@ func (r *WriteOffRepository) addOnTx(ctx context.Context, tx pgx.Tx, w *writeoff
 	return drainEventsToOutbox(ctx, tx, uuid.UUID(tp.Bytes), asAny)
 }
 
-// ListByOrder satisfies [query.WriteOffLister]: one keyset page of the order's write-offs, oldest
+// ListByOrder satisfies [writeoff.Repository]: one keyset page of the order's write-offs, oldest
 // first, after the cursor (the first page when it is zero).
 func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenant.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error) {
 	tp, op, err := tenantAndID(tid, orderID)
@@ -130,7 +122,7 @@ func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenant.ID, ord
 	return out, err
 }
 
-// CountByOrder satisfies [command.WriteOffLedger]: how many write-offs the order has, through the
+// CountByOrder satisfies [writeoff.Repository]: how many write-offs the order has, through the
 // transaction on ctx (the caller holds the order lock).
 func (r *WriteOffRepository) CountByOrder(ctx context.Context, tid tenant.ID, orderID string) (int, error) {
 	tp, op, err := tenantAndID(tid, orderID)
@@ -147,29 +139,4 @@ func (r *WriteOffRepository) CountByOrder(ctx context.Context, tid tenant.ID, or
 		return nil
 	})
 	return int(n), err
-}
-
-// Outstanding satisfies [command.BalanceReader] from the receivables projection, which every writer of
-// the order keeps under the order lock the caller holds.
-func (r *WriteOffRepository) Outstanding(ctx context.Context, tid tenant.ID, orderID order.ID) (string, int64, error) {
-	tp, op, err := tenantAndID(tid, orderID.String())
-	if err != nil {
-		return "", 0, err
-	}
-	var (
-		invoiceID   string
-		outstanding int64
-	)
-	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
-		row, qerr := r.q.WithTx(tx).OutstandingOfOrder(ctx, db.OutstandingOfOrderParams{TenantID: tp, OrderID: op})
-		if errors.Is(qerr, pgx.ErrNoRows) {
-			return command.ErrInvoiceNotFound
-		}
-		if qerr != nil {
-			return fmt.Errorf("orders repo: outstanding of order: %w", qerr)
-		}
-		invoiceID, outstanding = stringFromPgUUID(row.InvoiceID), row.OutstandingPaise
-		return nil
-	})
-	return invoiceID, outstanding, err
 }

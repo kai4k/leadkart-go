@@ -21,21 +21,11 @@ import (
 // 409 no_invoice.
 var ErrInvoiceNotFound = errors.New("orders: the order has no invoice")
 
-// BalanceReader answers what an order's invoice still owes (billed − net payments − credit notes −
-// write-offs), read through the transaction on ctx after the caller took the order lock. An order
+// BalanceReader answers what an order's invoice still owes (the receivables projection's
+// outstanding), read through the transaction on ctx after the caller took the order lock. An order
 // with no invoice answers [ErrInvoiceNotFound].
 type BalanceReader interface {
 	Outstanding(ctx context.Context, tenantID tenant.ID, orderID order.ID) (invoiceID string, outstandingPaise int64, err error)
-}
-
-// WriteOffLedger records write-offs: a write-off is an append-only settlement voucher, posted once
-// and never changed (no UpdateByID, no aggregate lifecycle), so it is written through this ledger
-// port of its one writer rather than an aggregate repository. Add writes the voucher, refreshes the
-// order's receivable in the same transaction and drains its event to the outbox. CountByOrder is
-// read under the order lock the caller holds, so the count it answers is final.
-type WriteOffLedger interface {
-	Add(ctx context.Context, w *writeoff.WriteOff) error
-	CountByOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int, error)
 }
 
 // Caller is who is acting (the decide rule's shape, shared with the approval reads).
@@ -156,7 +146,7 @@ type PostWriteOffResult struct {
 type PostWriteOffHandler struct {
 	uow       pg.UnitOfWork
 	orders    order.Repository
-	writeOffs WriteOffLedger
+	writeOffs writeoff.Repository
 	approvals approval.Repository
 	balances  BalanceReader
 	numbers   documentnumber.Allocator
@@ -168,7 +158,7 @@ type PostWriteOffHandler struct {
 
 // NewPostWriteOffHandler wires the handler.
 func NewPostWriteOffHandler(
-	uow pg.UnitOfWork, orders order.Repository, writeOffs WriteOffLedger, approvals approval.Repository,
+	uow pg.UnitOfWork, orders order.Repository, writeOffs writeoff.Repository, approvals approval.Repository,
 	balances BalanceReader, numbers documentnumber.Allocator, policy PolicyReader, now func() time.Time,
 	newWOID func() writeoff.ID, newReqID func() approval.ID,
 ) PostWriteOffHandler {
@@ -260,7 +250,7 @@ func lockedOutstanding(ctx context.Context, orders order.Repository, balances Ba
 }
 
 // postWriteOff posts one write-off; the caller holds the order lock, so the count it checks is final.
-func postWriteOff(ctx context.Context, numbers documentnumber.Allocator, writeOffs WriteOffLedger, in writeoff.NewInput) (*writeoff.WriteOff, error) {
+func postWriteOff(ctx context.Context, numbers documentnumber.Allocator, writeOffs writeoff.Repository, in writeoff.NewInput) (*writeoff.WriteOff, error) {
 	existing, err := writeOffs.CountByOrder(ctx, in.TenantID, in.OrderID)
 	if err != nil {
 		return nil, fmt.Errorf("count write-offs: %w", err)
@@ -311,7 +301,7 @@ type DecideApprovalHandler struct {
 	approvals approval.Repository
 	deciders  decide.Deciders
 	orders    order.Repository
-	writeOffs WriteOffLedger
+	writeOffs writeoff.Repository
 	balances  BalanceReader
 	numbers   documentnumber.Allocator
 	now       func() time.Time
@@ -321,7 +311,7 @@ type DecideApprovalHandler struct {
 // NewDecideApprovalHandler wires the handler.
 func NewDecideApprovalHandler(
 	uow pg.UnitOfWork, approvals approval.Repository, deciders decide.Deciders, orders order.Repository,
-	writeOffs WriteOffLedger, balances BalanceReader, numbers documentnumber.Allocator, now func() time.Time,
+	writeOffs writeoff.Repository, balances BalanceReader, numbers documentnumber.Allocator, now func() time.Time,
 	newWOID func() writeoff.ID,
 ) DecideApprovalHandler {
 	if uow == nil || approvals == nil || orders == nil || writeOffs == nil || balances == nil || numbers == nil || newWOID == nil {

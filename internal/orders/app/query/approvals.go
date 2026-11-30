@@ -374,21 +374,15 @@ type WriteOffView struct {
 	IssuedAt          time.Time
 }
 
-// WriteOffLister reads one keyset page of an order's write-offs, oldest first: the rows after the
-// cursor (the first page when it is zero), at most limit of them.
-type WriteOffLister interface {
-	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error)
-}
-
 // ListWriteOffsByOrderHandler reads an order's write-offs under the order's lead scope.
 type ListWriteOffsByOrderHandler struct {
 	orders    order.Repository
-	writeOffs WriteOffLister
+	writeOffs writeoff.Repository
 	leads     leadscope.LeadSource
 }
 
 // NewListWriteOffsByOrderHandler wires the handler.
-func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs WriteOffLister, leads leadscope.LeadSource) ListWriteOffsByOrderHandler {
+func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs writeoff.Repository, leads leadscope.LeadSource) ListWriteOffsByOrderHandler {
 	if orders == nil || writeOffs == nil || leads == nil {
 		panic("query: NewListWriteOffsByOrderHandler orders, writeOffs and leads required")
 	}

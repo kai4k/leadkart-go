@@ -1330,6 +1330,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	policy := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	approvals := ordersadapters.NewApprovalRepository(pool, tx)
 	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)
+	balances := ordersadapters.NewReceivableBalances(pool, tx)
 	deciders := ordersdecide.New(team, policy)
 	approvalReads := buildOrdersApprovalReads(pool, tx)
 	newApprovalID := func() approval.ID { return approval.ID(ids.NewV7().String()) }
@@ -1344,9 +1345,9 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ApproveQuotation:        orderscommand.NewApproveQuotationHandler(tx, quotations, orders, approvals, documentNumbers, policy, now, newOrderID),
 			RejectQuotation:         orderscommand.NewRejectQuotationHandler(tx, quotations, approvals, now),
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policy, now, newApprovalID),
-			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, orders, writeOffs, approvals, writeOffs, documentNumbers, policy, now,
+			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, orders, writeOffs, approvals, balances, documentNumbers, policy, now,
 				newWriteOffID, newApprovalID),
-			DecideApproval:     orderscommand.NewDecideApprovalHandler(tx, approvals, deciders, orders, writeOffs, writeOffs, documentNumbers, now, newWriteOffID),
+			DecideApproval:     orderscommand.NewDecideApprovalHandler(tx, approvals, deciders, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, enqueuer, now),
 			PackOrder:          orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),

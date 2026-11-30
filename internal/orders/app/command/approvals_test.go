@@ -41,11 +41,9 @@ func (f fakeTeam) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarch
 // fakeBalances owes Billed on every order, less the write-offs posted.
 type fakeBalances struct {
 	Billed    int64
-	writeOffs *writeofftest.FakeLedger
+	writeOffs *writeofftest.FakeRepository
 	NoInvoice bool
 }
-
-var _ command.WriteOffLedger = (*writeofftest.FakeLedger)(nil)
 
 func (f fakeBalances) Outstanding(_ context.Context, _ tenant.ID, oid order.ID) (string, int64, error) {
 	if f.NoInvoice {
@@ -62,8 +60,8 @@ type world struct {
 	quotes    *quotationtest.FakeRepository
 	orders    *ordertest.FakeRepository
 	approvals *approvaltest.FakeRepository
-	writeOffs *writeofftest.FakeLedger
-	numbers   *documentnumbertest.FakeAllocator
+	writeOffs *writeofftest.FakeRepository
+	numbers  *documentnumbertest.FakeAllocator
 	catalog   *quotationtest.FakeCatalog
 	policy    quotationtest.Policy
 	team      fakeTeam
@@ -80,7 +78,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		t: t, tid: tenant.ID(uuid.NewString()),
 		quotes: quotationtest.NewFakeRepository(), orders: ordertest.NewFakeRepository(),
-		approvals: approvaltest.NewFakeRepository(), writeOffs: writeofftest.NewFakeLedger(),
+		approvals: approvaltest.NewFakeRepository(), writeOffs: writeofftest.NewFakeRepository(),
 		numbers: documentnumbertest.NewFakeAllocator(), catalog: quotationtest.NewFakeCatalog(),
 		team: fakeTeam{Below: map[string][]string{
 			lead: {rep}, manager: {lead, rep, peerLead}, accManager: {accExec},
