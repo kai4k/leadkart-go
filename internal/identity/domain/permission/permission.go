@@ -217,6 +217,8 @@ type ordersPermissions struct {
 //   - Receipts: goods in. Manage books a receipt against an order; Direct also books one without an
 //     order (held by the purchase manager).
 //   - Bills: supplier bills with GST input (Read / Manage; Manage also issues debit notes).
+//     AcceptVariance releases a bill held for a rate variance: the checker's step, held by managers
+//     only, and never by the person who entered the bill (maker-checker, enforced by the command).
 //   - Payments: supplier payments and the payables (Read / Record).
 //   - Materials: packing material as stock (Read / Manage).
 //   - JobWork: material sent to the job worker, its balance and the ITC-04 export (Read / Manage).
@@ -224,7 +226,7 @@ type purchasePermissions struct {
 	Suppliers purchaseReadManagePermissions
 	Orders    purchaseReadManagePermissions
 	Receipts  purchaseReceiptsPermissions
-	Bills     purchaseReadManagePermissions
+	Bills     purchaseBillsPermissions
 	Payments  purchasePaymentsPermissions
 	Materials purchaseReadManagePermissions
 	JobWork   purchaseReadManagePermissions
@@ -235,6 +237,9 @@ type purchaseReadManagePermissions struct{ Read, Manage string }
 
 // purchaseReceiptsPermissions: Manage books goods in against an order, Direct books them without one.
 type purchaseReceiptsPermissions struct{ Manage, Direct string }
+
+// purchaseBillsPermissions: Read / Manage the bills, AcceptVariance release a held one (the checker).
+type purchaseBillsPermissions struct{ Read, Manage, AcceptVariance string }
 
 // purchasePaymentsPermissions: Read lists payments and payables, Record pays a supplier.
 type purchasePaymentsPermissions struct{ Read, Record string }
@@ -455,9 +460,10 @@ var IdentityPermissions = struct {
 			Manage: "purchase.receipts.manage",
 			Direct: "purchase.receipts.direct",
 		},
-		Bills: purchaseReadManagePermissions{
-			Read:   "purchase.bills.read",
-			Manage: "purchase.bills.manage",
+		Bills: purchaseBillsPermissions{
+			Read:           "purchase.bills.read",
+			Manage:         "purchase.bills.manage",
+			AcceptVariance: "purchase.bills.accept_variance",
 		},
 		Payments: purchasePaymentsPermissions{
 			Read:   "purchase.payments.read",
@@ -527,7 +533,7 @@ func allNames() []string {
 		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage,
 		p.Purchase.Orders.Read, p.Purchase.Orders.Manage,
 		p.Purchase.Receipts.Manage, p.Purchase.Receipts.Direct,
-		p.Purchase.Bills.Read, p.Purchase.Bills.Manage,
+		p.Purchase.Bills.Read, p.Purchase.Bills.Manage, p.Purchase.Bills.AcceptVariance,
 		p.Purchase.Payments.Read, p.Purchase.Payments.Record,
 		p.Purchase.Materials.Read, p.Purchase.Materials.Manage,
 		p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,

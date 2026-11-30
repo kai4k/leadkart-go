@@ -820,32 +820,35 @@ type PlatformVerificationCall struct {
 }
 
 type PurchaseBill struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	NumberSeq             int64
-	SupplierID            pgtype.UUID
-	InvoiceNo             string
-	InvoiceKey            string
-	FiscalYear            string
-	BillDate              pgtype.Date
-	DueOn                 pgtype.Date
-	Review                string
-	ItcEligible           bool
-	SupplierState         string
-	CompanyState          string
-	Lines                 []byte
-	TaxablePaise          int64
-	CgstPaise             int64
-	SgstPaise             int64
-	IgstPaise             int64
-	TotalPaise            int64
-	PaidPaise             int64
-	DebitedPaise          int64
-	OutstandingPaise      int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
+	ID                             pgtype.UUID
+	TenantID                       pgtype.UUID
+	NumberSeq                      int64
+	SupplierID                     pgtype.UUID
+	InvoiceNo                      string
+	InvoiceKey                     string
+	FiscalYear                     string
+	BillDate                       pgtype.Date
+	DueOn                          pgtype.Date
+	Review                         string
+	ItcEligible                    bool
+	SupplierState                  string
+	CompanyState                   string
+	Lines                          []byte
+	TaxablePaise                   int64
+	CgstPaise                      int64
+	SgstPaise                      int64
+	IgstPaise                      int64
+	RoundOffPaise                  int64
+	TotalPaise                     int64
+	PaidPaise                      int64
+	DebitedPaise                   int64
+	OutstandingPaise               int64
+	VarianceAcceptedByMembershipID pgtype.UUID
+	VarianceAcceptedAt             pgtype.Timestamptz
+	Version                        int64
+	CreatedAt                      pgtype.Timestamptz
+	UpdatedAt                      pgtype.Timestamptz
+	CreatedByMembershipID          pgtype.UUID
 }
 
 type PurchaseDebitNote struct {

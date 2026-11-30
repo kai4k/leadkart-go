@@ -6,11 +6,16 @@
 //     receipt notes to one bill). The billed quantity of a line is at most what was received and not
 //     yet billed; the handler enforces that under the receipt's row lock.
 //   - The same supplier invoice cannot be entered twice in a fiscal year (unique key).
-//   - A line whose rate differs from the order's by more than the tolerance holds the bill as
-//     needs_review until a manager accepts the variance; a held bill takes no payment.
-//   - The tax is CGST + SGST within the company's state and IGST between states. The split is
-//     common/gsttax, injected through [Terms.Split]: the domain stays free of it, and the one function
-//     serves the buy side and (when it adopts it) the sell side.
+//   - A line whose rate differs from its reference rate (the order's rate, or the receipt's rate for a
+//     receipt without an order) by more than the tolerance holds the bill as needs_review. A held bill
+//     takes no payment. Maker-checker: the person who entered the bill can never release it
+//     ([ErrOwnBill]); the release needs its own permission, decided at the route.
+//   - The tax is common/gsttax: CGST + SGST within the company's state and IGST between states, each
+//     head worked out on its own. A supplier without a GSTIN charges no GST, so its bill carries no
+//     tax heads and no input credit (reverse charge is out of scope: the bill is entered at its value).
+//   - The supplier's invoice total is entered with the bill. The computed total (taxable plus the
+//     heads) must agree with it within one rupee ([MaxRoundOffPaise]); the difference is the bill's
+//     round-off line and the bill owes exactly the invoice total ([ErrTotalMismatch] otherwise).
 //   - The due date is the bill date plus the supplier's terms, capped at 45 days for a micro or small
 //     supplier (MSMED Act s.15; Income Tax s.43B(h)).
 //   - outstanding = total - paid - debited, never below zero; payments and debit notes lower it.
@@ -22,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -31,19 +37,42 @@ import (
 var (
 	// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
 	ErrInvalid = errors.New("bill: invalid")
-	// ErrNeedsReview — the bill is held for a rate variance and takes no payment (409).
+	// ErrNeedsReview — the bill is held for review of a rate variance and takes no payment (409).
 	ErrNeedsReview = errors.New("bill: held for review of a rate variance")
 	// ErrExceedsOutstanding — a payment or debit larger than what is still owed (409).
 	ErrExceedsOutstanding = errors.New("bill: more than the outstanding amount")
 	// ErrNothingToAccept — the bill is not held (409).
 	ErrNothingToAccept = errors.New("bill: no variance to accept")
+	// ErrOwnBill — maker-checker: the person who entered a bill cannot release it (403).
+	ErrOwnBill = errors.New("bill: the person who entered the bill cannot release it")
+	// ErrTotalMismatch — the supplier's invoice total and the computed total differ by more than the
+	// round-off allows (422); the error is a [*TotalMismatchError] carrying both numbers.
+	ErrTotalMismatch = errors.New("bill: the invoice total does not match the lines")
 )
+
+// TotalMismatchError carries the two totals of a refused bill.
+type TotalMismatchError struct {
+	InvoiceTotalPaise  int64
+	ComputedTotalPaise int64
+}
+
+func (e *TotalMismatchError) Error() string {
+	return fmt.Sprintf("%s: the supplier's invoice says %d paise, the lines and their tax come to %d paise (at most %d apart)",
+		ErrTotalMismatch, e.InvoiceTotalPaise, e.ComputedTotalPaise, MaxRoundOffPaise)
+}
+
+// Is matches [ErrTotalMismatch].
+func (e *TotalMismatchError) Is(target error) bool { return target == ErrTotalMismatch }
 
 // MaxLines bounds a document.
 const MaxLines = 200
 
 // MSMEDueCapDays is the longest credit a micro or small supplier may be given (MSMED Act s.15).
 const MSMEDueCapDays = 45
+
+// MaxRoundOffPaise is how far the supplier's invoice total may be from the computed total: one
+// rupee each way, the round-off of an invoice printed to the rupee.
+const MaxRoundOffPaise = 100
 
 // ID is the bill primary key (UUIDv7).
 type ID string
@@ -88,35 +117,21 @@ type LineInput struct {
 	GSTRateBps  int
 	Qty         int64
 	RatePaise   int64
-	// PORatePaise is the rate on the order line, 0 when the receipt had no order.
-	PORatePaise int64
-}
-
-// Tax is the GST of a line or of a bill, by head.
-type Tax struct {
-	CGST int64
-	SGST int64
-	IGST int64
-}
-
-// Total is the sum of the three heads.
-func (t Tax) Total() int64 { return t.CGST + t.SGST + t.IGST }
-
-// Add returns the head-wise sum.
-func (t Tax) Add(o Tax) Tax {
-	return Tax{CGST: t.CGST + o.CGST, SGST: t.SGST + o.SGST, IGST: t.IGST + o.IGST}
+	// ReferenceRatePaise is the rate the billed rate is compared with: the order line's rate, or the
+	// receipt line's rate when the receipt had no order.
+	ReferenceRatePaise int64
 }
 
 // Terms are what the bill needs to know of the supplier and the company.
 type Terms struct {
 	SupplierState string
 	CompanyState  string
-	// Split computes the tax of one line (the taxable amount in paise at a rate in basis points) for
-	// the two states above. Required.
-	Split            func(taxablePaise int64, rateBps int) (Tax, error)
-	PaymentTermsDays int
-	MSMECapped       bool
-	// RateToleranceBps is the variance against the order rate a bill accepts without review.
+	// SupplierRegistered is false for a supplier without a GSTIN: it charges no GST, so the bill
+	// carries no tax heads and no input credit.
+	SupplierRegistered bool
+	PaymentTermsDays   int
+	MSMECapped         bool
+	// RateToleranceBps is the variance against the reference rate a bill accepts without review.
 	RateToleranceBps int
 }
 
@@ -130,37 +145,42 @@ type NewInput struct {
 	InvoiceNo   string
 	BillDate    time.Time
 	ITCEligible bool
-	Terms       Terms
-	Lines       []LineInput
-	Now         time.Time
+	// InvoiceTotalPaise is the total printed on the supplier's invoice.
+	InvoiceTotalPaise int64
+	Terms             Terms
+	Lines             []LineInput
+	Now               time.Time
 }
 
 // Bill is the aggregate root.
 type Bill struct {
-	id            ID
-	tenantID      tenant.ID
-	numberSeq     int64
-	supplierID    string
-	invoiceNo     string
-	invoiceKey    string
-	fiscalYear    string
-	billDate      time.Time
-	dueOn         time.Time
-	review        Review
-	itcEligible   bool
-	supplierState string
-	companyState  string
-	lines         []Line
-	tax           Tax
-	taxable       int64
-	paid          int64
-	debited       int64
-	outstanding   int64
-	version       int64
-	createdAt     time.Time
-	updatedAt     time.Time
-	createdBy     membership.ID
-	events        []Event
+	id                 ID
+	tenantID           tenant.ID
+	numberSeq          int64
+	supplierID         string
+	invoiceNo          string
+	invoiceKey         string
+	fiscalYear         string
+	billDate           time.Time
+	dueOn              time.Time
+	review             Review
+	itcEligible        bool
+	supplierState      string
+	companyState       string
+	lines              []Line
+	tax                gsttax.Split
+	taxable            int64
+	roundOff           int64
+	paid               int64
+	debited            int64
+	outstanding        int64
+	varianceAcceptedBy membership.ID
+	varianceAcceptedAt time.Time
+	version            int64
+	createdAt          time.Time
+	updatedAt          time.Time
+	createdBy          membership.ID
+	events             []Event
 }
 
 // InvoiceKey normalises a supplier's invoice number for the duplicate guard: upper case, letters and
@@ -193,36 +213,43 @@ func DueOn(billDate time.Time, termsDays int, msmeCapped bool) time.Time {
 	return billDate.AddDate(0, 0, days)
 }
 
-func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, held bool, err error) {
-	if t.Split == nil {
-		return nil, tax, 0, false, fmt.Errorf("%w: a tax splitter is required", ErrInvalid)
+func checkLine(pre string, l LineInput) error {
+	if err := validate.UUID(ErrInvalid, pre+" grn_id", l.GRNID); err != nil {
+		return err
 	}
+	if err := validate.UUID(ErrInvalid, pre+" item_id", l.ItemID); err != nil {
+		return err
+	}
+	if err := validate.Qty(ErrInvalid, pre+" qty", l.Qty, 1); err != nil {
+		return err
+	}
+	if err := validate.Rate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
+		return err
+	}
+	if l.GRNLineNo < 1 {
+		return fmt.Errorf("%w: %s: grn_line_no required", ErrInvalid, pre)
+	}
+	return nil
+}
+
+func buildLines(in []LineInput, t Terms) (lines []Line, tax gsttax.Split, taxable int64, held bool, err error) {
 	if len(in) == 0 || len(in) > MaxLines {
 		return nil, tax, 0, false, fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
 	}
 	for i, l := range in {
 		pre := fmt.Sprintf("line %d", i+1)
-		if err := validate.UUID(ErrInvalid, pre+" grn_id", l.GRNID); err != nil {
+		if err := checkLine(pre, l); err != nil {
 			return nil, tax, 0, false, err
-		}
-		if err := validate.UUID(ErrInvalid, pre+" item_id", l.ItemID); err != nil {
-			return nil, tax, 0, false, err
-		}
-		if err := validate.Positive(ErrInvalid, pre+" qty", l.Qty); err != nil {
-			return nil, tax, 0, false, err
-		}
-		if err := validate.NonNegative(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
-			return nil, tax, 0, false, err
-		}
-		if l.GRNLineNo < 1 {
-			return nil, tax, 0, false, fmt.Errorf("%w: %s: grn_line_no required", ErrInvalid, pre)
 		}
 		base := l.Qty * l.RatePaise
-		sp, gerr := t.Split(base, l.GSTRateBps)
-		if gerr != nil {
-			return nil, tax, 0, false, fmt.Errorf("%w: %s: %w", ErrInvalid, pre, gerr)
+		var sp gsttax.Split
+		if t.SupplierRegistered {
+			var gerr error
+			if sp, gerr = gsttax.Compute(t.SupplierState, t.CompanyState, base, l.GSTRateBps); gerr != nil {
+				return nil, tax, 0, false, fmt.Errorf("%w: %s: %w", ErrInvalid, pre, gerr)
+			}
 		}
-		if varies(l.RatePaise, l.PORatePaise, t.RateToleranceBps) {
+		if varies(l.RatePaise, l.ReferenceRatePaise, t.RateToleranceBps) {
 			held = true
 		}
 		tax = tax.Add(sp)
@@ -234,19 +261,18 @@ func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, 
 	return lines, tax, taxable, held, nil
 }
 
-// varies reports whether rate differs from the order rate by more than tolBps of the order rate.
-func varies(rate, poRate int64, tolBps int) bool {
-	if poRate <= 0 {
-		return false
-	}
-	diff := rate - poRate
+// varies reports whether rate differs from the reference rate by more than tolBps of it. A reference
+// of 0 (goods received free) holds any charged rate.
+func varies(rate, refRate int64, tolBps int) bool {
+	diff := rate - refRate
 	if diff < 0 {
 		diff = -diff
 	}
-	return diff*10000 > poRate*int64(tolBps)
+	return diff*10000 > refRate*int64(tolBps)
 }
 
-// New constructs a bill. It is held for review when a rate varies from the order beyond the tolerance.
+// New constructs a bill. It is held for review when a rate varies from its reference beyond the
+// tolerance; it is refused when the supplier's invoice total is more than a rupee from the lines.
 func New(in NewInput) (*Bill, error) {
 	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
@@ -271,12 +297,22 @@ func New(in NewInput) (*Bill, error) {
 	if in.Terms.PaymentTermsDays < 0 || in.Terms.RateToleranceBps < 0 {
 		return nil, fmt.Errorf("%w: terms must be >= 0", ErrInvalid)
 	}
+	if in.Terms.SupplierState == "" || in.Terms.CompanyState == "" {
+		return nil, fmt.Errorf("%w: the supplier's and the company's state codes are required", ErrInvalid)
+	}
+	if err := validate.NonNegative(ErrInvalid, "invoice_total_paise", in.InvoiceTotalPaise); err != nil {
+		return nil, err
+	}
 	lines, tax, taxable, held, err := buildLines(in.Lines, in.Terms)
 	if err != nil {
 		return nil, err
 	}
+	computed := taxable + tax.Total()
+	roundOff := in.InvoiceTotalPaise - computed
+	if roundOff > MaxRoundOffPaise || roundOff < -MaxRoundOffPaise {
+		return nil, &TotalMismatchError{InvoiceTotalPaise: in.InvoiceTotalPaise, ComputedTotalPaise: computed}
+	}
 	now := in.Now.UTC()
-	total := taxable + tax.Total()
 	review := ReviewOK
 	if held {
 		review = ReviewNeedsReview
@@ -284,19 +320,30 @@ func New(in NewInput) (*Bill, error) {
 	b := &Bill{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, invoiceNo: no, invoiceKey: key,
 		fiscalYear: FiscalYear(in.BillDate), billDate: in.BillDate.UTC(),
 		dueOn:  DueOn(in.BillDate.UTC(), in.Terms.PaymentTermsDays, in.Terms.MSMECapped),
-		review: review, itcEligible: in.ITCEligible, supplierState: in.Terms.SupplierState, companyState: in.Terms.CompanyState,
-		lines: lines, tax: tax, taxable: taxable, outstanding: total, createdAt: now, updatedAt: now, createdBy: in.Actor}
+		review: review, itcEligible: in.ITCEligible && in.Terms.SupplierRegistered,
+		supplierState: in.Terms.SupplierState, companyState: in.Terms.CompanyState,
+		lines: lines, tax: tax, taxable: taxable, roundOff: roundOff, outstanding: in.InvoiceTotalPaise,
+		createdAt: now, updatedAt: now, createdBy: in.Actor}
 	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionPosted, At: now})
 	return b, nil
 }
 
-// AcceptVariance releases a bill held for a rate variance.
-func (b *Bill) AcceptVariance(now time.Time) error {
+// AcceptVariance releases a bill held for a rate variance. Maker-checker: the member who entered the
+// bill cannot release it ([ErrOwnBill]).
+func (b *Bill) AcceptVariance(by membership.ID, now time.Time) error {
 	if b.review != ReviewNeedsReview {
 		return ErrNothingToAccept
 	}
+	if err := validate.UUID(ErrInvalid, "actor", by.String()); err != nil {
+		return err
+	}
+	if by == b.createdBy {
+		return ErrOwnBill
+	}
 	b.review = ReviewOK
+	b.varianceAcceptedBy = by
 	b.touch(now)
+	b.varianceAcceptedAt = b.updatedAt
 	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionVarianceAccepted, At: b.updatedAt})
 	return nil
 }
@@ -344,29 +391,32 @@ func (b *Bill) touch(now time.Time) {
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	ID            ID
-	TenantID      tenant.ID
-	NumberSeq     int64
-	SupplierID    string
-	InvoiceNo     string
-	InvoiceKey    string
-	FiscalYear    string
-	BillDate      time.Time
-	DueOn         time.Time
-	Review        Review
-	ITCEligible   bool
-	SupplierState string
-	CompanyState  string
-	Lines         []Line
-	Tax           Tax
-	Taxable       int64
-	Paid          int64
-	Debited       int64
-	Outstanding   int64
-	Version       int64
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	CreatedBy     membership.ID
+	ID                 ID
+	TenantID           tenant.ID
+	NumberSeq          int64
+	SupplierID         string
+	InvoiceNo          string
+	InvoiceKey         string
+	FiscalYear         string
+	BillDate           time.Time
+	DueOn              time.Time
+	Review             Review
+	ITCEligible        bool
+	SupplierState      string
+	CompanyState       string
+	Lines              []Line
+	Tax                gsttax.Split
+	Taxable            int64
+	RoundOff           int64
+	Paid               int64
+	Debited            int64
+	Outstanding        int64
+	VarianceAcceptedBy membership.ID
+	VarianceAcceptedAt time.Time
+	Version            int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	CreatedBy          membership.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -374,7 +424,8 @@ func UnmarshalFromDB(s Snapshot) *Bill {
 	return &Bill{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
 		invoiceKey: s.InvoiceKey, fiscalYear: s.FiscalYear, billDate: s.BillDate, dueOn: s.DueOn, review: s.Review,
 		itcEligible: s.ITCEligible, supplierState: s.SupplierState, companyState: s.CompanyState, lines: s.Lines, tax: s.Tax,
-		taxable: s.Taxable, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding, version: s.Version,
+		taxable: s.Taxable, roundOff: s.RoundOff, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding,
+		varianceAcceptedBy: s.VarianceAcceptedBy, varianceAcceptedAt: s.VarianceAcceptedAt, version: s.Version,
 		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy}
 }
 
@@ -421,13 +472,16 @@ func (b *Bill) CompanyState() string { return b.companyState }
 func (b *Bill) Lines() []Line { return append([]Line(nil), b.lines...) }
 
 // Tax returns the GST by head.
-func (b *Bill) Tax() Tax { return b.tax }
+func (b *Bill) Tax() gsttax.Split { return b.tax }
 
 // Taxable returns the amount before GST.
 func (b *Bill) Taxable() int64 { return b.taxable }
 
-// Total is the invoice value.
-func (b *Bill) Total() int64 { return b.taxable + b.tax.Total() }
+// RoundOff is the round-off line: the supplier's invoice total less the lines and their tax.
+func (b *Bill) RoundOff() int64 { return b.roundOff }
+
+// Total is the invoice value as the supplier's invoice states it (lines, tax and round-off).
+func (b *Bill) Total() int64 { return b.taxable + b.tax.Total() + b.roundOff }
 
 // Paid returns what payments have settled.
 func (b *Bill) Paid() int64 { return b.paid }
@@ -437,6 +491,12 @@ func (b *Bill) Debited() int64 { return b.debited }
 
 // Outstanding returns what is still owed.
 func (b *Bill) Outstanding() int64 { return b.outstanding }
+
+// VarianceAcceptedBy returns who released a held bill, or "".
+func (b *Bill) VarianceAcceptedBy() membership.ID { return b.varianceAcceptedBy }
+
+// VarianceAcceptedAt returns when a held bill was released, or the zero time.
+func (b *Bill) VarianceAcceptedAt() time.Time { return b.varianceAcceptedAt }
 
 // Version is the optimistic-concurrency token.
 func (b *Bill) Version() int64 { return b.version }

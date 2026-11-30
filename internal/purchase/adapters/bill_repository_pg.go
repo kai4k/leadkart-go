@@ -7,8 +7,10 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -63,7 +65,7 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 			InvoiceNo: b.InvoiceNo(), InvoiceKey: b.InvoiceKey(), FiscalYear: b.FiscalYear(), BillDate: pgconv.PgDate(b.BillDate()),
 			DueOn: pgconv.PgDate(b.DueOn()), Review: string(b.Review()), ItcEligible: b.ITCEligible(),
 			SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
-			CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, TotalPaise: b.Total(), PaidPaise: b.Paid(),
+			CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(), PaidPaise: b.Paid(),
 			DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), Version: b.Version(),
 			CreatedAt: pgconv.PgRequiredTimestamp(b.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
@@ -129,9 +131,18 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, b *bill.Bill) error {
+			var acceptedBy pgtype.UUID
+			if by := b.VarianceAcceptedBy(); by != "" {
+				parsed, perr := parseID("variance_accepted_by", by.String())
+				if perr != nil {
+					return perr
+				}
+				acceptedBy = pgconv.PgUUID(parsed)
+			}
 			if perr := r.q.WithTx(tx).UpdateBillState(ctx, db.UpdateBillStateParams{
 				ID: pgconv.PgUUID(uid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
 				OutstandingPaise: b.Outstanding(), Version: b.Version(), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()),
+				VarianceAcceptedByMembershipID: acceptedBy, VarianceAcceptedAt: pgconv.PgTimestamp(b.VarianceAcceptedAt()),
 			}); perr != nil {
 				return fmt.Errorf("bill repo: update: %w", perr)
 			}
@@ -146,6 +157,14 @@ func billLookupErr(err error) error {
 	return fmt.Errorf("bill repo: get: %w", err)
 }
 
+// acceptedBy reads the nullable releaser of a held bill ("" for none).
+func acceptedBy(p pgtype.UUID) membership.ID {
+	if !p.Valid {
+		return ""
+	}
+	return membership.ID(pgconv.UUIDFromPg(p).String())
+}
+
 func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 	var lines []bill.Line
 	if err := json.Unmarshal(row.Lines, &lines); err != nil {
@@ -157,8 +176,9 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		InvoiceKey: row.InvoiceKey, FiscalYear: row.FiscalYear, BillDate: pgconv.TimeFromPgDate(row.BillDate),
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), Review: bill.Review(row.Review), ITCEligible: row.ItcEligible,
 		SupplierState: row.SupplierState, CompanyState: row.CompanyState, Lines: lines,
-		Tax:     bill.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
-		Taxable: row.TaxablePaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
+		Tax:     gsttax.Split{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
+		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
+		VarianceAcceptedBy: acceptedBy(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil

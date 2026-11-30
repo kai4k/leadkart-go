@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -183,10 +184,24 @@ func (w *world) received() (supplier.ID, goodsreceipt.ID) {
 	return sup, out.ReceiptID
 }
 
+// billCmd bills qty of the received medicine line. rate 0 leaves the rate out (the receipt's 5000 stands).
+// The invoice total is the intra-state one (12%: each head at 6%); an inter-state test sets its own.
 func (w *world) billCmd(sup supplier.ID, grn goodsreceipt.ID, qty, rate int64) command.PostBillCommand {
+	line := command.BillLine{GRNID: grn.String(), GRNLineNo: 1, Qty: qty}
+	billed := int64(5000)
+	if rate != 0 {
+		line.RatePaise = &rate
+		billed = rate
+	}
 	return command.PostBillCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), InvoiceNo: "INV/0042",
-		BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true,
-		Lines: []command.BillLine{{GRNID: grn.String(), GRNLineNo: 1, Qty: qty, RatePaise: rate}}}
+		BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, InvoiceTotalPaise: intraTotal(qty*billed, 1200),
+		Lines: []command.BillLine{line}}
+}
+
+// intraTotal is taxable plus CGST and SGST, each at half the rate rounded half up.
+func intraTotal(taxable int64, rateBps int) int64 {
+	head := (taxable*int64(rateBps)*2 + 20000) / 40000
+	return taxable + 2*head
 }
 
 func TestPostBillHandler_ThreeWayMatchAndGSTSplit(t *testing.T) {
@@ -213,7 +228,8 @@ func TestPostBillHandler_ThreeWayMatchAndGSTSplit(t *testing.T) {
 	_, err = h.Handle(t.Context(), second)
 	require.ErrorIs(t, err, goodsreceipt.ErrOverBilled)
 	require.EqualValues(t, 40, w.receipts.Receipts[grn].Lines()[0].BilledQty, "a refused bill changes nothing")
-	second.Lines[0].Qty = 20
+	second = w.billCmd(sup, grn, 20, 0)
+	second.InvoiceNo = "INV/0043"
 	_, err = h.Handle(t.Context(), second)
 	require.NoError(t, err)
 	require.Equal(t, goodsreceipt.Billed, w.receipts.Receipts[grn].Billing())
@@ -238,7 +254,9 @@ func TestPostBillHandler_InterStateIsIGSTAndRateVarianceHolds(t *testing.T) {
 	sup, grn := w.received()
 	h := w.billHandler("06") // company in Haryana, supplier in Karnataka: IGST
 	// PO rate is 5000; a rate of 5400 is 8% over the 2% tolerance
-	out, err := h.Handle(t.Context(), w.billCmd(sup, grn, 10, 5400))
+	cmd := w.billCmd(sup, grn, 10, 5400)
+	cmd.InvoiceTotalPaise = 54000 + 6480
+	out, err := h.Handle(t.Context(), cmd)
 	require.NoError(t, err)
 	require.Equal(t, bill.ReviewNeedsReview, out.Review)
 	b := w.bills.Bills[out.BillID]
@@ -278,9 +296,85 @@ func TestAcceptBillVarianceHandler_ReleasesAHeldBill(t *testing.T) {
 	require.Equal(t, bill.ReviewNeedsReview, out.Review)
 
 	h := command.NewAcceptBillVarianceHandler(w.bills, clock)
-	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, BillID: out.BillID})
+	// maker-checker (PUR-I4): the member who entered the bill cannot release it
+	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: w.actor, BillID: out.BillID})
+	require.ErrorIs(t, err, bill.ErrOwnBill)
+	require.Equal(t, bill.ReviewNeedsReview, w.bills.Bills[out.BillID].Review(), "a refused release changes nothing")
+
+	checker := membership.ID(newID())
+	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: checker, BillID: out.BillID})
 	require.NoError(t, err)
 	require.Equal(t, bill.ReviewOK, w.bills.Bills[out.BillID].Review())
-	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, BillID: out.BillID})
+	require.Equal(t, checker, w.bills.Bills[out.BillID].VarianceAcceptedBy())
+	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: checker, BillID: out.BillID})
 	require.ErrorIs(t, err, bill.ErrNothingToAccept)
+}
+
+// PUR-I2: the supplier's invoice total settles the payable; more than a rupee off is refused with both numbers.
+func TestPostBillHandler_InvoiceTotalWithinARupee(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	cmd := w.billCmd(sup, grn, 7, 0) // 7 x 50.00 = 350.00 + 21.00 + 21.00 = 392.00
+	cmd.InvoiceTotalPaise = 39250    // printed with a 50-paise round-off
+	out, err := w.billHandler("29").Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	b := w.bills.Bills[out.BillID]
+	require.EqualValues(t, 50, b.RoundOff())
+	require.EqualValues(t, 39250, b.Outstanding())
+
+	off := w.billCmd(sup, grn, 7, 0)
+	off.InvoiceNo = "INV/0099"
+	off.InvoiceTotalPaise = 39400
+	_, err = w.billHandler("29").Handle(t.Context(), off)
+	var mm *bill.TotalMismatchError
+	require.ErrorAs(t, err, &mm)
+	require.EqualValues(t, 39400, mm.InvoiceTotalPaise)
+	require.EqualValues(t, 39200, mm.ComputedTotalPaise)
+}
+
+// PUR-I1: a supplier without a GSTIN charges no GST: no tax heads, no input credit.
+func TestPostBillHandler_UnregisteredSupplierCarriesNoTax(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.packingMaker("29")
+	carton := w.carton(0)
+	grn, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		SupplierRef: "CH/118", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), RatePaise: 1000, ReceivedQty: 1000}}})
+	require.NoError(t, err)
+	out, err := w.billHandler("29").Handle(t.Context(), command.PostBillCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		InvoiceNo: "PK-1", BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, InvoiceTotalPaise: 1_000_000,
+		Lines: []command.BillLine{{GRNID: grn.ReceiptID.String(), GRNLineNo: 1, Qty: 1000}}})
+	require.NoError(t, err)
+	b := w.bills.Bills[out.BillID]
+	require.Zero(t, b.Tax().Total(), "no GST on an unregistered supplier's bill")
+	require.False(t, b.ITCEligible())
+	require.EqualValues(t, 1_000_000, b.Outstanding())
+}
+
+// PUR-I4 / PUR-M15: a bill against a receipt without an order is compared with the receipt's rate, and an
+// explicit 0 bills a line free (it no longer means "take the receipt's rate").
+func TestPostBillHandler_POlessReceiptComparedWithItsRate(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	grn, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		SupplierRef: "INV-7", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			{Kind: goodsreceipt.LineProduct, ItemID: w.productID, BatchNumber: "LOT-9", MfgDate: mfgDate, ExpiryDate: expiryDate, MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 20}}})
+	require.NoError(t, err)
+	cmd := w.billCmd(sup, grn.ReceiptID, 5, 4400) // 10% over the receipt's 4000
+	out, err := w.billHandler("29").Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, bill.ReviewNeedsReview, out.Review)
+
+	free := int64(0)
+	cmd = w.billCmd(sup, grn.ReceiptID, 5, 0)
+	cmd.InvoiceNo = "INV/0050"
+	cmd.Lines[0].RatePaise = &free
+	cmd.InvoiceTotalPaise = 0
+	out, err = w.billHandler("29").Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Zero(t, w.bills.Bills[out.BillID].Taxable(), "an explicit 0 is a free line")
+	require.Equal(t, bill.ReviewNeedsReview, out.Review, "billed free against a rate of 4000 is a variance too")
 }

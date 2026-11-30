@@ -64,6 +64,7 @@ var refusals = []refusal{
 	{bill.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
 	{bill.ErrNeedsReview, http.StatusConflict, "bill_needs_review"},
 	{bill.ErrNothingToAccept, http.StatusConflict, "no_variance_to_accept"},
+	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
@@ -83,6 +84,9 @@ var refusals = []refusal{
 // writeRefusal answers a failed command or query: a known sentinel maps through [refusals]; a text
 // over its limit answers its field-named code; anything else is logged and answers 500.
 func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
+	if writeExtendedRefusal(w, err) {
+		return
+	}
 	for _, f := range refusals {
 		if errors.Is(err, f.target) {
 			httpanswer.WriteProblem(w, f.status, f.code, err.Error())
@@ -95,6 +99,30 @@ func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err 
 	}
 	log.ErrorContext(r.Context(), "purchase: "+op, "err", err)
 	httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+}
+
+// TotalMismatchProblem is the 422 invoice_total_mismatch answer: the RFC 9457 body with both totals, so
+// the form can say which figure to check.
+type TotalMismatchProblem struct {
+	httpanswer.Problem
+	InvoiceTotalPaise  int64 `json:"invoice_total_paise"`
+	ComputedTotalPaise int64 `json:"computed_total_paise"`
+}
+
+// writeExtendedRefusal answers the refusals whose body carries members of its own (RFC 9457
+// extensions); it reports whether it answered.
+func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
+	var mm *bill.TotalMismatchError
+	if errors.As(err, &mm) {
+		const code = "invoice_total_mismatch"
+		status := http.StatusUnprocessableEntity
+		httpanswer.WriteJSON(w, status, TotalMismatchProblem{
+			Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
+				Detail: mm.Error(), Error: code, Message: mm.Error()},
+			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise})
+		return true
+	}
+	return false
 }
 
 // isNotFound reports whether err is the not-found answer of a read (the 204 rule of ADR 0074 treats it

@@ -373,13 +373,18 @@ type BillDto struct {
 	CGSTPaise        int64         `json:"cgst_paise"`
 	SGSTPaise        int64         `json:"sgst_paise"`
 	IGSTPaise        int64         `json:"igst_paise"`
+	RoundOffPaise    int64         `json:"round_off_paise"`
 	TotalPaise       int64         `json:"total_paise"`
 	PaidPaise        int64         `json:"paid_paise"`
 	DebitedPaise     int64         `json:"debited_paise"`
 	OutstandingPaise int64         `json:"outstanding_paise"`
-	Version          int64         `json:"version"`
-	CreatedAt        time.Time     `json:"created_at"`
-	UpdatedAt        time.Time     `json:"updated_at"`
+	// CreatedBy is who entered the bill; VarianceAcceptedBy who released it when it was held (never the same person).
+	CreatedBy          string     `json:"created_by_membership_id"`
+	VarianceAcceptedBy string     `json:"variance_accepted_by_membership_id,omitzero"`
+	VarianceAcceptedAt *time.Time `json:"variance_accepted_at,omitzero"`
+	Version            int64      `json:"version"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // BillRowDto is one line of the bill list.
@@ -433,16 +438,19 @@ type BillLineRequest struct {
 	GRNID     string `json:"grn_id"`
 	GRNLineNo int    `json:"grn_line_no"`
 	Qty       int64  `json:"qty"`
-	RatePaise int64  `json:"rate_paise"`
+	// RatePaise absent takes the receipt line's rate; 0 bills the line free.
+	RatePaise *int64 `json:"rate_paise"`
 }
 
-// BillRequest is the body of POST /bills. itc_eligible defaults to true.
+// BillRequest is the body of POST /bills. itc_eligible defaults to true (always false for a supplier
+// without a GSTIN); invoice_total_paise, the total printed on the supplier's invoice, is required.
 type BillRequest struct {
-	SupplierID  string            `json:"supplier_id"`
-	InvoiceNo   string            `json:"invoice_no"`
-	BillDate    string            `json:"bill_date"`
-	ITCEligible *bool             `json:"itc_eligible"`
-	Lines       []BillLineRequest `json:"lines"`
+	SupplierID        string            `json:"supplier_id"`
+	InvoiceNo         string            `json:"invoice_no"`
+	BillDate          string            `json:"bill_date"`
+	ITCEligible       *bool             `json:"itc_eligible"`
+	InvoiceTotalPaise *int64            `json:"invoice_total_paise"`
+	Lines             []BillLineRequest `json:"lines"`
 }
 
 // ----- payments ---------------------------------------------------------------------------

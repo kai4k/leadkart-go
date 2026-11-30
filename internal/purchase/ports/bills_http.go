@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -19,14 +20,18 @@ import (
 //	GET  /api/v1/purchase/bills                              list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/bills/{billId}                     read
 //	POST /api/v1/purchase/bills/{billId}/variance-acceptances  release a bill held for a rate variance
+//
+// Releasing a held bill is the checker's step: it needs purchase.bills.accept_variance (seeded to
+// managers only), and the person who entered the bill can never release it (403 own_bill).
 func (s server) billRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	p := permission.IdentityPermissions.Purchase.Bills
 	read := authn.RequirePermission(verifier, validator, p.Read)
 	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	release := authn.RequirePermission(verifier, validator, p.AcceptVariance)
 	mux.Handle("POST /api/v1/purchase/bills", manage(http.HandlerFunc(s.postBill)))
 	mux.Handle("GET /api/v1/purchase/bills", read(http.HandlerFunc(s.listBills)))
 	mux.Handle("GET /api/v1/purchase/bills/{billId}", read(http.HandlerFunc(s.getBill)))
-	mux.Handle("POST /api/v1/purchase/bills/{billId}/variance-acceptances", manage(http.HandlerFunc(s.acceptVariance)))
+	mux.Handle("POST /api/v1/purchase/bills/{billId}/variance-acceptances", release(http.HandlerFunc(s.acceptVariance)))
 }
 
 func (s server) readBill(ctx context.Context, tid tenant.ID, id string) (BillDto, error) {
@@ -54,12 +59,16 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 	if req.ITCEligible != nil {
 		itc = *req.ITCEligible
 	}
+	if req.InvoiceTotalPaise == nil {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, "invalid_bill", map[string][]string{"invoice_total_paise": {"required"}})
+		return
+	}
 	lines := make([]command.BillLine, 0, len(req.Lines))
 	for _, l := range req.Lines {
 		lines = append(lines, command.BillLine{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise})
 	}
 	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
-		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, Lines: lines})
+		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines})
 	if err != nil {
 		s.fail(w, r, err, "post bill")
 		return
@@ -85,7 +94,7 @@ func (s server) getBill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) acceptVariance(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	actor, tid, ok := actorTenant(w, r)
 	if !ok {
 		return
 	}
@@ -93,7 +102,7 @@ func (s server) acceptVariance(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, err := s.a.Commands.AcceptBillVariance.Handle(r.Context(), command.AcceptBillVarianceCommand{TenantID: tid, BillID: bill.ID(id)})
+	_, err := s.a.Commands.AcceptBillVariance.Handle(r.Context(), command.AcceptBillVarianceCommand{TenantID: tid, Actor: actor, BillID: bill.ID(id)})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "accept bill variance", err, func(ctx context.Context) (BillDto, error) {
 		return s.readBill(ctx, tid, id)
 	})

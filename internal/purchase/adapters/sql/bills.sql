@@ -6,17 +6,18 @@
 INSERT INTO purchase.bills (
     id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
     itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-    total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+    round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $21, $22, $23, $24, $25, $26
+    $19, $20, $21, $22, $23, $24, $25, $26, $27
 );
 
 -- name: GetBillByID :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1;
 
@@ -35,14 +36,16 @@ SELECT EXISTS (
 -- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateBillState :exec
--- What moves after a bill is entered: the review flag and the settlement columns.
-UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7
+-- What moves after a bill is entered: the review flag (and who released it) and the settlement columns.
+UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7,
+       variance_accepted_by_membership_id = $8, variance_accepted_at = $9
 WHERE id = $1;
 
 -- name: ListBillsPage :many

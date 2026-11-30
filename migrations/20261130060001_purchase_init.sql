@@ -158,10 +158,15 @@ CREATE TABLE purchase.bills (
     cgst_paise          bigint      NOT NULL CHECK (cgst_paise >= 0),
     sgst_paise          bigint      NOT NULL CHECK (sgst_paise >= 0),
     igst_paise          bigint      NOT NULL CHECK (igst_paise >= 0),
+    -- the supplier's invoice total less the lines and their tax: within a rupee each way
+    round_off_paise     bigint      NOT NULL DEFAULT 0 CHECK (round_off_paise BETWEEN -100 AND 100),
     total_paise         bigint      NOT NULL CHECK (total_paise >= 0),
     paid_paise          bigint      NOT NULL DEFAULT 0 CHECK (paid_paise >= 0),
     debited_paise       bigint      NOT NULL DEFAULT 0 CHECK (debited_paise >= 0),
     outstanding_paise   bigint      NOT NULL CHECK (outstanding_paise >= 0),
+    -- who released a bill held for a rate variance (maker-checker: never its creator)
+    variance_accepted_by_membership_id uuid NULL,
+    variance_accepted_at timestamptz NULL,
     version             bigint      NOT NULL DEFAULT 0,
     created_at          timestamptz NOT NULL,
     updated_at          timestamptz NOT NULL,
@@ -170,7 +175,8 @@ CREATE TABLE purchase.bills (
     -- the same supplier bill cannot be entered twice in a fiscal year
     UNIQUE (tenant_id, supplier_id, invoice_key, fiscal_year),
     CHECK (paid_paise + debited_paise + outstanding_paise = total_paise),
-    CHECK (total_paise = taxable_paise + cgst_paise + sgst_paise + igst_paise)
+    CHECK (total_paise = taxable_paise + cgst_paise + sgst_paise + igst_paise + round_off_paise),
+    CHECK (variance_accepted_by_membership_id IS NULL OR variance_accepted_by_membership_id <> created_by_membership_id)
 );
 CREATE INDEX idx_purchase_bills_tenant_created ON purchase.bills (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_purchase_bills_tenant_supplier_created ON purchase.bills (tenant_id, supplier_id, created_at DESC, id DESC);

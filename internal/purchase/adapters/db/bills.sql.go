@@ -98,7 +98,8 @@ func (q *Queries) BillsOfReceipt(ctx context.Context, arg BillsOfReceiptParams) 
 const getBillByID = `-- name: GetBillByID :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 `
@@ -125,10 +126,13 @@ func (q *Queries) GetBillByID(ctx context.Context, id pgtype.UUID) (PurchaseBill
 		&i.CgstPaise,
 		&i.SgstPaise,
 		&i.IgstPaise,
+		&i.RoundOffPaise,
 		&i.TotalPaise,
 		&i.PaidPaise,
 		&i.DebitedPaise,
 		&i.OutstandingPaise,
+		&i.VarianceAcceptedByMembershipID,
+		&i.VarianceAcceptedAt,
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -140,7 +144,8 @@ func (q *Queries) GetBillByID(ctx context.Context, id pgtype.UUID) (PurchaseBill
 const getBillByIDForUpdate = `-- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-       total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 FOR UPDATE
@@ -168,10 +173,13 @@ func (q *Queries) GetBillByIDForUpdate(ctx context.Context, id pgtype.UUID) (Pur
 		&i.CgstPaise,
 		&i.SgstPaise,
 		&i.IgstPaise,
+		&i.RoundOffPaise,
 		&i.TotalPaise,
 		&i.PaidPaise,
 		&i.DebitedPaise,
 		&i.OutstandingPaise,
+		&i.VarianceAcceptedByMembershipID,
+		&i.VarianceAcceptedAt,
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -185,11 +193,11 @@ const insertBill = `-- name: InsertBill :exec
 INSERT INTO purchase.bills (
     id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
     itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-    total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+    round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $21, $22, $23, $24, $25, $26
+    $19, $20, $21, $22, $23, $24, $25, $26, $27
 )
 `
 
@@ -212,6 +220,7 @@ type InsertBillParams struct {
 	CgstPaise             int64
 	SgstPaise             int64
 	IgstPaise             int64
+	RoundOffPaise         int64
 	TotalPaise            int64
 	PaidPaise             int64
 	DebitedPaise          int64
@@ -245,6 +254,7 @@ func (q *Queries) InsertBill(ctx context.Context, arg InsertBillParams) error {
 		arg.CgstPaise,
 		arg.SgstPaise,
 		arg.IgstPaise,
+		arg.RoundOffPaise,
 		arg.TotalPaise,
 		arg.PaidPaise,
 		arg.DebitedPaise,
@@ -575,21 +585,24 @@ func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementPa
 }
 
 const updateBillState = `-- name: UpdateBillState :exec
-UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7
+UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7,
+       variance_accepted_by_membership_id = $8, variance_accepted_at = $9
 WHERE id = $1
 `
 
 type UpdateBillStateParams struct {
-	ID               pgtype.UUID
-	Review           string
-	PaidPaise        int64
-	DebitedPaise     int64
-	OutstandingPaise int64
-	Version          int64
-	UpdatedAt        pgtype.Timestamptz
+	ID                             pgtype.UUID
+	Review                         string
+	PaidPaise                      int64
+	DebitedPaise                   int64
+	OutstandingPaise               int64
+	Version                        int64
+	UpdatedAt                      pgtype.Timestamptz
+	VarianceAcceptedByMembershipID pgtype.UUID
+	VarianceAcceptedAt             pgtype.Timestamptz
 }
 
-// What moves after a bill is entered: the review flag and the settlement columns.
+// What moves after a bill is entered: the review flag (and who released it) and the settlement columns.
 func (q *Queries) UpdateBillState(ctx context.Context, arg UpdateBillStateParams) error {
 	_, err := q.db.Exec(ctx, updateBillState,
 		arg.ID,
@@ -599,6 +612,8 @@ func (q *Queries) UpdateBillState(ctx context.Context, arg UpdateBillStateParams
 		arg.OutstandingPaise,
 		arg.Version,
 		arg.UpdatedAt,
+		arg.VarianceAcceptedByMembershipID,
+		arg.VarianceAcceptedAt,
 	)
 	return err
 }

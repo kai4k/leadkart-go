@@ -145,8 +145,18 @@ func billDto(v query.BillView) BillDto {
 	return BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
 		InvoiceNo: b.InvoiceNo(), FiscalYear: b.FiscalYear(), BillDate: day(b.BillDate()), DueOn: day(b.DueOn()), Review: string(b.Review()),
 		ITCEligible: b.ITCEligible(), SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
-		CGSTPaise: t.CGST, SGSTPaise: t.SGST, IGSTPaise: t.IGST, TotalPaise: b.Total(), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
-		OutstandingPaise: b.Outstanding(), Version: b.Version(), CreatedAt: b.CreatedAt(), UpdatedAt: b.UpdatedAt()}
+		CGSTPaise: t.CGST, SGSTPaise: t.SGST, IGSTPaise: t.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(), PaidPaise: b.Paid(),
+		DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), CreatedBy: b.CreatedBy().String(),
+		VarianceAcceptedBy: b.VarianceAcceptedBy().String(), VarianceAcceptedAt: instantPtr(b.VarianceAcceptedAt()),
+		Version: b.Version(), CreatedAt: b.CreatedAt(), UpdatedAt: b.UpdatedAt()}
+}
+
+// instantPtr is nil for the zero time (a value that never happened), else the instant.
+func instantPtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 func billRowDto(r query.BillRow) BillRowDto {

@@ -133,17 +133,20 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	purchaseView := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read}
 	purchaseFull := []string{
 		pu.Suppliers.Read, pu.Suppliers.Manage, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage, pu.Receipts.Direct,
-		pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record,
+		pu.Bills.Read, pu.Bills.Manage, pu.Bills.AcceptVariance, pu.Payments.Read, pu.Payments.Record,
 		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
 	}
 	purchaseExec := []string{
 		pu.Suppliers.Read, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage,
 		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
 	}
-	purchaseGodown := []string{pu.Orders.Read, pu.Receipts.Manage, pu.Materials.Read}
-	purchaseAccounts := []string{
+	// PUR-I13: the godown picks the supplier of a receipt; accounts picks the product and batch of a return
+	purchaseGodown := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Receipts.Manage, pu.Materials.Read}
+	purchaseAccounts := slices.Concat(invRead, []string{
 		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record, pu.JobWork.Read,
-	}
+	})
+	// PUR-I4: releasing a held bill is a manager's step (maker-checker)
+	purchaseChecker := []string{pu.Bills.AcceptVariance}
 	want := map[string][]string{
 		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
@@ -152,7 +155,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.OfficeExecutive:   tasksMember,
 		role.SystemRoles.Tenant.SalesManager:      slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope),
 		role.SystemRoles.Tenant.SalesExecutive:    slices.Concat(tasksMember, ordersExec, crmExec),
-		role.SystemRoles.Tenant.AccountsManager:   slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, purchaseAccounts),
+		role.SystemRoles.Tenant.AccountsManager:   slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, purchaseAccounts, purchaseChecker),
 		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead, purchaseAccounts),
 		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
 		role.SystemRoles.Tenant.PurchaseManager: slices.Concat(

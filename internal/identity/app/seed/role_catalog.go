@@ -158,20 +158,24 @@ func DefaultRoleCatalog() []RoleSpec {
 	purchaseFull := []string{
 		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage, p.Purchase.Orders.Read, p.Purchase.Orders.Manage,
 		p.Purchase.Receipts.Manage, p.Purchase.Receipts.Direct,
-		p.Purchase.Bills.Read, p.Purchase.Bills.Manage, p.Purchase.Payments.Read, p.Purchase.Payments.Record,
+		p.Purchase.Bills.Read, p.Purchase.Bills.Manage, p.Purchase.Bills.AcceptVariance, p.Purchase.Payments.Read, p.Purchase.Payments.Record,
 		p.Purchase.Materials.Read, p.Purchase.Materials.Manage, p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
 	}
 	purchaseExec := []string{
 		p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Orders.Manage, p.Purchase.Receipts.Manage,
 		p.Purchase.Materials.Read, p.Purchase.Materials.Manage, p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
 	}
-	// the godown books goods in against an order and sees what is on order
-	purchaseGodown := []string{p.Purchase.Orders.Read, p.Purchase.Receipts.Manage, p.Purchase.Materials.Read}
-	// accounts books the supplier's bill, pays it and files the job-work return
-	purchaseAccounts := []string{
+	// the godown books goods in against an order, sees what is on order and picks the supplier on the
+	// receipt (suppliers.read shows no money: the balance needs a bills or payments read)
+	purchaseGodown := []string{p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Receipts.Manage, p.Purchase.Materials.Read}
+	// accounts books the supplier's bill, pays it, issues returns and files the job-work return; a return
+	// names the product and the batch, so accounts reads the catalogue and the stock
+	purchaseAccounts := slices.Concat(invRead, []string{
 		p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Bills.Read, p.Purchase.Bills.Manage,
 		p.Purchase.Payments.Read, p.Purchase.Payments.Record, p.Purchase.JobWork.Read,
-	}
+	})
+	// the checker of a held bill (maker-checker: never the bill's own maker, refused by the command)
+	purchaseChecker := []string{p.Purchase.Bills.AcceptVariance}
 
 	specs := []RoleSpec{
 		{
@@ -204,7 +208,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, purchaseAccounts),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, purchaseAccounts, purchaseChecker),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseManager,
