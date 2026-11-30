@@ -59,6 +59,8 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 	}
 	dto := projectUserViewToDto(view)
 	if dto.Status == membership.StatusInactive.String() {
+		// one index probe, for an inactive member only. Kept in the request goroutine on purpose
+		// (LVR-M16): read side by side in goroutines, a panic in either would escape the HTTP recoverer.
 		hv, herr := a.Queries.GetHandover.Handle(ctx, query.GetHandoverQuery{TenantID: tid, MembershipID: id})
 		if herr != nil {
 			return UserDto{}, herr
