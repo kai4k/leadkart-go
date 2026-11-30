@@ -57,6 +57,8 @@ var refusals = []refusal{
 	{command.ErrProductInactive, http.StatusUnprocessableEntity, "product_inactive"},
 	{command.ErrBatchMismatch, http.StatusConflict, "batch_mismatch"},
 	{command.ErrBatchExpired, http.StatusConflict, "batch_expired"},
+	{command.ErrBatchConflict, http.StatusConflict, "batch_conflict"},
+	{command.ErrBatchInvalid, http.StatusUnprocessableEntity, "invalid_batch"},
 	{command.ErrNotQuarantined, http.StatusConflict, "not_quarantined"},
 	{command.ErrBatchNotFound, http.StatusNotFound, "batch_not_found"},
 	{command.ErrCompanyStateUnknown, http.StatusUnprocessableEntity, "company_state_unknown"},

@@ -21,6 +21,10 @@ var (
 	ErrProductInactive = errors.New("purchase: product is inactive")
 	// ErrBatchMismatch — the batch exists with another expiry or MRP (409 batch_mismatch).
 	ErrBatchMismatch = errors.New("purchase: the batch exists with another expiry or MRP")
+	// ErrBatchConflict — another receipt created the same new batch at the same moment; post again (409 batch_conflict).
+	ErrBatchConflict = errors.New("purchase: another receipt created this batch at the same moment")
+	// ErrBatchInvalid — Inventory refused the batch facts (a manufacture date in the future, a bad spec) (422 invalid_batch).
+	ErrBatchInvalid = errors.New("purchase: the batch facts are refused")
 	// ErrBatchExpired — the batch is past its printed expiry (409 batch_expired).
 	ErrBatchExpired = errors.New("purchase: the batch is past its printed expiry")
 	// ErrNotQuarantined — fewer units than asked are in quarantine to send back (409 not_quarantined).

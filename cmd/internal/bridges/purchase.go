@@ -55,6 +55,11 @@ func (b PurchaseStock) ReceiveStock(ctx context.Context, r purchasecommand.Recei
 		return purchasecommand.ReceiveStockResult{}, fmt.Errorf("%w: %w", purchasecommand.ErrProductNotFound, err)
 	case errors.Is(err, product.ErrInactive):
 		return purchasecommand.ReceiveStockResult{}, fmt.Errorf("%w: %w", purchasecommand.ErrProductInactive, err)
+	case errors.Is(err, batch.ErrBatchNumberTaken):
+		// two receipts created the same new batch at once: the later one is a conflict, never a 500
+		return purchasecommand.ReceiveStockResult{}, fmt.Errorf("%w: %w", purchasecommand.ErrBatchConflict, err)
+	case errors.Is(err, batch.ErrManufactureDateInFuture), errors.Is(err, batch.ErrInvalid):
+		return purchasecommand.ReceiveStockResult{}, fmt.Errorf("%w: %w", purchasecommand.ErrBatchInvalid, err)
 	}
 	return purchasecommand.ReceiveStockResult{}, err
 }

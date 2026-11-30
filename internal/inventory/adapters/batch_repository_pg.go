@@ -330,6 +330,7 @@ func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expec
 		BatchNumber:                b.BatchNumber(),
 		ManufacturerName:           b.ManufacturerName(),
 		ManufacturingLicenceNumber: b.ManufacturingLicenceNumber(),
+		PurchasePricePaise:         b.PurchasePricePaise(),
 		VersionExpected:            expectedVersion,
 	})
 	if err != nil {

@@ -447,9 +447,10 @@ SET    quantity_on_hand = $2,
        manufacturer_name = $6,
        manufacturing_licence_number = $7,
        quantity_reserved = $8,
-       quantity_quarantined = $9
+       quantity_quarantined = $9,
+       purchase_price_paise = $10
 WHERE  id = $1
-AND    version = $10
+AND    version = $11
 `
 
 type UpdateBatchWithVersionCheckParams struct {
@@ -462,6 +463,7 @@ type UpdateBatchWithVersionCheckParams struct {
 	ManufacturingLicenceNumber string
 	QuantityReserved           int64
 	QuantityQuarantined        int64
+	PurchasePricePaise         int64
 	VersionExpected            int64
 }
 
@@ -480,6 +482,7 @@ func (q *Queries) UpdateBatchWithVersionCheck(ctx context.Context, arg UpdateBat
 		arg.ManufacturingLicenceNumber,
 		arg.QuantityReserved,
 		arg.QuantityQuarantined,
+		arg.PurchasePricePaise,
 		arg.VersionExpected,
 	)
 	if err != nil {

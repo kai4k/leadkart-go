@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -115,10 +114,9 @@ func (h AddBatchHandler) Handle(ctx context.Context, cmd AddBatchCommand) (AddBa
 	if err != nil {
 		return AddBatchResult{}, fmt.Errorf("add batch: %w", err)
 	}
-	// A date, judged on the company business day: a timestamp later today (UTC) is not
-	// tomorrow, whatever its time of day.
-	if expiry.BusinessDay(cmd.ManufactureDate, w.OffsetMinutes).After(w.Today) {
-		return AddBatchResult{}, fmt.Errorf("%w: manufacture_date %s", batch.ErrManufactureDateInFuture, cmd.ManufactureDate.Format(time.DateOnly))
+	// A date, judged on the company business day (the one rule of a new batch, inboundStep).
+	if err := checkManufactureDate(cmd.ManufactureDate, w); err != nil {
+		return AddBatchResult{}, err
 	}
 	now := h.now()
 	var result AddBatchResult
@@ -135,30 +133,19 @@ func (h AddBatchHandler) Handle(ctx context.Context, cmd AddBatchCommand) (AddBa
 		if !p.IsActive() {
 			return product.ErrInactive
 		}
-		b, err := batch.New(
-			h.newBatchID(),
-			p.ID(),
-			p.TenantID(),
-			cmd.ActorMembershipID,
-			batch.Spec{
-				BatchNumber:                cmd.BatchNumber,
-				ManufactureDate:            cmd.ManufactureDate,
-				ExpiryDate:                 cmd.ExpiryDate,
-				ManufacturerName:           cmd.ManufacturerName,
-				ManufacturingLicenceNumber: cmd.ManufacturingLicenceNumber,
-				MRPPaise:                   cmd.MRPPaise,
-				PurchasePricePaise:         cmd.PurchasePricePaise,
-			},
-			now,
-		)
+		// the batch and its opening stock are built by the one inbound step (shared with goods receipts)
+		step := inboundStep{newBatchID: h.newBatchID, newMovementID: h.newMovementID}
+		b, opening, err := step.newBatch(p, batch.Spec{
+			BatchNumber:                cmd.BatchNumber,
+			ManufactureDate:            cmd.ManufactureDate,
+			ExpiryDate:                 cmd.ExpiryDate,
+			ManufacturerName:           cmd.ManufacturerName,
+			ManufacturingLicenceNumber: cmd.ManufacturingLicenceNumber,
+			MRPPaise:                   cmd.MRPPaise,
+			PurchasePricePaise:         cmd.PurchasePricePaise,
+		}, inboundLine{Actor: cmd.ActorMembershipID, Quantity: cmd.InitialQuantity, Reason: OpeningStockReason}, now, w)
 		if err != nil {
-			return fmt.Errorf("add batch: construct: %w", err)
-		}
-		var opening *stockmovement.Movement
-		if cmd.InitialQuantity > 0 {
-			if opening, err = h.openingStock(b, cmd, now, w.Today); err != nil {
-				return err
-			}
+			return fmt.Errorf("add batch: %w", err)
 		}
 		// Add joins the surrounding tx via pg.TxFromContext.
 		if err := h.batches.Add(ctx, b); err != nil {
@@ -179,27 +166,4 @@ func (h AddBatchHandler) Handle(ctx context.Context, cmd AddBatchCommand) (AddBa
 		return AddBatchResult{}, err
 	}
 	return result, nil
-}
-
-// openingStock applies cmd.InitialQuantity (above 0) to the not-yet-stored
-// batch as an inbound movement and returns its ledger row. It writes nothing:
-// a refusal here leaves the database untouched.
-func (h AddBatchHandler) openingStock(b *batch.Batch, cmd AddBatchCommand, now, today time.Time) (*stockmovement.Movement, error) {
-	if err := b.ApplyMovement(batch.MovementInbound, cmd.InitialQuantity, now, today); err != nil {
-		return nil, fmt.Errorf("add batch: opening stock: %w", err)
-	}
-	m, err := stockmovement.New(h.newMovementID(), stockmovement.Spec{
-		BatchID:             b.ID(),
-		ProductID:           b.ProductID(),
-		TenantID:            b.TenantID(),
-		Type:                batch.MovementInbound,
-		Quantity:            cmd.InitialQuantity,
-		QuantityOnHandAfter: b.QuantityOnHand(),
-		Reason:              OpeningStockReason,
-		ActorMembershipID:   cmd.ActorMembershipID,
-	}, now)
-	if err != nil {
-		return nil, fmt.Errorf("add batch: opening stock: construct movement: %w", err)
-	}
-	return m, nil
 }

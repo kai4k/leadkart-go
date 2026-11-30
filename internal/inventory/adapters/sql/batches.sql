@@ -68,7 +68,8 @@ SET    quantity_on_hand = $2,
        manufacturer_name = $6,
        manufacturing_licence_number = $7,
        quantity_reserved = sqlc.arg(quantity_reserved),
-       quantity_quarantined = sqlc.arg(quantity_quarantined)
+       quantity_quarantined = sqlc.arg(quantity_quarantined),
+       purchase_price_paise = sqlc.arg(purchase_price_paise)
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 

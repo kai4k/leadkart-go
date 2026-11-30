@@ -53,16 +53,19 @@ type ReceivePurchasedStockResult struct {
 // no transaction. Every repository it calls joins the transaction in ctx, and the composition-root
 // bridge refuses a ctx that carries none, so stock never comes in without its receipt.
 //
+// A new batch is built by the one inbound step AddBatch uses ([inboundStep]): the same rules hold on
+// both paths (manufacture date not in the future, a valid spec, no stock into an expired batch). An
+// existing batch takes the units at the landed rate and re-costs to the weighted average.
+//
 // arch-test:idempotency-via-source-reference — a replayed receipt is stopped by its own number (the
 // receipt row is unique per company), never by this step.
 type ReceivePurchasedStockHandler struct {
-	products      product.Repository
-	batches       batch.Repository
-	movements     stockmovement.Repository
-	window        sellability.Resolver
-	now           func() time.Time
-	newBatchID    func() batch.ID
-	newMovementID func() stockmovement.ID
+	products  product.Repository
+	batches   batch.Repository
+	movements stockmovement.Repository
+	window    sellability.Resolver
+	now       func() time.Time
+	step      inboundStep
 }
 
 // NewReceivePurchasedStockHandler wires the handler. The ID factories are required; now nil → time.Now.
@@ -74,12 +77,13 @@ func NewReceivePurchasedStockHandler(products product.Repository, batches batch.
 		now = time.Now
 	}
 	return ReceivePurchasedStockHandler{products: products, batches: batches, movements: movements, window: window,
-		now: now, newBatchID: newBatchID, newMovementID: newMovementID}
+		now: now, step: inboundStep{newBatchID: newBatchID, newMovementID: newMovementID}}
 }
 
 // Handle receives the stock. Refusals: product.ErrNotFound / product.ErrInactive, batch.ErrInvalid
-// (a bad spec or quantity), batch.ErrExpired (the batch is past its printed expiry),
-// [ErrBatchMismatch]. On any error the caller's transaction rolls back.
+// (a bad spec or quantity), batch.ErrManufactureDateInFuture, batch.ErrExpired (the batch is past its
+// printed expiry), [ErrBatchMismatch], batch.ErrBatchNumberTaken (another receipt created the same new
+// batch at the same moment). On any error the caller's transaction rolls back.
 func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePurchasedStockCommand) (ReceivePurchasedStockResult, error) {
 	if cmd.TenantID.IsZero() {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: tenant id required", batch.ErrInvalid)
@@ -110,62 +114,52 @@ func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePur
 	}
 }
 
+func (h ReceivePurchasedStockHandler) inbound(cmd ReceivePurchasedStockCommand) inboundLine {
+	ref := cmd.SourceReference
+	return inboundLine{Actor: cmd.ActorMembershipID, Quantity: cmd.Quantity, Reason: truncateReason("goods receipt " + cmd.SourceReference),
+		SourceReference: &ref}
+}
+
 func (h ReceivePurchasedStockHandler) addToBatch(ctx context.Context, b *batch.Batch, cmd ReceivePurchasedStockCommand, now time.Time, w sellability.Window) (ReceivePurchasedStockResult, error) {
 	if !b.ExpiryDate().Equal(cmd.ExpiryDate.UTC()) || b.MRPPaise() != cmd.MRPPaise {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: batch %s", ErrBatchMismatch, cmd.BatchNumber)
 	}
-	var onHand int64
+	var m *stockmovement.Movement
 	err := h.batches.UpdateByID(ctx, cmd.TenantID, b.ID(), func(loaded *batch.Batch) (bool, error) {
-		if merr := loaded.ApplyMovement(batch.MovementInbound, cmd.Quantity, now, w.Today); merr != nil {
+		if merr := loaded.ReceivePurchase(cmd.Quantity, cmd.LandedRatePaise, now, w.Today); merr != nil {
 			return false, merr
 		}
-		onHand = loaded.QuantityOnHand()
-		return true, nil
+		var merr error
+		m, merr = h.step.movement(loaded, h.inbound(cmd), now)
+		return merr == nil, merr
 	})
 	if err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: add to batch: %w", err)
 	}
-	if err := h.logInbound(ctx, cmd, b.ID(), onHand, now); err != nil {
-		return ReceivePurchasedStockResult{}, err
+	if err := h.movements.Add(ctx, m); err != nil {
+		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
 	}
 	return ReceivePurchasedStockResult{BatchID: b.ID(), Warnings: sellableWarnings(w, b.ExpiryDate())}, nil
 }
 
 func (h ReceivePurchasedStockHandler) createBatch(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, now time.Time, w sellability.Window) (ReceivePurchasedStockResult, error) {
-	b, err := batch.New(h.newBatchID(), p.ID(), p.TenantID(), cmd.ActorMembershipID, batch.Spec{
+	b, m, err := h.step.newBatch(p, batch.Spec{
 		BatchNumber: cmd.BatchNumber, ManufactureDate: cmd.ManufactureDate, ExpiryDate: cmd.ExpiryDate,
 		ManufacturerName: cmd.ManufacturerName, ManufacturingLicenceNumber: cmd.ManufacturingLicenceNumber,
 		MRPPaise: cmd.MRPPaise, PurchasePricePaise: cmd.LandedRatePaise,
-	}, now)
+	}, h.inbound(cmd), now, w)
 	if err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: construct batch: %w", err)
+		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: %w", err)
 	}
-	if merr := b.ApplyMovement(batch.MovementInbound, cmd.Quantity, now, w.Today); merr != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: %w", merr)
-	}
+	// two receipts creating the same new batch at once: the second insert answers batch.ErrBatchNumberTaken
+	// (the partial unique index), which the bridge maps to a conflict, never a 500
 	if err := h.batches.Add(ctx, b); err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist batch: %w", err)
 	}
-	if err := h.logInbound(ctx, cmd, b.ID(), b.QuantityOnHand(), now); err != nil {
-		return ReceivePurchasedStockResult{}, err
+	if err := h.movements.Add(ctx, m); err != nil {
+		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
 	}
 	return ReceivePurchasedStockResult{BatchID: b.ID(), Created: true, Warnings: sellableWarnings(w, b.ExpiryDate())}, nil
-}
-
-func (h ReceivePurchasedStockHandler) logInbound(ctx context.Context, cmd ReceivePurchasedStockCommand, id batch.ID, onHand int64, now time.Time) error {
-	ref := cmd.SourceReference
-	m, err := stockmovement.New(h.newMovementID(), stockmovement.Spec{
-		BatchID: id, ProductID: cmd.ProductID, TenantID: cmd.TenantID, Type: batch.MovementInbound,
-		Quantity: cmd.Quantity, QuantityOnHandAfter: onHand, Reason: truncateReason("goods receipt " + cmd.SourceReference),
-		ActorMembershipID: cmd.ActorMembershipID, SourceReference: &ref,
-	}, now)
-	if err != nil {
-		return fmt.Errorf("receive purchased stock: construct movement: %w", err)
-	}
-	if err := h.movements.Add(ctx, m); err != nil {
-		return fmt.Errorf("receive purchased stock: persist movement: %w", err)
-	}
-	return nil
 }
 
 func sellableWarnings(w sellability.Window, expiryDate time.Time) []string {
