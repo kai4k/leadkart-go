@@ -143,7 +143,14 @@ func TestE2E_ReportingHistory_EveryManagerChangeIsKept(t *testing.T) {
 		put(e.membershipID, lead.membershipID, "")
 	}
 	put(lead.membershipID, mgr.membershipID, "")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	// ADR 0077: a deactivation hands the reports on itself (absent a plan, to the team lead). The plan
+	// here names a receiver exactly as senior as the reports (a Sales Executive), so both are skipped and
+	// stay under the leaver for the bulk transfer below (the state a failed hand-over leaves).
+	peer := f.createMember(t, owner, "peer")
+	f.assignRole(t, owner.AccessToken, peer.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+		Reason: "left", Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},
+	}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/reports/transfer", owner.AccessToken,
