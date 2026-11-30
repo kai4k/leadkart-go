@@ -588,6 +588,8 @@ What the web must change (contract), by route:
 - **New `GET /purchase/reorder-suggestions`** (gate `purchase.orders.read`, `?as_of=`): `{items: [{kind: product|material, item_id, name, on_hand, reorder_level, on_order, suggested_qty, last_supplier_id?, last_supplier_name?, last_rate_paise?, last_received_on?}]}`, the lowest stock first, at most 100 of each kind.
 - **Seeds**: the godown (Dispatch Manager/Executive) now holds `purchase.suppliers.read` (pick the supplier of a receipt; no money shown); Accounts Manager/Executive hold `inventory.catalog.read` and `inventory.stock.read` (pick the product and batch of a return).
 - **Notifications**: two new categories, `purchase_order_overdue` (to `purchase.orders.read` holders) and `purchase_bill_due` (to `purchase.payments.read` holders), raised once a business day by the purchase daily scan. Deep links `/purchase/orders/{id}` and `/purchase/bills/{id}`.
+- **Dates**: `received_on` (goods receipts, job-work receipts), `bill_date`, `paid_on` and a challan's `challan_date` after the business day answer **`422 date_in_future`** (`errors{<field>}`). A bill may be dated before its receipt (the invoice travels with the goods).
+- **Supplier balance**: `on_account_paise` now also counts the debit notes that lowered no bill, so it agrees with the statement.
 - **Not changed**: the sales invoice still keeps one tax amount (see the purchase report: it needs the customer's place of supply and the HSN on sales lines, which Orders does not model yet).
 
 ## 5. Not decided yet (do not build around these)
