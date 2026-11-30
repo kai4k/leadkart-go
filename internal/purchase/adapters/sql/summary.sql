@@ -1,0 +1,132 @@
+-- Purchase module — the reads behind the Purchase summary (and, through it, the Home facts for the
+-- owner, the office and accounts). Read-only, tenant-scoped by RLS and by the tenant_id predicate. Each
+-- statement reads only the OPEN part of its table (orders awaiting goods, receipts not fully billed,
+-- bills with something outstanding), never the history.
+
+-- name: PurchaseOrderCounts :one
+-- Orders awaiting goods, how many are late (expected before today) and how many are due today.
+SELECT (count(*))::bigint AS awaiting,
+       (count(*) FILTER (WHERE expected_on < sqlc.arg('today')::date))::bigint AS late,
+       (count(*) FILTER (WHERE expected_on = sqlc.arg('today')::date))::bigint AS due_today
+FROM   purchase.purchase_orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    state IN ('placed', 'part_received');
+
+-- name: AwaitingOrderRows :many
+-- The orders awaiting goods, the earliest expected first (the late ones lead; orders with no date last).
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on, o.total_paise
+FROM   purchase.purchase_orders o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.state IN ('placed', 'part_received')
+ORDER  BY o.expected_on ASC NULLS LAST, o.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ReceiptsToBillCount :one
+SELECT (count(*))::bigint AS to_bill
+FROM   purchase.goods_receipts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    billing IN ('unbilled', 'part_billed');
+
+-- name: BillsHeldCount :one
+SELECT (count(*))::bigint AS held
+FROM   purchase.bills
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    review = 'needs_review'
+AND    outstanding_paise > 0;
+
+-- name: MaterialsBelowReorderCount :one
+SELECT (count(*))::bigint AS below_reorder
+FROM   purchase.materials
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    is_active
+AND    reorder_level > 0
+AND    quantity_on_hand <= reorder_level;
+
+-- name: DueBillRows :many
+-- The bills to pay first: overdue and due within the window, the earliest due first.
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
+       (sqlc.arg('today')::date - b.due_on)::integer AS days_past_due
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.outstanding_paise > 0
+AND    b.due_on <= sqlc.arg('soon')::date
+ORDER  BY b.due_on, b.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListTenantsWithOpenPurchaseWork :many
+-- The daily scan's companies: those with an open order (idx_purchase_po_awaiting) or an unpaid bill
+-- (idx_purchase_bills_payables). Read as the platform.
+SELECT DISTINCT tenant_id FROM purchase.purchase_orders WHERE state IN ('placed', 'part_received')
+UNION
+SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0;
+
+-- name: LateOrderAlertRows :many
+-- The daily scan: open orders past their expected date (idx_purchase_po_awaiting).
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on
+FROM   purchase.purchase_orders o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.state IN ('placed', 'part_received')
+AND    o.expected_on < sqlc.arg('today')::date
+ORDER  BY o.expected_on, o.id;
+
+-- name: DueBillAlertRows :many
+-- The daily scan: bills with money owed due by the window's end, overdue included (idx_purchase_bills_payables).
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.outstanding_paise > 0
+AND    b.due_on <= sqlc.arg('until')::date
+ORDER  BY b.due_on, b.id;
+
+-- name: InsertPurchaseAlertEmission :execrows
+INSERT INTO purchase.alert_emissions (tenant_id, kind, subject_id, emission_key, emitted_on)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT DO NOTHING;
+
+-- name: MaterialsBelowReorder :many
+-- Reorder suggestions: active packing material at or under its reorder level, the lowest first.
+SELECT id, name, quantity_on_hand, reorder_level
+FROM   purchase.materials
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    is_active
+AND    reorder_level > 0
+AND    quantity_on_hand <= reorder_level
+ORDER  BY quantity_on_hand - reorder_level, id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: OpenOrderQuantities :many
+-- Reorder suggestions: what is on order and not yet received, per item of one kind, over the open orders
+-- only (placed or part received: idx_purchase_po_awaiting).
+SELECT (l.e ->> 'item_id')::text AS item_id,
+       (sum(greatest((l.e ->> 'ordered_qty')::bigint - (l.e ->> 'received_qty')::bigint, 0)))::bigint AS open_qty
+FROM   purchase.purchase_orders o
+CROSS  JOIN LATERAL jsonb_array_elements(o.lines) AS l(e)
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.state IN ('placed', 'part_received')
+AND    (l.e ->> 'kind') = sqlc.arg('kind')::text
+AND    (l.e ->> 'item_id') = ANY (sqlc.arg('item_ids')::text[])
+GROUP  BY 1;
+
+-- name: LastPurchasesOfItems :many
+-- Reorder suggestions: the last purchase of each item (its supplier, rate and date), by primary key.
+SELECT l.item_id, l.supplier_id, s.name AS supplier_name, l.rate_paise, l.received_on
+FROM   purchase.item_last_purchases l
+JOIN   purchase.suppliers s ON s.id = l.supplier_id
+WHERE  l.tenant_id = sqlc.arg('tenant_id')
+AND    l.kind = sqlc.arg('kind')::text
+AND    l.item_id = ANY (sqlc.arg('item_ids')::uuid[]);
+
+-- name: UpsertItemLastPurchase :exec
+-- A receipt's accepted line becomes the item's last purchase unless a later-dated one is already recorded.
+INSERT INTO purchase.item_last_purchases (tenant_id, kind, item_id, supplier_id, rate_paise, received_on, goods_receipt_id,
+                                          version, updated_at, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)
+ON CONFLICT (tenant_id, kind, item_id) DO UPDATE
+SET    supplier_id = EXCLUDED.supplier_id, rate_paise = EXCLUDED.rate_paise, received_on = EXCLUDED.received_on,
+       goods_receipt_id = EXCLUDED.goods_receipt_id, version = purchase.item_last_purchases.version + 1,
+       updated_at = EXCLUDED.updated_at, created_by_membership_id = EXCLUDED.created_by_membership_id
+WHERE  EXCLUDED.received_on >= purchase.item_last_purchases.received_on;

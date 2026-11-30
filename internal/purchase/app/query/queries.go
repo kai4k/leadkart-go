@@ -1,0 +1,847 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+// ErrInvalidFilter is returned for a filter value outside its closed set (HTTP 400).
+var ErrInvalidFilter = errors.New("purchase query: invalid filter")
+
+// Page is the keyset position of a list: the cursor of the row after which the page starts and the
+// page size (already clamped by the caller).
+type Page struct {
+	Cursor   pagination.Cursor
+	PageSize int
+}
+
+// SupplierNamer answers the display names of suppliers, for the documents that carry only their id.
+type SupplierNamer interface {
+	SupplierNames(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]string, error)
+}
+
+func supplierName(ctx context.Context, n SupplierNamer, tenantID tenant.ID, id string) (string, error) {
+	m, err := n.SupplierNames(ctx, tenantID, []string{id})
+	if err != nil {
+		return "", fmt.Errorf("purchase query: supplier name: %w", err)
+	}
+	return m[id], nil
+}
+
+// ----- suppliers ---------------------------------------------------------------
+
+// SupplierFilter narrows the supplier list: Active is "", "active" or "inactive"; Kind is "" or a supplier kind.
+type SupplierFilter struct {
+	Active string
+	Kind   string
+}
+
+// SupplierReader is the read port behind the supplier queries.
+type SupplierReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, f SupplierFilter, p Page) (pagination.Page[SupplierRow], error)
+	Options(ctx context.Context, tenantID tenant.ID, limit int) ([]SupplierOption, error)
+	Balance(ctx context.Context, tenantID tenant.ID, supplierID string) (outstanding, onAccount int64, err error)
+}
+
+// ListSuppliersQuery is the input of GET /purchase/suppliers.
+type ListSuppliersQuery struct {
+	TenantID tenant.ID
+	Filter   SupplierFilter
+	Page     Page
+}
+
+// ListSuppliersHandler lists suppliers, newest first.
+type ListSuppliersHandler struct{ r SupplierReader }
+
+// NewListSuppliersHandler wires the handler.
+func NewListSuppliersHandler(r SupplierReader) ListSuppliersHandler {
+	return ListSuppliersHandler{r: r}
+}
+
+// Handle returns one page.
+func (h ListSuppliersHandler) Handle(ctx context.Context, q ListSuppliersQuery) (pagination.Page[SupplierRow], error) {
+	if q.Filter.Active != "" && q.Filter.Active != "active" && q.Filter.Active != "inactive" {
+		return pagination.Page[SupplierRow]{}, fmt.Errorf("%w: active", ErrInvalidFilter)
+	}
+	if q.Filter.Kind != "" && !supplier.Kind(q.Filter.Kind).IsValid() {
+		return pagination.Page[SupplierRow]{}, fmt.Errorf("%w: kind", ErrInvalidFilter)
+	}
+	return h.r.ListPage(ctx, q.TenantID, q.Filter, q.Page)
+}
+
+// SupplierOptionsQuery is the input of GET /purchase/suppliers/options.
+type SupplierOptionsQuery struct{ TenantID tenant.ID }
+
+// SupplierOptionsHandler lists the supplier picker entries.
+type SupplierOptionsHandler struct{ r SupplierReader }
+
+// NewSupplierOptionsHandler wires the handler.
+func NewSupplierOptionsHandler(r SupplierReader) SupplierOptionsHandler {
+	return SupplierOptionsHandler{r: r}
+}
+
+// OptionsLimit bounds a picker.
+const OptionsLimit = 500
+
+// Handle returns the picker entries.
+func (h SupplierOptionsHandler) Handle(ctx context.Context, q SupplierOptionsQuery) ([]SupplierOption, error) {
+	return h.r.Options(ctx, q.TenantID, OptionsLimit)
+}
+
+// GetSupplierQuery is the input of GET /purchase/suppliers/{id}.
+type GetSupplierQuery struct {
+	TenantID   tenant.ID
+	SupplierID supplier.ID
+	// WithBalance reads what is owed to the supplier and the advances paid (money: the caller reads bills
+	// or payments).
+	WithBalance bool
+}
+
+// GetSupplierHandler reads one supplier with what is owed to it.
+type GetSupplierHandler struct {
+	repo supplier.Repository
+	r    SupplierReader
+}
+
+// NewGetSupplierHandler wires the handler.
+func NewGetSupplierHandler(repo supplier.Repository, r SupplierReader) GetSupplierHandler {
+	return GetSupplierHandler{repo: repo, r: r}
+}
+
+// Handle returns the supplier or supplier.ErrNotFound.
+func (h GetSupplierHandler) Handle(ctx context.Context, q GetSupplierQuery) (SupplierView, error) {
+	s, err := h.repo.GetByID(ctx, q.TenantID, q.SupplierID)
+	if err != nil {
+		return SupplierView{}, err
+	}
+	if !q.WithBalance {
+		return SupplierView{Supplier: s}, nil
+	}
+	out, onAcc, err := h.r.Balance(ctx, q.TenantID, q.SupplierID.String())
+	if err != nil {
+		return SupplierView{}, fmt.Errorf("purchase query: supplier balance: %w", err)
+	}
+	return SupplierView{Supplier: s, BalanceShown: true, OutstandingPaise: out, OnAccountPaise: onAcc}, nil
+}
+
+// ----- materials ---------------------------------------------------------------
+
+// MaterialReader is the read port behind the packing-material queries.
+type MaterialReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, active string, p Page) (pagination.Page[MaterialRow], error)
+	Options(ctx context.Context, tenantID tenant.ID, limit int) ([]MaterialOption, error)
+	Movements(ctx context.Context, tenantID tenant.ID, materialID string, p Page) (pagination.Page[MovementRow], error)
+}
+
+// ListMaterialsQuery is the input of GET /purchase/materials; Active is "", "active" or "inactive".
+type ListMaterialsQuery struct {
+	TenantID tenant.ID
+	Active   string
+	Page     Page
+}
+
+// ListMaterialsHandler lists packing materials, newest first.
+type ListMaterialsHandler struct{ r MaterialReader }
+
+// NewListMaterialsHandler wires the handler.
+func NewListMaterialsHandler(r MaterialReader) ListMaterialsHandler {
+	return ListMaterialsHandler{r: r}
+}
+
+// Handle returns one page.
+func (h ListMaterialsHandler) Handle(ctx context.Context, q ListMaterialsQuery) (pagination.Page[MaterialRow], error) {
+	if q.Active != "" && q.Active != "active" && q.Active != "inactive" {
+		return pagination.Page[MaterialRow]{}, fmt.Errorf("%w: active", ErrInvalidFilter)
+	}
+	return h.r.ListPage(ctx, q.TenantID, q.Active, q.Page)
+}
+
+// MaterialOptionsQuery is the input of GET /purchase/materials/options.
+type MaterialOptionsQuery struct{ TenantID tenant.ID }
+
+// MaterialOptionsHandler lists the material picker entries.
+type MaterialOptionsHandler struct{ r MaterialReader }
+
+// NewMaterialOptionsHandler wires the handler.
+func NewMaterialOptionsHandler(r MaterialReader) MaterialOptionsHandler {
+	return MaterialOptionsHandler{r: r}
+}
+
+// Handle returns the picker entries.
+func (h MaterialOptionsHandler) Handle(ctx context.Context, q MaterialOptionsQuery) ([]MaterialOption, error) {
+	return h.r.Options(ctx, q.TenantID, OptionsLimit)
+}
+
+// GetMaterialQuery is the input of GET /purchase/materials/{id}.
+type GetMaterialQuery struct {
+	TenantID   tenant.ID
+	MaterialID material.ID
+}
+
+// GetMaterialHandler reads one packing material.
+type GetMaterialHandler struct{ repo material.Repository }
+
+// NewGetMaterialHandler wires the handler.
+func NewGetMaterialHandler(repo material.Repository) GetMaterialHandler {
+	return GetMaterialHandler{repo: repo}
+}
+
+// Handle returns the material or material.ErrNotFound.
+func (h GetMaterialHandler) Handle(ctx context.Context, q GetMaterialQuery) (MaterialStock, error) {
+	m, err := h.repo.GetByID(ctx, q.TenantID, q.MaterialID)
+	if err != nil {
+		return MaterialStock{}, err
+	}
+	return MaterialStock{Material: m}, nil
+}
+
+// ListMaterialMovementsQuery is the input of GET /purchase/materials/{id}/movements.
+type ListMaterialMovementsQuery struct {
+	TenantID   tenant.ID
+	MaterialID material.ID
+	Page       Page
+}
+
+// ListMaterialMovementsHandler lists one material's ledger, newest first.
+type ListMaterialMovementsHandler struct {
+	repo material.Repository
+	r    MaterialReader
+}
+
+// NewListMaterialMovementsHandler wires the handler.
+func NewListMaterialMovementsHandler(repo material.Repository, r MaterialReader) ListMaterialMovementsHandler {
+	return ListMaterialMovementsHandler{repo: repo, r: r}
+}
+
+// Handle returns one page; material.ErrNotFound for a material that is not the company's.
+func (h ListMaterialMovementsHandler) Handle(ctx context.Context, q ListMaterialMovementsQuery) (pagination.Page[MovementRow], error) {
+	if _, err := h.repo.GetByID(ctx, q.TenantID, q.MaterialID); err != nil {
+		return pagination.Page[MovementRow]{}, err
+	}
+	return h.r.Movements(ctx, q.TenantID, q.MaterialID.String(), q.Page)
+}
+
+// ----- purchase orders -----------------------------------------------------------
+
+// OrderFilter narrows the order list. View is "", "open" (draft excluded: placed and part received),
+// "awaiting" (placed and part received) or a single state; Supplier is a supplier id or "".
+type OrderFilter struct {
+	View     string
+	Supplier string
+}
+
+// States turns the view into the states the reader filters on (empty = all); ok is false for an unknown view.
+func (f OrderFilter) States() (states []string, ok bool) {
+	switch f.View {
+	case "":
+		return nil, true
+	case "open", "awaiting":
+		return []string{string(purchaseorder.StatePlaced), string(purchaseorder.StatePartReceived)}, true
+	case string(purchaseorder.StateDraft), string(purchaseorder.StatePlaced), string(purchaseorder.StatePartReceived),
+		string(purchaseorder.StateReceived), string(purchaseorder.StateShortClosed), string(purchaseorder.StateCancelled):
+		return []string{f.View}, true
+	}
+	return nil, false
+}
+
+// OrderReader is the read port behind the purchase-order queries.
+type OrderReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, states []string, supplierID string, p Page) (pagination.Page[OrderRow], error)
+	ReceiptsOf(ctx context.Context, tenantID tenant.ID, orderID string) ([]LinkedDoc, error)
+}
+
+// ListOrdersQuery is the input of GET /purchase/orders.
+type ListOrdersQuery struct {
+	TenantID tenant.ID
+	Filter   OrderFilter
+	Page     Page
+}
+
+// ListOrdersHandler lists purchase orders, newest first.
+type ListOrdersHandler struct{ r OrderReader }
+
+// NewListOrdersHandler wires the handler.
+func NewListOrdersHandler(r OrderReader) ListOrdersHandler { return ListOrdersHandler{r: r} }
+
+// Handle returns one page.
+func (h ListOrdersHandler) Handle(ctx context.Context, q ListOrdersQuery) (pagination.Page[OrderRow], error) {
+	states, ok := q.Filter.States()
+	if !ok {
+		return pagination.Page[OrderRow]{}, fmt.Errorf("%w: state", ErrInvalidFilter)
+	}
+	return h.r.ListPage(ctx, q.TenantID, states, q.Filter.Supplier, q.Page)
+}
+
+// GetOrderQuery is the input of GET /purchase/orders/{id}.
+type GetOrderQuery struct {
+	TenantID tenant.ID
+	OrderID  purchaseorder.ID
+}
+
+// GetOrderHandler reads one order with its supplier and its receipts.
+type GetOrderHandler struct {
+	repo  purchaseorder.Repository
+	r     OrderReader
+	names SupplierNamer
+}
+
+// NewGetOrderHandler wires the handler.
+func NewGetOrderHandler(repo purchaseorder.Repository, r OrderReader, names SupplierNamer) GetOrderHandler {
+	return GetOrderHandler{repo: repo, r: r, names: names}
+}
+
+// Handle returns the order or purchaseorder.ErrNotFound.
+func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (OrderView, error) {
+	po, err := h.repo.GetByID(ctx, q.TenantID, q.OrderID)
+	if err != nil {
+		return OrderView{}, err
+	}
+	name, err := supplierName(ctx, h.names, q.TenantID, po.SupplierID())
+	if err != nil {
+		return OrderView{}, err
+	}
+	receipts, err := h.r.ReceiptsOf(ctx, q.TenantID, q.OrderID.String())
+	if err != nil {
+		return OrderView{}, fmt.Errorf("purchase query: receipts of order: %w", err)
+	}
+	return OrderView{Order: po, SupplierName: name, Receipts: receipts}, nil
+}
+
+// ----- goods receipts --------------------------------------------------------------
+
+// ReceiptFilter narrows the receipt list: ToBill lists only receipts not fully billed.
+type ReceiptFilter struct {
+	ToBill   bool
+	Supplier string
+}
+
+// ReceiptReader is the read port behind the goods-receipt queries.
+type ReceiptReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, p Page) (pagination.Page[ReceiptRow], error)
+	BillsOf(ctx context.Context, tenantID tenant.ID, receiptID string) ([]LinkedDoc, error)
+}
+
+// ListReceiptsQuery is the input of GET /purchase/goods-receipts.
+type ListReceiptsQuery struct {
+	TenantID tenant.ID
+	Filter   ReceiptFilter
+	Page     Page
+}
+
+// ListReceiptsHandler lists goods receipts, newest first.
+type ListReceiptsHandler struct{ r ReceiptReader }
+
+// NewListReceiptsHandler wires the handler.
+func NewListReceiptsHandler(r ReceiptReader) ListReceiptsHandler { return ListReceiptsHandler{r: r} }
+
+// Handle returns one page.
+func (h ListReceiptsHandler) Handle(ctx context.Context, q ListReceiptsQuery) (pagination.Page[ReceiptRow], error) {
+	return h.r.ListPage(ctx, q.TenantID, q.Filter, q.Page)
+}
+
+// GetReceiptQuery is the input of GET /purchase/goods-receipts/{id}.
+type GetReceiptQuery struct {
+	TenantID  tenant.ID
+	ReceiptID goodsreceipt.ID
+}
+
+// GetReceiptHandler reads one receipt with its supplier and the bills that cover it.
+type GetReceiptHandler struct {
+	repo  goodsreceipt.Repository
+	r     ReceiptReader
+	names SupplierNamer
+}
+
+// NewGetReceiptHandler wires the handler.
+func NewGetReceiptHandler(repo goodsreceipt.Repository, r ReceiptReader, names SupplierNamer) GetReceiptHandler {
+	return GetReceiptHandler{repo: repo, r: r, names: names}
+}
+
+// Handle returns the receipt or goodsreceipt.ErrNotFound.
+func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (ReceiptView, error) {
+	g, err := h.repo.GetByID(ctx, q.TenantID, q.ReceiptID)
+	if err != nil {
+		return ReceiptView{}, err
+	}
+	name, err := supplierName(ctx, h.names, q.TenantID, g.SupplierID())
+	if err != nil {
+		return ReceiptView{}, err
+	}
+	bills, err := h.r.BillsOf(ctx, q.TenantID, q.ReceiptID.String())
+	if err != nil {
+		return ReceiptView{}, fmt.Errorf("purchase query: bills of receipt: %w", err)
+	}
+	return ReceiptView{Receipt: g, SupplierName: name, Bills: bills}, nil
+}
+
+// ----- bills and payables -----------------------------------------------------------
+
+// BillReader is the read port behind the bill and payables queries.
+type BillReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[BillRow], error)
+	Payables(ctx context.Context, tenantID tenant.ID, f PayablesFilter, p Page) (pagination.Page[PayableRow], error)
+	Ageing(ctx context.Context, tenantID tenant.ID, today time.Time) (Ageing, error)
+}
+
+// ListBillsQuery is the input of GET /purchase/bills.
+type ListBillsQuery struct {
+	TenantID tenant.ID
+	Supplier string
+	Page     Page
+}
+
+// ListBillsHandler lists bills, newest first.
+type ListBillsHandler struct{ r BillReader }
+
+// NewListBillsHandler wires the handler.
+func NewListBillsHandler(r BillReader) ListBillsHandler { return ListBillsHandler{r: r} }
+
+// Handle returns one page.
+func (h ListBillsHandler) Handle(ctx context.Context, q ListBillsQuery) (pagination.Page[BillRow], error) {
+	return h.r.ListPage(ctx, q.TenantID, q.Supplier, q.Page)
+}
+
+// GetBillQuery is the input of GET /purchase/bills/{id}.
+type GetBillQuery struct {
+	TenantID tenant.ID
+	BillID   bill.ID
+}
+
+// GetBillHandler reads one bill with its supplier.
+type GetBillHandler struct {
+	repo  bill.Repository
+	names SupplierNamer
+}
+
+// NewGetBillHandler wires the handler.
+func NewGetBillHandler(repo bill.Repository, names SupplierNamer) GetBillHandler {
+	return GetBillHandler{repo: repo, names: names}
+}
+
+// Handle returns the bill or bill.ErrNotFound.
+func (h GetBillHandler) Handle(ctx context.Context, q GetBillQuery) (BillView, error) {
+	b, err := h.repo.GetByID(ctx, q.TenantID, q.BillID)
+	if err != nil {
+		return BillView{}, err
+	}
+	name, err := supplierName(ctx, h.names, q.TenantID, b.SupplierID())
+	if err != nil {
+		return BillView{}, err
+	}
+	return BillView{Bill: b, SupplierName: name}, nil
+}
+
+// Buckets are the days-past-due ageing buckets of the payables list.
+var buckets = map[string][2]*int{
+	"not_due": {nil, nil}, // handled below: days_past_due < 1
+	"1_15":    {ptr(1), ptr(15)},
+	"16_30":   {ptr(16), ptr(30)},
+	"31_60":   {ptr(31), ptr(60)},
+	"over_60": {ptr(61), nil},
+}
+
+func ptr(v int) *int { return &v }
+
+// PayablesFilter narrows the payables list: Bucket is "", "not_due", "1_15", "16_30", "31_60" or
+// "over_60" (days past due); Supplier is a supplier id or "". MinDays and MaxDays are the bucket's
+// bounds on days past due (nil = open); Today is the company's business day.
+type PayablesFilter struct {
+	Bucket   string
+	Supplier string
+	Today    time.Time
+	MinDays  *int
+	MaxDays  *int
+}
+
+// ResolveBucket sets MinDays and MaxDays from the bucket name; ok is false for an unknown bucket.
+func (f *PayablesFilter) ResolveBucket() bool {
+	switch f.Bucket {
+	case "":
+		return true
+	case "not_due":
+		f.MaxDays = ptr(0)
+		return true
+	}
+	b, ok := buckets[f.Bucket]
+	if !ok {
+		return false
+	}
+	f.MinDays, f.MaxDays = b[0], b[1]
+	return true
+}
+
+// ListPayablesQuery is the input of GET /purchase/payables.
+type ListPayablesQuery struct {
+	TenantID tenant.ID
+	Filter   PayablesFilter
+	Page     Page
+}
+
+// ListPayablesHandler lists what is owed, by due date.
+type ListPayablesHandler struct{ r BillReader }
+
+// NewListPayablesHandler wires the handler.
+func NewListPayablesHandler(r BillReader) ListPayablesHandler { return ListPayablesHandler{r: r} }
+
+// Handle returns one page.
+func (h ListPayablesHandler) Handle(ctx context.Context, q ListPayablesQuery) (pagination.Page[PayableRow], error) {
+	f := q.Filter
+	if !f.ResolveBucket() {
+		return pagination.Page[PayableRow]{}, fmt.Errorf("%w: bucket", ErrInvalidFilter)
+	}
+	return h.r.Payables(ctx, q.TenantID, f, q.Page)
+}
+
+// PayablesAgeingQuery is the input of GET /purchase/payables/ageing.
+type PayablesAgeingQuery struct {
+	TenantID tenant.ID
+	Today    time.Time
+}
+
+// PayablesAgeingHandler reads the payables ageing.
+type PayablesAgeingHandler struct{ r BillReader }
+
+// NewPayablesAgeingHandler wires the handler.
+func NewPayablesAgeingHandler(r BillReader) PayablesAgeingHandler { return PayablesAgeingHandler{r: r} }
+
+// Handle returns the buckets.
+func (h PayablesAgeingHandler) Handle(ctx context.Context, q PayablesAgeingQuery) (Ageing, error) {
+	return h.r.Ageing(ctx, q.TenantID, q.Today)
+}
+
+// ----- payments ----------------------------------------------------------------------
+
+// PaymentReader is the read port behind the supplier-payment queries.
+type PaymentReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[PaymentRow], error)
+}
+
+// ListPaymentsQuery is the input of GET /purchase/payments.
+type ListPaymentsQuery struct {
+	TenantID tenant.ID
+	Supplier string
+	Page     Page
+}
+
+// ListPaymentsHandler lists supplier payments, newest first.
+type ListPaymentsHandler struct{ r PaymentReader }
+
+// NewListPaymentsHandler wires the handler.
+func NewListPaymentsHandler(r PaymentReader) ListPaymentsHandler { return ListPaymentsHandler{r: r} }
+
+// Handle returns one page.
+func (h ListPaymentsHandler) Handle(ctx context.Context, q ListPaymentsQuery) (pagination.Page[PaymentRow], error) {
+	return h.r.ListPage(ctx, q.TenantID, q.Supplier, q.Page)
+}
+
+// GetPaymentQuery is the input of GET /purchase/payments/{id}.
+type GetPaymentQuery struct {
+	TenantID  tenant.ID
+	PaymentID payment.ID
+}
+
+// GetPaymentHandler reads one payment with its supplier.
+type GetPaymentHandler struct {
+	repo  payment.Repository
+	names SupplierNamer
+}
+
+// NewGetPaymentHandler wires the handler.
+func NewGetPaymentHandler(repo payment.Repository, names SupplierNamer) GetPaymentHandler {
+	return GetPaymentHandler{repo: repo, names: names}
+}
+
+// Handle returns the payment or payment.ErrNotFound.
+func (h GetPaymentHandler) Handle(ctx context.Context, q GetPaymentQuery) (PaymentView, error) {
+	p, err := h.repo.GetByID(ctx, q.TenantID, q.PaymentID)
+	if err != nil {
+		return PaymentView{}, err
+	}
+	name, err := supplierName(ctx, h.names, q.TenantID, p.SupplierID())
+	if err != nil {
+		return PaymentView{}, err
+	}
+	return PaymentView{Payment: p, SupplierName: name}, nil
+}
+
+// ----- debit notes --------------------------------------------------------------------
+
+// DebitNoteReader is the read port behind the debit-note queries.
+type DebitNoteReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[DebitNoteRow], error)
+}
+
+// ListDebitNotesQuery is the input of GET /purchase/debit-notes.
+type ListDebitNotesQuery struct {
+	TenantID tenant.ID
+	Supplier string
+	Page     Page
+}
+
+// ListDebitNotesHandler lists debit notes, newest first.
+type ListDebitNotesHandler struct{ r DebitNoteReader }
+
+// NewListDebitNotesHandler wires the handler.
+func NewListDebitNotesHandler(r DebitNoteReader) ListDebitNotesHandler {
+	return ListDebitNotesHandler{r: r}
+}
+
+// Handle returns one page.
+func (h ListDebitNotesHandler) Handle(ctx context.Context, q ListDebitNotesQuery) (pagination.Page[DebitNoteRow], error) {
+	return h.r.ListPage(ctx, q.TenantID, q.Supplier, q.Page)
+}
+
+// GetDebitNoteQuery is the input of GET /purchase/debit-notes/{id}.
+type GetDebitNoteQuery struct {
+	TenantID tenant.ID
+	NoteID   debitnote.ID
+}
+
+// GetDebitNoteHandler reads one debit note with its supplier.
+type GetDebitNoteHandler struct {
+	repo  debitnote.Repository
+	names SupplierNamer
+}
+
+// NewGetDebitNoteHandler wires the handler.
+func NewGetDebitNoteHandler(repo debitnote.Repository, names SupplierNamer) GetDebitNoteHandler {
+	return GetDebitNoteHandler{repo: repo, names: names}
+}
+
+// Handle returns the note or debitnote.ErrNotFound.
+func (h GetDebitNoteHandler) Handle(ctx context.Context, q GetDebitNoteQuery) (DebitNoteView, error) {
+	d, err := h.repo.GetByID(ctx, q.TenantID, q.NoteID)
+	if err != nil {
+		return DebitNoteView{}, err
+	}
+	name, err := supplierName(ctx, h.names, q.TenantID, d.SupplierID())
+	if err != nil {
+		return DebitNoteView{}, err
+	}
+	return DebitNoteView{Note: d, SupplierName: name}, nil
+}
+
+// ----- job work -------------------------------------------------------------------------
+
+// JobWorkReader is the read port behind the job-work queries.
+type JobWorkReader interface {
+	ListPage(ctx context.Context, tenantID tenant.ID, openOnly bool, jobWorkerID string, p Page) (pagination.Page[ChallanRow], error)
+	Balances(ctx context.Context, tenantID tenant.ID, jobWorkerID string, limit int) ([]BalanceRow, error)
+	// Itc04 reads at most limit rows of each table, [ErrTooManyRows] beyond (never a silent cut).
+	Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time, limit int) (Itc04, error)
+}
+
+// ErrTooManyRows — an export does not fit its bound; ask for a shorter period (422 period_too_large).
+var ErrTooManyRows = errors.New("purchase query: the period has more rows than one export holds")
+
+// CompanyStateReader answers the company's own GST state code (the ITC-04 rates of tax by head).
+type CompanyStateReader interface {
+	StateCode(ctx context.Context, tenantID tenant.ID) (string, error)
+}
+
+// ListChallansQuery is the input of GET /purchase/job-work.
+type ListChallansQuery struct {
+	TenantID  tenant.ID
+	OpenOnly  bool
+	JobWorker string
+	Page      Page
+}
+
+// ListChallansHandler lists job-work challans, newest first.
+type ListChallansHandler struct{ r JobWorkReader }
+
+// NewListChallansHandler wires the handler.
+func NewListChallansHandler(r JobWorkReader) ListChallansHandler { return ListChallansHandler{r: r} }
+
+// Handle returns one page.
+func (h ListChallansHandler) Handle(ctx context.Context, q ListChallansQuery) (pagination.Page[ChallanRow], error) {
+	return h.r.ListPage(ctx, q.TenantID, q.OpenOnly, q.JobWorker, q.Page)
+}
+
+// GetChallanQuery is the input of GET /purchase/job-work/{id}.
+type GetChallanQuery struct {
+	TenantID  tenant.ID
+	ChallanID jobwork.ID
+}
+
+// GetChallanHandler reads one challan with its job worker.
+type GetChallanHandler struct {
+	repo  jobwork.Repository
+	names SupplierNamer
+}
+
+// NewGetChallanHandler wires the handler.
+func NewGetChallanHandler(repo jobwork.Repository, names SupplierNamer) GetChallanHandler {
+	return GetChallanHandler{repo: repo, names: names}
+}
+
+// Handle returns the challan or jobwork.ErrNotFound.
+func (h GetChallanHandler) Handle(ctx context.Context, q GetChallanQuery) (ChallanView, error) {
+	c, err := h.repo.GetByID(ctx, q.TenantID, q.ChallanID)
+	if err != nil {
+		return ChallanView{}, err
+	}
+	name, err := supplierName(ctx, h.names, q.TenantID, c.JobWorkerID())
+	if err != nil {
+		return ChallanView{}, err
+	}
+	return ChallanView{Challan: c, JobWorkerName: name}, nil
+}
+
+// JobWorkBalancesQuery is the input of GET /purchase/job-work/balances.
+type JobWorkBalancesQuery struct {
+	TenantID  tenant.ID
+	JobWorker string
+}
+
+// BalancesLimit bounds the balance list.
+const BalancesLimit = 1000
+
+// JobWorkBalancesHandler reads what is with each job worker.
+type JobWorkBalancesHandler struct{ r JobWorkReader }
+
+// NewJobWorkBalancesHandler wires the handler.
+func NewJobWorkBalancesHandler(r JobWorkReader) JobWorkBalancesHandler {
+	return JobWorkBalancesHandler{r: r}
+}
+
+// Handle returns the balances.
+func (h JobWorkBalancesHandler) Handle(ctx context.Context, q JobWorkBalancesQuery) ([]BalanceRow, error) {
+	return h.r.Balances(ctx, q.TenantID, q.JobWorker, BalancesLimit)
+}
+
+// Itc04Query is the input of GET /purchase/job-work/itc-04.
+type Itc04Query struct {
+	TenantID tenant.ID
+	From     time.Time
+	To       time.Time
+}
+
+// MaxItc04Days bounds an export (a financial year).
+const MaxItc04Days = 366
+
+// MaxItc04Rows bounds each table of one export.
+const MaxItc04Rows = 10000
+
+// Itc04Handler builds the ITC-04 return of a period.
+type Itc04Handler struct {
+	r       JobWorkReader
+	company CompanyStateReader
+}
+
+// NewItc04Handler wires the handler.
+func NewItc04Handler(r JobWorkReader, company CompanyStateReader) Itc04Handler {
+	return Itc04Handler{r: r, company: company}
+}
+
+// Handle returns the sent and received tables, each table-4 row with its rates of tax by head (common/
+// gsttax between the job worker's state and the company's). ErrInvalidFilter for an empty, reversed or
+// over-long period; ErrTooManyRows when a table does not fit one export.
+func (h Itc04Handler) Handle(ctx context.Context, q Itc04Query) (Itc04, error) {
+	if q.From.IsZero() || q.To.IsZero() || q.To.Before(q.From) || q.To.Sub(q.From) > MaxItc04Days*24*time.Hour {
+		return Itc04{}, fmt.Errorf("%w: period", ErrInvalidFilter)
+	}
+	companyState, err := h.company.StateCode(ctx, q.TenantID)
+	if err != nil {
+		return Itc04{}, err
+	}
+	out, err := h.r.Itc04(ctx, q.TenantID, q.From, q.To, MaxItc04Rows)
+	if err != nil {
+		return Itc04{}, err
+	}
+	for i := range out.Sent {
+		s := &out.Sent[i]
+		if s.Rates, err = gsttax.RatesFor(s.StateCode, companyState, s.GSTRateBps); err != nil {
+			return Itc04{}, fmt.Errorf("purchase query: itc-04 rates: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// ----- supplier statement ------------------------------------------------------------------
+
+// StatementReader is the read port behind the supplier statement.
+type StatementReader interface {
+	Statement(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[LedgerRow], error)
+}
+
+// SupplierStatementQuery is the input of GET /purchase/suppliers/{id}/statement.
+type SupplierStatementQuery struct {
+	TenantID   tenant.ID
+	SupplierID supplier.ID
+	Page       Page
+}
+
+// SupplierStatementHandler lists one supplier's bills, payments and debit notes, newest first.
+type SupplierStatementHandler struct {
+	repo supplier.Repository
+	r    StatementReader
+}
+
+// NewSupplierStatementHandler wires the handler.
+func NewSupplierStatementHandler(repo supplier.Repository, r StatementReader) SupplierStatementHandler {
+	return SupplierStatementHandler{repo: repo, r: r}
+}
+
+// Handle returns one page; supplier.ErrNotFound for a supplier that is not the company's.
+func (h SupplierStatementHandler) Handle(ctx context.Context, q SupplierStatementQuery) (pagination.Page[LedgerRow], error) {
+	if _, err := h.repo.GetByID(ctx, q.TenantID, q.SupplierID); err != nil {
+		return pagination.Page[LedgerRow]{}, err
+	}
+	return h.r.Statement(ctx, q.TenantID, q.SupplierID.String(), q.Page)
+}
+
+// ----- summary ------------------------------------------------------------------------------
+
+// SummaryReader is the read port behind the Purchase summary. It reads only the sections asked for.
+type SummaryReader interface {
+	Summary(ctx context.Context, tenantID tenant.ID, today time.Time, soon time.Time, rows int, sections SummarySections) (Summary, error)
+}
+
+// SummarySections are the parts of the summary a caller may see, from its permissions: money is shown
+// only to who reads money (the payables to a holder of purchase.payments.read, the billing queue to a
+// holder of purchase.bills.read).
+type SummarySections struct {
+	Orders    bool // orders awaiting goods (purchase.orders.read)
+	Billing   bool // receipts to bill, bills held (purchase.bills.read)
+	Payables  bool // the ageing and the bills to pay first (purchase.payments.read)
+	Materials bool // packing material below its reorder level (purchase.materials.read)
+}
+
+// SummaryQuery is the input of GET /purchase/summary.
+type SummaryQuery struct {
+	TenantID tenant.ID
+	Today    time.Time
+	Sections SummarySections
+}
+
+// SoonDays is the window "due soon" looks ahead.
+const SoonDays = 7
+
+// SummaryRows bounds each short list of the summary.
+const SummaryRows = 5
+
+// SummaryHandler reads the Purchase summary.
+type SummaryHandler struct{ r SummaryReader }
+
+// NewSummaryHandler wires the handler.
+func NewSummaryHandler(r SummaryReader) SummaryHandler { return SummaryHandler{r: r} }
+
+// Handle returns the summary at the company's business day.
+func (h SummaryHandler) Handle(ctx context.Context, q SummaryQuery) (Summary, error) {
+	return h.r.Summary(ctx, q.TenantID, q.Today, q.Today.AddDate(0, 0, SoonDays), SummaryRows, q.Sections)
+}

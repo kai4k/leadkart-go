@@ -1,0 +1,167 @@
+package ports
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
+)
+
+// orderRoutes registers the purchase orders:
+//
+//	POST  /api/v1/purchase/orders                          raise a draft
+//	GET   /api/v1/purchase/orders                          list (keyset; ?view=open|awaiting|<state>&supplier_id=)
+//	GET   /api/v1/purchase/orders/{orderId}                read, with its receipts
+//	PATCH /api/v1/purchase/orders/{orderId}                edit a draft
+//	POST  /api/v1/purchase/orders/{orderId}/placements     send it (no approval step)
+//	POST  /api/v1/purchase/orders/{orderId}/cancel         withdraw before any receipt
+//	POST  /api/v1/purchase/orders/{orderId}/short-closures end an order that will not be filled in full
+func (s server) orderRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Orders
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	mux.Handle("POST /api/v1/purchase/orders", manage(http.HandlerFunc(s.createOrder)))
+	mux.Handle("GET /api/v1/purchase/orders", read(http.HandlerFunc(s.listOrders)))
+	mux.Handle("GET /api/v1/purchase/orders/{orderId}", read(http.HandlerFunc(s.getOrder)))
+	mux.Handle("PATCH /api/v1/purchase/orders/{orderId}", manage(http.HandlerFunc(s.editOrder)))
+	mux.Handle("POST /api/v1/purchase/orders/{orderId}/placements", manage(s.changeOrder(command.POPlace)))
+	mux.Handle("POST /api/v1/purchase/orders/{orderId}/cancel", manage(s.changeOrder(command.POCancel)))
+	mux.Handle("POST /api/v1/purchase/orders/{orderId}/short-closures", manage(s.changeOrder(command.POShortClose)))
+}
+
+// poHeader turns the request into the command's header, answering 400 for a malformed date.
+func poHeader(w http.ResponseWriter, req PurchaseOrderRequest) (command.POHeader, bool) {
+	expected, ok := dateField(w, "expected_on", req.ExpectedOn)
+	if !ok {
+		return command.POHeader{}, false
+	}
+	h := command.POHeader{SupplierID: req.SupplierID, Notes: req.Notes}
+	if !expected.IsZero() {
+		h.ExpectedOn = &expected
+	}
+	for _, l := range req.Lines {
+		h.Lines = append(h.Lines, command.POLine{Kind: purchaseorder.LineKind(l.Kind), ItemID: l.ItemID, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise})
+	}
+	return h, true
+}
+
+func (s server) readOrder(ctx context.Context, tid tenant.ID, id string) (PurchaseOrderDto, error) {
+	v, err := s.a.Queries.GetOrder.Handle(ctx, query.GetOrderQuery{TenantID: tid, OrderID: purchaseorder.ID(id)})
+	if err != nil {
+		return PurchaseOrderDto{}, err
+	}
+	return orderDto(v), nil
+}
+
+func (s server) createOrder(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	var req PurchaseOrderRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	header, ok := poHeader(w, req)
+	if !ok {
+		return
+	}
+	out, err := s.a.Commands.CreatePurchaseOrder.Handle(r.Context(), command.CreatePurchaseOrderCommand{TenantID: tid, Actor: actor, POHeader: header})
+	if err != nil {
+		s.fail(w, r, err, "create purchase order")
+		return
+	}
+	created(w, out.OrderID.String(), out.Number, nil)
+}
+
+func (s server) getOrder(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "orderId")
+	if !ok {
+		return
+	}
+	dto, err := s.readOrder(r.Context(), tid, id)
+	if err != nil {
+		s.fail(w, r, err, "get purchase order")
+		return
+	}
+	writeOK(w, dto)
+}
+
+func (s server) editOrder(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "orderId")
+	if !ok {
+		return
+	}
+	var req PurchaseOrderRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	header, ok := poHeader(w, req)
+	if !ok {
+		return
+	}
+	_, err := s.a.Commands.ChangePurchaseOrder.Handle(r.Context(), command.ChangePurchaseOrderCommand{TenantID: tid, OrderID: purchaseorder.ID(id), Change: command.POEdit, Edit: header})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "edit purchase order", err, func(ctx context.Context) (PurchaseOrderDto, error) {
+		return s.readOrder(ctx, tid, id)
+	})
+}
+
+func (s server) changeOrder(change command.POChange) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		id, ok := pathID(w, r, "orderId")
+		if !ok {
+			return
+		}
+		var reason string
+		if change != command.POPlace {
+			var req ReasonRequest
+			if !decode(w, r, &req) {
+				return
+			}
+			reason = req.Reason
+		}
+		_, err := s.a.Commands.ChangePurchaseOrder.Handle(r.Context(), command.ChangePurchaseOrderCommand{TenantID: tid, OrderID: purchaseorder.ID(id), Change: change, Reason: reason})
+		answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, string(change)+" purchase order", err, func(ctx context.Context) (PurchaseOrderDto, error) {
+			return s.readOrder(ctx, tid, id)
+		})
+	}
+}
+
+func (s server) listOrders(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	p, ok := pageQuery(w, r)
+	if !ok {
+		return
+	}
+	supplierID, ok := optionalID(w, r, "supplier_id")
+	if !ok {
+		return
+	}
+	page, err := s.a.Queries.ListOrders.Handle(r.Context(), query.ListOrdersQuery{TenantID: tid, Page: p,
+		Filter: query.OrderFilter{View: r.URL.Query().Get("view"), Supplier: supplierID}})
+	if err != nil {
+		s.fail(w, r, err, "list purchase orders")
+		return
+	}
+	writeOK(w, listOf(page, orderRowDto))
+}

@@ -1,0 +1,407 @@
+package command_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+var (
+	mfgDate    = time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	expiryDate = time.Date(2028, 8, 31, 0, 0, 0, 0, time.UTC)
+)
+
+func (w *world) grnHandler() command.PostGoodsReceiptHandler {
+	return command.NewPostGoodsReceiptHandler(w.uow, w.receipts, w.orders, w.suppliers, w.materials, w.products, w.stock, w.nums, clock,
+		func() goodsreceipt.ID { return goodsreceipt.ID(newID()) }, newID)
+}
+
+// placedOrder raises and places a PO for 100 + 10 free of the product and 500 cartons.
+func (w *world) placedOrder(sup supplier.ID, carton material.ID) purchaseorder.ID {
+	w.t.Helper()
+	create, change := w.orderHandlers()
+	out, err := create.Handle(w.t.Context(), command.CreatePurchaseOrderCommand{TenantID: w.tenantID, Actor: w.actor, POHeader: command.POHeader{
+		SupplierID: sup.String(), Lines: []command.POLine{
+			{Kind: purchaseorder.LineProduct, ItemID: w.productID, OrderedQty: 100, FreeQty: 10, RatePaise: 5000},
+			{Kind: purchaseorder.LineMaterial, ItemID: carton.String(), OrderedQty: 500, RatePaise: 200},
+		}}})
+	require.NoError(w.t, err)
+	_, err = change.Handle(w.t.Context(), command.ChangePurchaseOrderCommand{TenantID: w.tenantID, OrderID: out.OrderID, Change: command.POPlace})
+	require.NoError(w.t, err)
+	return out.OrderID
+}
+
+func (w *world) medicineLine(poLine int, qty, free, rejected int64) command.ReceiptLine {
+	return command.ReceiptLine{Kind: goodsreceipt.LineProduct, ItemID: w.productID, POLineNo: poLine, BatchNumber: "LOT-1", MfgDate: mfgDate,
+		ExpiryDate: expiryDate, MRPPaise: 12000, ReceivedQty: qty, FreeQty: free, RejectedQty: rejected}
+}
+
+func TestPostGoodsReceiptHandler_AgainstAnOrderMovesStockAndTheOrder(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	carton := w.carton(0)
+	po := w.placedOrder(sup, carton)
+
+	out, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH-991", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			w.medicineLine(1, 60, 6, 3),
+			{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), POLineNo: 2, ReceivedQty: 500},
+		}})
+	require.NoError(t, err)
+	require.Equal(t, "GRN-0001", out.Number)
+
+	// the medicine went into stock as accepted + free units, never the rejected ones, costed at the landed rate
+	require.Len(t, w.stock.received, 1)
+	got := w.stock.received[0]
+	require.EqualValues(t, 66, got.Quantity)
+	require.Equal(t, "GRN-0001", got.Reference)
+	require.EqualValues(t, 4545, got.LandedRatePaise, "5000 x 60 / 66, rounded half up")
+	require.Equal(t, "Sun Remedies", got.ManufacturerName)
+	require.Equal(t, "MFG/KA/123", got.ManufacturingLicenceNumber)
+	grn := w.receipts.Receipts[out.ReceiptID]
+	require.NotEmpty(t, grn.Lines()[0].BatchID, "the receipt keeps the batch it filled")
+	require.EqualValues(t, 3, grn.Lines()[0].RejectedQty)
+
+	// the packing material went into the material ledger
+	require.EqualValues(t, 500, w.materials.Materials[carton].OnHand())
+	require.Equal(t, "GRN-0001", w.materials.Ledger[carton][0].Reference)
+
+	// the order moved: line 1 part received, line 2 full => part_received
+	require.Equal(t, purchaseorder.StatePartReceived, w.orders.Orders[po].State())
+	l1, _ := w.orders.Orders[po].Line(1)
+	require.EqualValues(t, 60, l1.ReceivedQty)
+	require.EqualValues(t, 6, l1.ReceivedFreeQty)
+}
+
+func TestPostGoodsReceiptHandler_OverReceiptWritesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	po := w.placedOrder(sup, w.carton(0))
+
+	_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 101, 10, 0)}})
+	require.ErrorIs(t, err, purchaseorder.ErrOverReceipt)
+	require.Empty(t, w.stock.received, "no stock moved")
+	require.Empty(t, w.receipts.Receipts)
+}
+
+func TestPostGoodsReceiptHandler_Refusals(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	carton := w.carton(0)
+	po := w.placedOrder(sup, carton)
+	other := w.packingMaker("27")
+	h := w.grnHandler()
+	base := command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), PurchaseOrderID: po.String(),
+		SupplierRef: "CH-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 10, 0, 0)}}
+
+	wrongSupplier := base
+	wrongSupplier.SupplierID = other.String()
+	_, err := h.Handle(t.Context(), wrongSupplier)
+	require.ErrorIs(t, err, command.ErrWrongSupplier)
+
+	wrongItem := base
+	wrongItem.Lines = []command.ReceiptLine{{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), POLineNo: 1, ReceivedQty: 1}}
+	_, err = h.Handle(t.Context(), wrongItem)
+	require.ErrorIs(t, err, command.ErrItemMismatch, "line 1 of the order is the medicine")
+
+	noOrderLine := base
+	noOrderLine.Lines = []command.ReceiptLine{w.medicineLine(0, 10, 0, 0)}
+	_, err = h.Handle(t.Context(), noOrderLine)
+	require.ErrorIs(t, err, command.ErrItemMismatch)
+
+	w.stock.recvErr = command.ErrBatchMismatch
+	_, err = h.Handle(t.Context(), base)
+	require.ErrorIs(t, err, command.ErrBatchMismatch, "Inventory's refusal surfaces")
+	w.stock.recvErr = nil
+
+	// a medicine from a supplier with no licences cannot be stamped on a batch
+	noLicence := w.packingMaker("29")
+	direct := base
+	direct.PurchaseOrderID, direct.SupplierID = "", noLicence.String()
+	_, err = h.Handle(t.Context(), direct)
+	require.ErrorIs(t, err, supplier.ErrLicenceRequired)
+
+	cancelled := w.placedOrder(sup, carton)
+	_, change := w.orderHandlers()
+	_, err = change.Handle(t.Context(), command.ChangePurchaseOrderCommand{TenantID: w.tenantID, OrderID: cancelled, Change: command.POCancel, Reason: "x"})
+	require.NoError(t, err)
+	onCancelled := base
+	onCancelled.PurchaseOrderID = cancelled.String()
+	_, err = h.Handle(t.Context(), onCancelled)
+	require.ErrorIs(t, err, purchaseorder.ErrNotReceivable)
+}
+
+func TestPostGoodsReceiptHandler_WithoutAnOrderTakesStockFromTheMasters(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	out, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		SupplierRef: "INV-7", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			{Kind: goodsreceipt.LineProduct, ItemID: w.productID, BatchNumber: "LOT-9", MfgDate: mfgDate, ExpiryDate: expiryDate, MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 20},
+		}})
+	require.NoError(t, err)
+	l := w.receipts.Receipts[out.ReceiptID].Lines()[0]
+	require.Equal(t, "Paracetamol 500", l.Description)
+	require.Equal(t, 1200, l.GSTRateBps)
+	require.Len(t, w.stock.received, 1)
+
+	// everything rejected: it is recorded, and nothing enters stock
+	w.stock.received = nil
+	_, err = w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		SupplierRef: "INV-8", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			{Kind: goodsreceipt.LineProduct, ItemID: w.productID, BatchNumber: "LOT-10", MfgDate: mfgDate, ExpiryDate: expiryDate, RatePaise: 4000, RejectedQty: 5},
+		}})
+	require.NoError(t, err)
+	require.Empty(t, w.stock.received)
+}
+
+// PUR-I7: the same delivery (supplier, challan, line) is booked once, whichever team books it; the refusal
+// names the receipt that booked it. Another challan, or another batch of the same order line, is booked.
+func TestPostGoodsReceiptHandler_SameDeliveryIsBookedOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	po := w.placedOrder(sup, w.carton(0))
+	cmd := command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH/118", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 30, 0, 0)}}
+	_, err := w.grnHandler().Handle(t.Context(), cmd)
+	require.NoError(t, err)
+
+	godown := cmd
+	godown.Actor = membership.ID(newID())
+	godown.SupplierRef = "ch-118" // typed another way
+	_, err = w.grnHandler().Handle(t.Context(), godown)
+	var dup *goodsreceipt.DuplicateError
+	require.ErrorAs(t, err, &dup)
+	require.EqualValues(t, 1, dup.NumberSeq)
+	require.Len(t, w.receipts.Receipts, 1)
+
+	next := cmd
+	next.SupplierRef = "CH/119"
+	_, err = w.grnHandler().Handle(t.Context(), next)
+	require.NoError(t, err, "another challan is another delivery")
+}
+
+func (w *world) billHandler(companyState string) command.PostBillHandler {
+	return command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{state: companyState}, w.nums, clock,
+		func() bill.ID { return bill.ID(newID()) })
+}
+
+// received books a receipt of 60 medicines against a fresh order and returns the supplier and the receipt.
+func (w *world) received() (supplier.ID, goodsreceipt.ID) {
+	w.t.Helper()
+	sup := w.manufacturer(gstinKA)
+	po := w.placedOrder(sup, w.carton(0))
+	out, err := w.grnHandler().Handle(w.t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 60, 0, 0)}})
+	require.NoError(w.t, err)
+	return sup, out.ReceiptID
+}
+
+// billCmd bills qty of the received medicine line. rate 0 leaves the rate out (the receipt's 5000 stands).
+// The invoice total is the intra-state one (12%: each head at 6%); an inter-state test sets its own.
+func (w *world) billCmd(sup supplier.ID, grn goodsreceipt.ID, qty, rate int64) command.PostBillCommand {
+	line := command.BillLine{GRNID: grn.String(), GRNLineNo: 1, Qty: qty}
+	billed := int64(5000)
+	if rate != 0 {
+		line.RatePaise = &rate
+		billed = rate
+	}
+	return command.PostBillCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), InvoiceNo: "INV/0042",
+		BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, InvoiceTotalPaise: intraTotal(qty*billed, 1200),
+		Lines: []command.BillLine{line}}
+}
+
+// intraTotal is taxable plus CGST and SGST, each at half the rate rounded half up.
+func intraTotal(taxable int64, rateBps int) int64 {
+	head := (taxable*int64(rateBps)*2 + 20000) / 40000
+	return taxable + 2*head
+}
+
+func TestPostBillHandler_ThreeWayMatchAndGSTSplit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	h := w.billHandler("29") // company in the supplier's state: CGST + SGST
+
+	out, err := h.Handle(t.Context(), w.billCmd(sup, grn, 40, 0))
+	require.NoError(t, err)
+	require.Equal(t, "PB-0001", out.Number)
+	require.Equal(t, bill.ReviewOK, out.Review)
+	b := w.bills.Bills[out.BillID]
+	require.EqualValues(t, 40*5000, b.Taxable(), "an empty rate takes the receipt's rate")
+	require.EqualValues(t, 12000, b.Tax().CGST)
+	require.EqualValues(t, 12000, b.Tax().SGST)
+	require.Equal(t, goodsreceipt.PartBilled, w.receipts.Receipts[grn].Billing())
+	// terms 30 days
+	require.Equal(t, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), b.DueOn())
+
+	// the rest of the receipt: only 20 are left to bill
+	second := w.billCmd(sup, grn, 21, 0)
+	second.InvoiceNo = "INV/0043"
+	_, err = h.Handle(t.Context(), second)
+	require.ErrorIs(t, err, goodsreceipt.ErrOverBilled)
+	require.EqualValues(t, 40, w.receipts.Receipts[grn].Lines()[0].BilledQty, "a refused bill changes nothing")
+	second = w.billCmd(sup, grn, 20, 0)
+	second.InvoiceNo = "INV/0043"
+	_, err = h.Handle(t.Context(), second)
+	require.NoError(t, err)
+	require.Equal(t, goodsreceipt.Billed, w.receipts.Receipts[grn].Billing())
+}
+
+func TestPostBillHandler_DuplicateInvoiceIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	h := w.billHandler("29")
+	_, err := h.Handle(t.Context(), w.billCmd(sup, grn, 10, 0))
+	require.NoError(t, err)
+	again := w.billCmd(sup, grn, 10, 0)
+	again.InvoiceNo = "inv-0042"
+	_, err = h.Handle(t.Context(), again)
+	require.ErrorIs(t, err, bill.ErrDuplicate, "the same invoice, however it is typed")
+}
+
+func TestPostBillHandler_InterStateIsIGSTAndRateVarianceHolds(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	h := w.billHandler("06") // company in Haryana, supplier in Karnataka: IGST
+	// PO rate is 5000; a rate of 5400 is 8% over the 2% tolerance
+	cmd := w.billCmd(sup, grn, 10, 5400)
+	cmd.InvoiceTotalPaise = 54000 + 6480
+	out, err := h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, bill.ReviewNeedsReview, out.Review)
+	b := w.bills.Bills[out.BillID]
+	require.EqualValues(t, 6480, b.Tax().IGST)
+	require.Zero(t, b.Tax().CGST)
+}
+
+func TestPostBillHandler_Refusals(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	other := w.packingMaker("27")
+
+	_, err := w.billHandler("29").Handle(t.Context(), w.billCmd(other, grn, 1, 0))
+	require.ErrorIs(t, err, command.ErrWrongSupplier, "a bill takes only its own supplier's receipts")
+
+	noState := command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{err: command.ErrCompanyStateUnknown}, w.nums, clock,
+		func() bill.ID { return bill.ID(newID()) })
+	_, err = noState.Handle(t.Context(), w.billCmd(sup, grn, 1, 0))
+	require.ErrorIs(t, err, command.ErrCompanyStateUnknown)
+
+	bad := w.billCmd(sup, grn, 1, 0)
+	bad.Lines[0].GRNLineNo = 7
+	_, err = w.billHandler("29").Handle(t.Context(), bad)
+	require.ErrorIs(t, err, goodsreceipt.ErrInvalid)
+
+	_, err = w.billHandler("29").Handle(t.Context(), w.billCmd(sup, goodsreceipt.ID(newID()), 1, 0))
+	require.ErrorIs(t, err, goodsreceipt.ErrNotFound)
+}
+
+func TestAcceptBillVarianceHandler_ReleasesAHeldBill(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	out, err := w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, 10, 5400))
+	require.NoError(t, err)
+	require.Equal(t, bill.ReviewNeedsReview, out.Review)
+
+	h := command.NewAcceptBillVarianceHandler(w.bills, clock)
+	// maker-checker (PUR-I4): the member who entered the bill cannot release it
+	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: w.actor, BillID: out.BillID})
+	require.ErrorIs(t, err, bill.ErrOwnBill)
+	require.Equal(t, bill.ReviewNeedsReview, w.bills.Bills[out.BillID].Review(), "a refused release changes nothing")
+
+	checker := membership.ID(newID())
+	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: checker, BillID: out.BillID})
+	require.NoError(t, err)
+	require.Equal(t, bill.ReviewOK, w.bills.Bills[out.BillID].Review())
+	require.Equal(t, checker, w.bills.Bills[out.BillID].VarianceAcceptedBy())
+	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: checker, BillID: out.BillID})
+	require.ErrorIs(t, err, bill.ErrNothingToAccept)
+}
+
+// PUR-I2: the supplier's invoice total settles the payable; more than a rupee off is refused with both numbers.
+func TestPostBillHandler_InvoiceTotalWithinARupee(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	cmd := w.billCmd(sup, grn, 7, 0) // 7 x 50.00 = 350.00 + 21.00 + 21.00 = 392.00
+	cmd.InvoiceTotalPaise = 39250    // printed with a 50-paise round-off
+	out, err := w.billHandler("29").Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	b := w.bills.Bills[out.BillID]
+	require.EqualValues(t, 50, b.RoundOff())
+	require.EqualValues(t, 39250, b.Outstanding())
+
+	off := w.billCmd(sup, grn, 7, 0)
+	off.InvoiceNo = "INV/0099"
+	off.InvoiceTotalPaise = 39400
+	_, err = w.billHandler("29").Handle(t.Context(), off)
+	var mm *bill.TotalMismatchError
+	require.ErrorAs(t, err, &mm)
+	require.EqualValues(t, 39400, mm.InvoiceTotalPaise)
+	require.EqualValues(t, 39200, mm.ComputedTotalPaise)
+}
+
+// PUR-I1: a supplier without a GSTIN charges no GST: no tax heads, no input credit.
+func TestPostBillHandler_UnregisteredSupplierCarriesNoTax(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.packingMaker("29")
+	carton := w.carton(0)
+	grn, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		SupplierRef: "CH/118", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), RatePaise: 1000, ReceivedQty: 1000}}})
+	require.NoError(t, err)
+	out, err := w.billHandler("29").Handle(t.Context(), command.PostBillCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		InvoiceNo: "PK-1", BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, InvoiceTotalPaise: 1_000_000,
+		Lines: []command.BillLine{{GRNID: grn.ReceiptID.String(), GRNLineNo: 1, Qty: 1000}}})
+	require.NoError(t, err)
+	b := w.bills.Bills[out.BillID]
+	require.Zero(t, b.Tax().Total(), "no GST on an unregistered supplier's bill")
+	require.False(t, b.ITCEligible())
+	require.EqualValues(t, 1_000_000, b.Outstanding())
+}
+
+// PUR-I4 / PUR-M15: a bill against a receipt without an order is compared with the receipt's rate, and an
+// explicit 0 bills a line free (it no longer means "take the receipt's rate").
+func TestPostBillHandler_POlessReceiptComparedWithItsRate(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	grn, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		SupplierRef: "INV-7", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			{Kind: goodsreceipt.LineProduct, ItemID: w.productID, BatchNumber: "LOT-9", MfgDate: mfgDate, ExpiryDate: expiryDate, MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 20}}})
+	require.NoError(t, err)
+	cmd := w.billCmd(sup, grn.ReceiptID, 5, 4400) // 10% over the receipt's 4000
+	out, err := w.billHandler("29").Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, bill.ReviewNeedsReview, out.Review)
+
+	free := int64(0)
+	cmd = w.billCmd(sup, grn.ReceiptID, 5, 0)
+	cmd.InvoiceNo = "INV/0050"
+	cmd.Lines[0].RatePaise = &free
+	cmd.InvoiceTotalPaise = 0
+	out, err = w.billHandler("29").Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Zero(t, w.bills.Bills[out.BillID].Taxable(), "an explicit 0 is a free line")
+	require.Equal(t, bill.ReviewNeedsReview, out.Review, "billed free against a rate of 4000 is a variance too")
+}

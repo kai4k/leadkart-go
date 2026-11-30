@@ -168,6 +168,31 @@ func DefaultRoleCatalog() []RoleSpec {
 	writeOffPoster := []string{p.Orders.WriteOffs.Manage}
 	writeOffApprover := []string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve}
 
+	// Purchase (purchase-design.md, owner answers 2026-11-30). Goods in belongs to the purchase team
+	// AND the godown (dispatch), by permission, not by role name. There is no PO approval flow.
+	purchaseView := []string{p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Bills.Read, p.Purchase.Payments.Read}
+	purchaseFull := []string{
+		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage, p.Purchase.Orders.Read, p.Purchase.Orders.Manage,
+		p.Purchase.Receipts.Manage, p.Purchase.Receipts.Direct,
+		p.Purchase.Bills.Read, p.Purchase.Bills.Manage, p.Purchase.Bills.AcceptVariance, p.Purchase.Payments.Read, p.Purchase.Payments.Record,
+		p.Purchase.Materials.Read, p.Purchase.Materials.Manage, p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
+	}
+	purchaseExec := []string{
+		p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Orders.Manage, p.Purchase.Receipts.Manage,
+		p.Purchase.Materials.Read, p.Purchase.Materials.Manage, p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
+	}
+	// the godown books goods in against an order, sees what is on order and picks the supplier on the
+	// receipt (suppliers.read shows no money: the balance needs a bills or payments read)
+	purchaseGodown := []string{p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Receipts.Manage, p.Purchase.Materials.Read}
+	// accounts books the supplier's bill, pays it, issues returns and files the job-work return; a return
+	// names the product and the batch, so accounts reads the catalogue and the stock
+	purchaseAccounts := slices.Concat(invRead, []string{
+		p.Purchase.Suppliers.Read, p.Purchase.Orders.Read, p.Purchase.Bills.Read, p.Purchase.Bills.Manage,
+		p.Purchase.Payments.Read, p.Purchase.Payments.Record, p.Purchase.JobWork.Read,
+	})
+	// the checker of a held bill (maker-checker: never the bill's own maker, refused by the command)
+	purchaseChecker := []string{p.Purchase.Bills.AcceptVariance}
+
 	specs := []RoleSpec{
 		{
 			Name:            role.SystemRoles.Tenant.CompanyOwner,
@@ -189,7 +214,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.SeniorManager,
 			HierarchyLevel: role.HierarchyLevelSeniorManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discountApprover),
+				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discountApprover, purchaseView),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.SalesManager,
@@ -199,7 +224,8 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, writeOffApprover, accountsCredit),
+			Permissions: slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage}, writeOffApprover, accountsCredit,
+				purchaseAccounts, purchaseChecker),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseManager,
@@ -208,13 +234,13 @@ func DefaultRoleCatalog() []RoleSpec {
 			// writes, else its writes answer 204 (ADR 0074)
 			Permissions: slices.Concat(
 				[]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Read, p.Inventory.Stock.Manage},
-				tasksTeam, directory, approver),
+				tasksTeam, directory, approver, purchaseFull),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.DispatchManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksTeam, dispatchOps, directory, approver,
-				[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}),
+				[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrManager,
@@ -244,18 +270,18 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, invRead),
+			Permissions:    slices.Concat(tasksMember, invRead, purchaseExec),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, accountsRead, writeOffPoster, accountsReconcile),
+			Permissions:    slices.Concat(tasksMember, accountsRead, writeOffPoster, accountsReconcile, purchaseAccounts),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.DispatchExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
 			// the dispatch team packs and ships every order of the company
-			Permissions: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
+			Permissions: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}, purchaseGodown),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrExecutive,

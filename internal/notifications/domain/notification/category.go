@@ -78,6 +78,14 @@ const (
 	// CategoryChequeBounced — a customer's cheque came back
 	// (ChequeBouncedV1 subscriber). Routed to the rep who owns the customer.
 	CategoryChequeBounced Category = "cheque_bounced"
+
+	// CategoryPurchaseOrderOverdue — a purchase order is past its expected date
+	// (purchase.order_overdue.v1, the daily scan).
+	CategoryPurchaseOrderOverdue Category = "purchase_order_overdue"
+
+	// CategoryPurchaseBillDue — a supplier bill falls due soon or is overdue
+	// (purchase.bill_due.v1, the daily scan).
+	CategoryPurchaseBillDue Category = "purchase_bill_due"
 )
 
 // String returns the wire form.
@@ -90,7 +98,8 @@ func (c Category) IsValid() bool {
 		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
-		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced:
+		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
+		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue:
 		return true
 	}
 	return false

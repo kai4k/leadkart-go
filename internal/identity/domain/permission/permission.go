@@ -240,6 +240,42 @@ type ordersPermissions struct {
 	Cheques    ordersChequesPermissions
 }
 
+// purchasePermissions group the Purchase bounded context surface (purchase-design.md, owner answers
+// 2026-11-30). Reading goods receipts takes Orders.Read; debit notes take Bills.Manage. There is no
+// purchase-order approval: placing an order needs only Orders.Manage.
+//
+//   - Suppliers: the supplier master (Read / Manage).
+//   - Orders: purchase orders (Read / Manage).
+//   - Receipts: goods in. Manage books a receipt against an order; Direct also books one without an
+//     order (held by the purchase manager).
+//   - Bills: supplier bills with GST input (Read / Manage; Manage also issues debit notes).
+//     AcceptVariance releases a bill held for a rate variance: the checker's step, held by managers
+//     only, and never by the person who entered the bill (maker-checker, enforced by the command).
+//   - Payments: supplier payments and the payables (Read / Record).
+//   - Materials: packing material as stock (Read / Manage).
+//   - JobWork: material sent to the job worker, its balance and the ITC-04 export (Read / Manage).
+type purchasePermissions struct {
+	Suppliers purchaseReadManagePermissions
+	Orders    purchaseReadManagePermissions
+	Receipts  purchaseReceiptsPermissions
+	Bills     purchaseBillsPermissions
+	Payments  purchasePaymentsPermissions
+	Materials purchaseReadManagePermissions
+	JobWork   purchaseReadManagePermissions
+}
+
+// purchaseReadManagePermissions is the Read / Manage pair most Purchase areas hold.
+type purchaseReadManagePermissions struct{ Read, Manage string }
+
+// purchaseReceiptsPermissions: Manage books goods in against an order, Direct books them without one.
+type purchaseReceiptsPermissions struct{ Manage, Direct string }
+
+// purchaseBillsPermissions: Read / Manage the bills, AcceptVariance release a held one (the checker).
+type purchaseBillsPermissions struct{ Read, Manage, AcceptVariance string }
+
+// purchasePaymentsPermissions: Read lists payments and payables, Record pays a supplier.
+type purchasePaymentsPermissions struct{ Read, Record string }
+
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
 // Read = the policy, its history and the GST rate list; Manage = change the
 // non-tax settings; TaxManage = change the tax, document and compliance
@@ -309,6 +345,10 @@ var IdentityPermissions = struct {
 	// Company commerce settings (ADR 0070): the versioned policy, its history
 	// and the GST rate list.
 	CompanySettings companySettingsPermissions
+
+	// Purchase bounded context — suppliers, purchase orders, goods in, bills, payments, packing
+	// material and job work.
+	Purchase purchasePermissions
 }{
 	Meta: metaPermissions{
 		TenantAdmin:                "tenant.admin",
@@ -452,6 +492,38 @@ var IdentityPermissions = struct {
 		Manage:    "company_settings.manage",
 		TaxManage: "company_settings.tax.manage",
 	},
+
+	Purchase: purchasePermissions{
+		Suppliers: purchaseReadManagePermissions{
+			Read:   "purchase.suppliers.read",
+			Manage: "purchase.suppliers.manage",
+		},
+		Orders: purchaseReadManagePermissions{
+			Read:   "purchase.orders.read",
+			Manage: "purchase.orders.manage",
+		},
+		Receipts: purchaseReceiptsPermissions{
+			Manage: "purchase.receipts.manage",
+			Direct: "purchase.receipts.direct",
+		},
+		Bills: purchaseBillsPermissions{
+			Read:           "purchase.bills.read",
+			Manage:         "purchase.bills.manage",
+			AcceptVariance: "purchase.bills.accept_variance",
+		},
+		Payments: purchasePaymentsPermissions{
+			Read:   "purchase.payments.read",
+			Record: "purchase.payments.record",
+		},
+		Materials: purchaseReadManagePermissions{
+			Read:   "purchase.materials.read",
+			Manage: "purchase.materials.manage",
+		},
+		JobWork: purchaseReadManagePermissions{
+			Read:   "purchase.jobwork.read",
+			Manage: "purchase.jobwork.manage",
+		},
+	},
 }
 
 func allNames() []string {
@@ -506,6 +578,15 @@ func allNames() []string {
 
 		// Company commerce settings (ADR 0070).
 		p.CompanySettings.Read, p.CompanySettings.Manage, p.CompanySettings.TaxManage,
+
+		// Purchase bounded context.
+		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage,
+		p.Purchase.Orders.Read, p.Purchase.Orders.Manage,
+		p.Purchase.Receipts.Manage, p.Purchase.Receipts.Direct,
+		p.Purchase.Bills.Read, p.Purchase.Bills.Manage, p.Purchase.Bills.AcceptVariance,
+		p.Purchase.Payments.Read, p.Purchase.Payments.Record,
+		p.Purchase.Materials.Read, p.Purchase.Materials.Manage,
+		p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
 	}
 }
 

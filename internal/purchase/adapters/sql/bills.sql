@@ -1,0 +1,141 @@
+-- Purchase module — purchase-bill queries and the payables reads. The bill row IS the payables
+-- projection: paid, debited and outstanding move under the bill's row lock in the same transaction as
+-- every payment and debit note (never a second table that could disagree).
+
+-- name: InsertBill :exec
+INSERT INTO purchase.bills (
+    id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
+    itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+    round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16, $17, $18,
+    $19, $20, $21, $22, $23, $24, $25, $26, $27
+);
+
+-- name: GetBillByID :one
+SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
+       itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
+FROM   purchase.bills
+WHERE  id = $1;
+
+-- name: BillInvoiceExists :one
+-- Is the supplier's invoice already entered in the fiscal year? Served by the unique key
+-- (tenant_id, supplier_id, invoice_key, fiscal_year); the insert's own unique violation is the final guard.
+SELECT EXISTS (
+    SELECT 1
+    FROM   purchase.bills
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    supplier_id = sqlc.arg('supplier_id')
+    AND    invoice_key = sqlc.arg('invoice_key')
+    AND    fiscal_year = sqlc.arg('fiscal_year')
+) AS entered;
+
+-- name: GetBillByIDForUpdate :one
+SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
+       itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
+FROM   purchase.bills
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: UpdateBillState :exec
+-- What moves after a bill is entered: the review flag (and who released it) and the settlement columns.
+UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7,
+       variance_accepted_by_membership_id = $8, variance_accepted_at = $9
+WHERE id = $1;
+
+-- name: ListBillsPage :many
+-- The bill list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
+       b.total_paise, b.outstanding_paise, b.created_at
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY b.created_at DESC, b.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListPayablesPage :many
+-- What is owed, by due date then id (keyset), served by idx_purchase_bills_payables. min_days_past_due /
+-- max_days_past_due bound an ageing bucket by days past due at today (negative = not yet due); a bucket
+-- of NULL bounds is open on that side. supplier_id NULL = every supplier.
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
+       b.total_paise, b.outstanding_paise,
+       (sqlc.arg('today')::date - b.due_on)::integer AS days_past_due
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.outstanding_paise > 0
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) >= sqlc.narg('min_days_past_due')::integer)
+AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) <= sqlc.narg('max_days_past_due')::integer)
+AND    (b.due_on, b.id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+ORDER  BY b.due_on, b.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: PayablesAgeing :one
+-- The whole company's payables by days past due at today: not yet due, 1-15, 16-30, 31-60, over 60.
+SELECT (count(*) FILTER (WHERE b.due_on >= sqlc.arg('today')::date))::bigint AS not_due_count,
+       (coalesce(sum(b.outstanding_paise) FILTER (WHERE b.due_on >= sqlc.arg('today')::date), 0))::bigint AS not_due_paise,
+       (coalesce(sum(b.outstanding_paise) FILTER (WHERE sqlc.arg('today')::date - b.due_on BETWEEN 1 AND 15), 0))::bigint AS d1_15_paise,
+       (count(*) FILTER (WHERE sqlc.arg('today')::date - b.due_on BETWEEN 1 AND 15))::bigint AS d1_15_count,
+       (coalesce(sum(b.outstanding_paise) FILTER (WHERE sqlc.arg('today')::date - b.due_on BETWEEN 16 AND 30), 0))::bigint AS d16_30_paise,
+       (count(*) FILTER (WHERE sqlc.arg('today')::date - b.due_on BETWEEN 16 AND 30))::bigint AS d16_30_count,
+       (coalesce(sum(b.outstanding_paise) FILTER (WHERE sqlc.arg('today')::date - b.due_on BETWEEN 31 AND 60), 0))::bigint AS d31_60_paise,
+       (count(*) FILTER (WHERE sqlc.arg('today')::date - b.due_on BETWEEN 31 AND 60))::bigint AS d31_60_count,
+       (coalesce(sum(b.outstanding_paise) FILTER (WHERE sqlc.arg('today')::date - b.due_on > 60), 0))::bigint AS over_60_paise,
+       (count(*) FILTER (WHERE sqlc.arg('today')::date - b.due_on > 60))::bigint AS over_60_count,
+       (coalesce(sum(b.outstanding_paise) FILTER (WHERE b.due_on BETWEEN sqlc.arg('today')::date AND sqlc.arg('soon')::date), 0))::bigint AS due_soon_paise,
+       (count(*) FILTER (WHERE b.due_on BETWEEN sqlc.arg('today')::date AND sqlc.arg('soon')::date))::bigint AS due_soon_count
+FROM   purchase.bills b
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.outstanding_paise > 0;
+
+-- name: BillsOfReceipt :many
+-- The bills that cover a receipt, for the receipt's detail (idx_purchase_bills_lines_gin serves the
+-- containment). The three-way match itself reads nothing here: the receipt row carries its billed
+-- quantities and the bill handler locks it.
+SELECT b.id, b.number_seq, b.invoice_no, b.total_paise, b.outstanding_paise
+FROM   purchase.bills b
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.lines @> jsonb_build_array(jsonb_build_object('grn_id', sqlc.arg('grn_id')::text))
+ORDER  BY b.created_at DESC, b.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: SupplierStatement :many
+-- One supplier's ledger: bills (credit), payments and debit notes (debit), newest first. A UNION of the
+-- three documents, each served by its (tenant, supplier, created_at) index.
+SELECT kind, doc_id, number_seq, doc_date, debit_paise, credit_paise, created_at FROM (
+    SELECT 'bill'::text AS kind, b.id AS doc_id, b.number_seq, b.bill_date AS doc_date,
+           0::bigint AS debit_paise, b.total_paise AS credit_paise, b.created_at
+    FROM   purchase.bills b
+    WHERE  b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')
+    UNION ALL
+    SELECT 'payment'::text, p.id, p.number_seq, p.paid_on, p.amount_paise, 0::bigint, p.created_at
+    FROM   purchase.supplier_payments p
+    WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')
+    UNION ALL
+    -- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
+    SELECT 'debit_note'::text, d.id, d.number_seq, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
+    FROM   purchase.debit_notes d
+    WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
+) AS ledger
+WHERE  (created_at, doc_id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY created_at DESC, doc_id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: SupplierBalance :one
+-- What the company owes one supplier: the outstanding amount of its bills, and what stands to the company's
+-- credit: the advances paid on account plus the debit notes that lowered no bill (the statement lists both,
+-- so the two always agree).
+SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
+                  WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')), 0))::bigint AS outstanding_paise,
+       (coalesce((SELECT sum(p.on_account_paise) FROM purchase.supplier_payments p
+                  WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')), 0)
+        + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
+                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL), 0))::bigint AS on_account_paise;

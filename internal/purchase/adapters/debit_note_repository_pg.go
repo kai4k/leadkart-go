@@ -1,0 +1,143 @@
+package adapters
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+)
+
+// DebitNoteRepository is the pgx/sqlc-backed [debitnote.Repository].
+type DebitNoteRepository struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewDebitNoteRepository wires the repository.
+func NewDebitNoteRepository(pool *pgxpool.Pool, tx *pg.Transactor) *DebitNoteRepository {
+	return &DebitNoteRepository{tx: tx, q: db.New(pool)}
+}
+
+var _ debitnote.Repository = (*DebitNoteRepository)(nil)
+
+// Add persists a new note and drains its events; joins the surrounding transaction.
+func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) error {
+	return runInTx(ctx, r.tx, d.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
+		id, err := parseID("debit note id", d.ID().String())
+		if err != nil {
+			return err
+		}
+		tid, err := parseID("tenant id", d.TenantID().String())
+		if err != nil {
+			return err
+		}
+		sup, err := parseID("supplier id", d.SupplierID())
+		if err != nil {
+			return err
+		}
+		by, err := parseID("created_by", d.CreatedBy().String())
+		if err != nil {
+			return err
+		}
+		var billID pgtype.UUID
+		if d.BillID() != "" {
+			b, perr := parseID("bill id", d.BillID())
+			if perr != nil {
+				return perr
+			}
+			billID = pgconv.PgUUID(b)
+		}
+		lines, err := marshalJSON(d.Lines())
+		if err != nil {
+			return err
+		}
+		cgst, sgst, igst := d.Heads()
+		if err := r.q.WithTx(tx).InsertDebitNote(ctx, db.InsertDebitNoteParams{
+			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: d.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
+			BillID: billID, Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines,
+			TaxablePaise: d.Taxable(), CgstPaise: cgst, SgstPaise: sgst, IgstPaise: igst, AmountPaise: d.Amount(), Version: d.Version(),
+			CreatedAt: pgconv.PgRequiredTimestamp(d.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+		}); err != nil {
+			return fmt.Errorf("debit note repo: insert: %w", err)
+		}
+		return drainEvents(ctx, tx, d.TenantID(), toAny(d.PullEvents()))
+	})
+}
+
+// GetByID returns the note or [debitnote.ErrNotFound].
+func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID) (*debitnote.DebitNote, error) {
+	var out *debitnote.DebitNote
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		uid, err := parseID("debit note id", id.String())
+		if err != nil {
+			return err
+		}
+		row, err := r.q.WithTx(tx).GetDebitNoteByID(ctx, pgconv.PgUUID(uid))
+		if err != nil {
+			return debitNoteLookupErr(err)
+		}
+		out, err = rowToDebitNote(row)
+		return err
+	})
+	return out, err
+}
+
+// UpdateByID row-locks the note, runs mutator and persists the supplier's credit-note number with its events.
+func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
+	uid, err := parseID("debit note id", id.String())
+	if err != nil {
+		return err
+	}
+	return runInTxUpdate(ctx, r.tx, tenantID,
+		func(ctx context.Context, tx pgx.Tx) (*debitnote.DebitNote, error) {
+			row, lerr := r.q.WithTx(tx).GetDebitNoteByIDForUpdate(ctx, pgconv.PgUUID(uid))
+			if lerr != nil {
+				return nil, debitNoteLookupErr(lerr)
+			}
+			return rowToDebitNote(row)
+		},
+		mutator,
+		func(ctx context.Context, tx pgx.Tx, d *debitnote.DebitNote) error {
+			if perr := r.q.WithTx(tx).UpdateDebitNoteCreditRef(ctx, db.UpdateDebitNoteCreditRefParams{
+				ID: pgconv.PgUUID(uid), SupplierCreditRef: d.SupplierCreditRef(), Version: d.Version(),
+			}); perr != nil {
+				return fmt.Errorf("debit note repo: update: %w", perr)
+			}
+			return drainEvents(ctx, tx, tenantID, toAny(d.PullEvents()))
+		})
+}
+
+func debitNoteLookupErr(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return debitnote.ErrNotFound
+	}
+	return fmt.Errorf("debit note repo: get: %w", err)
+}
+
+func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
+	var lines []debitnote.Line
+	if err := json.Unmarshal(row.Lines, &lines); err != nil {
+		return nil, fmt.Errorf("debit note repo: lines: %w", err)
+	}
+	billID := ""
+	if row.BillID.Valid {
+		billID = pgconv.UUIDFromPg(row.BillID).String()
+	}
+	return debitnote.UnmarshalFromDB(debitnote.Snapshot{
+		ID: debitnote.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
+		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Lines: lines, Version: row.Version,
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+	}), nil
+}

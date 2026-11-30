@@ -499,6 +499,26 @@ func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today 
 	return nil
 }
 
+// ReceivePurchase takes purchased units in at their landed rate (the cost of one unit with the free units
+// counted): an inbound movement ([Batch.ApplyMovement] rules), after which the batch's purchase price is
+// the weighted average of the units on hand and the units that came in (moving average cost, rounded
+// half up), so a second receipt at another rate is costed right. A negative rate counts as 0. Like
+// ApplyMovement it records no event: the StockMovement row is the canonical movement event.
+func (b *Batch) ReceivePurchase(quantity, landedRatePaise int64, now, today time.Time) error {
+	before := b.quantityOnHand
+	if err := b.ApplyMovement(MovementInbound, quantity, now, today); err != nil {
+		return err
+	}
+	b.purchasePricePaise = weightedCost(b.purchasePricePaise, before, max(landedRatePaise, 0), quantity)
+	return nil
+}
+
+// weightedCost is the moving average cost of onHand units at cost and qty units at rate, half up.
+func weightedCost(cost, onHand, rate, qty int64) int64 {
+	total := onHand + qty
+	return (cost*onHand*2 + rate*qty*2 + total) / (total * 2)
+}
+
 // applyOutbound ships free units. Nothing leaves as a sale or shipment past the
 // PRINTED expiry, whoever calls: expired stock may only be set apart, returned to
 // the maker or written off. That also stops units reserved before the expiry from

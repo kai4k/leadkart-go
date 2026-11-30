@@ -21,7 +21,7 @@ import (
 // own init migration carries the grants, see that migration's header).
 func ApplicationSchemas() []string {
 	return []string{"app", "common", "identity", "platform", "crm", "inventory",
-		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings"}
+		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase"}
 }
 
 // DefaultTablePrivileges are what the application holds on a table unless the
@@ -56,6 +56,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"crm.reminder_assignment_history":    {"SELECT", "INSERT"},
 		// Every version of every sales target plan is kept, never edited.
 		"orders.target_plan_history": {"SELECT", "INSERT"},
+		// The packing-material ledger is append-only: a correction is a new row.
+		"purchase.material_movements": {"SELECT", "INSERT"},
 	}
 }
 

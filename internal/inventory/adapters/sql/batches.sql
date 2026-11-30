@@ -31,6 +31,21 @@ SELECT id, product_id, tenant_id, batch_number,
 FROM   inventory.batches
 WHERE  id = $1;
 
+-- name: GetBatchByProductAndNumber :one
+-- The batch a manufacturer's batch number names for a product (unique per product): a goods receipt
+-- finds the batch it adds stock to, or learns it must create it. Served by uq_batches_product_number.
+SELECT id, product_id, tenant_id, batch_number,
+       manufacture_date, expiry_date,
+       manufacturer_name, manufacturing_licence_number,
+       mrp_paise, purchase_price_paise,
+       quantity_on_hand, version,
+       created_at, updated_at,
+       created_by_membership_id,
+       quantity_reserved, quantity_quarantined
+FROM   inventory.batches
+WHERE  product_id = $1
+AND    batch_number = $2;
+
 -- name: LockBatchForUpdate :one
 -- Pessimistic row-level lock for the UpdateByID path. Concurrent
 -- callers block here until the holding tx commits/rolls back. Returns
@@ -53,7 +68,8 @@ SET    quantity_on_hand = $2,
        manufacturer_name = $6,
        manufacturing_licence_number = $7,
        quantity_reserved = sqlc.arg(quantity_reserved),
-       quantity_quarantined = sqlc.arg(quantity_quarantined)
+       quantity_quarantined = sqlc.arg(quantity_quarantined),
+       purchase_price_paise = sqlc.arg(purchase_price_paise)
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 

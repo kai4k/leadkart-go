@@ -92,6 +92,8 @@ import (
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	platformsubscribers "github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	purchasejobs "github.com/leadkart/leadkart-go/internal/purchase/app/jobs"
 	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	tasksjobs "github.com/leadkart/leadkart-go/internal/tasks/app/jobs"
@@ -452,6 +454,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	// member who owns the customer lead: an Identity read and a CRM read, both bound here.
 	notificationsReceivableAlertSub := notificationssubscribers.NewReceivableAlertSubscriber(notificationsCreate,
 		receivableAlertRecipients{holders: adapters.NewPermissionHolderReader(pool, tx), leads: bridges.LeadOwner{Tx: tx}}, logger)
+	// Purchase alerts (the daily scan): a late order to the readers of purchase orders, a bill coming due
+	// to the readers of supplier payments (and the company administrators).
+	notificationsPurchaseAlertSub := notificationssubscribers.NewPurchaseAlertSubscriber(notificationsCreate,
+		purchaseAlertRecipients{holders: adapters.NewPermissionHolderReader(pool, tx)}, logger)
 
 	router, err := messaging.NewRouter(messaging.Deps{
 		Subscriber:       pubsub,
@@ -495,6 +501,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)
@@ -554,6 +561,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	if err := river.AddWorkerSafely(workers, identityjobs.NewLoginPhantomPurgeWorker(phantomLockout, logger, time.Now)); err != nil {
 		return fmt.Errorf("register login phantom purge worker: %w", err)
 	}
+	// Purchase daily scan: orders past their expected date, bills coming due (one alert a day each).
+	if err := river.AddWorkerSafely(workers, purchasejobs.NewDueScanWorker(purchaseadapters.NewDueScanRepository(pool, tx), logger, time.Now)); err != nil {
+		return fmt.Errorf("register purchase due scan worker: %w", err)
+	}
 	// Tasks module river job (Phase C.2 — BRD §6.8): the overdue scan. Finished work items are kept.
 	if err := river.AddWorkerSafely(workers, tasksjobs.NewOverdueScanWorker(tasksRepo, tasksMarkOverdue, logger, time.Now)); err != nil {
 		return fmt.Errorf("register tasks overdue scan worker: %w", err)
@@ -585,6 +596,7 @@ func run(ctx context.Context, stdout *os.File) error {
 		inventoryjobs.ExpiryPeriodicJob(),
 		inventoryjobs.ReorderPeriodicJob(),
 		ordersjobs.ReceivableScanPeriodicJob(),
+		purchasejobs.DuePeriodicJob(),
 		companysettingsjobs.PeriodicJob(),
 		river.NewPeriodicJob(
 			river.PeriodicInterval(tasksjobs.OverdueScanInterval),
@@ -764,6 +776,22 @@ func (r receivableAlertRecipients) AccountsRecipients(ctx context.Context, tenan
 
 func (r receivableAlertRecipients) LeadOwner(ctx context.Context, tenantID tenant.ID, leadID string) (membership.ID, bool, error) {
 	return r.leads.OwnerOf(ctx, tenantID, leadID)
+}
+
+// purchaseAlertRecipients binds the Notifications port of the purchase alert addressees to the Identity
+// read of who holds a permission.
+type purchaseAlertRecipients struct {
+	holders *adapters.PermissionHolderReader
+}
+
+func (r purchaseAlertRecipients) OrderAlertRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+	p := permission.IdentityPermissions
+	return r.holders.ActiveMembershipsHoldingAny(ctx, tenantID, []string{p.Meta.TenantAdmin, p.Purchase.Orders.Read})
+}
+
+func (r purchaseAlertRecipients) PaymentAlertRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+	p := permission.IdentityPermissions
+	return r.holders.ActiveMembershipsHoldingAny(ctx, tenantID, []string{p.Meta.TenantAdmin, p.Purchase.Payments.Read})
 }
 
 // riverRescanEnqueuer enqueues the per-tenant expiry rescan on the River client,

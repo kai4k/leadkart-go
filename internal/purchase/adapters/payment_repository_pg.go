@@ -1,0 +1,133 @@
+package adapters
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+)
+
+// PaymentRepository is the pgx/sqlc-backed [payment.Repository]. Append-only.
+type PaymentRepository struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewPaymentRepository wires the repository.
+func NewPaymentRepository(pool *pgxpool.Pool, tx *pg.Transactor) *PaymentRepository {
+	return &PaymentRepository{tx: tx, q: db.New(pool)}
+}
+
+var _ payment.Repository = (*PaymentRepository)(nil)
+
+// Add persists a new payment and drains its events; joins the surrounding transaction.
+func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
+	return runInTx(ctx, r.tx, p.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
+		id, err := parseID("payment id", p.ID().String())
+		if err != nil {
+			return err
+		}
+		tid, err := parseID("tenant id", p.TenantID().String())
+		if err != nil {
+			return err
+		}
+		sup, err := parseID("supplier id", p.SupplierID())
+		if err != nil {
+			return err
+		}
+		by, err := parseID("created_by", p.CreatedBy().String())
+		if err != nil {
+			return err
+		}
+		allocs, err := marshalJSON(p.Allocations())
+		if err != nil {
+			return err
+		}
+		if err := r.q.WithTx(tx).InsertSupplierPayment(ctx, db.InsertSupplierPaymentParams{
+			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: p.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
+			AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: pgconv.PgDate(p.PaidOn()),
+			Allocations: allocs, OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+		}); err != nil {
+			return fmt.Errorf("payment repo: insert: %w", err)
+		}
+		return drainEvents(ctx, tx, p.TenantID(), toAny(p.PullEvents()))
+	})
+}
+
+// GetByID returns the payment or [payment.ErrNotFound].
+func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id payment.ID) (*payment.Payment, error) {
+	var out *payment.Payment
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		uid, err := parseID("payment id", id.String())
+		if err != nil {
+			return err
+		}
+		row, err := r.q.WithTx(tx).GetSupplierPaymentByID(ctx, pgconv.PgUUID(uid))
+		if err != nil {
+			return paymentLookupErr(err)
+		}
+		out, err = rowToPayment(row)
+		return err
+	})
+	return out, err
+}
+
+// UpdateByID row-locks the payment, runs mutator and persists its allocations with its events.
+func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
+	uid, err := parseID("payment id", id.String())
+	if err != nil {
+		return err
+	}
+	return runInTxUpdate(ctx, r.tx, tenantID,
+		func(ctx context.Context, tx pgx.Tx) (*payment.Payment, error) {
+			row, lerr := r.q.WithTx(tx).GetSupplierPaymentByIDForUpdate(ctx, pgconv.PgUUID(uid))
+			if lerr != nil {
+				return nil, paymentLookupErr(lerr)
+			}
+			return rowToPayment(row)
+		},
+		mutator,
+		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
+			allocs, perr := marshalJSON(p.Allocations())
+			if perr != nil {
+				return perr
+			}
+			if perr := r.q.WithTx(tx).UpdateSupplierPaymentAllocations(ctx, db.UpdateSupplierPaymentAllocationsParams{
+				ID: pgconv.PgUUID(uid), Allocations: allocs, OnAccountPaise: p.OnAccountPaise(), Version: p.Version(),
+			}); perr != nil {
+				return fmt.Errorf("payment repo: update: %w", perr)
+			}
+			return drainEvents(ctx, tx, tenantID, toAny(p.PullEvents()))
+		})
+}
+
+func paymentLookupErr(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return payment.ErrNotFound
+	}
+	return fmt.Errorf("payment repo: get: %w", err)
+}
+
+func rowToPayment(row db.PurchaseSupplierPayment) (*payment.Payment, error) {
+	var allocs []payment.Allocation
+	if err := json.Unmarshal(row.Allocations, &allocs); err != nil {
+		return nil, fmt.Errorf("payment repo: allocations: %w", err)
+	}
+	return payment.UnmarshalFromDB(payment.Snapshot{
+		ID: payment.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,
+		Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
+		Allocations: allocs, OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+	}), nil
+}

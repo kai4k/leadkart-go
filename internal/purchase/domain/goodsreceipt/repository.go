@@ -1,0 +1,33 @@
+package goodsreceipt
+
+import (
+	"context"
+	"errors"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// ErrNotFound — no goods receipt for the (tenant, id) pair (404).
+var ErrNotFound = errors.New("goodsreceipt: not found")
+
+// Repository persists [GoodsReceipt] aggregates.
+type Repository interface {
+	// Add persists a new receipt and drains its events.
+	Add(ctx context.Context, g *GoodsReceipt) error
+
+	// GetByID returns the receipt or [ErrNotFound].
+	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*GoodsReceipt, error)
+
+	// UpdateByID row-locks the receipt, runs mutator, persists and drains events when it returns
+	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
+	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*GoodsReceipt) (bool, error)) error
+
+	// FindBooking answers the receipt that already booked any of the delivered lines (lineKeys) of the
+	// supplier's challan (refKey), as its number sequence, and whether one did: the early answer of the
+	// duplicate guard. Add's unique key stays the final guard ([*DuplicateError]).
+	FindBooking(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (numberSeq int64, found bool, err error)
+
+	// FindLatestWithBatch returns the supplier's latest receipt that took stock into the Inventory batch,
+	// or [ErrNotFound]: the receipt line a return to the supplier is valued and taxed from.
+	FindLatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*GoodsReceipt, error)
+}

@@ -1,0 +1,257 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+// BillLine is one received line a bill takes. Qty is at most what was received and not yet billed; a
+// nil rate takes the rate the receipt carries (0 is a line billed free).
+type BillLine struct {
+	GRNID     string
+	GRNLineNo int
+	Qty       int64
+	RatePaise *int64
+}
+
+// PostBillCommand is the input of POST /purchase/bills.
+type PostBillCommand struct {
+	TenantID    tenant.ID
+	Actor       membership.ID
+	SupplierID  string
+	InvoiceNo   string
+	BillDate    time.Time
+	ITCEligible bool
+	// InvoiceTotalPaise is the total printed on the supplier's invoice.
+	InvoiceTotalPaise int64
+	Lines             []BillLine
+}
+
+// PostBillResult carries the bill's id, its number and whether it is held for a rate variance.
+type PostBillResult struct {
+	BillID bill.ID
+	Number string
+	Review bill.Review
+}
+
+// PostBillHandler enters a supplier's bill: ONE tenant transaction, receipts locked in id order (the
+// three-way match: a bill takes at most what was received and not yet billed), the GST split by head,
+// the due date from the supplier's terms, and the duplicate guard on (supplier, invoice, fiscal year).
+type PostBillHandler struct {
+	uow       pg.TenantUnitOfWork
+	bills     bill.Repository
+	receipts  goodsreceipt.Repository
+	orders    purchaseorder.Repository
+	suppliers supplier.Repository
+	company   CompanyStateResolver
+	numbers   docnumber.Allocator
+	now       func() time.Time
+	newID     func() bill.ID
+}
+
+// NewPostBillHandler wires the handler; newID is required, now nil → time.Now.
+func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, now func() time.Time, newID func() bill.ID) PostBillHandler {
+	if newID == nil {
+		panic("command: NewPostBillHandler newID required")
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, now: now, newID: newID}
+}
+
+// Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, ErrCompanyStateUnknown,
+// goodsreceipt.ErrNotFound, ErrWrongSupplier, goodsreceipt.ErrOverBilled, bill.ErrInvalid, bill.ErrDuplicate.
+func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostBillResult, error) {
+	if err := requireTenant("post bill", cmd.TenantID); err != nil {
+		return PostBillResult{}, err
+	}
+	// The company's state is read BEFORE the transaction opens: it comes from Identity on a connection
+	// of its own, and taking a second connection inside the bill's transaction is the pool-deadlock shape.
+	companyState, err := h.company.StateCode(ctx, cmd.TenantID)
+	if err != nil {
+		return PostBillResult{}, err
+	}
+	var out PostBillResult
+	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
+		if err != nil {
+			return err
+		}
+		// the duplicate guard answers before any receipt is locked: the same invoice sent again must
+		// say "already entered", not "already billed" (the insert's unique key stays the final guard)
+		if key := bill.InvoiceKey(cmd.InvoiceNo); key != "" {
+			entered, err := h.bills.ExistsInvoice(ctx, cmd.TenantID, cmd.SupplierID, key, bill.FiscalYear(cmd.BillDate))
+			if err != nil {
+				return fmt.Errorf("post bill: %w", err)
+			}
+			if entered {
+				return bill.ErrDuplicate
+			}
+		}
+		lines, err := h.takeFromReceipts(ctx, cmd)
+		if err != nil {
+			return err
+		}
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindBill)
+		if err != nil {
+			return fmt.Errorf("post bill: %w", err)
+		}
+		d := sup.Details()
+		// a supplier without a GSTIN charges no GST: its bill carries no tax heads and no input credit
+		// (reverse charge is out of scope)
+		b, err := bill.New(bill.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, SupplierID: cmd.SupplierID,
+			InvoiceNo: cmd.InvoiceNo, BillDate: cmd.BillDate, ITCEligible: cmd.ITCEligible, InvoiceTotalPaise: cmd.InvoiceTotalPaise,
+			Lines: lines, Now: h.now(),
+			Terms: bill.Terms{SupplierState: d.StateCode, CompanyState: companyState, SupplierRegistered: d.GSTIN != "",
+				TaxOf: billTax(d.StateCode, companyState), PaymentTermsDays: d.PaymentTermsDays, MSMECapped: d.MSMECategory.DueDateCapped(),
+				RateToleranceBps: RateToleranceBps}})
+		if err != nil {
+			return err
+		}
+		if err := h.bills.Add(ctx, b); err != nil {
+			return err
+		}
+		out = PostBillResult{BillID: b.ID(), Number: docnumber.Format(docnumber.KindBill, seq), Review: b.Review()}
+		return nil
+	})
+	return out, err
+}
+
+// billTax is the bill's tax rule: common/gsttax between the supplier's and the company's state, each
+// head on its own.
+func billTax(supplierState, companyState string) func(int64, int) (bill.Tax, error) {
+	return func(taxablePaise int64, rateBps int) (bill.Tax, error) {
+		s, err := gsttax.Compute(supplierState, companyState, taxablePaise, rateBps)
+		return bill.Tax{CGST: s.CGST, SGST: s.SGST, IGST: s.IGST}, err
+	}
+}
+
+// takeFromReceipts locks each receipt the bill covers (in id order), moves its billing progress and
+// returns the bill's lines stamped from the receipt lines.
+func (h PostBillHandler) takeFromReceipts(ctx context.Context, cmd PostBillCommand) ([]bill.LineInput, error) {
+	byReceipt := map[string][]BillLine{}
+	for _, l := range cmd.Lines {
+		byReceipt[l.GRNID] = append(byReceipt[l.GRNID], l)
+	}
+	grnIDs := make([]string, 0, len(byReceipt))
+	for id := range byReceipt {
+		grnIDs = append(grnIDs, id)
+	}
+	slices.Sort(grnIDs)
+	var out []bill.LineInput
+	for _, grnID := range grnIDs {
+		taken, err := h.takeFromReceipt(ctx, cmd, grnID, byReceipt[grnID])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, taken...)
+	}
+	return out, nil
+}
+
+func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillCommand, grnID string, want []BillLine) ([]bill.LineInput, error) {
+	var out []bill.LineInput
+	var poID string
+	// poRefs remembers which bill lines receive an order line, to read the order's rate afterwards.
+	type poRef struct{ idx, poLineNo int }
+	var poRefs []poRef
+	err := h.receipts.UpdateByID(ctx, cmd.TenantID, goodsreceipt.ID(grnID), func(g *goodsreceipt.GoodsReceipt) (bool, error) {
+		if g.SupplierID() != cmd.SupplierID {
+			return false, ErrWrongSupplier
+		}
+		qs := make([]goodsreceipt.BillQty, 0, len(want))
+		gl := g.Lines()
+		for _, w := range want {
+			if w.GRNLineNo < 1 || w.GRNLineNo > len(gl) {
+				return false, fmt.Errorf("%w: receipt line %d", goodsreceipt.ErrInvalid, w.GRNLineNo)
+			}
+			l := gl[w.GRNLineNo-1]
+			qs = append(qs, goodsreceipt.BillQty{LineNo: w.GRNLineNo, Qty: w.Qty})
+			rate := l.RatePaise
+			if w.RatePaise != nil {
+				rate = *w.RatePaise
+			}
+			// the reference rate is the receipt's own rate; a line received against an order takes the
+			// order's rate below
+			out = append(out, bill.LineInput{GRNID: grnID, GRNLineNo: w.GRNLineNo, Kind: string(l.Kind), ItemID: l.ItemID,
+				Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: w.Qty, RatePaise: rate, ReferenceRatePaise: l.RatePaise})
+			if l.POLineNo > 0 {
+				poRefs = append(poRefs, poRef{idx: len(out) - 1, poLineNo: l.POLineNo})
+			}
+		}
+		poID = g.PurchaseOrderID()
+		if err := g.ApplyBilling(qs, h.now()); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if poID != "" && len(poRefs) > 0 {
+		po, perr := h.orders.GetByID(ctx, cmd.TenantID, purchaseorder.ID(poID))
+		if perr != nil {
+			return nil, fmt.Errorf("post bill: load order: %w", perr)
+		}
+		for _, ref := range poRefs {
+			if pl, ok := po.Line(ref.poLineNo); ok {
+				out[ref.idx].ReferenceRatePaise = pl.RatePaise
+			}
+		}
+	}
+	return out, nil
+}
+
+// ----- accept a variance -------------------------------------------------------
+
+// AcceptBillVarianceCommand is the input of POST /bills/{id}/variance-acceptances. The right to release
+// (purchase.bills.accept_variance) is decided at the route; Actor is who releases (maker-checker).
+type AcceptBillVarianceCommand struct {
+	TenantID tenant.ID
+	Actor    membership.ID
+	BillID   bill.ID
+}
+
+// AcceptBillVarianceResult is empty: the answer is the resource, read by the caller (ADR 0074).
+type AcceptBillVarianceResult struct{}
+
+// AcceptBillVarianceHandler releases a bill held for a rate variance.
+type AcceptBillVarianceHandler struct {
+	bills bill.Repository
+	now   func() time.Time
+}
+
+// NewAcceptBillVarianceHandler wires the handler; now nil → time.Now.
+func NewAcceptBillVarianceHandler(bills bill.Repository, now func() time.Time) AcceptBillVarianceHandler {
+	if now == nil {
+		now = time.Now
+	}
+	return AcceptBillVarianceHandler{bills: bills, now: now}
+}
+
+// Handle accepts the variance under the bill's row lock. bill.ErrNothingToAccept when the bill is not
+// held; bill.ErrOwnBill when the caller entered the bill.
+func (h AcceptBillVarianceHandler) Handle(ctx context.Context, cmd AcceptBillVarianceCommand) (AcceptBillVarianceResult, error) {
+	if err := requireTenant("accept bill variance", cmd.TenantID); err != nil {
+		return AcceptBillVarianceResult{}, err
+	}
+	now := h.now()
+	err := h.bills.UpdateByID(ctx, cmd.TenantID, cmd.BillID, func(b *bill.Bill) (bool, error) {
+		merr := b.AcceptVariance(cmd.Actor, now)
+		return merr == nil, merr
+	})
+	return AcceptBillVarianceResult{}, err
+}

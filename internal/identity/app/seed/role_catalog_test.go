@@ -134,27 +134,47 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	// discounts (and may type a line's rate where the company allows it); the accounts function posts
 	// write-offs and its manager decides them.
 	discounts := []string{p.Orders.Discounts.Approve, p.Orders.Quotations.OverrideRate}
+	// Purchase (owner answers 2026-11-30): goods in is the purchase team's AND the godown's, by permission.
+	pu := p.Purchase
+	purchaseView := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read}
+	purchaseFull := []string{
+		pu.Suppliers.Read, pu.Suppliers.Manage, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage, pu.Receipts.Direct,
+		pu.Bills.Read, pu.Bills.Manage, pu.Bills.AcceptVariance, pu.Payments.Read, pu.Payments.Record,
+		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
+	}
+	purchaseExec := []string{
+		pu.Suppliers.Read, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage,
+		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
+	}
+	// PUR-I13: the godown picks the supplier of a receipt; accounts picks the product and batch of a return
+	purchaseGodown := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Receipts.Manage, pu.Materials.Read}
+	purchaseAccounts := slices.Concat(invRead, []string{
+		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record, pu.JobWork.Read,
+	})
+	// PUR-I4: releasing a held bill is a manager's step (maker-checker)
+	purchaseChecker := []string{pu.Bills.AcceptVariance}
 	want := map[string][]string{
 		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts),
+			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView),
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
 		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts),
 		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
 		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage},
 			[]string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve},
-			[]string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}),
-		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead, []string{p.Orders.WriteOffs.Manage, p.Orders.Cheques.Reconcile}),
+			[]string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}, purchaseAccounts, purchaseChecker),
+		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead, []string{p.Orders.WriteOffs.Manage, p.Orders.Cheques.Reconcile},
+			purchaseAccounts),
 		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
 		role.SystemRoles.Tenant.PurchaseManager: slices.Concat(
 			[]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Read, p.Inventory.Stock.Manage},
-			tasksTeam, directory, approver),
-		role.SystemRoles.Tenant.PurchaseExecutive: slices.Concat(tasksMember, invRead),
+			tasksTeam, directory, approver, purchaseFull),
+		role.SystemRoles.Tenant.PurchaseExecutive: slices.Concat(tasksMember, invRead, purchaseExec),
 		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksTeam, dispatchOps, directory, approver,
-			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}),
-		// the dispatch team packs and ships every order of the company
-		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}),
+			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown),
+		// the dispatch team packs and ships every order of the company, and books goods in at the godown
+		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}, purchaseGodown),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       slices.Concat(tasksMember, directory),
 		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts),

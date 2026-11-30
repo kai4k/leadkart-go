@@ -1,0 +1,157 @@
+package ports
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+)
+
+// billRoutes registers the supplier bills:
+//
+//	POST /api/v1/purchase/bills                              enter a bill against received lines
+//	GET  /api/v1/purchase/bills                              list (keyset; ?supplier_id=)
+//	GET  /api/v1/purchase/bills/{billId}                     read
+//	POST /api/v1/purchase/bills/{billId}/variance-acceptances  release a bill held for a rate variance
+//
+// Releasing a held bill is the checker's step: it needs purchase.bills.accept_variance (seeded to
+// managers only), and the person who entered the bill can never release it (403 own_bill).
+func (s server) billRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
+	p := permission.IdentityPermissions.Purchase.Bills
+	read := authn.RequirePermission(verifier, validator, p.Read)
+	manage := authn.RequirePermission(verifier, validator, p.Manage)
+	release := authn.RequirePermission(verifier, validator, p.AcceptVariance)
+	mux.Handle("POST /api/v1/purchase/bills", manage(http.HandlerFunc(s.postBill)))
+	mux.Handle("GET /api/v1/purchase/bills", read(http.HandlerFunc(s.listBills)))
+	mux.Handle("GET /api/v1/purchase/bills/{billId}", read(http.HandlerFunc(s.getBill)))
+	mux.Handle("POST /api/v1/purchase/bills/{billId}/variance-acceptances", release(http.HandlerFunc(s.acceptVariance)))
+}
+
+func (s server) readBill(ctx context.Context, tid tenant.ID, id string) (BillDto, error) {
+	v, err := s.a.Queries.GetBill.Handle(ctx, query.GetBillQuery{TenantID: tid, BillID: bill.ID(id)})
+	if err != nil {
+		return BillDto{}, err
+	}
+	return billDto(v), nil
+}
+
+func (s server) postBill(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	var req BillRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	billDate, ok := dateField(w, "bill_date", req.BillDate)
+	if !ok || !s.notAfterToday(w, "bill_date", billDate) {
+		return
+	}
+	itc := true
+	if req.ITCEligible != nil {
+		itc = *req.ITCEligible
+	}
+	if req.InvoiceTotalPaise == nil {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, "invalid_bill", map[string][]string{"invoice_total_paise": {"required"}})
+		return
+	}
+	lines := make([]command.BillLine, 0, len(req.Lines))
+	for _, l := range req.Lines {
+		lines = append(lines, command.BillLine{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise})
+	}
+	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
+		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines})
+	if err != nil {
+		s.fail(w, r, err, "post bill")
+		return
+	}
+	created(w, out.BillID.String(), out.Number, nil)
+}
+
+func (s server) getBill(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "billId")
+	if !ok {
+		return
+	}
+	dto, err := s.readBill(r.Context(), tid, id)
+	if err != nil {
+		s.fail(w, r, err, "get bill")
+		return
+	}
+	writeOK(w, dto)
+}
+
+func (s server) acceptVariance(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "billId")
+	if !ok {
+		return
+	}
+	_, err := s.a.Commands.AcceptBillVariance.Handle(r.Context(), command.AcceptBillVarianceCommand{TenantID: tid, Actor: actor, BillID: bill.ID(id)})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "accept bill variance", err, func(ctx context.Context) (BillDto, error) {
+		return s.readBill(ctx, tid, id)
+	})
+}
+
+func (s server) listBills(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	p, ok := pageQuery(w, r)
+	if !ok {
+		return
+	}
+	supplierID, ok := optionalID(w, r, "supplier_id")
+	if !ok {
+		return
+	}
+	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: supplierID, Page: p})
+	if err != nil {
+		s.fail(w, r, err, "list bills")
+		return
+	}
+	writeOK(w, listOf(page, billRowDto))
+}
+
+// businessToday is the business day of now: the date at the market default offset of the company policy
+// (commercepolicy's defaults, the one source of that number; IST for an Indian company).
+func businessToday(now time.Time) time.Time {
+	return expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
+}
+
+// today is the day the payables are aged at: the business day, or the date the caller passes as ?as_of=.
+func (s server) today(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
+	raw := r.URL.Query().Get("as_of")
+	if raw == "" {
+		return businessToday(s.a.Now()), true
+	}
+	d, ok := dateField(w, "as_of", raw)
+	return d, ok && !d.IsZero()
+}
+
+// notAfterToday refuses a document date after the business day (PUR-M6): 422 date_in_future.
+func (s server) notAfterToday(w http.ResponseWriter, field string, d time.Time) bool {
+	if d.After(businessToday(s.a.Now())) {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeDateInFuture, map[string][]string{field: {"after today"}})
+		return false
+	}
+	return true
+}

@@ -142,6 +142,32 @@ func (r *BatchRepository) GetByID(ctx context.Context, tenantID tenant.ID, id ba
 	return out, nil
 }
 
+// GetByProductAndNumber satisfies [batch.Repository]. GUC bound from tenantID (ADR 0062). Joins the
+// transaction in ctx when there is one.
+func (r *BatchRepository) GetByProductAndNumber(ctx context.Context, tenantID tenant.ID, productID product.ID, batchNumber string) (*batch.Batch, error) {
+	pid, err := uuid.Parse(productID.String())
+	if err != nil {
+		return nil, fmt.Errorf("batch repo: parse product id: %w", err)
+	}
+	var out *batch.Batch
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).GetBatchByProductAndNumber(ctx, db.GetBatchByProductAndNumberParams{ProductID: pgconv.PgUUID(pid), BatchNumber: batchNumber})
+		if qerr != nil {
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return batch.ErrNotFound
+			}
+			return fmt.Errorf("batch repo: get by product and number: %w", qerr)
+		}
+		got, perr := rowToBatch(row)
+		out = got
+		return perr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ListByProductPage satisfies [batch.Repository]. Keyset on
 // (expiry_date DESC, id DESC); GUC bound from tenantID (ADR 0062).
 func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant.ID, productID product.ID, filter batch.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*batch.Batch], error) {
@@ -304,6 +330,7 @@ func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expec
 		BatchNumber:                b.BatchNumber(),
 		ManufacturerName:           b.ManufacturerName(),
 		ManufacturingLicenceNumber: b.ManufacturingLicenceNumber(),
+		PurchasePricePaise:         b.PurchasePricePaise(),
 		VersionExpected:            expectedVersion,
 	})
 	if err != nil {

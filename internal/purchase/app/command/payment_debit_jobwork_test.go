@@ -1,0 +1,338 @@
+package command_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
+	return command.NewRecordPaymentHandler(w.uow, w.payments, w.bills, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
+		func() payment.ID { return payment.ID(newID()) })
+}
+
+// billed posts a bill of 40 units (taxable 200000 + 12% = 224000) and returns it.
+func (w *world) billed() (supplier.ID, bill.ID) {
+	w.t.Helper()
+	sup, grn := w.received()
+	out, err := w.billHandler("29").Handle(w.t.Context(), w.billCmd(sup, grn, 40, 0))
+	require.NoError(w.t, err)
+	return sup, out.BillID
+}
+
+func (w *world) pay(sup supplier.ID, amount int64, method payment.Method, allocs ...payment.Allocation) command.RecordPaymentCommand {
+	return command.RecordPaymentCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), AmountPaise: amount, Method: method,
+		Reference: "UTR1", PaidOn: fixedNow, Allocations: allocs}
+}
+
+func TestRecordPaymentHandler_BillWiseAllocationAndAdvance(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	h := w.payHandler(0)
+
+	out, err := h.Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 100000}))
+	require.NoError(t, err)
+	require.Equal(t, "PAY-0001", out.Number)
+	require.EqualValues(t, 124000, w.bills.Bills[b].Outstanding())
+	require.EqualValues(t, 200000, w.payments.Payments[out.PaymentID].OnAccountPaise(), "what is not allocated is an advance on account")
+}
+
+func TestRecordPaymentHandler_NeverMoreThanTheBillOwes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	h := w.payHandler(0)
+	_, err := h.Handle(t.Context(), w.pay(sup, 224001, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 224001}))
+	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
+	require.EqualValues(t, 224000, w.bills.Bills[b].Outstanding())
+	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
+
+	_, err = h.Handle(t.Context(), w.pay(sup, 224000, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 224000}))
+	require.NoError(t, err)
+	_, err = h.Handle(t.Context(), w.pay(sup, 1, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 1}))
+	require.ErrorIs(t, err, bill.ErrExceedsOutstanding, "a settled bill takes nothing more")
+}
+
+func TestRecordPaymentHandler_Refusals(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	okBill, err := w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, 40, 0))
+	require.NoError(t, err)
+	b := okBill.BillID
+	other := w.packingMaker("27")
+	h := w.payHandler(0)
+
+	_, err = h.Handle(t.Context(), w.pay(other, 100, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 100}))
+	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
+	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, payment.Allocation{BillID: newID(), AmountPaise: 100}))
+	require.ErrorIs(t, err, bill.ErrNotFound)
+	_, err = h.Handle(t.Context(), w.pay(sup, 50, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 100}))
+	require.ErrorIs(t, err, payment.ErrInvalid, "allocations above the payment")
+	_, err = h.Handle(t.Context(), w.pay(supplier.ID(newID()), 100, payment.MethodNEFT))
+	require.ErrorIs(t, err, supplier.ErrNotFound)
+
+	// a bill held for a rate variance takes no payment
+	heldCmd := w.billCmd(sup, grn, 10, 5400)
+	heldCmd.InvoiceNo = "INV/0099"
+	held, err := w.billHandler("29").Handle(t.Context(), heldCmd)
+	require.NoError(t, err)
+	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, payment.Allocation{BillID: held.BillID.String(), AmountPaise: 100}))
+	require.ErrorIs(t, err, bill.ErrNeedsReview)
+}
+
+// PUR-I23: an advance paid on account settles a later bill; never more than is on account or than the
+// bill owes, never a bill of another supplier.
+func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed() // owes 224000
+	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT))
+	require.NoError(t, err)
+	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, clock)
+
+	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
+		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 224001}}})
+	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
+	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
+		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 300001}}})
+	require.ErrorIs(t, err, payment.ErrExceedsOnAccount)
+
+	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: payment.ID(newID()),
+		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 1}}})
+	require.ErrorIs(t, err, payment.ErrNotFound)
+
+	fresh := newWorld(t)
+	fsup, fb := fresh.billed()
+	fadv, err := fresh.payHandler(0).Handle(t.Context(), fresh.pay(fsup, 300000, payment.MethodNEFT))
+	require.NoError(t, err)
+	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, clock)
+	_, err = fh.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: fresh.tenantID, PaymentID: fadv.PaymentID,
+		Allocations: []payment.Allocation{{BillID: fb.String(), AmountPaise: 224000}}})
+	require.NoError(t, err)
+	require.Zero(t, fresh.bills.Bills[fb].Outstanding())
+	require.EqualValues(t, 76000, fresh.payments.Payments[fadv.PaymentID].OnAccountPaise())
+}
+
+func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	// 9,000 rupees already paid in cash today; this payment takes the day over 10,000
+	out, err := w.payHandler(900000).Handle(t.Context(), w.pay(sup, 150000, payment.MethodCash, payment.Allocation{BillID: b.String(), AmountPaise: 150000}))
+	require.NoError(t, err)
+	require.Equal(t, []string{command.WarningCashOverLimit}, out.Warnings, "a warning, never a refusal")
+
+	quiet, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 1000, payment.MethodCash))
+	require.NoError(t, err)
+	require.Empty(t, quiet.Warnings)
+	noCash, err := w.payHandler(900000).Handle(t.Context(), w.pay(sup, 150000, payment.MethodNEFT))
+	require.NoError(t, err)
+	require.Empty(t, noCash.Warnings, "only cash is watched")
+}
+
+func (w *world) noteHandler() command.IssueDebitNoteHandler {
+	return command.NewIssueDebitNoteHandler(w.uow, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.stock, w.nums, clock,
+		func() debitnote.ID { return debitnote.ID(newID()) })
+}
+
+// batchOf is the Inventory batch the bill's first receipt line went into.
+func (w *world) batchOf(b bill.ID) string {
+	l := w.bills.Bills[b].Lines()[0]
+	return w.receipts.Receipts[goodsreceipt.ID(l.GRNID)].Lines()[l.GRNLineNo-1].BatchID
+}
+
+// PUR-I6: a return is stamped from the receipt line its batch came in on (rate, HSN, GST), its tax is
+// split by head, and the bill comes down by the value with GST.
+func TestIssueDebitNoteHandler_ExpiredGoodsGoBackAndLowerTheBill(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	batch := w.batchOf(b)
+	out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
+		Reason: debitnote.ReasonExpired, Lines: []command.DebitNoteLine{
+			{ProductID: w.productID, BatchID: batch, Qty: 10},
+			{BatchID: batch, Qty: 5},
+		}})
+	require.NoError(t, err)
+	require.Equal(t, "DN-0001", out.Number)
+	require.Len(t, w.stock.returned, 1, "a batch on two lines goes back in one step")
+	require.EqualValues(t, 15, w.stock.returned[0].Quantity)
+	require.Equal(t, "DN-0001", w.stock.returned[0].Reference)
+	n := w.notes.Notes[out.NoteID]
+	l := n.Lines()[0]
+	require.EqualValues(t, 5000, l.RatePaise, "the rate is the bill's, not the client's")
+	require.Equal(t, 1200, l.GSTRateBps)
+	require.Equal(t, w.productID, l.ProductID)
+	cgst, sgst, igst := n.Heads()
+	require.EqualValues(t, 4500, cgst)
+	require.EqualValues(t, 4500, sgst)
+	require.Zero(t, igst)
+	// 15 x 50.00 = 750.00 + 12% = 840.00 comes off the bill
+	require.EqualValues(t, 224000-84000, w.bills.Bills[b].Outstanding())
+	require.EqualValues(t, 84000, w.bills.Bills[b].Debited())
+}
+
+func TestIssueDebitNoteHandler_RefusalsWriteNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	h := w.noteHandler()
+	batch := w.batchOf(b)
+	goods := []command.DebitNoteLine{{BatchID: batch, Qty: 1}}
+
+	w.stock.retErr = command.ErrNotQuarantined
+	_, err := h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged, Lines: goods})
+	require.ErrorIs(t, err, command.ErrNotQuarantined, "only quarantined units go back")
+	require.Empty(t, w.notes.Notes)
+	w.stock.retErr = nil
+
+	// a batch that did not come in from this supplier, and a product that is not the batch's
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged,
+		Lines: []command.DebitNoteLine{{BatchID: newID(), Qty: 1}}})
+	require.ErrorIs(t, err, command.ErrBatchNotOfSupplier)
+	other := w.manufacturer("27AAAPL1234C1Z5")
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: other.String(), Reason: debitnote.ReasonDamaged, Lines: goods})
+	require.ErrorIs(t, err, command.ErrBatchNotOfSupplier, "supplier A's batch cannot go back on a note to supplier B")
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged,
+		Lines: []command.DebitNoteLine{{BatchID: batch, ProductID: newID(), Qty: 1}}})
+	require.ErrorIs(t, err, command.ErrItemMismatch)
+
+	// a rate difference states a difference of at most the billed rate, on a line of the note's bill
+	diff := []command.DebitNoteLine{{BillLineNo: 1, Qty: 40, RatePaise: 5001}}
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(), Reason: debitnote.ReasonRateDifference, Lines: diff})
+	require.ErrorIs(t, err, debitnote.ErrInvalid)
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonShort,
+		Lines: []command.DebitNoteLine{{BillLineNo: 1, Qty: 1}}})
+	require.ErrorIs(t, err, command.ErrBillLineRequired, "a short note names its bill")
+	require.Empty(t, w.notes.Notes)
+
+	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: w.packingMaker("27").String(), BillID: b.String(), Reason: debitnote.ReasonRateDifference,
+		Lines: []command.DebitNoteLine{{BillLineNo: 1, Qty: 1, RatePaise: 1}}})
+	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
+}
+
+func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
+		Reason: debitnote.ReasonShort, Lines: []command.DebitNoteLine{{Description: "short supply", BillLineNo: 1, Qty: 2}}})
+	require.NoError(t, err)
+	require.Empty(t, w.stock.returned, "a short note has no stock lines")
+	// 2 x 50.00 (the billed rate) + 6% + 6%
+	require.EqualValues(t, 11200, w.notes.Notes[out.NoteID].Amount())
+
+	h := command.NewRecordCreditNoteHandler(w.notes, clock)
+	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: "CN/22"})
+	require.NoError(t, err)
+	require.Equal(t, "CN/22", w.notes.Notes[out.NoteID].SupplierCreditRef())
+	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: " "})
+	require.ErrorIs(t, err, debitnote.ErrInvalid)
+	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: "CN/99"})
+	require.ErrorIs(t, err, debitnote.ErrCreditNoteRecorded, "PUR-M11: an earlier number is never overwritten")
+}
+
+func (w *world) sendHandler() command.SendJobWorkHandler {
+	return command.NewSendJobWorkHandler(w.uow, w.challans, w.materials, w.suppliers, w.nums, clock,
+		func() jobwork.ID { return jobwork.ID(newID()) }, newID)
+}
+
+func (w *world) receiveBackHandler() command.ReceiveJobWorkHandler {
+	return command.NewReceiveJobWorkHandler(w.uow, w.challans, w.materials, w.receipts, clock, newID)
+}
+
+func TestSendJobWorkHandler_MaterialLeavesStockAndTheChallanKeepsTheBalance(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	worker := w.manufacturer(gstinKA)
+	carton := w.carton(1000)
+
+	out, err := w.sendHandler().Handle(t.Context(), command.SendJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, JobWorkerID: worker.String(),
+		ChallanDate: fixedNow, Purpose: "packing of LOT-1", Lines: []command.JobWorkLine{{MaterialID: carton.String(), QtySent: 400, ValuePaise: 80000}}})
+	require.NoError(t, err)
+	require.Equal(t, "JW-0001", out.Number)
+	require.EqualValues(t, 600, w.materials.Materials[carton].OnHand())
+	c := w.challans.Challans[out.ChallanID]
+	require.Equal(t, "NOS", c.Lines()[0].UQC, "the unit of quantity is stamped from the material")
+	require.Equal(t, "4819", c.Lines()[0].HSN)
+	require.EqualValues(t, 400, c.Lines()[0].Balance())
+
+	// cannot send what is not on hand
+	_, err = w.sendHandler().Handle(t.Context(), command.SendJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, JobWorkerID: worker.String(),
+		ChallanDate: fixedNow, Lines: []command.JobWorkLine{{MaterialID: carton.String(), QtySent: 601}}})
+	require.ErrorIs(t, err, material.ErrInsufficientStock)
+	require.EqualValues(t, 600, w.materials.Materials[carton].OnHand())
+	require.Len(t, w.challans.Challans, 1)
+}
+
+func TestReceiveJobWorkHandler_ReturnedMaterialComesBackConsumedDoesNot(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	worker := w.manufacturer(gstinKA)
+	carton := w.carton(1000)
+	sent, err := w.sendHandler().Handle(t.Context(), command.SendJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, JobWorkerID: worker.String(),
+		ChallanDate: fixedNow, Lines: []command.JobWorkLine{{MaterialID: carton.String(), QtySent: 400, ValuePaise: 80000}}})
+	require.NoError(t, err)
+
+	h := w.receiveBackHandler()
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
+		ChallanRef: "JWC-1", FGDescription: "Tab X 10s", FGQty: 350, Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 30, QtyConsumed: 350}}})
+	require.NoError(t, err)
+	require.EqualValues(t, 630, w.materials.Materials[carton].OnHand(), "only the returned material is stock again")
+	c := w.challans.Challans[sent.ChallanID]
+	require.EqualValues(t, 20, c.Lines()[0].Balance())
+	require.Equal(t, jobwork.StateOpen, c.State())
+
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
+		Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 21}}})
+	require.ErrorIs(t, err, jobwork.ErrOverReceived)
+	require.EqualValues(t, 630, w.materials.Materials[carton].OnHand(), "a refused receipt restocks nothing")
+
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow.Add(time.Hour),
+		Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 20}}})
+	require.NoError(t, err)
+	require.Equal(t, jobwork.StateClosed, w.challans.Challans[sent.ChallanID].State())
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
+		Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 1}}})
+	require.ErrorIs(t, err, jobwork.ErrClosed)
+}
+
+// PUR-I9: a challan line carries the GST rate and the type of goods; a receipt carries the nature of the
+// job work and losses come off the balance (not back into stock). PUR-M10: a goods receipt named on it
+// must be the job worker's.
+func TestReceiveJobWorkHandler_ITC04FactsAndTheReceiptLink(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	worker := w.manufacturer(gstinKA)
+	carton := w.carton(1000)
+	sent, err := w.sendHandler().Handle(t.Context(), command.SendJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, JobWorkerID: worker.String(),
+		ChallanDate: fixedNow, Lines: []command.JobWorkLine{{MaterialID: carton.String(), QtySent: 400, ValuePaise: 80000}}})
+	require.NoError(t, err)
+	c := w.challans.Challans[sent.ChallanID]
+	require.Equal(t, 1200, c.Lines()[0].GSTRateBps, "the GST rate is stamped for ITC-04")
+	require.Equal(t, jobwork.GoodsInputs, c.Lines()[0].GoodsType)
+
+	h := w.receiveBackHandler()
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
+		ChallanRef: "JWC-2", NatureOfJobWork: "packing", GRNID: newID(), Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyLost: 5}}})
+	require.ErrorIs(t, err, command.ErrReceiptNotOfJobWorker)
+	_, err = h.Handle(t.Context(), command.ReceiveJobWorkCommand{TenantID: w.tenantID, Actor: w.actor, ChallanID: sent.ChallanID, ReceivedOn: fixedNow,
+		ChallanRef: "JWC-2", NatureOfJobWork: "packing", Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 20, QtyLost: 5}}})
+	require.NoError(t, err)
+	c = w.challans.Challans[sent.ChallanID]
+	require.EqualValues(t, 375, c.Lines()[0].Balance())
+	require.Equal(t, "packing", c.Receipts()[0].NatureOfJobWork)
+	require.EqualValues(t, 620, w.materials.Materials[carton].OnHand(), "lost material does not come back")
+}

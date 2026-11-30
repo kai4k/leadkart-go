@@ -1,0 +1,174 @@
+package command_test
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote/debitnotetest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt/goodsreceipttest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork/jobworktest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material/materialtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment/paymenttest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder/purchaseordertest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier/suppliertest"
+)
+
+var fixedNow = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+
+func newID() string { return ids.NewV7().String() }
+
+// passThroughUoW runs fn directly: no real transaction (the integration tests prove atomicity).
+type passThroughUoW struct{ runs atomic.Int32 }
+
+func (u *passThroughUoW) WithinTenantTx(ctx context.Context, _ string, fn func(ctx context.Context) error) error {
+	u.runs.Add(1)
+	return fn(ctx)
+}
+
+var _ pg.TenantUnitOfWork = (*passThroughUoW)(nil)
+
+// counter is the gap-free allocator, in memory.
+type counter struct{ next map[docnumber.Kind]int64 }
+
+func (c *counter) Allocate(_ context.Context, _ tenant.ID, _ membership.ID, kind docnumber.Kind) (int64, error) {
+	if c.next == nil {
+		c.next = map[docnumber.Kind]int64{}
+	}
+	c.next[kind]++
+	return c.next[kind], nil
+}
+
+// fakeStock stands in for Inventory's two steps; it records what it was asked and can be told to refuse.
+type fakeStock struct {
+	received []command.ReceiveStockRequest
+	returned []command.ReturnStockRequest
+	recvErr  error
+	retErr   error
+}
+
+func (f *fakeStock) ReceiveStock(_ context.Context, r command.ReceiveStockRequest) (command.ReceiveStockResult, error) {
+	if f.recvErr != nil {
+		return command.ReceiveStockResult{}, f.recvErr
+	}
+	f.received = append(f.received, r)
+	return command.ReceiveStockResult{BatchID: newID()}, nil
+}
+
+func (f *fakeStock) ReturnStock(_ context.Context, r command.ReturnStockRequest) error {
+	if f.retErr != nil {
+		return f.retErr
+	}
+	f.returned = append(f.returned, r)
+	return nil
+}
+
+// fakeCatalogue answers the product facts of the products it knows.
+type fakeCatalogue struct{ products map[string]command.ItemFacts }
+
+func (c fakeCatalogue) Product(_ context.Context, _ tenant.ID, id string) (command.ItemFacts, error) {
+	f, ok := c.products[id]
+	if !ok {
+		return command.ItemFacts{}, command.ErrProductNotFound
+	}
+	return f, nil
+}
+
+type fakeCompany struct {
+	state string
+	err   error
+}
+
+func (c fakeCompany) StateCode(context.Context, tenant.ID) (string, error) { return c.state, c.err }
+
+type fakeCash struct{ paid int64 }
+
+func (c fakeCash) CashPaidOn(context.Context, tenant.ID, string, time.Time) (int64, error) {
+	return c.paid, nil
+}
+
+// world is the module wired on fakes.
+type world struct {
+	t         *testing.T
+	tenantID  tenant.ID
+	actor     membership.ID
+	uow       *passThroughUoW
+	nums      *counter
+	suppliers *suppliertest.FakeRepository
+	materials *materialtest.FakeRepository
+	orders    *purchaseordertest.FakeRepository
+	receipts  *goodsreceipttest.FakeRepository
+	bills     *billtest.FakeRepository
+	payments  *paymenttest.FakeRepository
+	notes     *debitnotetest.FakeRepository
+	challans  *jobworktest.FakeRepository
+	stock     *fakeStock
+	products  fakeCatalogue
+	productID string
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, nums: &counter{},
+		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
+		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
+		notes: debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID()}
+	w.products = fakeCatalogue{products: map[string]command.ItemFacts{
+		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 1200, Active: true},
+	}}
+	return w
+}
+
+func clock() time.Time { return fixedNow }
+
+// manufacturer creates an active manufacturer in Karnataka (state 29) with its licences.
+func (w *world) manufacturer(gstin string) supplier.ID {
+	w.t.Helper()
+	h := command.NewCreateSupplierHandler(w.suppliers, clock, func() supplier.ID { return supplier.ID(newID()) })
+	out, err := h.Handle(w.t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor, Details: supplier.Details{
+		Name: "Sun Remedies", Kind: supplier.KindManufacturer, GSTIN: gstin, PaymentTermsDays: 30,
+		DrugLicence: "KA-W-22B-12345", MfgLicence: "MFG/KA/123"}})
+	require.NoError(w.t, err)
+	return out.SupplierID
+}
+
+// packingMaker creates an active packing-material supplier in the given state.
+func (w *world) packingMaker(state string) supplier.ID {
+	w.t.Helper()
+	h := command.NewCreateSupplierHandler(w.suppliers, clock, func() supplier.ID { return supplier.ID(newID()) })
+	out, err := h.Handle(w.t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor,
+		Details: supplier.Details{Name: "Carton Co", Kind: supplier.KindPacking, StateCode: state, PaymentTermsDays: 45}})
+	require.NoError(w.t, err)
+	return out.SupplierID
+}
+
+// carton creates a packing material and returns its id.
+func (w *world) carton(onHand int64) material.ID {
+	w.t.Helper()
+	h := command.NewCreateMaterialHandler(w.materials, clock, func() material.ID { return material.ID(newID()) })
+	out, err := h.Handle(w.t.Context(), command.CreateMaterialCommand{TenantID: w.tenantID, Actor: w.actor,
+		Details: material.Details{Name: "Carton 10x10", Unit: "nos", HSN: "4819", GSTRateBps: 1200}})
+	require.NoError(w.t, err)
+	if onHand > 0 {
+		adj := command.NewChangeMaterialHandler(w.materials, clock, newID)
+		_, err = adj.Handle(w.t.Context(), command.ChangeMaterialCommand{TenantID: w.tenantID, Actor: w.actor, MaterialID: out.MaterialID,
+			Change: command.MaterialAdjust, Delta: onHand, Reason: "opening stock"})
+		require.NoError(w.t, err)
+	}
+	return out.MaterialID
+}
+
+var errBoom = errors.New("boom")

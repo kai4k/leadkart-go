@@ -1,0 +1,103 @@
+package subscribers
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
+)
+
+// arch-test:idempotency-via-dedup-window — every notification routes through
+// CreateNotification → repository.Add, whose time-windowed dedup probe suppresses a
+// re-delivered alert (ErrDuplicateInDedupWindow → success); the purchase scan's own
+// ledger raises each alert at most once a business day.
+
+// Handler names for the purchase alerts — CI-stable. DO NOT rename.
+const (
+	HandlerPurchaseOrderOverdue = "notifications.subscribers.PurchaseOrderOverdue"
+	HandlerPurchaseBillDue      = "notifications.subscribers.PurchaseBillDue"
+)
+
+// PurchaseAlertSubscriber turns the daily purchase alerts into inbox notifications, one per recipient.
+type PurchaseAlertSubscriber struct {
+	create     command.CreateNotificationHandler
+	recipients command.PurchaseAlertRecipientResolver
+	log        *slog.Logger
+}
+
+// NewPurchaseAlertSubscriber wires the subscriber. recipients and log are required.
+func NewPurchaseAlertSubscriber(create command.CreateNotificationHandler, recipients command.PurchaseAlertRecipientResolver, log *slog.Logger) *PurchaseAlertSubscriber {
+	if recipients == nil || log == nil {
+		panic("subscribers: NewPurchaseAlertSubscriber recipients and log required")
+	}
+	return &PurchaseAlertSubscriber{create: create, recipients: recipients, log: log}
+}
+
+func (h *PurchaseAlertSubscriber) notify(ctx context.Context, tid tenant.ID, people []membership.ID, tpl command.CreateNotificationCommand) error {
+	if len(people) == 0 {
+		h.log.WarnContext(ctx, "notifications: a purchase alert has no recipient", "tenant_id", tid.String(), "entity", tpl.SourceEntityID)
+		return nil
+	}
+	for _, m := range people {
+		cmd := tpl
+		cmd.TenantID, cmd.RecipientMembershipID = tid, m
+		if _, err := h.create.Handle(ctx, cmd); err != nil {
+			return fmt.Errorf("notifications purchase alert: %w", err)
+		}
+	}
+	return nil
+}
+
+// HandleOrderOverdue is the typed cqrs handler for purchase.order_overdue.v1.
+func (h *PurchaseAlertSubscriber) HandleOrderOverdue(ctx context.Context, evt *purchaseevents.OrderOverdueV1) error {
+	tid := tenant.ID(evt.TenantIDClaim.String())
+	people, err := h.recipients.OrderAlertRecipients(ctx, tid)
+	if err != nil {
+		return fmt.Errorf("notifications purchase alert: recipients: %w", err)
+	}
+	return h.notify(ctx, tid, people, command.CreateNotificationCommand{
+		Category:     notification.CategoryPurchaseOrderOverdue,
+		Title:        fmt.Sprintf("%s (%s) is %d days late", evt.Number, evt.SupplierName, evt.DaysLate),
+		Body:         fmt.Sprintf("The goods were expected on %s.", evt.ExpectedOn.UTC().Format(alertDateLayout)),
+		SourceModule: "purchase", SourceEntityType: "purchase_order_overdue",
+		SourceEntityID: fmt.Sprintf("%s:%s", evt.OrderID, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
+		DeepLink:       "/purchase/orders/" + evt.OrderID.String(),
+	})
+}
+
+// HandleBillDue is the typed cqrs handler for purchase.bill_due.v1.
+func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purchaseevents.BillDueV1) error {
+	tid := tenant.ID(evt.TenantIDClaim.String())
+	people, err := h.recipients.PaymentAlertRecipients(ctx, tid)
+	if err != nil {
+		return fmt.Errorf("notifications purchase alert: recipients: %w", err)
+	}
+	title := fmt.Sprintf("%s (%s, %s) is due on %s", evt.Number, evt.SupplierName, evt.InvoiceNo, evt.DueOn.UTC().Format(alertDateLayout))
+	if evt.DaysPastDue > 0 {
+		title = fmt.Sprintf("%s (%s, %s) is %d days overdue", evt.Number, evt.SupplierName, evt.InvoiceNo, evt.DaysPastDue)
+	}
+	return h.notify(ctx, tid, people, command.CreateNotificationCommand{
+		Category: notification.CategoryPurchaseBillDue, Title: title,
+		Body:         fmt.Sprintf("Rs %d.%02d is still owed.", evt.OutstandingPaise/100, evt.OutstandingPaise%100),
+		SourceModule: "purchase", SourceEntityType: "purchase_bill_due",
+		SourceEntityID: fmt.Sprintf("%s:%s", evt.BillID, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
+		DeepLink:       "/purchase/bills/" + evt.BillID.String(),
+	})
+}
+
+// PurchaseAlertHandlers registers the two purchase alerts. Not replay-safe: "late" and "due" are claims
+// about the day; the daily scan raises them again.
+func PurchaseAlertHandlers(s *PurchaseAlertSubscriber) []cqrs.EventHandler {
+	return []cqrs.EventHandler{
+		cqrs.NewEventHandler(HandlerPurchaseOrderOverdue, s.HandleOrderOverdue),
+		cqrs.NewEventHandler(HandlerPurchaseBillDue, s.HandleBillDue),
+	}
+}

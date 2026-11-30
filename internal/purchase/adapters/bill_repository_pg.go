@@ -1,0 +1,184 @@
+package adapters
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+)
+
+// BillRepository is the pgx/sqlc-backed [bill.Repository].
+type BillRepository struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewBillRepository wires the repository.
+func NewBillRepository(pool *pgxpool.Pool, tx *pg.Transactor) *BillRepository {
+	return &BillRepository{tx: tx, q: db.New(pool)}
+}
+
+var _ bill.Repository = (*BillRepository)(nil)
+
+// uqBillInvoice is the unique (tenant, supplier, invoice_key, fiscal_year) constraint.
+const uqBillInvoice = "bills_tenant_id_supplier_id_invoice_key_fiscal_year_key"
+
+// Add persists a new bill and drains its events; joins the surrounding transaction. The same supplier
+// invoice entered twice in a fiscal year is [bill.ErrDuplicate].
+func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
+	return runInTx(ctx, r.tx, b.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
+		id, err := parseID("bill id", b.ID().String())
+		if err != nil {
+			return err
+		}
+		tid, err := parseID("tenant id", b.TenantID().String())
+		if err != nil {
+			return err
+		}
+		sup, err := parseID("supplier id", b.SupplierID())
+		if err != nil {
+			return err
+		}
+		by, err := parseID("created_by", b.CreatedBy().String())
+		if err != nil {
+			return err
+		}
+		lines, err := marshalJSON(b.Lines())
+		if err != nil {
+			return err
+		}
+		tax := b.Tax()
+		if err := r.q.WithTx(tx).InsertBill(ctx, db.InsertBillParams{
+			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: b.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
+			InvoiceNo: b.InvoiceNo(), InvoiceKey: b.InvoiceKey(), FiscalYear: b.FiscalYear(), BillDate: pgconv.PgDate(b.BillDate()),
+			DueOn: pgconv.PgDate(b.DueOn()), Review: string(b.Review()), ItcEligible: b.ITCEligible(),
+			SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
+			CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(), PaidPaise: b.Paid(),
+			DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), Version: b.Version(),
+			CreatedAt: pgconv.PgRequiredTimestamp(b.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+		}); err != nil {
+			if isUnique(err, uqBillInvoice) {
+				return bill.ErrDuplicate
+			}
+			return fmt.Errorf("bill repo: insert: %w", err)
+		}
+		return drainEvents(ctx, tx, b.TenantID(), toAny(b.PullEvents()))
+	})
+}
+
+// GetByID returns the bill or [bill.ErrNotFound].
+func (r *BillRepository) GetByID(ctx context.Context, tenantID tenant.ID, id bill.ID) (*bill.Bill, error) {
+	var out *bill.Bill
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		uid, err := parseID("bill id", id.String())
+		if err != nil {
+			return err
+		}
+		row, err := r.q.WithTx(tx).GetBillByID(ctx, pgconv.PgUUID(uid))
+		if err != nil {
+			return billLookupErr(err)
+		}
+		out, err = rowToBill(row)
+		return err
+	})
+	return out, err
+}
+
+// ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.
+func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenant.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
+	var entered bool
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		tid, err := parseID("tenant id", tenantID.String())
+		if err != nil {
+			return err
+		}
+		sup, err := parseID("supplier id", supplierID)
+		if err != nil {
+			return err
+		}
+		entered, err = r.q.WithTx(tx).BillInvoiceExists(ctx, db.BillInvoiceExistsParams{
+			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup), InvoiceKey: invoiceKey, FiscalYear: fiscalYear})
+		return err
+	})
+	return entered, err
+}
+
+// UpdateByID row-locks the bill, runs mutator and persists the settlement with its events.
+func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
+	uid, err := parseID("bill id", id.String())
+	if err != nil {
+		return err
+	}
+	return runInTxUpdate(ctx, r.tx, tenantID,
+		func(ctx context.Context, tx pgx.Tx) (*bill.Bill, error) {
+			row, lerr := r.q.WithTx(tx).GetBillByIDForUpdate(ctx, pgconv.PgUUID(uid))
+			if lerr != nil {
+				return nil, billLookupErr(lerr)
+			}
+			return rowToBill(row)
+		},
+		mutator,
+		func(ctx context.Context, tx pgx.Tx, b *bill.Bill) error {
+			var acceptedBy pgtype.UUID
+			if by := b.VarianceAcceptedBy(); by != "" {
+				parsed, perr := parseID("variance_accepted_by", by.String())
+				if perr != nil {
+					return perr
+				}
+				acceptedBy = pgconv.PgUUID(parsed)
+			}
+			if perr := r.q.WithTx(tx).UpdateBillState(ctx, db.UpdateBillStateParams{
+				ID: pgconv.PgUUID(uid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
+				OutstandingPaise: b.Outstanding(), Version: b.Version(), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()),
+				VarianceAcceptedByMembershipID: acceptedBy, VarianceAcceptedAt: pgconv.PgTimestamp(b.VarianceAcceptedAt()),
+			}); perr != nil {
+				return fmt.Errorf("bill repo: update: %w", perr)
+			}
+			return drainEvents(ctx, tx, tenantID, toAny(b.PullEvents()))
+		})
+}
+
+func billLookupErr(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bill.ErrNotFound
+	}
+	return fmt.Errorf("bill repo: get: %w", err)
+}
+
+// acceptedBy reads the nullable releaser of a held bill ("" for none).
+func acceptedBy(p pgtype.UUID) membership.ID {
+	if !p.Valid {
+		return ""
+	}
+	return membership.ID(pgconv.UUIDFromPg(p).String())
+}
+
+func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
+	var lines []bill.Line
+	if err := json.Unmarshal(row.Lines, &lines); err != nil {
+		return nil, fmt.Errorf("bill repo: lines: %w", err)
+	}
+	return bill.UnmarshalFromDB(bill.Snapshot{
+		ID: bill.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), InvoiceNo: row.InvoiceNo,
+		InvoiceKey: row.InvoiceKey, FiscalYear: row.FiscalYear, BillDate: pgconv.TimeFromPgDate(row.BillDate),
+		DueOn: pgconv.TimeFromPgDate(row.DueOn), Review: bill.Review(row.Review), ITCEligible: row.ItcEligible,
+		SupplierState: row.SupplierState, CompanyState: row.CompanyState, Lines: lines,
+		Tax:     bill.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
+		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
+		VarianceAcceptedBy: acceptedBy(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
+		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+	}), nil
+}

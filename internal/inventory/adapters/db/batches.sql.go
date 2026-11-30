@@ -49,6 +49,52 @@ func (q *Queries) GetBatchByID(ctx context.Context, id pgtype.UUID) (InventoryBa
 	return i, err
 }
 
+const getBatchByProductAndNumber = `-- name: GetBatchByProductAndNumber :one
+SELECT id, product_id, tenant_id, batch_number,
+       manufacture_date, expiry_date,
+       manufacturer_name, manufacturing_licence_number,
+       mrp_paise, purchase_price_paise,
+       quantity_on_hand, version,
+       created_at, updated_at,
+       created_by_membership_id,
+       quantity_reserved, quantity_quarantined
+FROM   inventory.batches
+WHERE  product_id = $1
+AND    batch_number = $2
+`
+
+type GetBatchByProductAndNumberParams struct {
+	ProductID   pgtype.UUID
+	BatchNumber string
+}
+
+// The batch a manufacturer's batch number names for a product (unique per product): a goods receipt
+// finds the batch it adds stock to, or learns it must create it. Served by uq_batches_product_number.
+func (q *Queries) GetBatchByProductAndNumber(ctx context.Context, arg GetBatchByProductAndNumberParams) (InventoryBatch, error) {
+	row := q.db.QueryRow(ctx, getBatchByProductAndNumber, arg.ProductID, arg.BatchNumber)
+	var i InventoryBatch
+	err := row.Scan(
+		&i.ID,
+		&i.ProductID,
+		&i.TenantID,
+		&i.BatchNumber,
+		&i.ManufactureDate,
+		&i.ExpiryDate,
+		&i.ManufacturerName,
+		&i.ManufacturingLicenceNumber,
+		&i.MrpPaise,
+		&i.PurchasePricePaise,
+		&i.QuantityOnHand,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreatedByMembershipID,
+		&i.QuantityReserved,
+		&i.QuantityQuarantined,
+	)
+	return i, err
+}
+
 const insertBatch = `-- name: InsertBatch :exec
 
 INSERT INTO inventory.batches (
@@ -401,9 +447,10 @@ SET    quantity_on_hand = $2,
        manufacturer_name = $6,
        manufacturing_licence_number = $7,
        quantity_reserved = $8,
-       quantity_quarantined = $9
+       quantity_quarantined = $9,
+       purchase_price_paise = $10
 WHERE  id = $1
-AND    version = $10
+AND    version = $11
 `
 
 type UpdateBatchWithVersionCheckParams struct {
@@ -416,6 +463,7 @@ type UpdateBatchWithVersionCheckParams struct {
 	ManufacturingLicenceNumber string
 	QuantityReserved           int64
 	QuantityQuarantined        int64
+	PurchasePricePaise         int64
 	VersionExpected            int64
 }
 
@@ -434,6 +482,7 @@ func (q *Queries) UpdateBatchWithVersionCheck(ctx context.Context, arg UpdateBat
 		arg.ManufacturingLicenceNumber,
 		arg.QuantityReserved,
 		arg.QuantityQuarantined,
+		arg.PurchasePricePaise,
 		arg.VersionExpected,
 	)
 	if err != nil {

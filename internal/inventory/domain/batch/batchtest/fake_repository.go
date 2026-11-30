@@ -114,6 +114,17 @@ func (r *FakeRepository) Add(_ context.Context, b *batch.Batch) error {
 	return nil
 }
 
+// GetByProductAndNumber returns the batch the manufacturer's number names for the product in the
+// tenant, or [batch.ErrNotFound] — the unique (product_id, batch_number) lookup of the adapter.
+func (r *FakeRepository) GetByProductAndNumber(_ context.Context, tenantID tenant.ID, productID product.ID, batchNumber string) (*batch.Batch, error) {
+	for _, b := range r.Batches {
+		if b.TenantID() == tenantID && b.ProductID() == productID && b.BatchNumber() == batchNumber {
+			return b, nil
+		}
+	}
+	return nil, batch.ErrNotFound
+}
+
 // UpdateByID loads (scoped to tenantID), mutates via fn, then either
 // persists (commit=true) or rolls back (commit=false / err). Returns
 // [batch.ErrNotFound] when the row doesn't exist, is soft-deleted, OR

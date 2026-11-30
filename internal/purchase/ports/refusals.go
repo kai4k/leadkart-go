@@ -1,0 +1,166 @@
+package ports
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+// refusal maps one domain sentinel to its HTTP answer: 404 for a missing record, 409 for a state or
+// quantity conflict, 422 for a refused input. The detail is the error's own text unless the sentinel is
+// only a class (an ErrInvalid wraps its field-named message).
+type refusal struct {
+	target error
+	status int
+	code   string
+}
+
+// refusals is searched in order with errors.Is. Specific sentinels come first, the per-aggregate
+// ErrInvalid classes last.
+var refusals = []refusal{
+	{supplier.ErrNotFound, http.StatusNotFound, "supplier_not_found"},
+	{supplier.ErrGSTINTaken, http.StatusConflict, "gstin_taken"},
+	{supplier.ErrAlreadyActive, http.StatusConflict, "supplier_already_active"},
+	{supplier.ErrAlreadyInactive, http.StatusConflict, "supplier_already_inactive"},
+	{supplier.ErrLicenceRequired, http.StatusUnprocessableEntity, "licence_required"},
+	{command.ErrSupplierInactive, http.StatusUnprocessableEntity, "supplier_inactive"},
+	{command.ErrWrongSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
+	{command.ErrBillNotOfSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
+	{command.ErrBatchNotOfSupplier, http.StatusUnprocessableEntity, "batch_not_from_supplier"},
+	{command.ErrBillLineRequired, http.StatusUnprocessableEntity, "bill_line_required"},
+	{material.ErrNotFound, http.StatusNotFound, "material_not_found"},
+	{material.ErrNameTaken, http.StatusConflict, "material_name_taken"},
+	{material.ErrInsufficientStock, http.StatusConflict, "insufficient_material_stock"},
+	{material.ErrInactive, http.StatusUnprocessableEntity, "material_inactive"},
+	{material.ErrAlreadyActive, http.StatusConflict, "material_already_active"},
+	{material.ErrAlreadyInactive, http.StatusConflict, "material_already_inactive"},
+	{purchaseorder.ErrNotFound, http.StatusNotFound, "purchase_order_not_found"},
+	{purchaseorder.ErrNotReceivable, http.StatusConflict, "po_not_receivable"},
+	{purchaseorder.ErrOverReceipt, http.StatusConflict, "over_receipt"},
+	{purchaseorder.ErrInvalidTransition, http.StatusConflict, "invalid_state_transition"},
+	{command.ErrItemMismatch, http.StatusUnprocessableEntity, "item_mismatch"},
+	{command.ErrProductNotFound, http.StatusUnprocessableEntity, "product_not_found"},
+	{command.ErrProductInactive, http.StatusUnprocessableEntity, "product_inactive"},
+	{command.ErrBatchMismatch, http.StatusConflict, "batch_mismatch"},
+	{command.ErrBatchExpired, http.StatusConflict, "batch_expired"},
+	{command.ErrBatchConflict, http.StatusConflict, "batch_conflict"},
+	{command.ErrBatchInvalid, http.StatusUnprocessableEntity, "invalid_batch"},
+	{command.ErrNotQuarantined, http.StatusConflict, "not_quarantined"},
+	{command.ErrBatchNotFound, http.StatusNotFound, "batch_not_found"},
+	{command.ErrCompanyStateUnknown, http.StatusUnprocessableEntity, "company_state_unknown"},
+	{goodsreceipt.ErrNotFound, http.StatusNotFound, "goods_receipt_not_found"},
+	{goodsreceipt.ErrOverBilled, http.StatusConflict, "over_billed"},
+	{bill.ErrNotFound, http.StatusNotFound, "bill_not_found"},
+	{bill.ErrDuplicate, http.StatusConflict, "duplicate_bill"},
+	{bill.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
+	{bill.ErrNeedsReview, http.StatusConflict, "bill_needs_review"},
+	{bill.ErrNothingToAccept, http.StatusConflict, "no_variance_to_accept"},
+	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
+	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
+	{payment.ErrExceedsOnAccount, http.StatusConflict, "exceeds_on_account"},
+	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
+	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
+	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
+	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
+	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},
+	{query.ErrInvalidFilter, http.StatusBadRequest, errCodeInvalidFilter},
+	{query.ErrTooManyRows, http.StatusUnprocessableEntity, "period_too_large"},
+	{command.ErrReceiptNotOfJobWorker, http.StatusUnprocessableEntity, "receipt_mismatch"},
+	{supplier.ErrInvalid, http.StatusUnprocessableEntity, "invalid_supplier"},
+	{material.ErrInvalid, http.StatusUnprocessableEntity, "invalid_material"},
+	{purchaseorder.ErrInvalid, http.StatusUnprocessableEntity, "invalid_purchase_order"},
+	{goodsreceipt.ErrInvalid, http.StatusUnprocessableEntity, "invalid_goods_receipt"},
+	{bill.ErrInvalid, http.StatusUnprocessableEntity, "invalid_bill"},
+	{payment.ErrInvalid, http.StatusUnprocessableEntity, "invalid_payment"},
+	{debitnote.ErrInvalid, http.StatusUnprocessableEntity, "invalid_debit_note"},
+	{jobwork.ErrInvalid, http.StatusUnprocessableEntity, "invalid_job_work"},
+}
+
+// writeRefusal answers a failed command or query: a known sentinel maps through [refusals]; a text
+// over its limit answers its field-named code; anything else is logged and answers 500.
+func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
+	if writeExtendedRefusal(w, err) {
+		return
+	}
+	for _, f := range refusals {
+		if errors.Is(err, f.target) {
+			httpanswer.WriteProblem(w, f.status, f.code, err.Error())
+			return
+		}
+	}
+	if te, ok := textlimit.Of(err); ok {
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+		return
+	}
+	log.ErrorContext(r.Context(), "purchase: "+op, "err", err)
+	httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+}
+
+// TotalMismatchProblem is the 422 invoice_total_mismatch answer: the RFC 9457 body with both totals, so
+// the form can say which figure to check.
+type TotalMismatchProblem struct {
+	httpanswer.Problem
+	InvoiceTotalPaise  int64 `json:"invoice_total_paise"`
+	ComputedTotalPaise int64 `json:"computed_total_paise"`
+}
+
+// writeExtendedRefusal answers the refusals whose body carries members of its own (RFC 9457
+// extensions); it reports whether it answered.
+func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
+	var mm *bill.TotalMismatchError
+	if errors.As(err, &mm) {
+		const code = "invoice_total_mismatch"
+		status := http.StatusUnprocessableEntity
+		httpanswer.WriteJSON(w, status, TotalMismatchProblem{
+			Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
+				Detail: mm.Error(), Error: code, Message: mm.Error()},
+			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise})
+		return true
+	}
+	var dup *goodsreceipt.DuplicateError
+	if errors.As(err, &dup) {
+		const code = "duplicate_receipt"
+		status := http.StatusConflict
+		msg := "this delivery (the supplier's challan and line) is already booked"
+		body := DuplicateReceiptProblem{Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
+			Detail: msg, Error: code, Message: msg}}
+		if dup.NumberSeq > 0 {
+			body.ExistingNumber = docnumber.Format(docnumber.KindGoodsReceipt, dup.NumberSeq)
+		}
+		httpanswer.WriteJSON(w, status, body)
+		return true
+	}
+	return false
+}
+
+// DuplicateReceiptProblem is the 409 duplicate_receipt answer: the RFC 9457 body with the number of the
+// receipt that booked the delivery (PUR-I7).
+type DuplicateReceiptProblem struct {
+	httpanswer.Problem
+	ExistingNumber string `json:"existing_number,omitzero"`
+}
+
+// isNotFound reports whether err is the not-found answer of a read (the 204 rule of ADR 0074 treats it
+// as the GET's own visibility working, not a fault).
+func isNotFound(err error) bool {
+	for _, f := range refusals {
+		if f.status == http.StatusNotFound && errors.Is(err, f.target) {
+			return true
+		}
+	}
+	return false
+}

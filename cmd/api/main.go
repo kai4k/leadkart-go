@@ -128,6 +128,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
+	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -436,7 +438,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	publicHandler := otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
-			withHome(buildHomeApp(pool, time.Now)))),
+			withHome(buildHomeApp(pool, time.Now)),
+			withPurchase(buildPurchaseApp(pool, time.Now)))),
 		"leadkart-api",
 	)
 	srv := &http.Server{
@@ -658,6 +661,9 @@ func newServer(
 	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
+	if cfg.purchase != nil {
+		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator)
+	}
 	if cfg.home != nil {
 		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, ordersports.TargetReach, verifier, validator)
 	}
@@ -679,6 +685,7 @@ func newServer(
 type serverConfig struct {
 	scopeAccess authn.ScopeAccessRecorder
 	home        *homeWiring
+	purchase    *purchaseapp.Application
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -687,6 +694,13 @@ type serverOption func(*serverConfig)
 // withHome serves the Home summary (web contract A-1).
 func withHome(h homeWiring) serverOption {
 	return func(c *serverConfig) { c.home = &h }
+}
+
+// withPurchase serves the Purchase module (suppliers, orders, goods in, bills, payments, packing
+// material, job work). An option, like the Home, so the many test servers that build the tree without
+// it stay as they are.
+func withPurchase(a purchaseapp.Application) serverOption {
+	return func(c *serverConfig) { c.purchase = &a }
 }
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).

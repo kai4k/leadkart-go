@@ -1,0 +1,86 @@
+-- Purchase module — goods receipt (GRN) queries.
+
+-- name: InsertGoodsReceipt :exec
+INSERT INTO purchase.goods_receipts (
+    id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+    version, created_at, created_by_membership_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+
+-- name: GetGoodsReceiptByID :one
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by_membership_id
+FROM   purchase.goods_receipts
+WHERE  id = $1;
+
+-- name: GetGoodsReceiptByIDForUpdate :one
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by_membership_id
+FROM   purchase.goods_receipts
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: UpdateGoodsReceiptBilling :exec
+-- Only the billing progress moves; the received facts of a receipt are never rewritten.
+UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4
+WHERE id = $1;
+
+-- name: ListGoodsReceiptsPage :many
+-- The receipt list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at
+FROM   purchase.goods_receipts g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListGoodsReceiptsToBillPage :many
+-- The receipts a bill has not fully taken ("receipts pending for bill"), newest first, keyset on
+-- (created_at, id) DESC. The literal billing predicate is the partial index's own (idx_purchase_grn_to_bill),
+-- so the list is bounded by the open receipts, never by the company's receipt history.
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at
+FROM   purchase.goods_receipts g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    g.billing IN ('unbilled', 'part_billed')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: InsertGoodsReceiptKey :exec
+-- One delivered line of a receipt; the primary key (tenant, supplier, challan, line) is the duplicate guard.
+INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key, goods_receipt_id, number_seq, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: GoodsReceiptKeyBookedBy :one
+-- The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).
+SELECT (coalesce(min(number_seq), 0))::bigint AS number_seq
+FROM   purchase.goods_receipt_keys
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    supplier_id = sqlc.arg('supplier_id')
+AND    ref_key = sqlc.arg('ref_key')
+AND    line_key = ANY (sqlc.arg('line_keys')::text[]);
+
+-- name: LatestGoodsReceiptWithBatch :one
+-- The supplier's latest receipt that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves
+-- the containment): a return is valued and taxed from that receipt line.
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by_membership_id
+FROM   purchase.goods_receipts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    supplier_id = sqlc.arg('supplier_id')
+AND    lines @> jsonb_build_array(jsonb_build_object('batch_id', sqlc.arg('batch_id')::text))
+ORDER  BY created_at DESC, id DESC
+LIMIT  1;
+
+-- name: ListGoodsReceiptsOfOrder :many
+SELECT id, number_seq, supplier_ref, received_on, billing, created_at
+FROM   purchase.goods_receipts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    purchase_order_id = sqlc.arg('purchase_order_id')
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');

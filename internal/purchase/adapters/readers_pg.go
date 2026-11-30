@@ -1,0 +1,250 @@
+package adapters
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+)
+
+// Reader is the base of the Purchase read side: it runs a read on a tenant-scoped transaction,
+// joining the caller's when ctx carries one (a read that always began its own would take a second
+// connection inside a caller's transaction, the trap ADR 0072 names). Each reader family below embeds
+// it and carries its own list methods (the lists share a name, so each family is its own type).
+type Reader struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewReader wires the base reader.
+func NewReader(pool *pgxpool.Pool, tx *pg.Transactor) *Reader {
+	return &Reader{tx: tx, q: db.New(pool)}
+}
+
+var _ query.SupplierNamer = (*Reader)(nil)
+
+// read runs fn on a tenant-scoped transaction (joining the caller's).
+func (r *Reader) read(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		return fn(r.q.WithTx(tx))
+	})
+}
+
+// firstPageID is the id bound of a first page read newest first.
+var firstPageID = pgconv.PgUUID(uuid.Max)
+
+// keysetDesc turns a page position into the bound of a created-at-descending keyset.
+func keysetDesc(p query.Page) (pgtype.Timestamptz, pgtype.UUID, error) {
+	if p.Cursor.ID == "" {
+		return pgconv.PgRequiredTimestamp(pagination.FirstPageSortValue()), firstPageID, nil
+	}
+	id, err := uuid.Parse(p.Cursor.ID)
+	if err != nil {
+		return pgtype.Timestamptz{}, pgtype.UUID{}, fmt.Errorf("purchase reader: cursor id: %w", err)
+	}
+	return pgconv.PgRequiredTimestamp(p.Cursor.SortValue), pgconv.PgUUID(id), nil
+}
+
+// limit is the row limit of a keyset page: one more than the page, to see whether there is a next.
+func limit(p query.Page) int32 {
+	return int32(p.PageSize + 1) //nolint:gosec // page size clamped to MaxPageSize (200)
+}
+
+// optUUID maps an optional id filter ("" = none) to the driver's nullable uuid.
+func optUUID(s string) (pgtype.UUID, error) {
+	if s == "" {
+		return pgtype.UUID{}, nil
+	}
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("purchase reader: filter id: %w", err)
+	}
+	return pgconv.PgUUID(id), nil
+}
+
+func tenantUUID(tenantID tenant.ID) (pgtype.UUID, error) {
+	id, err := parseID("tenant id", tenantID.String())
+	return pgconv.PgUUID(id), err
+}
+
+func idStr(u pgtype.UUID) string { return pgconv.UUIDFromPg(u).String() }
+
+// pageOf builds the wire page of a result fetched with limit(p) rows; an empty page has an empty list, never null.
+func pageOf[T any](rows []T, p query.Page, cur func(T) pagination.Cursor) pagination.Page[T] { // arch-test:bare-any-generic — pure container builder.
+	out := pagination.BuildPage(rows, p.PageSize, cur)
+	if out.Items == nil {
+		out.Items = []T{}
+	}
+	return out
+}
+
+// readKeyset is the shared shape of a created-at keyset list: bind the tenant and the cursor, fetch
+// one page on the caller's transaction, build the page.
+func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, p query.Page, // arch-test:bare-any-generic — a row container.
+	fetch func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]T, error), cur func(T) pagination.Cursor) (pagination.Page[T], error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return pagination.Page[T]{}, err
+	}
+	at, id, err := keysetDesc(p)
+	if err != nil {
+		return pagination.Page[T]{}, err
+	}
+	var rows []T
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		var ferr error
+		rows, ferr = fetch(q, tid, at, id)
+		return ferr
+	})
+	if err != nil {
+		return pagination.Page[T]{}, fmt.Errorf("purchase reader: list: %w", err)
+	}
+	return pageOf(rows, p, cur), nil
+}
+
+// SupplierNames answers the display names of the given suppliers.
+func (r *Reader) SupplierNames(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]string, error) {
+	uids := make([]pgtype.UUID, 0, len(ids))
+	for _, s := range ids {
+		u, err := uuid.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("purchase reader: supplier id: %w", err)
+		}
+		uids = append(uids, pgconv.PgUUID(u))
+	}
+	out := make(map[string]string, len(ids))
+	err := r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.SupplierNames(ctx, uids)
+		for _, x := range rows {
+			out[idStr(x.ID)] = x.Name
+		}
+		return qerr
+	})
+	return out, err
+}
+
+// ----- suppliers ---------------------------------------------------------------------
+
+// SupplierReader is the [query.SupplierReader] of the module.
+type SupplierReader struct{ *Reader }
+
+var _ query.SupplierReader = SupplierReader{}
+
+// ListPage lists suppliers, newest first.
+func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.SupplierFilter, p query.Page) (pagination.Page[query.SupplierRow], error) {
+	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.SupplierRow, error) {
+		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		out := make([]query.SupplierRow, 0, len(rows))
+		for _, x := range rows {
+			out = append(out, query.SupplierRow{ID: idStr(x.ID), Name: x.Name, Kind: x.Kind, GSTIN: derefText(x.Gstin), StateCode: x.StateCode,
+				Phone: x.Phone, PaymentTermsDays: int(x.PaymentTermsDays), MSMECategory: x.MsmeCategory, Active: x.IsActive, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
+		}
+		return out, err
+	}, func(x query.SupplierRow) pagination.Cursor {
+		return pagination.Cursor{SortValue: x.CreatedAt, ID: x.ID}
+	})
+}
+
+// Options lists the supplier picker entries.
+func (r SupplierReader) Options(ctx context.Context, tenantID tenant.ID, n int) ([]query.SupplierOption, error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []query.SupplierOption
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierOptions(ctx, db.ListSupplierOptionsParams{TenantID: tid, RowLimit: int32(n)}) //nolint:gosec // bounded by query.OptionsLimit
+		for _, x := range rows {
+			out = append(out, query.SupplierOption{ID: idStr(x.ID), Name: x.Name, Kind: x.Kind, StateCode: x.StateCode, Active: x.IsActive})
+		}
+		return qerr
+	})
+	return out, err
+}
+
+// Balance reads what the company owes a supplier and the advances paid to it.
+func (r SupplierReader) Balance(ctx context.Context, tenantID tenant.ID, supplierID string) (outstanding, onAccount int64, err error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return 0, 0, err
+	}
+	sid, err := optUUID(supplierID)
+	if err != nil {
+		return 0, 0, err
+	}
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		row, qerr := q.SupplierBalance(ctx, db.SupplierBalanceParams{TenantID: tid, SupplierID: sid})
+		outstanding, onAccount = row.OutstandingPaise, row.OnAccountPaise
+		return qerr
+	})
+	return outstanding, onAccount, err
+}
+
+// ----- materials ---------------------------------------------------------------------
+
+// MaterialReader is the [query.MaterialReader] of the module.
+type MaterialReader struct{ *Reader }
+
+var _ query.MaterialReader = MaterialReader{}
+
+// ListPage lists packing materials, newest first.
+func (r MaterialReader) ListPage(ctx context.Context, tenantID tenant.ID, active string, p query.Page) (pagination.Page[query.MaterialRow], error) {
+	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.MaterialRow, error) {
+		rows, err := q.ListMaterialsPage(ctx, db.ListMaterialsPageParams{TenantID: tid, ActiveFilter: active, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		out := make([]query.MaterialRow, 0, len(rows))
+		for _, x := range rows {
+			out = append(out, query.MaterialRow{ID: idStr(x.ID), Name: x.Name, Unit: x.Unit, HSN: x.Hsn, GSTRateBps: int(x.GstRateBps),
+				ReorderLevel: x.ReorderLevel, OnHand: x.QuantityOnHand, Active: x.IsActive, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
+		}
+		return out, err
+	}, func(x query.MaterialRow) pagination.Cursor {
+		return pagination.Cursor{SortValue: x.CreatedAt, ID: x.ID}
+	})
+}
+
+// Options lists the packing-material picker entries.
+func (r MaterialReader) Options(ctx context.Context, tenantID tenant.ID, n int) ([]query.MaterialOption, error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []query.MaterialOption
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListMaterialOptions(ctx, db.ListMaterialOptionsParams{TenantID: tid, RowLimit: int32(n)}) //nolint:gosec // bounded by query.OptionsLimit
+		for _, x := range rows {
+			out = append(out, query.MaterialOption{ID: idStr(x.ID), Name: x.Name, Unit: x.Unit, HSN: x.Hsn, GSTRateBps: int(x.GstRateBps),
+				OnHand: x.QuantityOnHand, Active: x.IsActive})
+		}
+		return qerr
+	})
+	return out, err
+}
+
+// Movements lists one material's ledger, newest first.
+func (r MaterialReader) Movements(ctx context.Context, tenantID tenant.ID, materialID string, p query.Page) (pagination.Page[query.MovementRow], error) {
+	mid, err := optUUID(materialID)
+	if err != nil {
+		return pagination.Page[query.MovementRow]{}, err
+	}
+	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.MovementRow, error) {
+		rows, qerr := q.ListMaterialMovementsPage(ctx, db.ListMaterialMovementsPageParams{TenantID: tid, MaterialID: mid, CursorAt: at, CursorID: id, RowLimit: limit(p)})
+		out := make([]query.MovementRow, 0, len(rows))
+		for _, x := range rows {
+			out = append(out, query.MovementRow{ID: idStr(x.ID), Kind: x.Kind, Quantity: x.Quantity, OnHandAfter: x.OnHandAfter,
+				Reference: x.Reference, OccurredAt: pgconv.TimeFromPg(x.OccurredAt)})
+		}
+		return out, qerr
+	}, func(x query.MovementRow) pagination.Cursor {
+		return pagination.Cursor{SortValue: x.OccurredAt, ID: x.ID}
+	})
+}
