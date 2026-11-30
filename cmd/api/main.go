@@ -1385,7 +1385,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ListReceivables:        ordersquery.NewListReceivablesPageHandler(receivables, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetReceivable:          ordersquery.NewGetReceivableHandler(receivables, leadAssignments, customers, businessDay),
 			ListCheques:            ordersquery.NewListChequesPageHandler(cheques, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			GetCheque:              ordersquery.NewGetChequeHandler(cheques, leadAssignments, customers, businessDay),
+			GetCheque:              ordersquery.NewGetChequeHandler(cheques, cheques, leadAssignments, customers, businessDay),
 			ListDepositSlips:       ordersquery.NewListDepositSlipsPageHandler(depositSlips),
 			GetDepositSlip:         ordersquery.NewGetDepositSlipHandler(depositSlips, depositSlips),
 			GetCustomerAccount:     ordersquery.NewGetCustomerAccountHandler(customerAccounts, customerAccounts, leadAssignments, customers, businessDay),

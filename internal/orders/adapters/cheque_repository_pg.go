@@ -29,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
 // ChequeRepository is the pgx/sqlc-backed [cheque.Repository] and [query.ChequeReader].
@@ -436,6 +437,36 @@ func (r *ChequeRepository) hydrate(ctx context.Context, q *db.Queries, tid pgtyp
 		}))
 	}
 	return out, nil
+}
+
+// OrderRefs satisfies [query.ChequeReader]: the order and invoice numbers of the given orders, in one read.
+func (r *ChequeRepository) OrderRefs(ctx context.Context, tenantID tenant.ID, orderIDs []string) (map[string]query.OrderRef, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]pgtype.UUID, 0, len(orderIDs))
+	for _, id := range orderIDs {
+		u, perr := parseUUID("order id", id)
+		if perr != nil {
+			return nil, perr
+		}
+		ids = append(ids, u)
+	}
+	out := make(map[string]query.OrderRef, len(ids))
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ChequeAllocationOrderRefs(ctx, db.ChequeAllocationOrderRefsParams{TenantID: tid, OrderIds: ids})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: name the allocated orders: %w", qerr)
+		}
+		for _, row := range rows {
+			out[pgconv.UUIDFromPg(row.ID).String()] = query.OrderRef{
+				OrderNumber: documentnumber.Format(documentnumber.KindSalesOrder, row.NumberSeq), InvoiceNumber: row.InvoiceNumber,
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // ListCheques satisfies [query.ChequeReader]: keyset on (cheque_date, id), oldest date first.

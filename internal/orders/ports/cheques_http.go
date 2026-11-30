@@ -80,7 +80,10 @@ func chequeToDto(v query.ChequeView) ChequeDto {
 		UnallocatedPaise: c.UnallocatedPaise(), Allocations: []ChequeAllocationDto{}, Returns: []ChequeReturnDto{},
 	}
 	for _, a := range c.Allocations() {
-		out.Allocations = append(out.Allocations, ChequeAllocationDto{OrderID: a.OrderID, AmountPaise: a.AmountPaise})
+		ref := v.OrderRefs[a.OrderID]
+		out.Allocations = append(out.Allocations, ChequeAllocationDto{
+			OrderID: a.OrderID, AmountPaise: a.AmountPaise, OrderNumber: ref.OrderNumber, InvoiceNumber: ref.InvoiceNumber,
+		})
 	}
 	for _, x := range c.Returns() {
 		var charged *string

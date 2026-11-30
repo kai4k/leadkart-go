@@ -21,6 +21,10 @@ func (f *fakeChequeReader) ListCheques(_ context.Context, _ tenant.ID, flt query
 	return nil, nil
 }
 
+func (f *fakeChequeReader) OrderRefs(context.Context, tenant.ID, []string) (map[string]query.OrderRef, error) {
+	return nil, nil
+}
+
 func dateOf(p *time.Time) string {
 	if p == nil {
 		return ""

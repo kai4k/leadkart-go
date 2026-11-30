@@ -26,10 +26,14 @@ type CustomerAccountView struct {
 	// company default (a limit of 0 means no limit).
 	EffectiveTermsDays  int
 	EffectiveLimitPaise int64
-	ExposurePaise       int64
-	OverduePaise        int64
-	OldestDueOn         *time.Time
-	State               customeraccount.State
+	// DefaultTermsDays and DefaultLimitPaise are the company's (credit.default_terms_days and
+	// credit.default_limit_paise): what a null on the account falls back to.
+	DefaultTermsDays  int
+	DefaultLimitPaise int64
+	ExposurePaise     int64
+	OverduePaise      int64
+	OldestDueOn       *time.Time
+	State             customeraccount.State
 }
 
 // GetCustomerAccountQuery reads one customer's account under the caller's lead scope.
@@ -95,6 +99,7 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 	}
 	view := CustomerAccountView{
 		Account: acc, EffectiveTermsDays: customeraccount.ResolveTerms(nil, acc, c.DefaultTermsDays), EffectiveLimitPaise: c.DefaultLimitPaise,
+		DefaultTermsDays: c.DefaultTermsDays, DefaultLimitPaise: c.DefaultLimitPaise,
 		ExposurePaise: ex.TotalPaise(), OverduePaise: ex.OverduePaise, OldestDueOn: ex.OldestDueOn, State: customeraccount.StateOf(in),
 	}
 	if acc.LimitPaise() != nil {

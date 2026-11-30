@@ -295,10 +295,13 @@ type CreatedIDResponse struct {
 	ID string `json:"id"`
 }
 
-// ChequeAllocationDto is the part of a cheque that pays one order.
+// ChequeAllocationDto is the part of a cheque that pays one order. OrderNumber and InvoiceNumber name it
+// on a read (InvoiceNumber is "" before the order is invoiced); a write sends order_id and amount only.
 type ChequeAllocationDto struct {
-	OrderID     string `json:"order_id"`
-	AmountPaise int64  `json:"amount_paise"`
+	OrderID       string `json:"order_id"`
+	AmountPaise   int64  `json:"amount_paise"`
+	OrderNumber   string `json:"order_number,omitempty"`
+	InvoiceNumber string `json:"invoice_number,omitempty"`
 }
 
 // ChequeReturnDto is one bounce of a cheque: facts only (the legal clock is `legal` on the cheque).

@@ -11,6 +11,47 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const chequeAllocationOrderRefs = `-- name: ChequeAllocationOrderRefs :many
+SELECT o.id, o.number_seq, COALESCE(i.number_display, '')::text AS invoice_number
+FROM   orders.orders o
+LEFT   JOIN orders.invoices i ON i.tenant_id = o.tenant_id AND i.order_id = o.id
+WHERE  o.tenant_id = $1
+AND    o.id = ANY($2::uuid[])
+`
+
+type ChequeAllocationOrderRefsParams struct {
+	TenantID pgtype.UUID
+	OrderIds []pgtype.UUID
+}
+
+type ChequeAllocationOrderRefsRow struct {
+	ID            pgtype.UUID
+	NumberSeq     int64
+	InvoiceNumber string
+}
+
+// What a cheque's allocations name, for a page of cheques in ONE read: each order's number and its
+// invoice's printed number (none before it is invoiced), by primary key and the invoice's order key.
+func (q *Queries) ChequeAllocationOrderRefs(ctx context.Context, arg ChequeAllocationOrderRefsParams) ([]ChequeAllocationOrderRefsRow, error) {
+	rows, err := q.db.Query(ctx, chequeAllocationOrderRefs, arg.TenantID, arg.OrderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChequeAllocationOrderRefsRow
+	for rows.Next() {
+		var i ChequeAllocationOrderRefsRow
+		if err := rows.Scan(&i.ID, &i.NumberSeq, &i.InvoiceNumber); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteChequeAllocations = `-- name: DeleteChequeAllocations :exec
 DELETE FROM orders.cheque_allocations
 WHERE  tenant_id = $1 AND cheque_id = $2

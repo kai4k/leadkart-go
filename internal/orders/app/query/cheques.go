@@ -30,6 +30,8 @@ type ChequeView struct {
 	Legal *cheque.Clock
 	// LegalDaysLeft is the days to Legal's running deadline (negative once past); 0 when none runs.
 	LegalDaysLeft int
+	// OrderRefs names the orders the allocations pay (order and invoice numbers), by order id.
+	OrderRefs map[string]OrderRef
 }
 
 // ChequeView names for the register's lists (the web's section nav).
@@ -64,10 +66,40 @@ type ChequeFilter struct {
 	LeadIDs         []string
 }
 
+// OrderRef is what an allocation's order is called: the order number and its invoice's printed number
+// ("" before it is invoiced).
+type OrderRef struct {
+	OrderNumber   string
+	InvoiceNumber string
+}
+
 // ChequeReader is the read side of the register, declared with its consumer.
 type ChequeReader interface {
 	// ListCheques returns cheques by (cheque_date, id) after cursor, at most limit.
 	ListCheques(ctx context.Context, tenantID tenant.ID, filter ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error)
+	// OrderRefs names the given orders in one read (an unknown id is absent).
+	OrderRefs(ctx context.Context, tenantID tenant.ID, orderIDs []string) (map[string]OrderRef, error)
+}
+
+// fillOrderRefs names the orders every view's allocations pay, in one read for the whole page.
+func fillOrderRefs(ctx context.Context, refs ChequeReader, tid tenant.ID, views []ChequeView) error {
+	var ids []string
+	for _, v := range views {
+		for _, a := range v.Cheque.Allocations() {
+			ids = append(ids, a.OrderID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	named, err := refs.OrderRefs(ctx, tid, ids)
+	if err != nil {
+		return fmt.Errorf("name the allocated orders: %w", err)
+	}
+	for i := range views {
+		views[i].OrderRefs = named
+	}
+	return nil
 }
 
 func viewOfCheque(c *cheque.Cheque, today time.Time) ChequeView {
@@ -175,6 +207,9 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 	if err := fillChequeCustomers(ctx, h.customers, q.TenantID, views); err != nil {
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}
+	if err := fillOrderRefs(ctx, h.rows, q.TenantID, views); err != nil {
+		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
+	}
 	page := pagination.BuildPage(views, size, func(v ChequeView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.Cheque.ChequeDate(), ID: v.Cheque.ID().String()}
 	})
@@ -200,22 +235,23 @@ type GetChequeQuery struct {
 // GetChequeHandler reads one cheque.
 type GetChequeHandler struct {
 	cheques   cheque.Repository
+	refs      ChequeReader
 	leads     leadscope.LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
 }
 
-// NewGetChequeHandler wires the handler (WithPolicy required).
-func NewGetChequeHandler(cheques cheque.Repository, leads leadscope.LeadSource, opts ...Option) GetChequeHandler {
-	if cheques == nil || leads == nil {
-		panic("query: NewGetChequeHandler repository and leads required")
+// NewGetChequeHandler wires the handler (WithPolicy required). refs names the orders it pays.
+func NewGetChequeHandler(cheques cheque.Repository, refs ChequeReader, leads leadscope.LeadSource, opts ...Option) GetChequeHandler {
+	if cheques == nil || refs == nil || leads == nil {
+		panic("query: NewGetChequeHandler repository, order names and leads required")
 	}
 	st := newSettings(opts)
 	if st.policy == nil {
 		panic("query: NewGetChequeHandler needs WithPolicy")
 	}
-	return GetChequeHandler{cheques: cheques, leads: leads, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
+	return GetChequeHandler{cheques: cheques, refs: refs, leads: leads, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
 }
 
 // Handle returns the cheque, or [cheque.ErrNotFound] when it is unknown or its customer is
@@ -241,6 +277,9 @@ func (h GetChequeHandler) Handle(ctx context.Context, q GetChequeQuery) (ChequeV
 	}
 	one := []ChequeView{viewOfCheque(c, today)}
 	if err := fillChequeCustomers(ctx, h.customers, q.TenantID, one); err != nil {
+		return ChequeView{}, fmt.Errorf("orders get_cheque: %w", err)
+	}
+	if err := fillOrderRefs(ctx, h.refs, q.TenantID, one); err != nil {
 		return ChequeView{}, fmt.Errorf("orders get_cheque: %w", err)
 	}
 	return one[0], nil

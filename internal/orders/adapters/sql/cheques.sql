@@ -56,6 +56,15 @@ AND    (NOT sqlc.arg('has_cursor')::boolean
 ORDER  BY cheque_date, id
 LIMIT  sqlc.arg('row_limit');
 
+-- name: ChequeAllocationOrderRefs :many
+-- What a cheque's allocations name, for a page of cheques in ONE read: each order's number and its
+-- invoice's printed number (none before it is invoiced), by primary key and the invoice's order key.
+SELECT o.id, o.number_seq, COALESCE(i.number_display, '')::text AS invoice_number
+FROM   orders.orders o
+LEFT   JOIN orders.invoices i ON i.tenant_id = o.tenant_id AND i.order_id = o.id
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.id = ANY(sqlc.arg('order_ids')::uuid[]);
+
 -- name: DeleteChequeAllocations :exec
 DELETE FROM orders.cheque_allocations
 WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = sqlc.arg('cheque_id');

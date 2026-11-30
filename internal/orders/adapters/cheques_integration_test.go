@@ -74,6 +74,14 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	_, err = record.Handle(ctx, dup)
 	require.ErrorIs(t, err, cheque.ErrDuplicate, "the bank is compared without case or spacing")
 
+	// what the allocation pays is named in one read: the order and its invoice (RCV-I16)
+	refs, err := cheques.OrderRefs(ctx, tid, []string{inv.OrderID().String(), uuid.NewString()})
+	require.NoError(t, err)
+	require.Len(t, refs, 1, "an unknown order is absent")
+	ref := refs[inv.OrderID().String()]
+	require.Regexp(t, `^SO-\d{4,}$`, ref.OrderNumber)
+	require.NotEmpty(t, ref.InvoiceNumber)
+
 	r, err := store.Get(ctx, tid, invID.String())
 	require.NoError(t, err)
 	require.Equal(t, total, r.InChequesPaise, "a cheque in hand is promised money")

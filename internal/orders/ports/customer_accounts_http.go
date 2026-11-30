@@ -34,6 +34,8 @@ type CustomerAccountDto struct {
 	EffectiveTermsDays  int     `json:"effective_terms_days"`
 	LimitPaise          *int64  `json:"limit_paise"`
 	EffectiveLimitPaise int64   `json:"effective_limit_paise"`
+	DefaultTermsDays    int     `json:"default_terms_days"`
+	DefaultLimitPaise   int64   `json:"default_limit_paise"`
 	Hold                string  `json:"hold"`
 	HoldReason          string  `json:"hold_reason"`
 	Version             int64   `json:"version"`
@@ -58,7 +60,8 @@ func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
 	a := v.Account
 	return CustomerAccountDto{
 		CustomerLeadID: a.LeadID(), CustomerName: v.CustomerName, TermsDays: a.TermsDays(), EffectiveTermsDays: v.EffectiveTermsDays,
-		LimitPaise: a.LimitPaise(), EffectiveLimitPaise: v.EffectiveLimitPaise, Hold: string(a.Hold()), HoldReason: a.HoldReason(),
+		LimitPaise: a.LimitPaise(), EffectiveLimitPaise: v.EffectiveLimitPaise,
+		DefaultTermsDays: v.DefaultTermsDays, DefaultLimitPaise: v.DefaultLimitPaise, Hold: string(a.Hold()), HoldReason: a.HoldReason(),
 		Version: a.Version(), ExposurePaise: v.ExposurePaise, OverduePaise: v.OverduePaise, OldestDueOn: dateStr(v.OldestDueOn),
 		State: string(v.State),
 	}

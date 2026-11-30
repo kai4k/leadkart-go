@@ -10061,7 +10061,7 @@ components:
 
     CustomerAccountDto:
       type: object
-      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version, exposure_paise, overdue_paise, oldest_due_on, state]
+      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, default_terms_days, default_limit_paise, hold, hold_reason, version, exposure_paise, overdue_paise, oldest_due_on, state]
       properties:
         customer_lead_id: { type: string, format: uuid }
         customer_name: { type: string }
@@ -10069,6 +10069,8 @@ components:
         effective_terms_days: { type: integer }
         limit_paise: { type: integer, format: int64, nullable: true, minimum: 0, description: 'The customer''s own limit; null = the company default.' }
         effective_limit_paise: { type: integer, format: int64, description: '0 = no limit.' }
+        default_terms_days: { type: integer, description: 'The company default (`credit.default_terms_days`) a null `terms_days` falls back to: the form''s hint.' }
+        default_limit_paise: { type: integer, format: int64, description: 'The company default (`credit.default_limit_paise`; 0 = no limit) a null `limit_paise` falls back to.' }
         hold: { type: string, enum: [auto, on, off] }
         hold_reason: { type: string }
         version: { type: integer, format: int64, description: '0 for an account nobody set anything for.' }
@@ -10201,8 +10203,10 @@ components:
       type: object
       required: [order_id, amount_paise]
       properties:
-        order_id:     { type: string, format: uuid }
-        amount_paise: { type: integer, format: int64, minimum: 1 }
+        order_id:       { type: string, format: uuid }
+        amount_paise:   { type: integer, format: int64, minimum: 1 }
+        order_number:   { type: string, readOnly: true, description: 'On a read: the order''s number (SO-0012). A write sends order_id and amount only.' }
+        invoice_number: { type: string, readOnly: true, description: 'On a read: the invoice''s printed number; absent before the order is invoiced.' }
 
     ChequeReturnDto:
       type: object
