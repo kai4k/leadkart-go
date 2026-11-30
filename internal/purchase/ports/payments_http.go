@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -25,6 +26,7 @@ func (s server) paymentRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("POST /api/v1/purchase/payments", record(http.HandlerFunc(s.recordPayment)))
 	mux.Handle("GET /api/v1/purchase/payments", read(http.HandlerFunc(s.listPayments)))
 	mux.Handle("GET /api/v1/purchase/payments/{paymentId}", read(http.HandlerFunc(s.getPayment)))
+	mux.Handle("POST /api/v1/purchase/payments/{paymentId}/allocations", record(http.HandlerFunc(s.applyAdvance)))
 	mux.Handle("GET /api/v1/purchase/payables", read(http.HandlerFunc(s.listPayables)))
 	mux.Handle("GET /api/v1/purchase/payables/ageing-buckets", read(http.HandlerFunc(s.payablesAgeing)))
 }
@@ -70,6 +72,31 @@ func (s server) getPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, v)
+}
+
+// applyAdvance sets money a payment holds on account against bills of its supplier (PUR-I23) and answers
+// the payment (ADR 0074).
+func (s server) applyAdvance(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "paymentId")
+	if !ok {
+		return
+	}
+	var req AdvanceAllocationRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	allocs := make([]payment.Allocation, 0, len(req.Allocations))
+	for _, a := range req.Allocations {
+		allocs = append(allocs, payment.Allocation{BillID: a.BillID, AmountPaise: a.AmountPaise})
+	}
+	_, err := s.a.Commands.ApplyAdvance.Handle(r.Context(), command.ApplyAdvanceCommand{TenantID: tid, PaymentID: payment.ID(id), Allocations: allocs})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Payments.Read, "apply advance", err, func(_ context.Context) (PaymentDto, error) {
+		return s.readPayment(r, tid, id)
+	})
 }
 
 func (s server) readPayment(r *http.Request, tid tenant.ID, id string) (PaymentDto, error) {

@@ -30,6 +30,7 @@ type Commands struct {
 	PostBill            command.PostBillHandler
 	AcceptBillVariance  command.AcceptBillVarianceHandler
 	RecordPayment       command.RecordPaymentHandler
+	ApplyAdvance        command.ApplyAdvanceHandler
 	IssueDebitNote      command.IssueDebitNoteHandler
 	RecordCreditNote    command.RecordCreditNoteHandler
 	SendJobWork         command.SendJobWorkHandler

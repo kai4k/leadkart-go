@@ -86,6 +86,7 @@ type Payment struct {
 	paidOn      time.Time
 	allocations []Allocation
 	onAccount   int64
+	version     int64
 	createdAt   time.Time
 	createdBy   membership.ID
 	events      []Event
@@ -153,6 +154,48 @@ func checkAllocations(as []Allocation) (int64, error) {
 	return sum, nil
 }
 
+// ApplyAdvance sets money held on account against bills (Tally's Agst Ref from On Account): each
+// allocation joins the payment's allocations (a bill already allocated gets more), and the on-account
+// amount comes down by their sum. More than is on account is [ErrExceedsOnAccount]. The bills themselves
+// are settled by the handler under their row locks.
+func (p *Payment) ApplyAdvance(as []Allocation, now time.Time) error {
+	if len(as) == 0 || len(p.allocations)+len(as) > MaxAllocations {
+		return fmt.Errorf("%w: between 1 allocation and %d in all", ErrInvalid, MaxAllocations)
+	}
+	sum, err := checkAllocations(as)
+	if err != nil {
+		return err
+	}
+	if sum > p.onAccount {
+		return fmt.Errorf("%w: %d on account, %d asked", ErrExceedsOnAccount, p.onAccount, sum)
+	}
+	p.allocations = mergeAllocations(p.allocations, as)
+	p.onAccount -= sum
+	p.version++
+	p.recordEvent(ChangedEvent{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: sum, Action: ActionAdvanceApplied, At: now.UTC()})
+	return nil
+}
+
+// ErrExceedsOnAccount — an advance applied beyond what the payment holds on account (409).
+var ErrExceedsOnAccount = errors.New("payment: more than the amount held on account")
+
+func mergeAllocations(have, add []Allocation) []Allocation {
+	out := append([]Allocation(nil), have...)
+	for _, a := range add {
+		merged := false
+		for i := range out {
+			if out[i].BillID == a.BillID {
+				out[i].AmountPaise += a.AmountPaise
+				merged = true
+			}
+		}
+		if !merged {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID          ID
@@ -165,6 +208,7 @@ type Snapshot struct {
 	PaidOn      time.Time
 	Allocations []Allocation
 	OnAccount   int64
+	Version     int64
 	CreatedAt   time.Time
 	CreatedBy   membership.ID
 }
@@ -173,8 +217,11 @@ type Snapshot struct {
 func UnmarshalFromDB(s Snapshot) *Payment {
 	return &Payment{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, amount: s.AmountPaise,
 		method: s.Method, reference: s.Reference, paidOn: s.PaidOn, allocations: s.Allocations, onAccount: s.OnAccount,
-		createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
+
+// Version is the optimistic-concurrency token.
+func (p *Payment) Version() int64 { return p.version }
 
 // ID returns the primary key.
 func (p *Payment) ID() ID { return p.id }

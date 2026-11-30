@@ -57,3 +57,23 @@ func TestNew_Refusals(t *testing.T) {
 	_, err = payment.New(in)
 	require.ErrorIs(t, err, payment.ErrInvalid)
 }
+
+// PUR-I23: money held on account is set against later bills, never more than is held; a bill already
+// allocated takes more on the same allocation.
+func TestApplyAdvance(t *testing.T) {
+	t.Parallel()
+	first := alloc(20000)
+	p, err := payment.New(input(100000, first))
+	require.NoError(t, err)
+	p.PullEvents()
+	require.ErrorIs(t, p.ApplyAdvance([]payment.Allocation{alloc(80001)}, now), payment.ErrExceedsOnAccount)
+	require.ErrorIs(t, p.ApplyAdvance(nil, now), payment.ErrInvalid)
+	later := alloc(50000)
+	require.NoError(t, p.ApplyAdvance([]payment.Allocation{later, {BillID: first.BillID, AmountPaise: 10000}}, now))
+	require.EqualValues(t, 20000, p.OnAccountPaise())
+	require.Equal(t, []payment.Allocation{{BillID: first.BillID, AmountPaise: 30000}, later}, p.Allocations())
+	require.EqualValues(t, 1, p.Version())
+	ev := p.PullEvents()
+	require.Len(t, ev, 1)
+	require.Equal(t, payment.ActionAdvanceApplied, ev[0].(payment.ChangedEvent).Action)
+}

@@ -94,6 +94,7 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 			PostBill:            purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, now, newBillID),
 			AcceptBillVariance:  purchasecommand.NewAcceptBillVarianceHandler(bills, now),
 			RecordPayment:       purchasecommand.NewRecordPaymentHandler(tx, payments, bills, suppliers, paymentReader, numbers, now, newPaymentID),
+			ApplyAdvance:        purchasecommand.NewApplyAdvanceHandler(tx, payments, bills, now),
 			IssueDebitNote:      purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, stock, numbers, now, newNoteID),
 			RecordCreditNote:    purchasecommand.NewRecordCreditNoteHandler(notes, now),
 			SendJobWork:         purchasecommand.NewSendJobWorkHandler(tx, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),

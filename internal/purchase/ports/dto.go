@@ -501,6 +501,12 @@ type PaymentRequest struct {
 	Allocations []AllocationDto `json:"allocations"`
 }
 
+// AdvanceAllocationRequest is the body of POST /payments/{id}/allocations: money the payment holds on
+// account set against bills of its supplier.
+type AdvanceAllocationRequest struct {
+	Allocations []AllocationDto `json:"allocations"`
+}
+
 // ----- debit notes -----------------------------------------------------------------------
 
 // DebitNoteLineDto is one debited item as the server stamped it: from the receipt line its batch came in

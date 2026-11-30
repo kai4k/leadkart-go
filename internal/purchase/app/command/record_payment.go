@@ -103,12 +103,18 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 
 // settle takes each allocation off its bill, bills locked in id order.
 func (h RecordPaymentHandler) settle(ctx context.Context, cmd RecordPaymentCommand) error {
-	allocs := slices.Clone(cmd.Allocations)
+	return settleBills(ctx, h.bills, cmd.TenantID, cmd.SupplierID, cmd.Allocations, h.now())
+}
+
+// settleBills takes each allocation off its bill under the bill's row lock, bills in id order (the one
+// lock order of every payment write). A bill of another supplier is ErrBillNotOfSupplier; a held bill
+// is bill.ErrNeedsReview; more than it owes is bill.ErrExceedsOutstanding.
+func settleBills(ctx context.Context, bills bill.Repository, tenantID tenant.ID, supplierID string, in []payment.Allocation, now time.Time) error {
+	allocs := slices.Clone(in)
 	slices.SortFunc(allocs, func(a, b payment.Allocation) int { return compareStrings(a.BillID, b.BillID) })
-	now := h.now()
 	for _, a := range allocs {
-		err := h.bills.UpdateByID(ctx, cmd.TenantID, bill.ID(a.BillID), func(b *bill.Bill) (bool, error) {
-			if b.SupplierID() != cmd.SupplierID {
+		err := bills.UpdateByID(ctx, tenantID, bill.ID(a.BillID), func(b *bill.Bill) (bool, error) {
+			if b.SupplierID() != supplierID {
 				return false, ErrBillNotOfSupplier
 			}
 			merr := b.ApplyPayment(a.AmountPaise, now)

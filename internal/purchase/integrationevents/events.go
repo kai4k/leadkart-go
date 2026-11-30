@@ -144,6 +144,31 @@ func (e SupplierPaidV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var _ = register(SupplierPaidV1{})
 
+// PaymentChangedV1 — any later change of a supplier payment (advance_applied: money held on account set
+// against a bill). Wire alias `purchase.payment_changed.v1`.
+type PaymentChangedV1 struct {
+	PaymentID     uuid.UUID `json:"payment_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	Action        string    `json:"action"`
+	AmountPaise   int64     `json:"amount_paise"`
+	OccurredAtUTC time.Time `json:"occurred_at"`
+}
+
+// Topic returns the wire topic.
+func (PaymentChangedV1) Topic() string { return "purchase.payment_changed.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PaymentChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PaymentChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_              = register(PaymentChangedV1{})
+	_ TenantScoped = PaymentChangedV1{}
+)
+
 // DebitNoteIssuedV1 — a debit note was issued. Wire alias `purchase.debit_note_issued.v1`.
 type DebitNoteIssuedV1 struct {
 	NoteID        uuid.UUID `json:"note_id"`

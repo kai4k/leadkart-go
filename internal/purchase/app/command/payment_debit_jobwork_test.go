@@ -92,6 +92,39 @@ func TestRecordPaymentHandler_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, bill.ErrNeedsReview)
 }
 
+// PUR-I23: an advance paid on account settles a later bill; never more than is on account or than the
+// bill owes, never a bill of another supplier.
+func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed() // owes 224000
+	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT))
+	require.NoError(t, err)
+	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, clock)
+
+	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
+		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 224001}}})
+	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
+	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
+		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 300001}}})
+	require.ErrorIs(t, err, payment.ErrExceedsOnAccount)
+
+	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: payment.ID(newID()),
+		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 1}}})
+	require.ErrorIs(t, err, payment.ErrNotFound)
+
+	fresh := newWorld(t)
+	fsup, fb := fresh.billed()
+	fadv, err := fresh.payHandler(0).Handle(t.Context(), fresh.pay(fsup, 300000, payment.MethodNEFT))
+	require.NoError(t, err)
+	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, clock)
+	_, err = fh.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: fresh.tenantID, PaymentID: fadv.PaymentID,
+		Allocations: []payment.Allocation{{BillID: fb.String(), AmountPaise: 224000}}})
+	require.NoError(t, err)
+	require.Zero(t, fresh.bills.Bills[fb].Outstanding())
+	require.EqualValues(t, 76000, fresh.payments.Payments[fadv.PaymentID].OnAccountPaise())
+}
+
 func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

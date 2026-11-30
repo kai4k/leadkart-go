@@ -99,7 +99,7 @@ func (q *Queries) GetDebitNoteByIDForUpdate(ctx context.Context, id pgtype.UUID)
 
 const getSupplierPaymentByID = `-- name: GetSupplierPaymentByID :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
-       on_account_paise, created_at, created_by_membership_id
+       on_account_paise, version, created_at, created_by_membership_id
 FROM   purchase.supplier_payments
 WHERE  id = $1
 `
@@ -118,6 +118,36 @@ func (q *Queries) GetSupplierPaymentByID(ctx context.Context, id pgtype.UUID) (P
 		&i.PaidOn,
 		&i.Allocations,
 		&i.OnAccountPaise,
+		&i.Version,
+		&i.CreatedAt,
+		&i.CreatedByMembershipID,
+	)
+	return i, err
+}
+
+const getSupplierPaymentByIDForUpdate = `-- name: GetSupplierPaymentByIDForUpdate :one
+SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
+       on_account_paise, version, created_at, created_by_membership_id
+FROM   purchase.supplier_payments
+WHERE  id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetSupplierPaymentByIDForUpdate(ctx context.Context, id pgtype.UUID) (PurchaseSupplierPayment, error) {
+	row := q.db.QueryRow(ctx, getSupplierPaymentByIDForUpdate, id)
+	var i PurchaseSupplierPayment
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.NumberSeq,
+		&i.SupplierID,
+		&i.AmountPaise,
+		&i.Method,
+		&i.Reference,
+		&i.PaidOn,
+		&i.Allocations,
+		&i.OnAccountPaise,
+		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 	)
@@ -367,5 +397,28 @@ type UpdateDebitNoteCreditRefParams struct {
 
 func (q *Queries) UpdateDebitNoteCreditRef(ctx context.Context, arg UpdateDebitNoteCreditRefParams) error {
 	_, err := q.db.Exec(ctx, updateDebitNoteCreditRef, arg.ID, arg.SupplierCreditRef, arg.Version)
+	return err
+}
+
+const updateSupplierPaymentAllocations = `-- name: UpdateSupplierPaymentAllocations :exec
+UPDATE purchase.supplier_payments SET allocations = $2, on_account_paise = $3, version = $4
+WHERE id = $1
+`
+
+type UpdateSupplierPaymentAllocationsParams struct {
+	ID             pgtype.UUID
+	Allocations    []byte
+	OnAccountPaise int64
+	Version        int64
+}
+
+// Only the allocations move: money held on account set against bills.
+func (q *Queries) UpdateSupplierPaymentAllocations(ctx context.Context, arg UpdateSupplierPaymentAllocationsParams) error {
+	_, err := q.db.Exec(ctx, updateSupplierPaymentAllocations,
+		arg.ID,
+		arg.Allocations,
+		arg.OnAccountPaise,
+		arg.Version,
+	)
 	return err
 }

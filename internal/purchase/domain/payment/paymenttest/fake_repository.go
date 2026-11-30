@@ -38,3 +38,17 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id payme
 	}
 	return p, nil
 }
+
+// UpdateByID runs the mutator on the stored payment and drains its events.
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
+	p, err := r.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	persist, err := mutator(p)
+	if err != nil || !persist {
+		return err
+	}
+	_ = p.PullEvents()
+	return nil
+}

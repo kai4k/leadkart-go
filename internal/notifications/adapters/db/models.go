@@ -1000,6 +1000,7 @@ type PurchaseSupplierPayment struct {
 	PaidOn                pgtype.Date
 	Allocations           []byte
 	OnAccountPaise        int64
+	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 }

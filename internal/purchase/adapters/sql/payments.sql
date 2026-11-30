@@ -8,9 +8,21 @@ INSERT INTO purchase.supplier_payments (
 
 -- name: GetSupplierPaymentByID :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
-       on_account_paise, created_at, created_by_membership_id
+       on_account_paise, version, created_at, created_by_membership_id
 FROM   purchase.supplier_payments
 WHERE  id = $1;
+
+-- name: GetSupplierPaymentByIDForUpdate :one
+SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
+       on_account_paise, version, created_at, created_by_membership_id
+FROM   purchase.supplier_payments
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: UpdateSupplierPaymentAllocations :exec
+-- Only the allocations move: money held on account set against bills.
+UPDATE purchase.supplier_payments SET allocations = $2, on_account_paise = $3, version = $4
+WHERE id = $1;
 
 -- name: ListSupplierPaymentsPage :many
 -- The payment list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.

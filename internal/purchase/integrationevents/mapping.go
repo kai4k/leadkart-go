@@ -65,7 +65,10 @@ func FromDomainEvent(d any) (Event, error) {
 		return BillChangedV1{BillID: id, TenantIDClaim: t, SupplierID: s, Action: e.Action, OccurredAtUTC: e.At.UTC()}, err
 	case payment.ChangedEvent:
 		id, t, s, err := ids(e.PaymentID.String(), e.TenantID.String(), e.SupplierID)
-		return SupplierPaidV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}, err
+		if e.Action == payment.ActionRecorded {
+			return SupplierPaidV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}, err
+		}
+		return PaymentChangedV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, Action: e.Action, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}, err
 	case debitnote.ChangedEvent:
 		id, t, s, err := ids(e.NoteID.String(), e.TenantID.String(), e.SupplierID)
 		if e.Action == debitnote.ActionIssued {

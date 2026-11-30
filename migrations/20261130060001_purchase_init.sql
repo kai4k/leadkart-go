@@ -214,7 +214,9 @@ CREATE TABLE purchase.supplier_payments (
     reference         text        NOT NULL DEFAULT '' CHECK (length(reference) <= 100),
     paid_on           date        NOT NULL,
     allocations       jsonb       NOT NULL,
-    on_account_paise  bigint      NOT NULL CHECK (on_account_paise >= 0),
+    -- what is not yet set against a bill: an advance, applied later under the bills' locks
+    on_account_paise  bigint      NOT NULL CHECK (on_account_paise >= 0 AND on_account_paise <= amount_paise),
+    version           bigint      NOT NULL DEFAULT 0,
     created_at        timestamptz NOT NULL,
     created_by_membership_id uuid NOT NULL,
     UNIQUE (tenant_id, number_seq)
