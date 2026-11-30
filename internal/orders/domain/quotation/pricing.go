@@ -72,10 +72,13 @@ type LineRequest struct {
 	RatePaise int64
 }
 
-// PriceLine prices one line from the catalogue. The sale rate is the list rate less the discount,
-// rounded half up to the paisa. A typed rate (RatePaise) is the sale rate itself, at most the list
-// rate; its discount is measured against the list rate, rounded UP to the basis point, so a typed
-// rate never reads as a smaller discount than it is (the limits and the approvals see it whole).
+// PriceLine prices one line from the catalogue. One rounding rule for both ways of pricing a line:
+// the customer never gets more off than the discount the limits and the approvals see. A discount
+// line's sale rate is the list rate less the discount AMOUNT rounded DOWN to the paisa (the sale rate
+// rounds up), so the sale rate never implies more than the stated discount_bps (199 paise at 5% sells
+// at 190, 4.52% off, never 189, 5.03%). A typed rate (RatePaise) is the sale rate itself, at most the
+// list rate; its discount is measured against the list rate, rounded UP to the basis point, so a
+// typed rate never reads as a smaller discount than it is.
 func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 	if !price.Active {
 		return LineItem{}, fmt.Errorf("%w: %s", ErrProductInactive, req.ProductID)
@@ -87,7 +90,7 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 	if req.DiscountBps < 0 || req.DiscountBps >= FullDiscountBps {
 		return LineItem{}, fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, req.DiscountBps)
 	}
-	bps, sale := req.DiscountBps, list-(list*int64(req.DiscountBps)+FullDiscountBps/2)/FullDiscountBps
+	bps, sale := req.DiscountBps, list-list*int64(req.DiscountBps)/FullDiscountBps
 	if req.RatePaise != 0 {
 		if req.DiscountBps != 0 {
 			return LineItem{}, fmt.Errorf("%w: a line carries a discount or a typed rate, not both", ErrInvalid)

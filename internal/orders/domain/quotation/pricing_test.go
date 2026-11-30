@@ -32,8 +32,12 @@ func TestPriceLine(t *testing.T) {
 			wantList: 8000, wantSale: 8000, wantMrp: 10000},
 		{name: "a discount comes off the list rate", req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 500},
 			wantList: 8000, wantSale: 7600, wantMrp: 10000},
-		{name: "the discount rounds half up to the paisa", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 333 },
-			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 150}, wantList: 333, wantSale: 328, wantMrp: 10000},
+		// APR-M2: the discount amount rounds DOWN (4.995 paise off is 4), so the sale rate never implies
+		// more than the stated discount
+		{name: "the discount amount rounds down to the paisa", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 333 },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 150}, wantList: 333, wantSale: 329, wantMrp: 10000},
+		{name: "199 paise at 5% sells at 190 (4.52% off), never 189 (5.03%)", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 199 },
+			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1, DiscountBps: 500}, wantList: 199, wantSale: 190, wantMrp: 10000},
 		{name: "no sale rate falls back to the MRP", price: func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 0 },
 			req: quotation.LineRequest{ProductID: "p-1", Quantity: 1}, wantList: 10000, wantSale: 10000, wantMrp: 10000},
 		{name: "an inactive product is refused", price: func(p *quotation.CatalogPrice) { p.Active = false },
