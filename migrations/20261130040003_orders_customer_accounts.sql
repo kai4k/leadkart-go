@@ -55,7 +55,7 @@ ALTER TABLE orders.receivables
 
 -- The gate reads one customer's exposure inside the confirm transaction: open receivables ... The customer
 -- leads the key, and the index is not partial: the receivables list and the Home totals read a company's
--- open rows through their own partial indexes (by due date, by issue date), and an index they could use for
+-- open rows through their own partial index (by due date; 040007 dropped the by-issue one), and an index they could use for
 -- `tenant_id = ?` alone would compete with those plans. A customer's invoices are a handful.
 CREATE INDEX idx_orders_receivables_customer
     ON orders.receivables (customer_lead_id, tenant_id, invoice_id);

@@ -18,8 +18,8 @@ ALTER TABLE orders.receivables
     ADD COLUMN last_reminded_at timestamptz NULL;
 
 -- The receivables list and the ageing: what is owed, by due date, for one company. The predicate is
--- spelled `>= 1` on purpose: the Home's totals read `> 0` through idx_orders_receivables_tenant_open_issued,
--- and the planner cannot prove `> 0` implies `>= 1`, so each statement has exactly one index it can use.
+-- spelled `>= 1`. (When this migration was written the Home's totals still read `> 0` through a by-issue
+-- index; migration 040007 dropped that index and the Home statements now read this one too.)
 CREATE INDEX idx_orders_receivables_tenant_open_due
     ON orders.receivables (tenant_id, due_on, invoice_id)
     WHERE outstanding_paise >= 1;

@@ -2,7 +2,7 @@
 // the hold the company agreed with it, and the credit gate that reads them (design
 // invoice-due-dates-design.md). Pure rules, no infrastructure.
 //
-// NULL terms or limit mean the company default; no stored row means every default ([Initial]).
+// NULL terms or limit mean the company default; no stored row means every default ([NewAccount]).
 // A limit of 0 (account or company default) means no limit.
 package customeraccount
 
@@ -173,9 +173,9 @@ func (a *Account) PullChanges() []Change {
 
 // Repository persists accounts. It owns the transaction unless the caller's unit of work is open on ctx.
 type Repository interface {
-	// Get returns the stored account, or [Initial] when none is stored.
+	// Get returns the stored account, or a [NewAccount] when none is stored.
 	Get(ctx context.Context, tenantID tenant.ID, leadID string) (*Account, error)
-	// UpdateByID loads the account under a lock (an [Initial] one when none is stored), runs fn and
+	// UpdateByID loads the account under a lock (a [NewAccount] when none is stored), runs fn and
 	// persists with its history when fn answers (true, nil). expectedVersion must be the stored version
 	// ([ErrVersionConflict] otherwise); a negative value skips the check.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, leadID string, expectedVersion int64, fn func(*Account) (bool, error)) error

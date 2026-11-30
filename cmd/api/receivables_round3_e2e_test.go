@@ -127,6 +127,16 @@ func TestE2E_BankAccountsAndDepositSlips_MakeDepositClear(t *testing.T) {
 	if d := f.authedJSON(t, http.MethodPost, "/api/v1/orders/deposit-slips", owner.AccessToken, ordersports.CreateDepositSlipRequest{BankAccountID: acct.ID, ChequeIDs: []string{chq.ID}}); d.status != http.StatusConflict || errorCode(t, d.body) != "cheque_on_open_slip" {
 		t.Errorf("a cheque on two open slips: %d %s", d.status, d.body)
 	}
+	// the cheque goes to the bank with its slip, never alone: the refusal names the slip (RCV-I6)
+	alone := f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques/"+chq.ID+"/deposits", owner.AccessToken, nil)
+	var onSlip ordersports.ChequeOnOpenSlipProblem
+	if alone.status != http.StatusConflict || json.Unmarshal(alone.body, &onSlip) != nil || onSlip.Error != "cheque_on_open_slip" || onSlip.SlipNumber != "DS-0001" {
+		t.Errorf("deposit a cheque of a draft slip alone: %d %s", alone.status, alone.body)
+	}
+	// an empty slip is refused (RCV-I17)
+	if d := f.authedJSON(t, http.MethodPost, "/api/v1/orders/deposit-slips", owner.AccessToken, ordersports.CreateDepositSlipRequest{BankAccountID: acct.ID, ChequeIDs: []string{}}); d.status != http.StatusUnprocessableEntity {
+		t.Errorf("an empty slip: %d %s", d.status, d.body)
+	}
 	base := "/api/v1/orders/deposit-slips/" + slip.ID
 	if d := f.authedJSON(t, http.MethodGet, base, owner.AccessToken, nil); d.status != http.StatusOK || json.Unmarshal(d.body, &slip) != nil || len(slip.Cheques) != 1 || slip.Cheques[0].Number != "004601" {
 		t.Fatalf("slip detail: %d %s", d.status, d.body)
