@@ -13165,7 +13165,7 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
-        amount_paise: { type: integer, format: int64, description: The value with GST, what comes off the bill }
+        amount_paise: { type: integer, format: int64, description: 'The value with GST, what comes off the bill' }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
 
@@ -13215,7 +13215,7 @@ components:
         line_no: { type: integer, minimum: 1 }
         qty_returned: { type: integer, format: int64, minimum: 0 }
         qty_consumed: { type: integer, format: int64, minimum: 0 }
-        qty_lost: { type: integer, format: int64, minimum: 0, description: Losses and wastes (ITC-04 table 5A); off the balance, never back into stock }
+        qty_lost: { type: integer, format: int64, minimum: 0, description: 'Losses and wastes (ITC-04 table 5A); off the balance, never back into stock' }
 
     PurchaseChallanReceiptRequest:
       type: object

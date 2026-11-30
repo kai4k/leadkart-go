@@ -15,6 +15,7 @@
 //   63. TestArch_ProblemDetailsErrorShape
 //   64. TestArch_HTTPMethodExplicit
 //   65. TestArch_PathParamNamingCanonical
+//       TestArch_SpecHasNoNullNodes (Spectral aborts on a null node)
 
 package architecture_test
 
@@ -23,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -143,6 +145,40 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 		for _, k := range specOnly {
 			t.Errorf("spec operation has no code route: %s", k)
 		}
+	}
+}
+
+// ----------------------------------------------------------------------------
+// TestArch_SpecHasNoNullNodes
+// ----------------------------------------------------------------------------
+//
+// The spec has no YAML null anywhere. An unquoted comma inside a flow-mapping
+// description (`{ type: integer, description: off the bill, never back }`)
+// splits it into a second key whose value is null; yaml.v3 parses that happily,
+// but Spectral's rule engine dereferences the null and aborts the whole lint
+// ("Cannot read properties of null (reading 'enum')"), so CI's openapi-lint
+// job reports nothing at all. Quote such a description.
+func TestArch_SpecHasNoNullNodes(t *testing.T) {
+	var nulls []string
+	var walk func(path string, node any)
+	walk = func(path string, node any) {
+		switch v := node.(type) {
+		case nil:
+			nulls = append(nulls, path)
+		case map[string]any:
+			for k, child := range v {
+				walk(path+"."+k, child)
+			}
+		case []any:
+			for i, child := range v {
+				walk(path+"["+strconv.Itoa(i)+"]", child)
+			}
+		}
+	}
+	walk("$", loadSpec(t))
+	slices.Sort(nulls)
+	for _, p := range nulls {
+		t.Errorf("null node in api/openapi.yaml (quote a flow-mapping value that holds a comma): %s", p)
 	}
 }
 
