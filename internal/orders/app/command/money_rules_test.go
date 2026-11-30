@@ -56,7 +56,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0,
 		}},
-		SubtotalPaise: grandTotal, TaxPaise: 0, GrandTotalPaise: grandTotal,
+		Totals:   quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal},
 		IssuedAt: now(), IssuedByMembershipID: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)

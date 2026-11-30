@@ -43,13 +43,50 @@ type QuotationLine struct {
 	RatePaise   int64
 }
 
+// SupplyStatesReader answers the two GST state codes a sale is taxed between (PUR-I26): the
+// company's (the first two digits of its GSTIN) and the customer lead's (its recorded state as a GST
+// state code); "" where it is not known. Orders owns the question; the composition root binds it to
+// Identity's company record and CRM's lead. Asked before a transaction opens: Identity answers on a
+// connection of its own.
+type SupplyStatesReader interface {
+	SupplyStates(ctx context.Context, tenantID tenant.ID, leadID string) (company, customer string, err error)
+}
+
+// pricedRevision is a revision's priced lines and the basis they are taxed on.
+type pricedRevision struct {
+	items []quotation.LineItem
+	basis quotation.TaxBasis
+}
+
+// priceRevision prices the lines ([priceLines]) and reads the revision's tax basis: the company's
+// and the customer's state now, and the company's round-off rule (invoice.round_off).
+func priceRevision(
+	ctx context.Context, prices CatalogReader, policy PolicyReader, states SupplyStatesReader,
+	tenantID tenant.ID, leadID string, lines []QuotationLine, mayOverrideRate bool,
+) (pricedRevision, error) {
+	items, p, err := priceLines(ctx, prices, policy, tenantID, lines, mayOverrideRate)
+	if err != nil {
+		return pricedRevision{}, err
+	}
+	company, customer, err := states.SupplyStates(ctx, tenantID, leadID)
+	if err != nil {
+		return pricedRevision{}, fmt.Errorf("read supply states: %w", err)
+	}
+	basis, err := quotation.NewTaxBasis(company, customer, p.Policy.Invoice.RoundOff == commercepolicy.RoundOffNearestRupee)
+	if err != nil {
+		return pricedRevision{}, err
+	}
+	return pricedRevision{items: items, basis: basis}, nil
+}
+
 // priceLines prices the caller's lines from the product master (one read) and applies the
 // company's rules that bind everyone before any approval: a typed rate only where
 // pricing.rate_override allows it and the caller may type one (mayOverrideRate), the discount
-// switch and the cap.
-func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenant.ID, lines []QuotationLine, mayOverrideRate bool) ([]quotation.LineItem, error) {
+// switch and the cap. It returns the policy it read.
+func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenant.ID, lines []QuotationLine, mayOverrideRate bool) ([]quotation.LineItem, commercepolicy.Versioned, error) {
+	var none commercepolicy.Versioned
 	if len(lines) > quotation.MaxLineItems {
-		return nil, fmt.Errorf("%w: at most %d lines (got %d)", quotation.ErrInvalid, quotation.MaxLineItems, len(lines))
+		return nil, none, fmt.Errorf("%w: at most %d lines (got %d)", quotation.ErrInvalid, quotation.MaxLineItems, len(lines))
 	}
 	reqs := make([]quotation.LineRequest, len(lines))
 	ids := make([]string, 0, len(lines))
@@ -63,25 +100,25 @@ func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, 
 	}
 	p, err := policy.ReadPolicy(ctx, tenantID)
 	if err != nil {
-		return nil, fmt.Errorf("read policy: %w", err)
+		return nil, none, fmt.Errorf("read policy: %w", err)
 	}
 	if err := quotation.CheckRateOverride(reqs, p.Policy.Pricing.RateOverride, mayOverrideRate); err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	catalogue := map[string]quotation.CatalogPrice{}
 	if len(ids) > 0 {
 		if catalogue, err = prices.CatalogPrices(ctx, tenantID, ids); err != nil {
-			return nil, fmt.Errorf("read product prices: %w", err)
+			return nil, none, fmt.Errorf("read product prices: %w", err)
 		}
 	}
 	items, err := quotation.PriceLines(reqs, catalogue)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	if err := quotation.CheckDiscountPolicy(items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
-		return nil, err
+		return nil, none, err
 	}
-	return items, nil
+	return items, p, nil
 }
 
 // ----- CreateQuotation ------------------------------------------------------
@@ -109,6 +146,7 @@ type CreateQuotationHandler struct {
 	numbers    documentnumber.Allocator
 	prices     CatalogReader
 	policy     PolicyReader
+	states     SupplyStatesReader
 	standard   StandardTermsReader
 	now        func() time.Time
 	newID      func() quotation.ID
@@ -116,20 +154,21 @@ type CreateQuotationHandler struct {
 
 // NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
 // transaction that stores it, so a create that fails gives its number back (LB-8). The lines are
-// priced from the product master (prices) under the company's discount rules (policy); the credit
-// terms asked are judged against the customer's standard terms (standard).
+// priced from the product master (prices) under the company's discount rules (policy) and taxed
+// between the company's and the customer's state (states); the credit terms asked are judged
+// against the customer's standard terms (standard).
 func NewCreateQuotationHandler(
 	uow pg.UnitOfWork, quotations quotation.Repository, numbers documentnumber.Allocator, prices CatalogReader,
-	policy PolicyReader, standard StandardTermsReader, now func() time.Time, newID func() quotation.ID,
+	policy PolicyReader, states SupplyStatesReader, standard StandardTermsReader, now func() time.Time, newID func() quotation.ID,
 ) CreateQuotationHandler {
-	if uow == nil || quotations == nil || numbers == nil || prices == nil || policy == nil || standard == nil || newID == nil {
-		panic("command: NewCreateQuotationHandler uow, quotations, numbers, prices, policy, standard terms and newID required")
+	if uow == nil || quotations == nil || numbers == nil || prices == nil || policy == nil || states == nil || standard == nil || newID == nil {
+		panic("command: NewCreateQuotationHandler uow, quotations, numbers, prices, policy, supply states, standard terms and newID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
 	return CreateQuotationHandler{
-		uow: uow, quotations: quotations, numbers: numbers, prices: prices, policy: policy, standard: standard,
+		uow: uow, quotations: quotations, numbers: numbers, prices: prices, policy: policy, states: states, standard: standard,
 		now: now, newID: newID,
 	}
 }
@@ -140,8 +179,9 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 	if cmd.TenantID == "" {
 		return "", errors.New("orders create_quotation: tenant id required")
 	}
-	// Priced before the transaction: the catalogue is another module's read and needs no lock here.
-	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items, cmd.MayOverrideRate)
+	// Priced and its states read before the transaction: the catalogue, the company and the lead are
+	// other modules' reads and need no lock here.
+	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate)
 	if err != nil {
 		return "", fmt.Errorf("orders create_quotation: %w", err)
 	}
@@ -158,7 +198,8 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 			ID:                    id,
 			TenantID:              cmd.TenantID,
 			CustomerLeadID:        quotation.CustomerLeadID(cmd.CustomerLeadID),
-			InitialItems:          items,
+			InitialItems:          rev.items,
+			TaxBasis:              rev.basis,
 			InitialNote:           cmd.Note,
 			CreatedByMembershipID: cmd.CreatedByMembershipID,
 			Now:                   h.now().UTC(),
@@ -200,31 +241,39 @@ type ReviseQuotationHandler struct {
 	approvals  approval.Repository
 	prices     CatalogReader
 	policy     PolicyReader
+	states     SupplyStatesReader
 	standard   StandardTermsReader
 	now        func() time.Time
 }
 
 // NewReviseQuotationHandler wires the handler. A discount approval is tied to one revision, so a
-// revision supersedes the quotation's open approval requests in the same transaction. The credit
-// terms asked are judged against the customer's standard terms (standard).
+// revision supersedes the quotation's open approval requests in the same transaction. Each revision
+// is taxed on the states as they are when it is made (states). The credit terms asked are judged
+// against the customer's standard terms (standard).
 func NewReviseQuotationHandler(
 	uow pg.UnitOfWork, quotations quotation.Repository, approvals approval.Repository, prices CatalogReader,
-	policy PolicyReader, standard StandardTermsReader, now func() time.Time,
+	policy PolicyReader, states SupplyStatesReader, standard StandardTermsReader, now func() time.Time,
 ) ReviseQuotationHandler {
-	if uow == nil || quotations == nil || approvals == nil || prices == nil || policy == nil || standard == nil {
-		panic("command: NewReviseQuotationHandler uow, quotations, approvals, prices, policy and standard terms required")
+	if uow == nil || quotations == nil || approvals == nil || prices == nil || policy == nil || states == nil || standard == nil {
+		panic("command: NewReviseQuotationHandler uow, quotations, approvals, prices, policy, supply states and standard terms required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ReviseQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, prices: prices, policy: policy, standard: standard, now: now}
+	return ReviseQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, prices: prices, policy: policy, states: states, standard: standard, now: now}
 }
 
 // Handle prices the lines from the product master, appends the revision and supersedes the open
 // approval requests, in one transaction; [ErrTermsNeedManage] for terms beyond the customer's
 // standard from a caller without orders.credit.manage.
 func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationCommand) error {
-	items, err := priceLines(ctx, h.prices, h.policy, cmd.TenantID, cmd.Items, cmd.MayOverrideRate)
+	// The customer never changes on a quotation, so its lead is read before the transaction, with the
+	// states the revision is taxed between (other modules' reads, on connections of their own).
+	current, err := h.quotations.GetByID(ctx, cmd.TenantID, cmd.QuotationID)
+	if err != nil {
+		return fmt.Errorf("orders revise_quotation: %w", err)
+	}
+	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, cmd.TenantID, current.CustomerLeadID().String(), cmd.Items, cmd.MayOverrideRate)
 	if err != nil {
 		return fmt.Errorf("orders revise_quotation: %w", err)
 	}
@@ -235,7 +284,8 @@ func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationC
 				return false, fmt.Errorf("orders revise_quotation: %w", err)
 			}
 			if err := q.Revise(quotation.ReviseInput{
-				Items:               items,
+				Items:               rev.items,
+				TaxBasis:            rev.basis,
 				Note:                cmd.Note,
 				RevisedByMembership: cmd.RevisedByMembership,
 				Now:                 now,
@@ -429,6 +479,7 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var (
 			items     []quotation.LineItem
+			basis     quotation.TaxBasis
 			leadID    quotation.CustomerLeadID
 			converted bool
 		)
@@ -442,7 +493,8 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 			if err := q.Approve(cmd.ApprovedByMembership, h.now().UTC()); err != nil {
 				return false, fmt.Errorf("approve: %w", err)
 			}
-			items = q.CurrentRevision().Items
+			// the order copies the tip's lines and the basis they were taxed on, and freezes both
+			items, basis = q.CurrentRevision().Items, q.CurrentRevision().TaxBasis
 			leadID = q.CustomerLeadID()
 			return true, nil
 		}); err != nil {
@@ -471,6 +523,7 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 			ApprovedQuotationID:   cmd.QuotationID,
 			CustomerLeadID:        leadID,
 			ConfirmedItems:        items,
+			TaxBasis:              basis,
 			CreatedByMembershipID: cmd.ApprovedByMembership,
 			Now:                   h.now().UTC(),
 		})

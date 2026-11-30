@@ -1427,12 +1427,16 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 		return v.Policy.Expiry.BusinessDayUTCOffsetMinutes, nil
 	}
 
+	// a quotation is taxed between the company's state (Identity: its GSTIN) and the customer lead's
+	// (CRM: the state on the lead), read when each revision is made (PUR-I26)
+	supplyStates := bridges.SupplyStates{Tenants: adapters.NewTenantRepository(pool, tx), Tx: tx}
+
 	return ordersapp.Application{
 		LeadTeam: team,
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
-			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, prices, policyReplica, standardTerms, now, newQuotationID),
-			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, prices, policyReplica, standardTerms, now),
+			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, prices, policyReplica, supplyStates, standardTerms, now, newQuotationID),
+			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, prices, policyReplica, supplyStates, standardTerms, now),
 			ApproveQuotation:        orderscommand.NewApproveQuotationHandler(tx, quotations, orders, approvals, documentNumbers, policyReplica, leadAssignments, now, newOrderID),
 			RejectQuotation:         orderscommand.NewRejectQuotationHandler(tx, quotations, approvals, now),
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),

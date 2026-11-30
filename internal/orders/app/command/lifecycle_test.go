@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -61,7 +62,7 @@ func sampleItem() command.QuotationLine {
 // newCreateQuote is the create handler over the fake catalogue, the default policy and a customer
 // standard of 30 days.
 func newCreateQuote(quotes quotation.Repository, numbers documentnumber.Allocator) command.CreateQuotationHandler {
-	return command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, quotationtest.NewFakeCatalog(), quotationtest.Policy{}, std30(), now, qID)
+	return command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, quotationtest.NewFakeCatalog(), quotationtest.Policy{}, quotationtest.SupplyStates{}, std30(), now, qID)
 }
 
 // newApproveQuote is the conversion handler with no approval requests, the default policy and
@@ -235,7 +236,7 @@ func TestCompensateOrderCancellation(t *testing.T) {
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1200,
 		}},
-		SubtotalPaise: 90000, TaxPaise: 10800, GrandTotalPaise: 100800,
+		Totals:   quotation.Totals{SubtotalPaise: 90000, Tax: gsttax.Split{CGST: 5400, SGST: 5400}, GrandTotalPaise: 100800},
 		IssuedAt: now(), IssuedByMembershipID: actor,
 	})
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
@@ -14,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 const (
@@ -32,7 +34,7 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no, LineItems: scopeItems(),
-		SubtotalPaise: 10000, TaxPaise: 1200, GrandTotalPaise: 11200, IssuedAt: issued, IssuedByMembershipID: scopeMe,
+		Totals: quotation.Totals{SubtotalPaise: 10000, Tax: gsttax.Split{CGST: 600, SGST: 600}, GrandTotalPaise: 11200}, IssuedAt: issued, IssuedByMembershipID: scopeMe,
 	})
 	require.NoError(t, err)
 	require.NoError(t, invoices.Add(t.Context(), inv))

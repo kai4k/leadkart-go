@@ -47,6 +47,8 @@ type CatalogPrice struct {
 	// DefaultSaleRatePaise is the product's list rate (PTR); 0 when the company has not set one.
 	DefaultSaleRatePaise int64
 	GstRateBps           int32
+	// HSN is the product's HSN code: the line carries it to the invoice.
+	HSN string
 }
 
 // ListRatePaise is the rate a discount is measured against: the sale rate, else the MRP.
@@ -114,6 +116,7 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 		DiscountBps:    bps,
 		UnitSalePaise:  sale,
 		GstRateBps:     price.GstRateBps,
+		HSN:            price.HSN,
 		RateOverridden: req.RatePaise != 0,
 	}
 	if price.MrpPaise > 0 && list > price.MrpPaise {

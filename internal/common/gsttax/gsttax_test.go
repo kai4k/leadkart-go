@@ -36,6 +36,35 @@ func TestCompute(t *testing.T) {
 	}
 }
 
+// ComputeHeads is Compute with the intra/inter-state question already answered: the sales side keeps
+// the two state codes on its documents and decides it once (an unknown side is a supply within the state).
+func TestComputeHeads(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		intrastate bool
+		taxable    int64
+		rate       int
+		want       gsttax.Split
+	}{
+		"within the state: each head on its own": {true, 3510, 100, gsttax.Split{CGST: 18, SGST: 18}},
+		"between states: one IGST head":          {false, 3510, 100, gsttax.Split{IGST: 35}},
+		"nil rate":                               {true, 100000, 0, gsttax.Split{}},
+	} {
+		got, err := gsttax.ComputeHeads(tc.intrastate, tc.taxable, tc.rate)
+		require.NoError(t, err, name)
+		require.Equal(t, tc.want, got, name)
+		if tc.intrastate {
+			same, err := gsttax.Compute("29", "29", tc.taxable, tc.rate)
+			require.NoError(t, err)
+			require.Equal(t, same, got, name+": the one rule")
+		}
+	}
+	_, err := gsttax.ComputeHeads(true, -1, 500)
+	require.ErrorIs(t, err, gsttax.ErrInvalid)
+	_, err = gsttax.ComputeHeads(false, 1, 2801)
+	require.ErrorIs(t, err, gsttax.ErrInvalid)
+}
+
 func TestComputeRefuses(t *testing.T) {
 	t.Parallel()
 	for name, call := range map[string]func() error{

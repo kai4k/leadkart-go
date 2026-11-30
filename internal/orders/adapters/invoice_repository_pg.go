@@ -170,6 +170,12 @@ func insertInvoiceParams(inv *invoice.Invoice) (db.InsertInvoiceParams, error) {
 		IssuedByMembershipID: pgconv.PgUUID(issuedBy),
 		TermsDays:            int32(inv.TermsDays()), //nolint:gosec // 0..365, validated by the aggregate
 		DueOn:                pgconv.PgDate(inv.DueOn()),
+		CompanyStateCode:     inv.TaxBasis().CompanyState,
+		PlaceOfSupply:        inv.TaxBasis().PlaceOfSupply,
+		CgstPaise:            inv.Totals().Tax.CGST,
+		SgstPaise:            inv.Totals().Tax.SGST,
+		IgstPaise:            inv.Totals().Tax.IGST,
+		RoundOffPaise:        inv.Totals().RoundOffPaise,
 	}, nil
 }
 
@@ -186,16 +192,17 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: rebuild invoice number: %w", err)
 	}
+	basis, totals := salesTax(row.CompanyStateCode, row.PlaceOfSupply, row.SubtotalPaise,
+		row.CgstPaise, row.SgstPaise, row.IgstPaise, row.RoundOffPaise, row.GrandTotalPaise)
 	return invoice.UnmarshalFromDB(invoice.Snapshot{
+		TaxBasis:             basis,
+		Totals:               totals,
 		ID:                   invoice.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:              order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
 		Number:               num,
 		LineItems:            items,
 		TaxLines:             taxLines,
-		SubtotalPaise:        row.SubtotalPaise,
-		TaxPaise:             row.TaxPaise,
-		GrandTotalPaise:      row.GrandTotalPaise,
 		IssuedAt:             pgconv.TimeFromPg(row.IssuedAt),
 		IssuedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.IssuedByMembershipID).String()),
 		TermsDays:            int(row.TermsDays),

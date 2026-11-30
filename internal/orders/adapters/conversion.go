@@ -30,7 +30,16 @@ type jsonLineItem struct {
 	DiscountBps    int32  `json:"discount_bps"`
 	UnitSalePaise  int64  `json:"unit_sale_paise"`
 	GstRateBps     int32  `json:"gst_rate_bps"`
+	HSN            string `json:"hsn,omitempty"`
 	RateOverridden bool   `json:"rate_overridden,omitempty"`
+}
+
+// jsonTaxBasis is a revision's place of supply (PUR-I26). A revision stored before it was kept has
+// none: a supply within the state, no round-off.
+type jsonTaxBasis struct {
+	CompanyState  string `json:"company_state_code"`
+	PlaceOfSupply string `json:"place_of_supply"`
+	RoundOff      bool   `json:"round_off"`
 }
 
 type jsonRevision struct {
@@ -39,6 +48,7 @@ type jsonRevision struct {
 	Note                string         `json:"note"`
 	RevisedAt           time.Time      `json:"revised_at"`
 	RevisedByMembership string         `json:"revised_by_membership"`
+	TaxBasis            jsonTaxBasis   `json:"tax_basis"`
 }
 
 type jsonTaxLine struct {
@@ -53,7 +63,7 @@ func lineItemToJSON(li quotation.LineItem) jsonLineItem {
 		ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 		Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 		ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
-		UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, RateOverridden: li.RateOverridden,
+		UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
 	}
 }
 
@@ -62,7 +72,7 @@ func lineItemFromJSON(j jsonLineItem) quotation.LineItem {
 		ProductID: j.ProductID, SKU: j.SKU, Description: j.Description,
 		Quantity: j.Quantity, UnitMrpPaise: j.UnitMrpPaise,
 		ListRatePaise: j.ListRatePaise, DiscountBps: j.DiscountBps,
-		UnitSalePaise: j.UnitSalePaise, GstRateBps: j.GstRateBps, RateOverridden: j.RateOverridden,
+		UnitSalePaise: j.UnitSalePaise, GstRateBps: j.GstRateBps, HSN: j.HSN, RateOverridden: j.RateOverridden,
 	}
 }
 
@@ -103,6 +113,7 @@ func marshalRevisions(revs []quotation.Revision) ([]byte, error) {
 		out[i] = jsonRevision{
 			Number: r.Number, Items: items, Note: r.Note,
 			RevisedAt: r.RevisedAt.UTC(), RevisedByMembership: r.RevisedByMembership.String(),
+			TaxBasis: jsonTaxBasis{CompanyState: r.TaxBasis.CompanyState, PlaceOfSupply: r.TaxBasis.PlaceOfSupply, RoundOff: r.TaxBasis.RoundOff},
 		}
 	}
 	b, err := json.Marshal(out)
@@ -129,6 +140,7 @@ func unmarshalRevisions(raw []byte) ([]quotation.Revision, error) {
 		out[i] = quotation.Revision{
 			Number: jr.Number, Items: items, Note: jr.Note,
 			RevisedAt: jr.RevisedAt.UTC(), RevisedByMembership: membership.ID(jr.RevisedByMembership),
+			TaxBasis: quotation.TaxBasis{CompanyState: jr.TaxBasis.CompanyState, PlaceOfSupply: jr.TaxBasis.PlaceOfSupply, RoundOff: jr.TaxBasis.RoundOff},
 		}
 	}
 	return out, nil

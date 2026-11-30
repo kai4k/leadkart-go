@@ -11226,7 +11226,8 @@ components:
         list_rate_paise: { type: integer, format: int64, minimum: 0 }
         discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999 }
         unit_sale_paise: { type: integer, format: int64, minimum: 1 }
-        gst_rate_bps:    { type: integer, format: int32, minimum: 0, maximum: 10000 }
+        gst_rate_bps:    { type: integer, format: int32, minimum: 0, maximum: 2800, description: 'From the product master. PUR-I26: a rate above 28% (the highest slab the tax rule knows) is refused when the quotation is priced (422 invalid).' }
+        hsn:             { type: string, example: '30049099', description: 'PUR-I26: the product''s HSN code from the product master, stamped when the line is priced. Absent on a line priced before it was kept.' }
         rate_overridden: { type: boolean, description: 'A quotation line whose sale rate a permitted member typed (`unit_rate_paise`); its `discount_bps` is measured from it. Absent otherwise.' }
 
     QuotationLineRequest:
@@ -11414,11 +11415,29 @@ components:
 
     QuotationDto:
       type: object
-      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
+      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
       properties:
-        subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (ADR 0061: GST per line, floored)' }
-        tax_paise:         { type: integer, format: int64 }
-        grand_total_paise: { type: integer, format: int64 }
+        subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (PUR-I26: GST by head, see `place_of_supply`)' }
+        tax_paise:         { type: integer, format: int64, description: 'cgst + sgst + igst' }
+        grand_total_paise: { type: integer, format: int64, description: 'subtotal + tax + round-off' }
+        place_of_supply:
+          type: string
+          pattern: '^([0-9]{2})?$'
+          example: '27'
+          description: |
+            PUR-I26: the GST of a quotation (its current revision), an order and an invoice, by head, and the states
+            it was worked out between. The quotation reads them when each revision is made; the order copies the
+            approved revision's and the invoice its order's, so the three print the same figures. `place_of_supply`
+            is the customer lead's state as a GST state code, else the company's own; `company_state_code` is the
+            first two digits of the company's GSTIN; either is "" when unknown. IGST when both are known and differ,
+            else CGST + SGST. Each head is worked out per line on its own and rounded half up to the paisa (the
+            purchase bill's rule). `round_off_paise` (-50..50) takes the total to the rupee when the company's
+            `invoice.round_off` is `nearest_rupee` (else 0).
+        company_state_code: { type: string, pattern: '^([0-9]{2})?$', example: '29' }
+        cgst_paise:         { type: integer, format: int64, minimum: 0 }
+        sgst_paise:         { type: integer, format: int64, minimum: 0 }
+        igst_paise:         { type: integer, format: int64, minimum: 0 }
+        round_off_paise:    { type: integer, format: int64, minimum: -50, maximum: 50 }
         id:               { type: string, format: uuid }
         tenant_id:        { type: string, format: uuid }
         number_display:   { type: string, example: 'QT-0935', description: 'LB-8: the company''s quotation number, gap-free, never reset' }
@@ -11853,7 +11872,7 @@ components:
 
     OrderDto:
       type: object
-      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
+      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
       properties:
         id:                    { type: string, format: uuid }
         tenant_id:             { type: string, format: uuid }
@@ -11867,6 +11886,12 @@ components:
         subtotal_paise:      { type: integer, format: int64 }
         tax_paise:           { type: integer, format: int64 }
         grand_total_paise:   { type: integer, format: int64 }
+        place_of_supply:     { type: string, pattern: '^([0-9]{2})?$', description: 'PUR-I26: frozen from the approved quotation revision (see QuotationDto.place_of_supply).' }
+        company_state_code:  { type: string, pattern: '^([0-9]{2})?$' }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        round_off_paise:     { type: integer, format: int64, minimum: -50, maximum: 50 }
         invoice_id:          { type: string, format: uuid }
         consignment_note_id: { type: string, format: uuid }
         confirmed_at:        { type: string, format: date-time }
@@ -12457,7 +12482,7 @@ components:
 
     InvoiceDto:
       type: object
-      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, issued_at]
+      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, issued_at]
       properties:
         id:                { type: string, format: uuid }
         order_id:          { type: string, format: uuid }
@@ -12466,6 +12491,12 @@ components:
         subtotal_paise:    { type: integer, format: int64 }
         tax_paise:         { type: integer, format: int64 }
         grand_total_paise: { type: integer, format: int64 }
+        place_of_supply:    { type: string, pattern: '^([0-9]{2})?$', description: 'PUR-I26: copied from the order (see QuotationDto.place_of_supply).' }
+        company_state_code: { type: string, pattern: '^([0-9]{2})?$' }
+        cgst_paise:         { type: integer, format: int64, minimum: 0 }
+        sgst_paise:         { type: integer, format: int64, minimum: 0 }
+        igst_paise:         { type: integer, format: int64, minimum: 0 }
+        round_off_paise:    { type: integer, format: int64, minimum: -50, maximum: 50 }
         issued_at:         { type: string, format: date-time }
 
     # ===== Notifications ===================================================

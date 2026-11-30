@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -113,6 +114,44 @@ func TestOrderRepository_RoundTripAndUpdate(t *testing.T) {
 	require.Equal(t, order.StateTokenPaid, got.State())
 }
 
+// PUR-I26: a quotation revision keeps its place of supply and its lines their HSN (the jsonb
+// revision), and the order made from it keeps the basis and the totals by head (columns).
+func TestSalesGST_BasisAndHeadsRoundTrip(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	quotes, orders := adapters.NewQuotationRepository(pool, tx), adapters.NewOrderRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	item := sampleLineItem()
+	item.HSN = "30049099"
+	basis := quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}
+
+	q, err := quotation.New(quotation.NewInput{NumberSeq: nextDocSeq(), ID: quotation.ID(uuid.NewString()), TenantID: tid,
+		CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()), InitialItems: []quotation.LineItem{item},
+		CreatedByMembershipID: actor, Now: nowUTC(), TaxBasis: basis})
+	require.NoError(t, err)
+	require.NoError(t, quotes.Add(ctx, q))
+	gotQ, err := quotes.GetByID(t.Context(), tid, q.ID())
+	require.NoError(t, err)
+	require.Equal(t, basis, gotQ.CurrentRevision().TaxBasis)
+	require.Equal(t, "30049099", gotQ.CurrentRevision().Items[0].HSN)
+
+	o, err := order.New(order.NewInput{NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid,
+		ApprovedQuotationID: q.ID(), CustomerLeadID: q.CustomerLeadID(), ConfirmedItems: []quotation.LineItem{item},
+		CreatedByMembershipID: actor, Now: nowUTC(), TaxBasis: basis})
+	require.NoError(t, err)
+	require.NoError(t, orders.Add(ctx, o))
+	gotO, err := orders.GetByID(t.Context(), tid, o.ID())
+	require.NoError(t, err)
+	require.Equal(t, o.Totals(), gotO.Totals())
+	require.Equal(t, "27", gotO.TaxBasis().PlaceOfSupply)
+	require.Equal(t, "29", gotO.TaxBasis().CompanyState)
+	require.Positive(t, gotO.Totals().Tax.IGST)
+	require.Zero(t, gotO.Totals().Tax.CGST+gotO.Totals().Tax.SGST)
+	require.Equal(t, "30049099", gotO.ConfirmedItems()[0].HSN)
+}
+
 // TestOrderRepository_CancelDrainsOutbox pins that Cancel persists + the
 // CancelledEvent drains to the shared outbox without error (the wire mapping
 // path), leaving the order terminal.
@@ -159,14 +198,15 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 		}
 		built, berr := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-			ID:                   invoice.ID(uuid.NewString()),
-			TenantID:             tid,
-			OrderID:              orderID,
-			Number:               num,
-			LineItems:            []quotation.LineItem{sampleLineItem()},
-			SubtotalPaise:        90000,
-			TaxPaise:             10800,
-			GrandTotalPaise:      100800,
+			ID:        invoice.ID(uuid.NewString()),
+			TenantID:  tid,
+			OrderID:   orderID,
+			Number:    num,
+			LineItems: []quotation.LineItem{sampleLineItem()},
+			// between states with a round-off line: every head and the place of supply round-trip
+			TaxBasis: quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
+			Totals: quotation.Totals{SubtotalPaise: 90010, Tax: gsttax.Split{IGST: 10801}, RoundOffPaise: -11,
+				GrandTotalPaise: 100800},
 			IssuedAt:             nowUTC(),
 			IssuedByMembershipID: actor,
 		})
@@ -183,6 +223,8 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	require.Equal(t, inv.ID(), got.ID())
 	require.Equal(t, int64(1), got.Number().Seq())
 	require.Equal(t, invoicenumber.KindInvoice, got.Number().Kind())
+	require.Equal(t, inv.Totals(), got.Totals(), "PUR-I26: the heads and the round-off are stored")
+	require.Equal(t, inv.TaxBasis(), got.TaxBasis(), "PUR-I26: the place of supply is stored")
 
 	// Second invoice for the same order is rejected.
 	dupErr := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -191,8 +233,8 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 		dup, berr := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, Number: num,
-			LineItems:     []quotation.LineItem{sampleLineItem()},
-			SubtotalPaise: 1, TaxPaise: 0, GrandTotalPaise: 1, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
+			LineItems: []quotation.LineItem{sampleLineItem()},
+			Totals:    quotation.Totals{SubtotalPaise: 1, GrandTotalPaise: 1}, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
 		})
 		require.NoError(t, berr)
 		return repo.Add(ctx, dup)

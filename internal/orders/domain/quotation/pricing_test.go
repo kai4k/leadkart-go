@@ -15,6 +15,17 @@ func catalogPrice() quotation.CatalogPrice {
 	}
 }
 
+// PUR-I26: the line's HSN and GST rate come from the product master with its price.
+func TestPriceLine_StampsHSNAndRateFromTheMaster(t *testing.T) {
+	t.Parallel()
+	p := catalogPrice()
+	p.HSN = "30049099"
+	li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 2}, p)
+	require.NoError(t, err)
+	require.Equal(t, "30049099", li.HSN)
+	require.Equal(t, int32(1200), li.GstRateBps)
+}
+
 // TestPriceLine: every money figure of a line comes from the product master; the caller's only say is
 // the quantity and the discount off the list rate.
 func TestPriceLine(t *testing.T) {

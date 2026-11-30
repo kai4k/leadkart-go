@@ -59,8 +59,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		inv, err := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: o.ID(), Number: num,
-			LineItems: o.ConfirmedItems(), SubtotalPaise: o.SubtotalPaise(),
-			TaxPaise: o.TaxPaise(), GrandTotalPaise: o.GrandTotalPaise(),
+			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
 			IssuedAt: nowUTC(), IssuedByMembershipID: actor,
 		})
 		if err != nil {

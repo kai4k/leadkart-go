@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -46,9 +47,8 @@ func sampleNewInput(t *testing.T) invoice.NewInput {
 			TaxableValuePaise: 650000,
 			TaxAmountPaise:    78000,
 		}},
-		SubtotalPaise:        650000,
-		TaxPaise:             78000,
-		GrandTotalPaise:      728000,
+		TaxBasis:             quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"},
+		Totals:               quotation.Totals{SubtotalPaise: 650000, Tax: gsttax.Split{CGST: 39000, SGST: 39000}, GrandTotalPaise: 728000},
 		IssuedAt:             fixedNow(),
 		IssuedByMembershipID: membership.ID(ids.NewV7().String()),
 		TermsDays:            30,
@@ -90,11 +90,21 @@ func TestInvoice_New_RejectsInvalid(t *testing.T) {
 			in.Number = invoicenumber.MustNew(invoicenumber.KindCreditNote, "2026-27", 1)
 		}},
 		{"empty items", func(in *invoice.NewInput) { in.LineItems = nil }},
-		{"grand != subtotal+tax", func(in *invoice.NewInput) { in.GrandTotalPaise = 999999 }},
+		{"grand != subtotal+tax", func(in *invoice.NewInput) { in.Totals.GrandTotalPaise = 999999 }},
 		{"negative subtotal", func(in *invoice.NewInput) {
-			in.SubtotalPaise = -1
-			in.GrandTotalPaise = -1 + in.TaxPaise
+			in.Totals.SubtotalPaise = -1
+			in.Totals.GrandTotalPaise = -1 + in.Totals.TaxPaise()
 		}},
+		// PUR-I26: the heads follow the place of supply, the round-off stays within half a rupee
+		{"IGST within the state", func(in *invoice.NewInput) {
+			in.Totals.Tax = gsttax.Split{IGST: 78000}
+		}},
+		{"CGST between states", func(in *invoice.NewInput) { in.TaxBasis.PlaceOfSupply = "27" }},
+		{"round-off over half a rupee", func(in *invoice.NewInput) {
+			in.Totals.RoundOffPaise, in.Totals.GrandTotalPaise = 51, 728051
+		}},
+		{"grand without the round-off", func(in *invoice.NewInput) { in.Totals.RoundOffPaise = 20 }},
+		{"bad place of supply", func(in *invoice.NewInput) { in.TaxBasis.PlaceOfSupply = "K" }},
 		{"zero issued at", func(in *invoice.NewInput) { in.IssuedAt = time.Time{} }},
 		{"zero issuer", func(in *invoice.NewInput) { in.IssuedByMembershipID = "" }},
 		{"negative terms", func(in *invoice.NewInput) { in.TermsDays = -1 }},
@@ -126,9 +136,8 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 		Number:               original.Number(),
 		LineItems:            original.LineItems(),
 		TaxLines:             original.TaxLines(),
-		SubtotalPaise:        original.SubtotalPaise(),
-		TaxPaise:             original.TaxPaise(),
-		GrandTotalPaise:      original.GrandTotalPaise(),
+		TaxBasis:             original.TaxBasis(),
+		Totals:               original.Totals(),
 		IssuedAt:             original.IssuedAt(),
 		IssuedByMembershipID: original.IssuedByMembershipID(),
 		TermsDays:            original.TermsDays(),
@@ -143,5 +152,23 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 	}
 	if len(hydrated.LineItems()) != len(original.LineItems()) {
 		t.Errorf("line items count mismatch")
+	}
+	if hydrated.Totals() != original.Totals() || hydrated.TaxBasis() != original.TaxBasis() {
+		t.Errorf("totals or place of supply lost on the roundtrip")
+	}
+}
+
+// PUR-I26: a rounded invoice owes subtotal + heads + round-off.
+func TestInvoice_New_RoundOffInTheGrandTotal(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}
+	in.Totals = quotation.Totals{SubtotalPaise: 3510, Tax: gsttax.Split{IGST: 35}, RoundOffPaise: -45, GrandTotalPaise: 3500}
+	inv, err := invoice.New(in)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if inv.GrandTotalPaise() != 3500 || inv.TaxPaise() != 35 || inv.TaxBasis().PlaceOfSupply != "27" {
+		t.Errorf("got grand %d tax %d basis %+v", inv.GrandTotalPaise(), inv.TaxPaise(), inv.TaxBasis())
 	}
 }

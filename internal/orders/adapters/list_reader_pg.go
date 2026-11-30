@@ -164,7 +164,11 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 			if herr != nil {
 				return herr
 			}
-			out = append(out, query.QuotationViewOf(agg))
+			v, verr := query.QuotationViewOf(agg)
+			if verr != nil {
+				return verr
+			}
+			out = append(out, v)
 		}
 		return nil
 	})

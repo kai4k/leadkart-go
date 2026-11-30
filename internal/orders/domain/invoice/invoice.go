@@ -71,9 +71,8 @@ type Invoice struct {
 	number               invoicenumber.Number
 	lineItems            []quotation.LineItem
 	taxLines             []TaxLine
-	subtotalPaise        int64
-	taxPaise             int64
-	grandTotalPaise      int64
+	taxBasis             quotation.TaxBasis
+	totals               quotation.Totals
 	issuedAt             time.Time
 	issuedByMembershipID membership.ID
 	termsDays            int
@@ -86,15 +85,16 @@ const MaxTermsDays = 365
 // NewInput carries all fields for [New]. Assembled by the command handler
 // after allocating the Number via [invoicenumber.Allocator].
 type NewInput struct {
-	ID                   ID
-	TenantID             tenant.ID
-	OrderID              order.ID
-	Number               invoicenumber.Number
-	LineItems            []quotation.LineItem
-	TaxLines             []TaxLine
-	SubtotalPaise        int64
-	TaxPaise             int64
-	GrandTotalPaise      int64
+	ID        ID
+	TenantID  tenant.ID
+	OrderID   order.ID
+	Number    invoicenumber.Number
+	LineItems []quotation.LineItem
+	TaxLines  []TaxLine
+	// TaxBasis and Totals are the order's (order.Order.TaxBasis / Totals): the invoice prints what
+	// the order was made for, by head, with its place of supply.
+	TaxBasis             quotation.TaxBasis
+	Totals               quotation.Totals
 	IssuedAt             time.Time
 	IssuedByMembershipID membership.ID
 	// TermsDays is the credit terms the invoice was issued on; DueOn is the printed due date
@@ -102,6 +102,35 @@ type NewInput struct {
 	// once and never change.
 	TermsDays int
 	DueOn     time.Time
+}
+
+// maxRoundOffPaise bounds a round-off line: a total rounded to the nearest rupee moves by at most 50 paise.
+const maxRoundOffPaise = 50
+
+// checkTotals enforces the money shape of a tax invoice: non-negative amounts, the heads the place of
+// supply allows (IGST between states, CGST + SGST within one), a round-off within half a rupee, and
+// grand total = subtotal + tax + round-off.
+func checkTotals(t quotation.Totals, b quotation.TaxBasis) error {
+	if err := b.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if t.SubtotalPaise < 0 || t.Tax.CGST < 0 || t.Tax.SGST < 0 || t.Tax.IGST < 0 || t.GrandTotalPaise < 0 {
+		return fmt.Errorf("%w: amounts must be >= 0", ErrInvalid)
+	}
+	if b.Interstate() && t.Tax.CGST+t.Tax.SGST != 0 {
+		return fmt.Errorf("%w: a supply between states carries IGST only", ErrInvalid)
+	}
+	if !b.Interstate() && t.Tax.IGST != 0 {
+		return fmt.Errorf("%w: a supply within the state carries CGST and SGST only", ErrInvalid)
+	}
+	if t.RoundOffPaise < -maxRoundOffPaise || t.RoundOffPaise > maxRoundOffPaise {
+		return fmt.Errorf("%w: round_off_paise must be within ±%d", ErrInvalid, maxRoundOffPaise)
+	}
+	if t.GrandTotalPaise != t.SubtotalPaise+t.TaxPaise()+t.RoundOffPaise {
+		return fmt.Errorf("%w: grand_total_paise (%d) must equal subtotal (%d) + tax (%d) + round-off (%d)",
+			ErrInvalid, t.GrandTotalPaise, t.SubtotalPaise, t.TaxPaise(), t.RoundOffPaise)
+	}
+	return nil
 }
 
 // New constructs an Invoice. Validates every invariant.
@@ -135,18 +164,8 @@ func New(in NewInput) (*Invoice, error) {
 			return nil, fmt.Errorf("%w: tax_line[%d]: %w", ErrInvalid, i, err)
 		}
 	}
-	if in.SubtotalPaise < 0 {
-		return nil, fmt.Errorf("%w: subtotal_paise must be >= 0", ErrInvalid)
-	}
-	if in.TaxPaise < 0 {
-		return nil, fmt.Errorf("%w: tax_paise must be >= 0", ErrInvalid)
-	}
-	if in.GrandTotalPaise < 0 {
-		return nil, fmt.Errorf("%w: grand_total_paise must be >= 0", ErrInvalid)
-	}
-	if in.GrandTotalPaise != in.SubtotalPaise+in.TaxPaise {
-		return nil, fmt.Errorf("%w: grand_total_paise (%d) must equal subtotal (%d) + tax (%d)",
-			ErrInvalid, in.GrandTotalPaise, in.SubtotalPaise, in.TaxPaise)
+	if err := checkTotals(in.Totals, in.TaxBasis); err != nil {
+		return nil, err
 	}
 	if in.IssuedAt.IsZero() {
 		return nil, fmt.Errorf("%w: issued_at required", ErrInvalid)
@@ -173,9 +192,8 @@ func New(in NewInput) (*Invoice, error) {
 		number:               in.Number,
 		lineItems:            items,
 		taxLines:             taxes,
-		subtotalPaise:        in.SubtotalPaise,
-		taxPaise:             in.TaxPaise,
-		grandTotalPaise:      in.GrandTotalPaise,
+		taxBasis:             in.TaxBasis,
+		totals:               in.Totals,
 		issuedAt:             in.IssuedAt,
 		issuedByMembershipID: in.IssuedByMembershipID,
 		termsDays:            in.TermsDays,
@@ -191,9 +209,8 @@ type Snapshot struct {
 	Number               invoicenumber.Number
 	LineItems            []quotation.LineItem
 	TaxLines             []TaxLine
-	SubtotalPaise        int64
-	TaxPaise             int64
-	GrandTotalPaise      int64
+	TaxBasis             quotation.TaxBasis
+	Totals               quotation.Totals
 	IssuedAt             time.Time
 	IssuedByMembershipID membership.ID
 	TermsDays            int
@@ -213,9 +230,8 @@ func UnmarshalFromDB(s Snapshot) *Invoice {
 		number:               s.Number,
 		lineItems:            items,
 		taxLines:             taxes,
-		subtotalPaise:        s.SubtotalPaise,
-		taxPaise:             s.TaxPaise,
-		grandTotalPaise:      s.GrandTotalPaise,
+		taxBasis:             s.TaxBasis,
+		totals:               s.Totals,
 		issuedAt:             s.IssuedAt,
 		issuedByMembershipID: s.IssuedByMembershipID,
 		termsDays:            s.TermsDays,
@@ -250,13 +266,19 @@ func (inv *Invoice) TaxLines() []TaxLine {
 }
 
 // SubtotalPaise returns the sum of taxable values in paise.
-func (inv *Invoice) SubtotalPaise() int64 { return inv.subtotalPaise }
+func (inv *Invoice) SubtotalPaise() int64 { return inv.totals.SubtotalPaise }
 
-// TaxPaise returns the total tax in paise.
-func (inv *Invoice) TaxPaise() int64 { return inv.taxPaise }
+// TaxPaise returns the total tax in paise, all heads.
+func (inv *Invoice) TaxPaise() int64 { return inv.totals.TaxPaise() }
 
-// GrandTotalPaise returns subtotal + tax in paise.
-func (inv *Invoice) GrandTotalPaise() int64 { return inv.grandTotalPaise }
+// GrandTotalPaise returns subtotal + tax + round-off in paise.
+func (inv *Invoice) GrandTotalPaise() int64 { return inv.totals.GrandTotalPaise }
+
+// Totals returns the invoice's money by head.
+func (inv *Invoice) Totals() quotation.Totals { return inv.totals }
+
+// TaxBasis returns the place of supply and company state the invoice was issued on.
+func (inv *Invoice) TaxBasis() quotation.TaxBasis { return inv.taxBasis }
 
 // IssuedAt returns the issue timestamp.
 func (inv *Invoice) IssuedAt() time.Time { return inv.issuedAt }

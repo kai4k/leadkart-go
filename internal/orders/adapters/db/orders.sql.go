@@ -18,7 +18,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -54,6 +55,12 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.CreditOverrideByMembershipID,
 		&i.CreditOverrideReason,
 		&i.CreditOverrideAt,
+		&i.CompanyStateCode,
+		&i.PlaceOfSupply,
+		&i.CgstPaise,
+		&i.SgstPaise,
+		&i.IgstPaise,
+		&i.RoundOffPaise,
 	)
 	return i, err
 }
@@ -65,7 +72,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE
@@ -104,6 +112,12 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.CreditOverrideByMembershipID,
 		&i.CreditOverrideReason,
 		&i.CreditOverrideAt,
+		&i.CompanyStateCode,
+		&i.PlaceOfSupply,
+		&i.CgstPaise,
+		&i.SgstPaise,
+		&i.IgstPaise,
+		&i.RoundOffPaise,
 	)
 	return i, err
 }
@@ -115,7 +129,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -165,6 +180,12 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.CreditOverrideByMembershipID,
 			&i.CreditOverrideReason,
 			&i.CreditOverrideAt,
+			&i.CompanyStateCode,
+			&i.PlaceOfSupply,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
 		); err != nil {
 			return nil, err
 		}
@@ -184,14 +205,16 @@ INSERT INTO orders.orders (
     invoice_id, consignment_note_id,
     confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
     completed_at, cancelled_at, cancellation_reason,
-    created_at, created_by_membership_id, number_seq, seller_membership_id
+    created_at, created_by_membership_id, number_seq, seller_membership_id,
+    company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16,
     $17, $18, $19,
-    $20, $21, $22, $23
+    $20, $21, $22, $23,
+    $24, $25, $26, $27, $28, $29
 )
 `
 
@@ -219,6 +242,12 @@ type InsertOrderParams struct {
 	CreatedByMembershipID pgtype.UUID
 	NumberSeq             int64
 	SellerMembershipID    pgtype.UUID
+	CompanyStateCode      string
+	PlaceOfSupply         string
+	CgstPaise             int64
+	SgstPaise             int64
+	IgstPaise             int64
+	RoundOffPaise         int64
 }
 
 // Orders module — Order queries (ADR 0063). Tenant scoping via RLS.
@@ -247,6 +276,12 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 		arg.CreatedByMembershipID,
 		arg.NumberSeq,
 		arg.SellerMembershipID,
+		arg.CompanyStateCode,
+		arg.PlaceOfSupply,
+		arg.CgstPaise,
+		arg.SgstPaise,
+		arg.IgstPaise,
+		arg.RoundOffPaise,
 	)
 	return err
 }
@@ -297,7 +332,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -375,6 +411,12 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.CreditOverrideByMembershipID,
 			&i.CreditOverrideReason,
 			&i.CreditOverrideAt,
+			&i.CompanyStateCode,
+			&i.PlaceOfSupply,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
 		); err != nil {
 			return nil, err
 		}

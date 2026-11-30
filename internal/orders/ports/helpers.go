@@ -452,10 +452,17 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, RateOverridden: li.RateOverridden,
+			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
 		}
 	}
 	return out
+}
+
+func salesTaxToDto(v query.TaxView) SalesTaxDto {
+	return SalesTaxDto{
+		PlaceOfSupply: v.PlaceOfSupply, CompanyStateCode: v.CompanyState,
+		CGSTPaise: v.CGSTPaise, SGSTPaise: v.SGSTPaise, IGSTPaise: v.IGSTPaise, RoundOffPaise: v.RoundOffPaise,
+	}
 }
 
 func approvalToDto(v query.ApprovalView) ApprovalDto {
@@ -474,7 +481,7 @@ func quotationToDto(v query.QuotationView) QuotationDto {
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, CustomerLeadID: v.CustomerLeadID,
 		CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164, State: v.State,
 		RevisionNumber: v.RevisionNumber, Items: viewItemsToDto(v.Items),
-		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise,
+		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
 		RejectionReason: v.RejectionReason, CreatedAt: v.CreatedAt, CreditTermsDays: v.CreditTermsDays,
 	}
 }
@@ -489,7 +496,7 @@ func orderToDto(v query.OrderView) OrderDto {
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, ApprovedQuotationID: v.ApprovedQuotationID,
 		CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
 		State: v.State, Items: viewItemsToDto(v.Items),
-		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise,
+		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
 		InvoiceID: v.InvoiceID, ConsignmentNoteID: v.ConsignmentNoteID,
 		ConfirmedAt: v.ConfirmedAt, PackedAt: v.PackedAt, InvoicedAt: v.InvoicedAt,
 		DispatchedAt: v.DispatchedAt, DeliveredAt: v.DeliveredAt, CompletedAt: v.CompletedAt,
@@ -500,7 +507,8 @@ func orderToDto(v query.OrderView) OrderDto {
 func invoiceToDto(v query.InvoiceView) InvoiceDto {
 	return InvoiceDto{
 		ID: v.ID, OrderID: v.OrderID, NumberDisplay: v.NumberDisplay, Items: viewItemsToDto(v.Items),
-		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, IssuedAt: v.IssuedAt,
+		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
+		IssuedAt: v.IssuedAt,
 	}
 }
 

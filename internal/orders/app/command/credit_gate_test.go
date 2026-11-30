@@ -257,8 +257,8 @@ func TestQuotation_LongTermsNeedCreditManageAtTheQuotation(t *testing.T) {
 	standard := command.NewStandardTerms(accounts, creditOff())
 	quotes := quotationtest.NewFakeRepository()
 	catalog, policy := quotationtest.NewFakeCatalog(), quotationtest.Policy{}
-	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, policy, standard, now, qID)
-	revise := command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, policy, standard, now)
+	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, policy, quotationtest.SupplyStates{}, standard, now, qID)
+	revise := command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, policy, quotationtest.SupplyStates{}, standard, now)
 	quote := func(terms *int, canManage bool) (quotation.ID, error) {
 		return create.Handle(ctx, command.CreateQuotationCommand{
 			TenantID: tid, CustomerLeadID: lead, Items: []command.QuotationLine{sampleItem()}, CreatedByMembershipID: actor,

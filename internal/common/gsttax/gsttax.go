@@ -73,13 +73,20 @@ func Compute(supplierState, recipientState string, taxablePaise int64, rateBps i
 	if err := checkStates(supplierState, recipientState); err != nil {
 		return Split{}, err
 	}
+	return ComputeHeads(Intrastate(supplierState, recipientState), taxablePaise, rateBps)
+}
+
+// ComputeHeads is [Compute] once the place of supply has been judged: CGST + SGST when intrastate,
+// IGST otherwise. The sales documents keep the two state codes and judge it themselves (a side whose
+// state is not known is taxed as a supply within the state).
+func ComputeHeads(intrastate bool, taxablePaise int64, rateBps int) (Split, error) {
 	if err := checkAmount(taxablePaise); err != nil {
 		return Split{}, err
 	}
 	if err := checkRate(rateBps); err != nil {
 		return Split{}, err
 	}
-	if !Intrastate(supplierState, recipientState) {
+	if !intrastate {
 		return Split{IGST: halfUp(taxablePaise*int64(rateBps), 10000)}, nil
 	}
 	// each head at half the rate, on its own: taxable × (rate/2) / 10000 = taxable × rate / 20000

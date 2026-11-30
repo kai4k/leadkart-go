@@ -788,6 +788,14 @@ The person sign-in sections were 4ab to 4ae on their branch; they are **4ac to 4
 | Document numbers | `WO-` (write-offs) and `DS-` (deposit slips) both allocate (same migration). | Nothing. |
 | Role seeds | Each role holds the union of the branches' grants (Senior Manager: targets, discounts, purchase view; Sales Manager and Team Lead: targets, discounts; Accounts Manager: write-offs, credit, cheques, purchase accounts and the bill checker; Accounts Executive: write-off posting, cheque reconcile, purchase accounts). | The web's persona pins follow the seeds. |
 
+## 5i. Backlog follow-ups (branch `feat/backlog-followups`, after 5h; 2026-11-30)
+
+| Where | What changed | Web must do |
+|---|---|---|
+| `api/openapi.yaml` | Two flow-mapping descriptions with an unquoted comma (`PurchaseDebitNote.amount_paise`, `PurchaseChallanReceiptLine.qty_lost`) parsed as an extra key with a null value, which aborted Spectral (`task ci:openapi`). Quoted; no schema change. | Nothing (a regeneration shows no diff from it). |
+| Sales GST (PUR-I26): `QuotationDto`, `OrderDto`, `InvoiceDto` | Each gains **required** `place_of_supply`, `company_state_code` (GST state codes, `""` when unknown), `cgst_paise`, `sgst_paise`, `igst_paise`, `round_off_paise`. The tax is worked out per line by head with the purchase bill's rule (`common/gsttax`: each head rounded half up; IGST when the two states are known and differ, else CGST + SGST), so a figure can move by a paisa against the old per-line floor. `tax_paise` = cgst + sgst + igst; `grand_total_paise` = subtotal + tax + round-off. The place of supply is the customer lead's state (its `state` text read as a GST code, a two-letter code or a state name), else the company's own state (its GSTIN); it is read when each quotation revision is made, copied onto the order at conversion and onto the invoice at issue, and never changes after. The round-off follows the company's `invoice.round_off` (`nearest_rupee`: -50..50 paise; `none`: 0), read with the revision. | Print the heads (CGST/SGST or IGST) and the round-off line from Go's figures on the quotation, order and invoice; show the place of supply (state name from the code). Do not add lines up in the browser except as the editor's live preview. |
+| `OrderLineItemDto` (quotation, order and invoice lines) | Gains `hsn` (the product's HSN code from the product master, stamped when the line is priced; absent on a line priced before). `gst_rate_bps` is at most 2800: a product above 28% is refused when the quotation is priced (422 `invalid`). | Show the HSN on the line and the printed invoice. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

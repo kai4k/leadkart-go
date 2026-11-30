@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -53,6 +54,31 @@ func sampleNewInput(t *testing.T) order.NewInput {
 		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
 	}
+}
+
+// PUR-I26: the order is taxed on the basis its quotation revision froze, by head, and keeps it.
+func TestOrder_New_TaxesOnTheQuotationsBasis(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.ConfirmedItems = []quotation.LineItem{{ProductID: "p1", SKU: "A", Quantity: 1, UnitSalePaise: 3510, GstRateBps: 100}}
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}
+	o, err := order.New(in)
+	require.NoError(t, err)
+	require.Equal(t, in.TaxBasis, o.TaxBasis())
+	// 35.10 + IGST 0.35 = 35.45, rounded to ₹35 with a -0.45 round-off
+	want := quotation.Totals{SubtotalPaise: 3510, Tax: gsttax.Split{IGST: 35}, RoundOffPaise: -45, GrandTotalPaise: 3500}
+	require.Equal(t, want, o.Totals())
+	require.Equal(t, int64(35), o.TaxPaise())
+	require.Equal(t, int64(3500), o.GrandTotalPaise())
+
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"}
+	o, err = order.New(in)
+	require.NoError(t, err)
+	require.Equal(t, gsttax.Split{CGST: 18, SGST: 18}, o.Totals().Tax)
+
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "KA"}
+	_, err = order.New(in)
+	require.ErrorIs(t, err, order.ErrInvalid)
 }
 
 func TestOrder_New_ComputesTotals(t *testing.T) {
@@ -321,9 +347,8 @@ func TestOrder_UnmarshalFromDB_DoesNotEmit(t *testing.T) {
 		CustomerLeadID:        original.CustomerLeadID(),
 		State:                 order.StateConfirmed,
 		ConfirmedItems:        original.ConfirmedItems(),
-		SubtotalPaise:         original.SubtotalPaise(),
-		TaxPaise:              original.TaxPaise(),
-		GrandTotalPaise:       original.GrandTotalPaise(),
+		TaxBasis:              original.TaxBasis(),
+		Totals:                original.Totals(),
 		CreatedAt:             original.CreatedAt(),
 		CreatedByMembershipID: original.CreatedByMembershipID(),
 	}

@@ -107,9 +107,8 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 				OrderID:              o.ID(),
 				Number:               num,
 				LineItems:            o.ConfirmedItems(),
-				SubtotalPaise:        o.SubtotalPaise(),
-				TaxPaise:             o.TaxPaise(),
-				GrandTotalPaise:      o.GrandTotalPaise(),
+				TaxBasis:             o.TaxBasis(),
+				Totals:               o.Totals(),
 				IssuedAt:             now,
 				IssuedByMembershipID: cmd.IssuedByMembership,
 			})

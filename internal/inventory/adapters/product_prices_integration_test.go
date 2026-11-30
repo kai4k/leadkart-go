@@ -62,6 +62,7 @@ func TestProductPrices_TheLowestMRPOfWhatCanShip(t *testing.T) {
 	require.Equal(t, int64(9500), p.DefaultSaleRatePaise)
 	require.True(t, p.Active)
 	require.Equal(t, int32(1200), p.GstRateBps)
+	require.Equal(t, "3004", p.HSN, "PUR-I26: the sales line carries the product's HSN")
 	require.Zero(t, got[byID[bare.String()]].MrpPaise, "no batch that can ship: no MRP")
 	require.False(t, got[byID[inactive.String()]].Active)
 }

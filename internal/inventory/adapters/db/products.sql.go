@@ -306,7 +306,7 @@ func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) er
 
 const listProductPrices = `-- name: ListProductPrices :many
 SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
-       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise
+       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise, p.hsn_code
 FROM   inventory.products p
 LEFT   JOIN LATERAL (
            SELECT min(sb.mrp_paise) AS mrp_paise
@@ -334,6 +334,7 @@ type ListProductPricesRow struct {
 	GstRateBps           int32
 	DefaultSaleRatePaise int64
 	MrpPaise             int64
+	HsnCode              string
 }
 
 // What the product master says each product sells for, for Orders' quotation pricing (price
@@ -361,6 +362,7 @@ func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesPa
 			&i.GstRateBps,
 			&i.DefaultSaleRatePaise,
 			&i.MrpPaise,
+			&i.HsnCode,
 		); err != nil {
 			return nil, err
 		}

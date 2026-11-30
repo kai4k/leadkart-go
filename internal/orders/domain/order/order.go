@@ -68,9 +68,10 @@ type Order struct {
 	customerLeadID      quotation.CustomerLeadID
 	state               State
 	confirmedItems      []quotation.LineItem // frozen snapshot from quotation tip on approval
-	subtotalPaise       int64
-	taxPaise            int64
-	grandTotalPaise     int64
+	// taxBasis is the quotation revision's place of supply, company state and round-off rule, frozen
+	// with the items; totals are worked out on it once, at creation (quotation.ComputeTotals).
+	taxBasis quotation.TaxBasis
+	totals   quotation.Totals
 
 	// Optional linkage IDs populated by downstream mutators.
 	invoiceID         string // set when state >= invoiced
@@ -155,6 +156,8 @@ type NewInput struct {
 	Now                time.Time
 	// NumberSeq is the allocated sales-order number (documentnumber.Allocator), positive.
 	NumberSeq int64
+	// TaxBasis is the approved revision's basis (quotation.Revision.TaxBasis), copied and frozen.
+	TaxBasis quotation.TaxBasis
 }
 
 // New constructs an Order in state quotation_approved. Sole entry point — an
@@ -192,7 +195,13 @@ func New(in NewInput) (*Order, error) {
 
 	itemsCopy := make([]quotation.LineItem, len(in.ConfirmedItems))
 	copy(itemsCopy, in.ConfirmedItems)
-	subtotal, tax, grand := quotation.Totals(itemsCopy)
+	if err := in.TaxBasis.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	totals, err := quotation.ComputeTotals(itemsCopy, in.TaxBasis)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	seller := in.SellerMembershipID
 	if seller == "" {
 		seller = in.CreatedByMembershipID
@@ -205,9 +214,8 @@ func New(in NewInput) (*Order, error) {
 		customerLeadID:        in.CustomerLeadID,
 		state:                 StateQuotationApproved,
 		confirmedItems:        itemsCopy,
-		subtotalPaise:         subtotal,
-		taxPaise:              tax,
-		grandTotalPaise:       grand,
+		taxBasis:              in.TaxBasis,
+		totals:                totals,
 		createdAt:             in.Now,
 		createdByMembershipID: in.CreatedByMembershipID,
 		sellerMembershipID:    seller,
@@ -218,7 +226,7 @@ func New(in NewInput) (*Order, error) {
 		TenantID:              o.tenantID,
 		ApprovedQuotationID:   o.approvedQuotationID,
 		CustomerLeadID:        o.customerLeadID,
-		GrandTotalPaise:       o.grandTotalPaise,
+		GrandTotalPaise:       o.totals.GrandTotalPaise,
 		CreatedAt:             o.createdAt,
 		CreatedByMembershipID: o.createdByMembershipID,
 	})
@@ -233,9 +241,8 @@ type Snapshot struct {
 	CustomerLeadID        quotation.CustomerLeadID
 	State                 State
 	ConfirmedItems        []quotation.LineItem
-	SubtotalPaise         int64
-	TaxPaise              int64
-	GrandTotalPaise       int64
+	TaxBasis              quotation.TaxBasis
+	Totals                quotation.Totals
 	InvoiceID             string
 	ConsignmentNoteID     string
 	ConfirmedAt           *time.Time
@@ -267,9 +274,8 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		customerLeadID:        s.CustomerLeadID,
 		state:                 s.State,
 		confirmedItems:        items,
-		subtotalPaise:         s.SubtotalPaise,
-		taxPaise:              s.TaxPaise,
-		grandTotalPaise:       s.GrandTotalPaise,
+		taxBasis:              s.TaxBasis,
+		totals:                s.Totals,
 		invoiceID:             s.InvoiceID,
 		consignmentNoteID:     s.ConsignmentNoteID,
 		confirmedAt:           s.ConfirmedAt,
@@ -319,13 +325,19 @@ func (o *Order) ConfirmedItems() []quotation.LineItem {
 }
 
 // SubtotalPaise returns the sum-of-line-subtotals.
-func (o *Order) SubtotalPaise() int64 { return o.subtotalPaise }
+func (o *Order) SubtotalPaise() int64 { return o.totals.SubtotalPaise }
 
-// TaxPaise returns the sum-of-line-taxes.
-func (o *Order) TaxPaise() int64 { return o.taxPaise }
+// TaxPaise returns the GST, all heads.
+func (o *Order) TaxPaise() int64 { return o.totals.TaxPaise() }
 
-// GrandTotalPaise returns subtotal + tax.
-func (o *Order) GrandTotalPaise() int64 { return o.grandTotalPaise }
+// GrandTotalPaise returns subtotal + tax + round-off.
+func (o *Order) GrandTotalPaise() int64 { return o.totals.GrandTotalPaise }
+
+// Totals returns the order's money by head, worked out at creation.
+func (o *Order) Totals() quotation.Totals { return o.totals }
+
+// TaxBasis returns the place of supply, company state and round-off rule the order is taxed on.
+func (o *Order) TaxBasis() quotation.TaxBasis { return o.taxBasis }
 
 // InvoiceID returns the linked invoice ID once state >= invoiced;
 // empty string otherwise.

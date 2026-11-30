@@ -70,6 +70,7 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 			out = append(out, query.ProductPrice{
 				ProductID: uuid.UUID(row.ID.Bytes).String(), SKU: row.Sku, Name: row.Name, Active: row.IsActive,
 				MrpPaise: row.MrpPaise, DefaultSaleRatePaise: row.DefaultSaleRatePaise, GstRateBps: row.GstRateBps,
+				HSN: row.HsnCode,
 			})
 		}
 		return nil

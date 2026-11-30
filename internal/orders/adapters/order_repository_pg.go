@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -221,7 +222,20 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 		CreatedByMembershipID: pgconv.PgUUID(createdBy),
 		NumberSeq:             o.NumberSeq(),
 		SellerMembershipID:    pgconv.PgUUID(seller),
+		CompanyStateCode:      o.TaxBasis().CompanyState,
+		PlaceOfSupply:         o.TaxBasis().PlaceOfSupply,
+		CgstPaise:             o.Totals().Tax.CGST,
+		SgstPaise:             o.Totals().Tax.SGST,
+		IgstPaise:             o.Totals().Tax.IGST,
+		RoundOffPaise:         o.Totals().RoundOffPaise,
 	}, nil
+}
+
+// salesTax rebuilds a stored document's basis and totals. The round-off rule is not stored on the
+// order or the invoice (only its result is): it mattered once, when the totals were worked out.
+func salesTax(companyState, placeOfSupply string, subtotal, cgst, sgst, igst, roundOff, grand int64) (quotation.TaxBasis, quotation.Totals) {
+	return quotation.TaxBasis{CompanyState: companyState, PlaceOfSupply: placeOfSupply, RoundOff: roundOff != 0},
+		quotation.Totals{SubtotalPaise: subtotal, Tax: gsttax.Split{CGST: cgst, SGST: sgst, IGST: igst}, RoundOffPaise: roundOff, GrandTotalPaise: grand}
 }
 
 func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
@@ -295,16 +309,17 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 	if err != nil {
 		return nil, err
 	}
+	basis, totals := salesTax(row.CompanyStateCode, row.PlaceOfSupply, row.SubtotalPaise,
+		row.CgstPaise, row.SgstPaise, row.IgstPaise, row.RoundOffPaise, row.GrandTotalPaise)
 	return order.UnmarshalFromDB(order.Snapshot{
+		TaxBasis:              basis,
+		Totals:                totals,
 		ID:                    order.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:              tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		ApprovedQuotationID:   quotation.ID(pgconv.UUIDFromPg(row.ApprovedQuotationID).String()),
 		CustomerLeadID:        quotation.CustomerLeadID(pgconv.UUIDFromPg(row.CustomerLeadID).String()),
 		State:                 order.State(row.State),
 		ConfirmedItems:        items,
-		SubtotalPaise:         row.SubtotalPaise,
-		TaxPaise:              row.TaxPaise,
-		GrandTotalPaise:       row.GrandTotalPaise,
 		InvoiceID:             stringFromPgUUID(row.InvoiceID),
 		ConsignmentNoteID:     stringFromPgUUID(row.ConsignmentNoteID),
 		ConfirmedAt:           pgconv.TimePtrFromPg(row.ConfirmedAt),
