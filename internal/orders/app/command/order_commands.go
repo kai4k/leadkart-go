@@ -190,24 +190,9 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err != nil {
 		return nil, fmt.Errorf("read customer account: %w", err)
 	}
-	standard := customeraccount.ResolveTerms(nil, acc, rules.DefaultTermsDays)
-	terms := standard
-	// the terms asked for: the confirm's own request, else the quotation's
-	asked := cmd.TermsDays
-	if asked == nil {
-		days, ok, qerr := h.quotedTerms(ctx, cmd.TenantID, o)
-		if qerr != nil {
-			return nil, qerr
-		}
-		if ok {
-			asked = &days
-		}
-	}
-	if asked != nil {
-		if *asked > standard && !cmd.CanManageCredit {
-			return nil, ErrTermsNeedManage
-		}
-		terms = *asked
+	terms, err := h.resolveTerms(ctx, cmd, o, customeraccount.ResolveTerms(nil, acc, rules.DefaultTermsDays))
+	if err != nil {
+		return nil, err
 	}
 	if err := o.SnapshotCreditTerms(terms); err != nil {
 		return nil, err
@@ -216,13 +201,10 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err != nil {
 		return nil, fmt.Errorf("read customer exposure: %w", err)
 	}
-	// the credit this order asks for is what is still unpaid of it (an advance or a token is no credit),
-	// read under the order's row lock, as the other unbilled orders are judged net of their payments
-	paid, err := h.payments.ListByOrder(ctx, cmd.TenantID, o.ID())
+	unpaid, err := h.unpaid(ctx, cmd.TenantID, o)
 	if err != nil {
-		return nil, fmt.Errorf("read the order's payments: %w", err)
+		return nil, err
 	}
-	unpaid := max(o.GrandTotalPaise()-payment.NetPaise(paid), 0)
 	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid, now))
 	switch {
 	case d.Blocked && cmd.OverrideReason != "" && cmd.CanOverride:
@@ -242,6 +224,36 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 		warnings[i] = string(r)
 	}
 	return warnings, nil
+}
+
+// resolveTerms is the order's credit terms: the confirm's own request, else the quotation's, else the
+// customer's standard; asked terms beyond the standard need the confirmer's orders.credit.manage.
+func (h ConfirmOrderHandler) resolveTerms(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, standard int) (int, error) {
+	asked := cmd.TermsDays
+	if asked == nil {
+		days, ok, err := h.quotedTerms(ctx, cmd.TenantID, o)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return standard, nil
+		}
+		asked = &days
+	}
+	if *asked > standard && !cmd.CanManageCredit {
+		return 0, ErrTermsNeedManage
+	}
+	return *asked, nil
+}
+
+// unpaid is the credit this order asks for: what is still unpaid of it (an advance or a token is no
+// credit), read under the order's row lock, as the other unbilled orders are judged net of their payments.
+func (h ConfirmOrderHandler) unpaid(ctx context.Context, tid tenant.ID, o *order.Order) (int64, error) {
+	paid, err := h.payments.ListByOrder(ctx, tid, o.ID())
+	if err != nil {
+		return 0, fmt.Errorf("read the order's payments: %w", err)
+	}
+	return max(o.GrandTotalPaise()-payment.NetPaise(paid), 0), nil
 }
 
 // quotedTerms is the credit terms the order's approved quotation asked for (nil = none asked).

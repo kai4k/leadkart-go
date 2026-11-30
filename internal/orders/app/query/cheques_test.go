@@ -22,7 +22,7 @@ func (f *fakeChequeReader) ListCheques(_ context.Context, _ tenant.ID, flt query
 }
 
 func (f *fakeChequeReader) OrderRefs(context.Context, tenant.ID, []string) (map[string]query.OrderRef, error) {
-	return nil, nil
+	return map[string]query.OrderRef{}, nil
 }
 
 func dateOf(p *time.Time) string {
