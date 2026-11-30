@@ -1366,6 +1366,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			RepresentCheque:      orderscommand.NewRepresentChequeHandler(cheques, policyReplica, now),
 			ReturnCheque:         orderscommand.NewReturnChequeHandler(tx, cheques, depositSlips, policyReplica, now),
 			ChequeNotice:         orderscommand.NewChequeNoticeHandler(cheques, policyReplica, now),
+			FileChequeComplaint:  orderscommand.NewFileChequeComplaintHandler(cheques, policyReplica, now),
 			SettleCheque:         orderscommand.NewSettleChequeHandler(cheques, policyReplica, now),
 
 			CreateDepositSlip:     orderscommand.NewCreateDepositSlipHandler(tx, depositSlips, cheques, bankAccountBridge{get: bankAccountQuery}, documentNumbers, now, func() depositslip.ID { return depositslip.ID(ids.NewV7().String()) }),

@@ -59,6 +59,7 @@ type Commands struct {
 	RepresentCheque      command.RepresentChequeHandler
 	ReturnCheque         command.ReturnChequeHandler
 	ChequeNotice         command.ChequeNoticeHandler
+	FileChequeComplaint  command.FileChequeComplaintHandler
 	SettleCheque         command.SettleChequeHandler
 	// Deposit slips batch in-hand cheques for one company bank account: made, changed while draft,
 	// deposited (every cheque on it goes to the bank) and cleared (every cheque but the excepted).

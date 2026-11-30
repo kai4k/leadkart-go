@@ -816,6 +816,32 @@ func (h ChequeNoticeHandler) Handle(ctx context.Context, cmd ChequeNoticeCommand
 	return nil
 }
 
+// FileChequeComplaintHandler records the day the Section 138 complaint was filed
+// (orders.cheques.reconcile); the command's On is the filing day (zero = the business date).
+type FileChequeComplaintHandler struct {
+	cheques cheque.Repository
+	clock   chequeClock
+}
+
+// NewFileChequeComplaintHandler wires the handler.
+func NewFileChequeComplaintHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) FileChequeComplaintHandler {
+	return FileChequeComplaintHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+}
+
+// Handle stores the filing day on the open return: the legal clock reads "complaint filed".
+func (h FileChequeComplaintHandler) Handle(ctx context.Context, cmd ChequeDayCommand) error {
+	on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
+	if err != nil {
+		return fmt.Errorf("orders file_cheque_complaint: %w", err)
+	}
+	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+		return true, c.FileComplaint(on, cmd.By)
+	}); err != nil {
+		return fmt.Errorf("orders file_cheque_complaint: %w", err)
+	}
+	return nil
+}
+
 // SettleChequeHandler records that the drawer paid after the bounce (orders.cheques.reconcile).
 type SettleChequeHandler struct {
 	cheques cheque.Repository

@@ -15,10 +15,11 @@ import (
 
 // Handler names for the cheque subscribers — CI-stable. DO NOT rename.
 const (
-	HandlerChequeBounced     = "tasks.subscribers.ChequeBounced"
-	HandlerChequeNoticeSent  = "tasks.subscribers.ChequeNoticeSent"
-	HandlerChequeSettled     = "tasks.subscribers.ChequeSettled"
-	HandlerChequeRepresented = "tasks.subscribers.ChequeRepresented"
+	HandlerChequeBounced        = "tasks.subscribers.ChequeBounced"
+	HandlerChequeNoticeSent     = "tasks.subscribers.ChequeNoticeSent"
+	HandlerChequeSettled        = "tasks.subscribers.ChequeSettled"
+	HandlerChequeComplaintFiled = "tasks.subscribers.ChequeComplaintFiled"
+	HandlerChequeRepresented    = "tasks.subscribers.ChequeRepresented"
 )
 
 // arch-test:idempotency-via-natural-key-precheck — dedup happens one call-frame down:
@@ -138,6 +139,18 @@ func (h *ChequeSubscriber) HandleSettled(ctx context.Context, evt *ordersevents.
 	return nil
 }
 
+// HandleComplaintFiled is the typed cqrs handler for orders.cheque_complaint_filed.v1: the case went to
+// court, so the bounce's follow-ups are done.
+func (h *ChequeSubscriber) HandleComplaintFiled(ctx context.Context, evt *ordersevents.ChequeComplaintFiledV1) error {
+	if evt.RecordedByMembershipID == "" {
+		return nil
+	}
+	if err := h.closeLegalFollowUps(ctx, tenant.ID(evt.TenantID), evt.ChequeID, evt.Presentation, evt.RecordedByMembershipID); err != nil {
+		return fmt.Errorf("tasks subscribers: cheque complaint filed: %w", err)
+	}
+	return nil
+}
+
 // HandleRepresented is the typed cqrs handler for orders.cheque_represented.v1: the cheque goes to the
 // bank again, so the follow-ups of the bounce it came back from end (a new bounce opens its own).
 func (h *ChequeSubscriber) HandleRepresented(ctx context.Context, evt *ordersevents.ChequeRepresentedV1) error {
@@ -159,6 +172,7 @@ func ChequeHandlers(s *ChequeSubscriber) []cqrs.EventHandler {
 		cqrs.NewEventHandler(HandlerChequeBounced, s.HandleBounced),
 		cqrs.NewEventHandler(HandlerChequeNoticeSent, s.HandleNoticeSent),
 		cqrs.NewEventHandler(HandlerChequeSettled, s.HandleSettled),
+		cqrs.NewEventHandler(HandlerChequeComplaintFiled, s.HandleComplaintFiled),
 		cqrs.NewEventHandler(HandlerChequeRepresented, s.HandleRepresented),
 	}
 }

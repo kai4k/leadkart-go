@@ -478,6 +478,16 @@ func handleChequeNotice(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+func handleFileChequeComplaint(log *slog.Logger, a app.Application) http.Handler {
+	return chequeWrite(log, a, "file cheque complaint", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeComplaintRequest, dates func(string, string) (time.Time, bool)) error {
+		on, ok := dates("filed_on", req.FiledOn)
+		if !ok {
+			return nil
+		}
+		return a.Commands.FileChequeComplaint.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id, On: on, By: by})
+	})
+}
+
 func handleSettleCheque(log *slog.Logger, a app.Application) http.Handler {
 	return chequeWrite(log, a, "settle cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)

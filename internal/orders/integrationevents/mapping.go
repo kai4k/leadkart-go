@@ -65,9 +65,9 @@ func FromDomainEvent(d any) (Event, error) {
 		return nil, nil //nolint:nilnil // intentional suppression — quotation lifecycle is intra-module
 
 	// ----- Cheque -----------------------------------------------------------
-	// Seven cheque events cross modules (Tasks and Notifications react to a bounce and a notice, and a
-	// settlement or re-presentation closes the bounce's follow-ups); the allocation and hand-back events
-	// are intra-module.
+	// Eight cheque events cross modules (Tasks and Notifications react to a bounce and a notice, and a
+	// settlement, a filed complaint or a re-presentation closes the bounce's follow-ups); the allocation
+	// and hand-back events are intra-module.
 	case cheque.RecordedEvent:
 		return ChequeRecordedV1{
 			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
@@ -99,6 +99,11 @@ func FromDomainEvent(d any) (Event, error) {
 		return ChequeSettledV1{
 			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, SettledOn: e.SettledOn.UTC(), RecordedByMembershipID: e.By.String(),
+		}, nil
+	case cheque.ComplaintFiledEvent:
+		return ChequeComplaintFiledV1{
+			ChequeID: e.Cheque().String(), TenantID: e.Tenant().String(), CustomerLeadID: e.Customer(),
+			Presentation: e.Presentation, FiledOn: e.FiledOn.UTC(), RecordedByMembershipID: e.By.String(),
 		}, nil
 	case cheque.RepresentedEvent:
 		return ChequeRepresentedV1{

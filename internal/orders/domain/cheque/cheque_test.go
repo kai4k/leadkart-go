@@ -299,6 +299,31 @@ func TestNoticeAndSettle(t *testing.T) {
 	}
 }
 
+// A filed complaint stops the clock at "complaint filed" instead of lapsing (RCV-M1): it needs a served
+// notice and the complaint window to have opened.
+func TestFileComplaint(t *testing.T) {
+	t.Parallel()
+	c := mustNew(t, nil)
+	must(t, c.Deposit(day("2026-12-10")))
+	must(t, c.Bounce(cheque.BounceInput{On: day("2026-12-12"), Reason: cheque.ReasonInsufficientFunds, MemoReceivedOn: day("2026-12-12")}))
+	if err := c.FileComplaint(day("2027-01-30"), "m1"); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("no served notice yet: %v", err)
+	}
+	served := day("2026-12-20")
+	must(t, c.SendNotice(day("2026-12-18"), &served, "m1"))
+	if err := c.FileComplaint(day("2027-01-04"), "m1"); !errors.Is(err, cheque.ErrInvalid) {
+		t.Fatalf("before the window opens (5 Jan): %v", err)
+	}
+	must(t, c.FileComplaint(day("2027-01-05"), "m1"))
+	if got := cheque.ClockOf(c.Returns()[0], day("2027-03-01")); got.Stage != cheque.StageComplaintFiled {
+		t.Fatalf("stage = %s: a filed case does not lapse", got.Stage)
+	}
+	evs := c.PullEvents()
+	if filed, ok := evs[len(evs)-1].(cheque.ComplaintFiledEvent); !ok || filed.Presentation != 1 || filed.By != "m1" {
+		t.Fatalf("event = %+v", evs[len(evs)-1])
+	}
+}
+
 // A return memo can arrive after the cheque cleared: it bounces from cleared, the event says so (the
 // handler then reverses the payments), and the cheque can be presented and cleared a second time.
 func TestBounceAfterClearance(t *testing.T) {

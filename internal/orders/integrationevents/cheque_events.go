@@ -176,7 +176,33 @@ func (e ChequeRepresentedV1) OccurredAt() time.Time { return e.RepresentedAtUTC 
 // TenantIDString satisfies [TenantScoped].
 func (e ChequeRepresentedV1) TenantIDString() string { return e.TenantID }
 
+// ChequeComplaintFiledV1 signals the Section 138 complaint of the bounce of Presentation was filed: its
+// legal follow-ups are done.
+type ChequeComplaintFiledV1 struct {
+	ChequeID       string    `json:"cheque_id"`
+	TenantID       string    `json:"tenant_id"`
+	CustomerLeadID string    `json:"customer_lead_id"`
+	Presentation   int       `json:"presentation"`
+	FiledOn        time.Time `json:"filed_on"`
+	// RecordedByMembershipID recorded the filing.
+	RecordedByMembershipID string `json:"recorded_by_membership_id"`
+}
+
+// TopicChequeComplaintFiledV1 is the canonical wire alias.
+const TopicChequeComplaintFiledV1 = "orders.cheque_complaint_filed.v1"
+
+// Topic returns the canonical wire alias.
+func (ChequeComplaintFiledV1) Topic() string { return TopicChequeComplaintFiledV1 }
+
+// OccurredAt returns the domain timestamp.
+func (e ChequeComplaintFiledV1) OccurredAt() time.Time { return e.FiledOn }
+
+// TenantIDString satisfies [TenantScoped].
+func (e ChequeComplaintFiledV1) TenantIDString() string { return e.TenantID }
+
 var (
+	_ TenantScoped = ChequeComplaintFiledV1{}
+	_              = register(ChequeComplaintFiledV1{})
 	_ TenantScoped = ChequeSettledV1{}
 	_              = register(ChequeSettledV1{})
 	_ TenantScoped = ChequeRepresentedV1{}

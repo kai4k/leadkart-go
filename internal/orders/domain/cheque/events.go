@@ -85,6 +85,14 @@ type NoticeSentEvent struct {
 	By membership.ID
 }
 
+// ComplaintFiledEvent fires when the Section 138 complaint of the bounce of Presentation is filed.
+type ComplaintFiledEvent struct {
+	base
+	Presentation int
+	FiledOn      time.Time
+	By           membership.ID
+}
+
 // SettledEvent fires when the drawer paid after the bounce of Presentation: its legal clock stops.
 type SettledEvent struct {
 	base

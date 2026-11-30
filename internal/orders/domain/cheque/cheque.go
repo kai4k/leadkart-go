@@ -527,6 +527,29 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership
 	return nil
 }
 
+// FileComplaint records the day the Section 138 complaint was filed (s.142): the legal clock stops at
+// "complaint filed" instead of lapsing. It needs a served notice and cannot be filed before the complaint
+// window opens (the day after the drawer's 15 days); a late filing (condonation of delay) is recorded.
+func (c *Cheque) FileComplaint(on time.Time, by membership.ID) error {
+	r, err := c.openReturn("record a complaint for")
+	if err != nil {
+		return err
+	}
+	switch {
+	case !r.S138Eligible:
+		return invalid("a %s return is not eligible for a Section 138 complaint", r.Reason)
+	case r.NoticeServedOn == nil:
+		return invalid("a complaint follows a served demand notice: record the service date first")
+	}
+	opens := r.NoticeServedOn.AddDate(0, 0, 16)
+	if on.Before(opens) {
+		return invalid("the complaint window opens on %s", opens.Format(time.DateOnly))
+	}
+	r.ComplaintFiledOn = &on
+	c.recordEvent(ComplaintFiledEvent{base: c.stamp(on), Presentation: r.Presentation, FiledOn: on, By: by})
+	return nil
+}
+
 // Settle records that the drawer paid after the bounce: the legal clock stops and the cheque leaves
 // the open bounces (bounced to settled, a terminal state).
 func (c *Cheque) Settle(on time.Time, by membership.ID) error {

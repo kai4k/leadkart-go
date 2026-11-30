@@ -442,6 +442,11 @@ type ReturnChequeRequest struct {
 	Reason string `json:"reason"`
 }
 
+// ChequeComplaintRequest records the day the Section 138 complaint was filed (defaults to the business date).
+type ChequeComplaintRequest struct {
+	FiledOn string `json:"filed_on"`
+}
+
 // ChequeNoticeRequest records the Section 138 demand notice.
 type ChequeNoticeRequest struct {
 	SentOn   string `json:"sent_on"`

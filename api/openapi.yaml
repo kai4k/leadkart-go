@@ -5551,6 +5551,44 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/cheques/{chequeId}/complaints:
+    post:
+      tags: [orders]
+      summary: Record the day the Section 138 complaint was filed
+      description: |
+        Stores `complaint_filed_on` on the latest return of a bounced cheque: `legal.stage` becomes
+        `complaint_filed` (it no longer lapses). Needs a Section 138 eligible return whose notice was
+        served, and cannot be filed before the complaint window opens (the day after the drawer's 15
+        days; 422 `validation_failed` otherwise); a late filing (condonation) is recorded. `filed_on`
+        defaults to the business date and is not after it (422 `invalid_date`). The event
+        `orders.cheque_complaint_filed.v1` closes the bounce's legal follow-up tasks. Answers 200 with the
+        cheque. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChequeComplaintRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/cheques/{chequeId}/settlements:
     post:
       tags: [orders]
@@ -10349,6 +10387,11 @@ components:
       properties:
         on:     { type: string, format: date }
         reason: { type: string, minLength: 1, maxLength: 300 }
+
+    ChequeComplaintRequest:
+      type: object
+      properties:
+        filed_on: { type: string, format: date, description: 'Defaults to the business date; not after it, not before the complaint window opens.' }
 
     ChequeNoticeRequest:
       type: object

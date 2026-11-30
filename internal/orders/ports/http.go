@@ -122,6 +122,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/representations", reconcile(handleRepresentCheque(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/returns", reconcile(handleReturnCheque(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/notices", reconcile(handleChequeNotice(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/complaints", reconcile(handleFileChequeComplaint(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlements", reconcile(handleSettleCheque(log, a)))
 
 	// deposit slips: accounts' own documents (they list cheques of every customer), so every route is
