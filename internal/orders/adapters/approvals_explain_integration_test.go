@@ -67,10 +67,14 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 	}
 }
 
-// The approval boxes read their partial indexes under a custom and a generic plan, with realistic
-// statistics (5 companies, 8,000 requests each, one in ten still pending): the decide box through
-// (tenant, kind, created_at, id) WHERE pending, the requester's own box through (tenant, requester,
-// created_at, id).
+// Every approval read uses its one index under a custom and a generic plan, with realistic
+// statistics (5 companies, 8,000 requests each over 4,000 quotations of two revisions, one in twenty
+// pending, one in ten approved), never a Seq Scan and never a Sort (APR-I4): the decide box (the
+// Administrator tier's and a team lead's, bounded to their subtree) and the Home's window of it
+// through (tenant, kind, created_at, id) WHERE pending; the requester's own box through (tenant,
+// requester, created_at, id); the quotation reads (the discount summary on every quotation read,
+// the conversion gate, the supersede on revise, reject and convert) through (tenant, quotation,
+// revision, created_at, id) WHERE discount.
 func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -86,33 +90,69 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	_, err = owner.Exec(ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, quotation_id, revision_number,
 			requested_value, limit_at_request, created_by_membership_id, requester_rank, reason, state, created_at,
 			subject_ref, customer_lead_id, decided_at, decided_by_membership_id, decision_reason)
-		SELECT gen_random_uuid(), md5('ap' || (g % 5))::uuid, 'discount', gen_random_uuid(), 1,
+		SELECT gen_random_uuid(), md5('ap' || (g % 5))::uuid, 'discount', md5('apq' || (g % 20000))::uuid, 1 + g / 20000,
 		       800, 500, md5('am' || (g % 200))::uuid, 50, 'matching the distributor rate',
-		       CASE WHEN g % 10 = 0 THEN 'pending' ELSE 'rejected' END, now() - (g || ' minutes')::interval,
+		       CASE WHEN g % 20 = 0 AND g <= 20000 THEN 'pending' WHEN g % 10 = 1 THEN 'approved' ELSE 'rejected' END,
+		       now() - (g || ' minutes')::interval,
 		       'QT-' || g, gen_random_uuid(),
-		       CASE WHEN g % 10 = 0 THEN NULL ELSE now() END, CASE WHEN g % 10 = 0 THEN NULL ELSE gen_random_uuid() END,
-		       CASE WHEN g % 10 = 0 THEN '' ELSE 'no' END
+		       CASE WHEN g % 20 = 0 AND g <= 20000 THEN NULL ELSE now() END,
+		       CASE WHEN g % 20 = 0 AND g <= 20000 THEN NULL ELSE gen_random_uuid() END,
+		       CASE WHEN g % 20 = 0 AND g <= 20000 THEN '' ELSE 'no' END
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.approval_requests`)
 	require.NoError(t, err)
-	var tid, requester uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ap0')::uuid, md5('am5')::uuid`).Scan(&tid, &requester))
+	var tid, requester, quotation uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ap0')::uuid, md5('am5')::uuid, md5('apq10')::uuid`).Scan(&tid, &requester, &quotation))
 	first := time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	for _, tc := range []struct {
-		query, index string
-		args         map[string]any
-	}{
-		{"ListDecidableApprovalRequests", "idx_orders_approval_requests_tenant_pending", map[string]any{
-			"tenant_id": tid.String(), "kind": "discount", "caller": uuid.NewString(), "caller_rank": 10,
-			"bounded": false, "requesters": []string{}, "has_max": true, "max_value": int64(1500),
+	// a team lead's subtree: twelve members
+	subtree := make([]string, 0, 12)
+	for i := range 12 {
+		var m uuid.UUID
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('am' || $1::int)::uuid`, i*5).Scan(&m))
+		subtree = append(subtree, m.String())
+	}
+	pending, own, byQuotation := "idx_orders_approval_requests_tenant_pending", "idx_orders_approval_requests_tenant_requester", "idx_orders_approval_requests_tenant_quotation"
+	box := func(bounded bool, requesters []string) map[string]any {
+		return map[string]any{
+			"tenant_id": tid.String(), "kind": "discount", "caller": uuid.NewString(), "caller_rank": 30,
+			"bounded": bounded, "requesters": requesters, "has_max": true, "max_value": int64(1500),
 			"cursor_created_at": first, "cursor_id": uuid.Max.String(), "limit": 26,
-		}},
-		{"ListMyApprovalRequests", "idx_orders_approval_requests_tenant_requester", map[string]any{
+		}
+	}
+	window := func(bounded bool, requesters []string) map[string]any {
+		return map[string]any{
+			"tenant_id": tid.String(), "kind": "discount", "caller": uuid.NewString(), "caller_rank": 30,
+			"bounded": bounded, "requesters": requesters, "has_max": true, "max_value": int64(1500), "limit": 3,
+		}
+	}
+	revision := map[string]any{"tenant_id": tid.String(), "quotation_id": quotation.String(), "revision_number": int64(1)}
+
+	// A team lead's box is bounded to their subtree: the planner reads the company's pending requests
+	// of the kind through the one pending index (a bitmap of that index, the subtree a filter) and
+	// sorts what is left, the team's own pending requests. That sort is the right plan: an ordered
+	// walk of the same index would read the same entries and fetch every heap row before filtering.
+	// So the bounded reads may sort, but only rows of the pending index (the index set is exact). The
+	// requester's own box likewise may sort one member's requests, read by their own index (its gate
+	// never asserted the order; the review's five hot statements are the ones that must not sort).
+	for _, tc := range []struct {
+		name, query, index string
+		args               map[string]any
+		sortsTheTeam       bool
+	}{
+		{"the administrator's decide box", "ListDecidableApprovalRequests", pending, box(false, []string{}), false},
+		{"a team lead's decide box", "ListDecidableApprovalRequests", pending, box(true, subtree), true},
+		{"the administrator's Home window", "OldestDecidableApprovalRequests", pending, window(false, []string{}), false},
+		{"a team lead's Home window", "OldestDecidableApprovalRequests", pending, window(true, subtree), true},
+		{"the requester's own box", "ListMyApprovalRequests", own, map[string]any{
 			"tenant_id": tid.String(), "requester": requester.String(), "kind": "",
 			"cursor_created_at": first, "cursor_id": uuid.Max.String(), "limit": 26,
-		}},
+		}, true},
+		{"the revision's newest request", "LatestRequestForRevision", byQuotation, revision, false},
+		{"the revision's approval", "ApprovedRequestForRevision", byQuotation, revision, false},
+		{"the quotation's open requests", "OpenApprovalRequestsForQuotation", byQuotation, map[string]any{
+			"tenant_id": tid.String(), "quotation_id": quotation.String(),
+		}, false},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/approval_requests.sql", tc.query)
 		args := st.Args(nil, tc.args)
@@ -126,8 +166,11 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			require.Equal(t, []string{tc.index}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.query, mode, got)
-			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table", tc.query, mode)
+			require.Equal(t, []string{tc.index}, pgtest.IndexNames(got), "%s (%s) %s plan reads another index:\n%s", tc.name, tc.query, mode, got)
+			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s (%s) %s plan scans the table", tc.name, tc.query, mode)
+			if !tc.sortsTheTeam {
+				require.NotContains(t, got, `"Node Type": "Sort"`, "%s (%s) %s plan sorts instead of reading the index in order:\n%s", tc.name, tc.query, mode, got)
+			}
 		}
 	}
 }

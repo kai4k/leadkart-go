@@ -60,13 +60,16 @@ CREATE TABLE orders.approval_requests (
     FOREIGN KEY (tenant_id, invoice_id)   REFERENCES orders.invoices (tenant_id, id)
 );
 
--- One pending request per quotation and per invoice.
+-- One pending request per quotation and per invoice. The predicates name the subject column, not
+-- the kind (chk_approval_subject makes them equivalent), so the decide box (kind = $1 AND pending)
+-- cannot read a whole company's pending discounts through them and sort: it reads its own ordered
+-- index (APR-I4).
 CREATE UNIQUE INDEX uq_orders_approval_requests_pending_quotation
     ON orders.approval_requests (tenant_id, quotation_id)
-    WHERE kind = 'discount' AND state = 'pending';
+    WHERE quotation_id IS NOT NULL AND state = 'pending';
 CREATE UNIQUE INDEX uq_orders_approval_requests_pending_invoice
     ON orders.approval_requests (tenant_id, invoice_id)
-    WHERE kind = 'write_off' AND state = 'pending';
+    WHERE invoice_id IS NOT NULL AND state = 'pending';
 
 -- The decide box: pending requests of a kind, newest first (keyset on created_at, id).
 CREATE INDEX idx_orders_approval_requests_tenant_pending
@@ -75,10 +78,12 @@ CREATE INDEX idx_orders_approval_requests_tenant_pending
 -- The requester's own requests, newest first.
 CREATE INDEX idx_orders_approval_requests_tenant_requester
     ON orders.approval_requests (tenant_id, created_by_membership_id, created_at DESC, id DESC);
--- A quotation's open requests (revise supersedes them; the conversion gate reads the approved one).
+-- A quotation's requests, every state: the revision's newest (the discount summary on every
+-- quotation read), its approved one (the conversion gate) and the quotation's open ones (revise,
+-- reject and the conversion supersede them). Full on state, so the summary's no-state read uses it.
 CREATE INDEX idx_orders_approval_requests_tenant_quotation
-    ON orders.approval_requests (tenant_id, quotation_id, revision_number)
-    WHERE kind = 'discount' AND state IN ('pending','approved');
+    ON orders.approval_requests (tenant_id, quotation_id, revision_number, created_at DESC, id DESC)
+    WHERE kind = 'discount';
 
 ALTER TABLE orders.approval_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders.approval_requests FORCE  ROW LEVEL SECURITY;

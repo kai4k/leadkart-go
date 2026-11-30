@@ -495,7 +495,7 @@ FROM   orders.approval_requests
 WHERE  tenant_id    = $1
 AND    quotation_id = $2
 AND    kind = 'discount' AND state IN ('pending','approved')
-ORDER  BY created_at, id
+ORDER  BY revision_number, created_at DESC, id DESC
 `
 
 type OpenApprovalRequestsForQuotationParams struct {
@@ -503,6 +503,7 @@ type OpenApprovalRequestsForQuotationParams struct {
 	QuotationID pgtype.UUID
 }
 
+// The quotation's pending and approved discount requests, in the quotation index's own order.
 func (q *Queries) OpenApprovalRequestsForQuotation(ctx context.Context, arg OpenApprovalRequestsForQuotationParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, openApprovalRequestsForQuotation, arg.TenantID, arg.QuotationID)
 	if err != nil {

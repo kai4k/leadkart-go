@@ -43,12 +43,13 @@ SET    state                    = sqlc.arg('state'),
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: OpenApprovalRequestsForQuotation :many
+-- The quotation's pending and approved discount requests, in the quotation index's own order.
 SELECT id
 FROM   orders.approval_requests
 WHERE  tenant_id    = sqlc.arg('tenant_id')
 AND    quotation_id = sqlc.arg('quotation_id')
 AND    kind = 'discount' AND state IN ('pending','approved')
-ORDER  BY created_at, id;
+ORDER  BY revision_number, created_at DESC, id DESC;
 
 -- name: ApprovedRequestForRevision :one
 SELECT EXISTS (
