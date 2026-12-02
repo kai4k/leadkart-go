@@ -808,6 +808,12 @@ The person sign-in sections were 4ab to 4ae on their branch; they are **4ac to 4
 | GST-rate columns (internal) | Migration `20261130080007` makes the schema hold the slab rule too: `inventory.products.gst_rate_bps`, `companysettings.gst_rates.rate_bps`, `purchase.materials.gst_rate_bps` and `shared.product_category_gst_defaults.default_gst_rate_bps` take only 0, 500, 1800, 4000; the category defaults seeded at 12% move to 5%. No wire change. A development database holding a product or rate at 12% or 28% fails the migration: recreate it (pre-launch, no backfill). | Nothing (recreate the dev database). |
 | Purchase bills (internal) | Migration `20261130080005` drops the unused `idx_purchase_bills_lines_gin` (the receipt-to-bill read uses `bill_receipts` since `20261130080004`). | Nothing. |
 
+## 5j. Home "today" most urgent first (branch `feat/today-urgency`; owner decision 2026-12-03)
+
+| Where | What changed | Web must do |
+|---|---|---|
+| `GET /home/summary` `widgets.today.items` | The rows are now ordered by urgency, fixed and deterministic: tier 1 flag `overdue`; tier 2 flag `late`, `over_24h`, `expiring` or `expired`; tier 3 no flag but an `amount_paise` (cheques to deposit, bounced cheques); tier 4 the rest (requests, targets to set, held batches, follow-ups). Inside a tier the larger `amount_paise` first; on equal amounts the order the Home lists its kinds in. Before, the rows followed the Home's fixed kind order. No schema change: `items` still holds every row and `count` its length. | Show the first five rows on the card; "N more to do" opens the whole list in a sheet. Do not re-sort in the browser. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

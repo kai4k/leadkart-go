@@ -126,7 +126,8 @@ func dispatchPeek(d homefacts.DispatchState, nm resolved) *DispatchPeek {
 }
 
 // today lists what needs doing today: one row per kind of the Home the caller may see and that
-// has something to do, carrying the first record and how many there are (subject.items).
+// has something to do, carrying the first record and how many there are (subject.items). The rows come
+// most urgent first (sortTodayByUrgency): the web shows the first five and opens the rest in a sheet.
 func today(w wanted, clk clock, g gathered, nm resolved) *Today {
 	out := &Today{Items: []Row{}}
 	for _, kind := range w.today {
@@ -134,6 +135,7 @@ func today(w wanted, clk clock, g gathered, nm resolved) *Today {
 			out.Items = append(out.Items, row)
 		}
 	}
+	sortTodayByUrgency(out.Items)
 	out.Count = int64(len(out.Items))
 	return out
 }
