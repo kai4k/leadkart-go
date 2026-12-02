@@ -145,6 +145,8 @@ type InvoiceView struct {
 // lines with that HSN and rate, adding up across the rows to the invoice's taxable value and tax.
 type TaxLineView struct {
 	HSNCode           string
+	UQC               string // the unit of Quantity (GSTR-1 table 12; PAC: sale packs)
+	Quantity          int64
 	GSTRateBps        int32
 	TaxableValuePaise int64
 	CGSTPaise         int64

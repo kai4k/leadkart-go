@@ -125,28 +125,54 @@ func LineTax(it LineItem, basis TaxBasis, rule TaxRule) (taxable int64, tax Tax,
 	return taxable, Tax{CGST: c, SGST: s, IGST: i}, nil
 }
 
-// ComputeTotals works out the totals of items on basis by rule. A line whose rate or value the tax
-// rule does not accept (above the highest slab, or a value past its bound) is [ErrInvalid].
-func ComputeTotals(items []LineItem, basis TaxBasis, rule TaxRule) (Totals, error) {
+// LineAmount is one line's taxable value and its tax by head.
+type LineAmount struct {
+	TaxablePaise int64
+	Tax          Tax
+}
+
+// LineAmounts works out every line of items on basis by rule, once per line: the one pass a document's
+// totals and its per-HSN summary are both built from (GOR-M4). A line whose rate or value the tax rule
+// does not accept (not a slab, or a value past its bound) is [ErrInvalid].
+func LineAmounts(items []LineItem, basis TaxBasis, rule TaxRule) ([]LineAmount, error) {
 	if rule == nil {
-		return Totals{}, ErrNoTaxRule
+		return nil, ErrNoTaxRule
 	}
 	if err := basis.Validate(); err != nil {
-		return Totals{}, err
+		return nil, err
 	}
-	var t Totals
+	out := make([]LineAmount, len(items))
 	for i, it := range items {
 		taxable, tax, err := LineTax(it, basis, rule)
 		if err != nil {
-			return Totals{}, fmt.Errorf("item[%d]: %w", i, err)
+			return nil, fmt.Errorf("item[%d]: %w", i, err)
 		}
-		t.SubtotalPaise += taxable
-		t.Tax = t.Tax.Add(tax)
+		out[i] = LineAmount{TaxablePaise: taxable, Tax: tax}
+	}
+	return out, nil
+}
+
+// SumTotals adds the lines' amounts into the document's totals, with the round-off line when basis
+// asks for it.
+func SumTotals(amounts []LineAmount, basis TaxBasis, rule TaxRule) Totals {
+	var t Totals
+	for _, a := range amounts {
+		t.SubtotalPaise += a.TaxablePaise
+		t.Tax = t.Tax.Add(a.Tax)
 	}
 	total := t.SubtotalPaise + t.TaxPaise()
 	if basis.RoundOff {
 		t.RoundOffPaise = rule.RoundOff(total)
 	}
 	t.GrandTotalPaise = total + t.RoundOffPaise
-	return t, nil
+	return t
+}
+
+// ComputeTotals works out the totals of items on basis by rule ([LineAmounts] then [SumTotals]).
+func ComputeTotals(items []LineItem, basis TaxBasis, rule TaxRule) (Totals, error) {
+	amounts, err := LineAmounts(items, basis, rule)
+	if err != nil {
+		return Totals{}, err
+	}
+	return SumTotals(amounts, basis, rule), nil
 }

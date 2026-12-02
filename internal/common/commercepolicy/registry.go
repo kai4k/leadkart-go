@@ -108,9 +108,12 @@ var registry = []Setting{
 
 	{Key: "drug_schedule.mode", TaxManage: true, Kind: KindEnum, Options: []string{DrugScheduleOff, DrugScheduleOptional, DrugScheduleRequired}, ptr: func(p *Policy) any { return &p.DrugSchedule.Mode }},
 
-	{Key: "purchase.over_receipt_bps", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.OverReceiptBps }},
-	{Key: "purchase.rate_tolerance_bps", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.RateToleranceBps }},
-	{Key: "purchase.invoice_total_tolerance_paise", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.InvoiceTotalTolerancePaise }},
+	// The purchase tolerances bound the receipt and bill controls (GOR-M13): a receipt may exceed its order
+	// by at most 10% and a billed rate drift by at most 20% before the variance review; wider would switch
+	// the control off. Like the other money controls they need the tax-manage permission.
+	{Key: "purchase.over_receipt_bps", TaxManage: true, Kind: KindInt, Min: 0, Max: MaxOverReceiptBps, ptr: func(p *Policy) any { return &p.Purchase.OverReceiptBps }},
+	{Key: "purchase.rate_tolerance_bps", TaxManage: true, Kind: KindInt, Min: 0, Max: MaxRateToleranceBps, ptr: func(p *Policy) any { return &p.Purchase.RateToleranceBps }},
+	{Key: "purchase.invoice_total_tolerance_paise", TaxManage: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.InvoiceTotalTolerancePaise }},
 
 	{Key: "targets.basis", Kind: KindEnum, Options: []string{TargetsBilled, TargetsBooked}, ptr: func(p *Policy) any { return &p.Targets.Basis }},
 
@@ -125,6 +128,13 @@ var registry = []Setting{
 	{Key: "approvals.write_off_limit_paise.manager", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.Manager }},
 	{Key: "approvals.write_off_limit_paise.senior_manager", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.SeniorManager }},
 }
+
+// The bounds of the purchase tolerances (GOR-M13): past them the over-receipt check and the bill's rate
+// variance review would no longer control anything.
+const (
+	MaxOverReceiptBps   = 1000
+	MaxRateToleranceBps = 2000
+)
 
 // ManagedElsewhereKey is the policy key of the GST rate list, which a patch may
 // not set: the list changes through its own routes.

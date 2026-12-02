@@ -95,7 +95,7 @@ func TestGetInvoiceByOrder_AnswersThePerHSNSummary(t *testing.T) {
 	got, err := query.NewGetInvoiceByOrderHandler(orders, invoices, leads).Handle(t.Context(),
 		query.GetInvoiceByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})})
 	require.NoError(t, err)
-	require.Equal(t, []query.TaxLineView{{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 10000, CGSTPaise: 900, SGSTPaise: 900, TaxAmountPaise: 1800}},
+	require.Equal(t, []query.TaxLineView{{HSNCode: "30049099", UQC: "PAC", Quantity: 1, GSTRateBps: 1800, TaxableValuePaise: 10000, CGSTPaise: 900, SGSTPaise: 900, TaxAmountPaise: 1800}},
 		got.TaxLines)
 }
 

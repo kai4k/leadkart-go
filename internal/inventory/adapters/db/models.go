@@ -971,6 +971,8 @@ type OrdersReceivable struct {
 	InChequesPaise        int64
 	AlertTier             *string
 	AlertOn               pgtype.Date
+	// Bounce charges the customer owes on this order's invoice, on top of the bill (cheque returns charged to the order).
+	ChargesPaise int64
 }
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.

@@ -36,3 +36,25 @@ func TestPurchase_TolerancesAreSettingsWithTheOldDefaults(t *testing.T) {
 		t.Errorf("decode {} = %+v, %v", p.Purchase, err)
 	}
 }
+
+// GOR-M13: the tolerances cannot switch the controls off (at most 10% over-receipt, 20% rate variance),
+// and changing them needs the tax-manage permission, like the other money controls.
+func TestPurchase_TolerancesAreCappedAndNeedTaxManage(t *testing.T) {
+	t.Parallel()
+	for key, value := range map[string]int{
+		"purchase.over_receipt_bps": commercepolicy.MaxOverReceiptBps, "purchase.rate_tolerance_bps": commercepolicy.MaxRateToleranceBps,
+	} {
+		if _, errs := commercepolicy.Apply(commercepolicy.Default(), changes(t, map[string]any{key: value}), reviewNow); len(errs) != 0 {
+			t.Errorf("%s = %d (the cap) refused: %v", key, value, errs)
+		}
+		if _, errs := commercepolicy.Apply(commercepolicy.Default(), changes(t, map[string]any{key: value + 1}), reviewNow); len(errs) == 0 {
+			t.Errorf("%s = %d (past the cap) accepted", key, value+1)
+		}
+		if !commercepolicy.RequiresTaxManage([]string{key}) {
+			t.Errorf("%s does not need the tax-manage permission", key)
+		}
+	}
+	if !commercepolicy.RequiresTaxManage([]string{"purchase.invoice_total_tolerance_paise"}) {
+		t.Error("purchase.invoice_total_tolerance_paise does not need the tax-manage permission")
+	}
+}

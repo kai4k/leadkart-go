@@ -53,6 +53,8 @@ type jsonRevision struct {
 
 type jsonTaxLine struct {
 	HSNCode           string `json:"hsn_code"`
+	UQC               string `json:"uqc"`
+	Quantity          int64  `json:"quantity"`
 	GSTRateBps        int32  `json:"gst_rate_bps"`
 	TaxableValuePaise int64  `json:"taxable_value_paise"`
 	CGSTPaise         int64  `json:"cgst_paise"`
@@ -195,7 +197,7 @@ func marshalTaxLines(lines []invoice.TaxLine) ([]byte, error) {
 	out := make([]jsonTaxLine, len(lines))
 	for i, tl := range lines {
 		out[i] = jsonTaxLine{
-			HSNCode: tl.HSNCode, GSTRateBps: tl.GSTRateBps, TaxableValuePaise: tl.TaxableValuePaise,
+			HSNCode: tl.HSNCode, UQC: tl.UQC, Quantity: tl.Quantity, GSTRateBps: tl.GSTRateBps, TaxableValuePaise: tl.TaxableValuePaise,
 			CGSTPaise: tl.CGSTPaise, SGSTPaise: tl.SGSTPaise, IGSTPaise: tl.IGSTPaise, TaxAmountPaise: tl.TaxAmountPaise,
 		}
 	}
@@ -217,7 +219,7 @@ func unmarshalTaxLines(raw []byte) ([]invoice.TaxLine, error) {
 	out := make([]invoice.TaxLine, len(in))
 	for i, j := range in {
 		out[i] = invoice.TaxLine{
-			HSNCode: j.HSNCode, GSTRateBps: j.GSTRateBps, TaxableValuePaise: j.TaxableValuePaise,
+			HSNCode: j.HSNCode, UQC: j.UQC, Quantity: j.Quantity, GSTRateBps: j.GSTRateBps, TaxableValuePaise: j.TaxableValuePaise,
 			CGSTPaise: j.CGSTPaise, SGSTPaise: j.SGSTPaise, IGSTPaise: j.IGSTPaise, TaxAmountPaise: j.TaxAmountPaise,
 		}
 	}

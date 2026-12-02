@@ -105,7 +105,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	require.Equal(t, within, inv.Totals())
 	require.Equal(t, o.TaxBasis(), inv.TaxBasis())
 	// the invoice carries its per-HSN summary, adding up to its taxable value and tax
-	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", GSTRateBps: 500, TaxableValuePaise: 27000, CGSTPaise: 675, SGSTPaise: 675, TaxAmountPaise: 1350}},
+	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", UQC: invoice.UQCPacks, Quantity: 3, GSTRateBps: 500, TaxableValuePaise: 27000, CGSTPaise: 675, SGSTPaise: 675, TaxAmountPaise: 1350}},
 		inv.TaxLines())
 }
 

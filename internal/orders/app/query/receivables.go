@@ -35,6 +35,7 @@ type ReceivableView struct {
 	ReceivedPaise     int64
 	CreditedPaise     int64
 	WrittenOffPaise   int64
+	ChargesPaise      int64 // bounce charges owed on top of the bill (GOR-M14)
 	OutstandingPaise  int64
 	InChequesPaise    int64
 	LastRemindedAt    *time.Time

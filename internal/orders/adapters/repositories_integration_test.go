@@ -239,7 +239,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	require.Equal(t, invoicenumber.KindInvoice, got.Number().Kind())
 	require.Equal(t, inv.Totals(), got.Totals(), "PUR-I26: the heads and the round-off are stored")
 	require.Equal(t, inv.TaxBasis(), got.TaxBasis(), "PUR-I26: the place of supply is stored")
-	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 90010, IGSTPaise: 16202, TaxAmountPaise: 16202}},
+	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", UQC: invoice.UQCPacks, Quantity: 10, GSTRateBps: 1800, TaxableValuePaise: 90010, IGSTPaise: 16202, TaxAmountPaise: 16202}},
 		got.TaxLines(), "the per-HSN summary is stored with its heads")
 
 	// Second invoice for the same order is rejected.

@@ -207,6 +207,7 @@ type OrderReceivableDto struct {
 	ReceivedPaise    int64 `json:"received_paise"`
 	CreditedPaise    int64 `json:"credited_paise"`
 	WrittenOffPaise  int64 `json:"written_off_paise"`
+	ChargesPaise     int64 `json:"charges_paise"`
 	OutstandingPaise int64 `json:"outstanding_paise"`
 }
 
@@ -338,6 +339,8 @@ type InvoiceDto struct {
 // (each line rounded half up to the paisa); tax_amount_paise = cgst + sgst + igst.
 type TaxLineDto struct {
 	HSNCode           string `json:"hsn_code"`
+	UQC               string `json:"uqc"`
+	Quantity          int64  `json:"quantity"`
 	GSTRateBps        int32  `json:"gst_rate_bps"`
 	TaxableValuePaise int64  `json:"taxable_value_paise"`
 	CGSTPaise         int64  `json:"cgst_paise"`
@@ -365,6 +368,7 @@ type ReceivableDto struct {
 	ReceivedPaise     int64      `json:"received_paise"`
 	CreditedPaise     int64      `json:"credited_paise"`
 	WrittenOffPaise   int64      `json:"written_off_paise"`
+	ChargesPaise      int64      `json:"charges_paise"`
 	OutstandingPaise  int64      `json:"outstanding_paise"`
 	InChequesPaise    int64      `json:"in_cheques_paise"`
 	LastRemindedAt    *time.Time `json:"last_reminded_at"`

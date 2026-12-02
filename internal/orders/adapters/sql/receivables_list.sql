@@ -8,7 +8,7 @@
 -- through idx_orders_receivables_tenant_open_due. The lead scope is bound as a uuid array
 -- (restrict_leads false = the whole company).
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, in_cheques_paise,
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
        last_reminded_at
 FROM   orders.receivables
 WHERE  tenant_id         = sqlc.arg('tenant_id')
@@ -24,7 +24,7 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: GetReceivable :one
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, in_cheques_paise,
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
        last_reminded_at
 FROM   orders.receivables
 WHERE  tenant_id  = sqlc.arg('tenant_id')

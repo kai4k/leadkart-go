@@ -270,7 +270,7 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		if rv != nil {
 			dto.Receivable = &OrderReceivableDto{
 				BilledPaise: rv.BilledPaise, ReceivedPaise: rv.ReceivedPaise, CreditedPaise: rv.CreditedPaise,
-				WrittenOffPaise: rv.WrittenOffPaise, OutstandingPaise: rv.OutstandingPaise,
+				WrittenOffPaise: rv.WrittenOffPaise, ChargesPaise: rv.ChargesPaise, OutstandingPaise: rv.OutstandingPaise,
 			}
 		}
 	}

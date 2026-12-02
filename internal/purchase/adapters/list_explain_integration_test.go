@@ -98,6 +98,11 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 	}
 	var tid, sup, item, grn string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid::text, md5('sup5')::uuid::text, md5('item5')::uuid::text, md5('grn5')::uuid::text`).Scan(&tid, &sup, &item, &grn))
+	// GOR-M9: a broad search names as many suppliers as it may (query.MaxSearchSuppliers, 50), all of the
+	// company's with documents: the lists must still read through the (tenant, supplier) indexes
+	var broad []string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5('sup' || (1 + 5 * k))::uuid::text ORDER BY k) FROM generate_series(0, 49) k`).Scan(&broad))
+	require.Len(t, broad, 50)
 	farFuture := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 	maxID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
@@ -164,7 +169,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		// PUR-I24: the search box. A supplier name is an index range over name_key (RLS lets plain comparisons
 		// use an index); the named suppliers' documents then come through each list's (tenant, supplier) index
 		// under a custom plan; a document number is its (tenant, number) key.
-		{"sql/suppliers.sql", "SearchSupplierIDsByName", map[string]any{"tenant_id": tid, "name_prefix": "supplier 12", "row_limit": 501},
+		{"sql/suppliers.sql", "SearchSupplierIDsByName", map[string]any{"tenant_id": tid, "name_prefix": "supplier 12", "row_limit": 51},
 			[]string{"idx_purchase_suppliers_tenant_name_key"}, nil},
 		{"sql/suppliers.sql", "ListSuppliersPage", keyset(map[string]any{"active_filter": "", "kind": "", "restrict_ids": true, "ids": []string{sup}}),
 			// the named suppliers by primary key (drivingIndexes leaves suppliers_pkey out) under a custom plan
@@ -185,6 +190,31 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			[]string{"idx_purchase_dn_tenant_supplier_created"}, []string{"idx_purchase_dn_tenant_created"}},
 		{"sql/jobwork.sql", "ListJobworkChallansPage", keyset(map[string]any{"open_only": false, "number_seq": 4242}),
 			[]string{"jobwork_challans_tenant_id_number_seq_key"}, []string{"idx_purchase_jw_tenant_created"}},
+		// GOR-M9: the search at its cap (query.MaxSearchSuppliers = 50 suppliers, here every supplier of the
+		// company that has documents) and the lists the search gates did not cover yet. With that many of the
+		// company's suppliers named, the planner walks the list's newest-first index and stops at the page
+		// (the named suppliers hold most of the rows), under a custom and a generic plan alike; a narrow
+		// search goes through the (tenant, supplier) index (the one-supplier cases above). Never a Seq Scan.
+		{"sql/purchase_orders.sql", "ListPurchaseOrdersPage", keyset(map[string]any{"states": []string{}, "restrict_suppliers": true, "supplier_ids": broad}),
+			[]string{"idx_purchase_po_tenant_created"}, nil},
+		{"sql/goods_receipts.sql", "ListGoodsReceiptsPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": broad}),
+			[]string{"idx_purchase_grn_tenant_created"}, nil},
+		{"sql/bills.sql", "ListBillsPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": broad}),
+			[]string{"idx_purchase_bills_tenant_created"}, nil},
+		{"sql/payments.sql", "ListDebitNotesPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": broad}),
+			[]string{"idx_purchase_dn_tenant_created"}, nil},
+		{"sql/payments.sql", "ListDebitNotesPage", keyset(map[string]any{"number_seq": 4242}),
+			[]string{"debit_notes_tenant_id_number_seq_key"}, []string{"idx_purchase_dn_tenant_created"}},
+		{"sql/purchase_orders.sql", "ListAwaitingOrdersPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": broad}),
+			[]string{"idx_purchase_po_awaiting_created"}, nil},
+		{"sql/purchase_orders.sql", "ListAwaitingOrdersPage", keyset(map[string]any{"number_seq": 4242}),
+			[]string{"purchase_orders_tenant_id_number_seq_key"}, []string{"idx_purchase_po_awaiting_created"}},
+		{"sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": broad}),
+			[]string{"idx_purchase_grn_to_bill"}, nil},
+		{"sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", keyset(map[string]any{"number_seq": 4242}),
+			[]string{"goods_receipts_tenant_id_number_seq_key"}, []string{"idx_purchase_grn_to_bill"}},
+		{"sql/jobwork.sql", "ListJobworkChallansPage", keyset(map[string]any{"open_only": false, "restrict_suppliers": true, "supplier_ids": broad}),
+			[]string{"idx_purchase_jw_tenant_created"}, nil},
 	} {
 		st := pgtest.ShippedStatement(t, tc.file, tc.name)
 		args := st.Args(nil, tc.named)

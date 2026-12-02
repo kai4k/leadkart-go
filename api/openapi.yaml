@@ -8600,7 +8600,8 @@ components:
         leading zeros, any case, or the bare number) keeps that one document; any other text keeps the documents of the
         suppliers whose name STARTS with it, any case (the customer search's rule). A name no supplier starts with is an
         empty page. Shorter than 2 or longer than 100 characters: 400 `search_query_too_short` / `search_query_too_long`;
-        a prefix that starts more than 500 supplier names: 400 `search_too_broad` (type more of it). Combines with the
+        a prefix that starts more than 50 supplier names: 400 `search_too_broad` (type more of it; GOR-M9: the bound keeps a
+        page's cost to those suppliers' documents). Combines with the
         list's other filters.
     StatusFilter:
       name: status
@@ -9158,11 +9159,11 @@ components:
             write_off_limit_paise: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
         purchase:
           type: object
-          description: 'PUR-M4: how far a supplier''s goods and documents may stray from the order before Purchase holds or refuses them. PATCH keys `purchase.<name>` (`company_settings.manage`).'
+          description: 'PUR-M4: how far a supplier''s goods and documents may stray from the order before Purchase holds or refuses them. PATCH keys `purchase.<name>`; like the other money controls they need `company_settings.tax.manage` (GOR-M13: 403 otherwise, naming the keys).'
           required: [over_receipt_bps, rate_tolerance_bps, invoice_total_tolerance_paise]
           properties:
-            over_receipt_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Accepted units a goods receipt may take in above the ordered quantity, in basis points of it (default 0: none). Beyond it: 409 `over_receipt`.' }
-            rate_tolerance_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Variance of a billed rate against its reference rate (the order''s, else the receipt''s) a bill accepts without review (default 200 = 2%).' }
+            over_receipt_bps: { type: integer, minimum: 0, maximum: 1000, description: 'Accepted units a goods receipt may take in above the ordered quantity, in basis points of it (default 0: none; at most 10%, so the check cannot be switched off). Beyond it: 409 `over_receipt`.' }
+            rate_tolerance_bps: { type: integer, minimum: 0, maximum: 2000, description: 'Variance of a billed rate against its reference rate (the order''s, else the receipt''s) a bill accepts without review (default 200 = 2%; at most 20%, so the variance review cannot be switched off).' }
             invoice_total_tolerance_paise: { type: integer, format: int64, minimum: 0, maximum: 10000, description: 'How far the supplier''s invoice total may be from the lines and their tax; the difference is the bill''s round-off line (default 100 = one rupee). Beyond it: 422 `invoice_total_mismatch`.' }
 
     CompanyApprovalTierLimits:
@@ -12023,12 +12024,13 @@ components:
     OrderReceivableDto:
       type: object
       description: "An order's invoice receivable, on the order: `outstanding_paise` = billed − net received (refunds and cheque returns negative) − credited − written off + bounce charges owed on this order. It can go negative when a cheque clears after a write-off. The receivables list row is `ReceivableDto`."
-      required: [billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise]
+      required: [billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise]
       properties:
         billed_paise:      { type: integer, format: int64 }
         received_paise:    { type: integer, format: int64 }
         credited_paise:    { type: integer, format: int64 }
         written_off_paise: { type: integer, format: int64 }
+        charges_paise:     { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on this order, on top of the bill. billed − received − credited − written off + charges = outstanding, always.' }
         outstanding_paise: { type: integer, format: int64 }
 
     SalesTargetProduct:
@@ -12225,7 +12227,7 @@ components:
 
     ReceivableDto:
       type: object
-      required: [invoice_id, order_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, in_cheques_paise, last_reminded_at]
+      required: [invoice_id, order_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise, last_reminded_at]
       properties:
         invoice_id:          { type: string, format: uuid }
         order_id:            { type: string, format: uuid }
@@ -12242,6 +12244,7 @@ components:
         received_paise:      { type: integer, format: int64 }
         credited_paise:      { type: integer, format: int64 }
         written_off_paise:   { type: integer, format: int64 }
+        charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges = outstanding.' }
         outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
@@ -12677,9 +12680,11 @@ components:
 
     InvoiceTaxLineDto:
       type: object
-      required: [hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, tax_amount_paise]
+      required: [hsn_code, uqc, quantity, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, tax_amount_paise]
       properties:
         hsn_code:            { type: string, minLength: 4, example: '30049099' }
+        uqc:                 { type: string, enum: [PAC], description: 'GOR-M7: the GST unit quantity code of `quantity` (GSTR-1 table 12). Every sales line counts the product''s sale packs, so it is PAC.' }
+        quantity:            { type: integer, format: int64, minimum: 1, description: 'The sum of the quantities of the lines with this HSN and rate (sale packs).' }
         gst_rate_bps:        { type: integer, format: int32, enum: [0, 500, 1800, 4000] }
         taxable_value_paise: { type: integer, format: int64, minimum: 0 }
         cgst_paise:          { type: integer, format: int64, minimum: 0 }
