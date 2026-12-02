@@ -743,6 +743,13 @@ type OrdersCreditNote struct {
 	AmountPaise          int64
 	IssuedAt             pgtype.Timestamptz
 	IssuedByMembershipID pgtype.UUID
+	TaxableValuePaise    int64
+	CgstPaise            int64
+	SgstPaise            int64
+	IgstPaise            int64
+	RoundOffPaise        int64
+	// The invoice lines credited: [{line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise}], each worked out on the invoice's place of supply (GOR-I6).
+	Lines []byte
 }
 
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
@@ -968,12 +975,13 @@ type OrdersReceivable struct {
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.
 type OrdersSalesLedger struct {
-	TenantID              pgtype.UUID
-	SourceID              pgtype.UUID
-	LineNo                int32
-	Kind                  string
-	SellerMembershipID    pgtype.UUID
-	CustomerLeadID        pgtype.UUID
+	TenantID           pgtype.UUID
+	SourceID           pgtype.UUID
+	LineNo             int32
+	Kind               string
+	SellerMembershipID pgtype.UUID
+	CustomerLeadID     pgtype.UUID
+	// The product of an invoice line, or of a credited line on a credit note.
 	ProductID             pgtype.UUID
 	OccurredAt            pgtype.Timestamptz
 	Paise                 int64

@@ -64,16 +64,20 @@ func (h CompensateOrderCancellationHandler) Handle(ctx context.Context, cmd Comp
 		// visible (at-least-once redelivery handles transient lag).
 		return CompensateOrderCancellationResult{}, fmt.Errorf("orders compensate_cancellation: load invoice: %w", err)
 	}
-	// The note reverses what the invoice still stands for: its total less the
-	// credit notes already issued (an operator return before the cancel). A
-	// replay finds nothing left. A note minted between this read and the mint
-	// below fails the mint's own cap check and the subscriber retries.
+	// The note reverses what the invoice still stands for: every line's taxable
+	// value and heads less the credit notes already issued (an operator return
+	// before the cancel), with what is left of the round-off. A replay finds
+	// nothing left. A note minted between this read and the mint below fails the
+	// mint's own line caps and the subscriber retries.
 	existing, err := h.creditNotes.ListByInvoice(ctx, cmd.TenantID, inv.ID())
 	if err != nil {
 		return CompensateOrderCancellationResult{}, fmt.Errorf("orders compensate_cancellation: list notes: %w", err)
 	}
-	remaining := creditnote.RemainingPaise(inv.GrandTotalPaise(), existing)
-	if remaining == 0 {
+	lines, err := creditnote.Remainder(inv, existing, salesTax)
+	if err != nil {
+		return CompensateOrderCancellationResult{}, fmt.Errorf("orders compensate_cancellation: %w", err)
+	}
+	if len(lines) == 0 {
 		return CompensateOrderCancellationResult{}, nil // already fully reversed (replay)
 	}
 	res, err := h.mint.Handle(ctx, MintCreditNoteCommand{
@@ -81,7 +85,7 @@ func (h CompensateOrderCancellationHandler) Handle(ctx context.Context, cmd Comp
 		InvoiceID:          inv.ID(),
 		Kind:               invoicenumber.KindCancellationNote.String(),
 		Reason:             cancellationNoteReason(cmd.Reason),
-		AmountPaise:        remaining,
+		Lines:              lines,
 		IssuedByMembership: cmd.IssuedByMembership,
 	})
 	if err != nil {
@@ -113,11 +117,13 @@ func cancellationNoteReason(cancelReason string) string {
 // compensation subscriber (pre-delivery); credit notes by post-delivery
 // returns (ADR 0063 §4, BRD §A-014).
 type MintCreditNoteCommand struct {
-	TenantID           tenant.ID
-	InvoiceID          invoice.ID
-	Kind               string // "credit_note" | "cancellation_note"
-	Reason             string
-	AmountPaise        int64
+	TenantID  tenant.ID
+	InvoiceID invoice.ID
+	Kind      string // "credit_note" | "cancellation_note"
+	Reason    string
+	// Lines are the invoice lines credited, by taxable value; the heads are worked out on the
+	// invoice's basis by the sales tax rule (GOR-I6).
+	Lines              []creditnote.LineRequest
 	IssuedByMembership membership.ID
 }
 
@@ -184,7 +190,13 @@ func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCom
 		if err != nil {
 			return fmt.Errorf("list notes: %w", err)
 		}
-		if err := creditnote.CheckWithinInvoice(inv.GrandTotalPaise(), existing, cmd.AmountPaise); err != nil {
+		// each line within what it still stands for, in value and by head; then the whole note
+		// within what the invoice still stands for
+		credit, err := creditnote.Price(inv, existing, cmd.Lines, salesTax)
+		if err != nil {
+			return err
+		}
+		if err := creditnote.CheckWithinInvoice(inv.GrandTotalPaise(), existing, credit.AmountPaise); err != nil {
 			return err
 		}
 		if kind == invoicenumber.KindCreditNote {
@@ -203,7 +215,7 @@ func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCom
 			Number:             num,
 			Kind:               kind,
 			Reason:             cmd.Reason,
-			AmountPaise:        cmd.AmountPaise,
+			Credit:             credit,
 			IssuedAt:           now,
 			IssuedByMembership: cmd.IssuedByMembership,
 		})

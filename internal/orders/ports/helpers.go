@@ -348,6 +348,19 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 	}
 }
 
+// creditNoteToDto is the wire shape of a credit note, with its GST by line and head (GOR-I6).
+func creditNoteToDto(v query.CreditNoteView) CreditNoteDto {
+	lines := make([]CreditNoteLineDto, 0, len(v.Lines))
+	for _, l := range v.Lines {
+		lines = append(lines, CreditNoteLineDto(l))
+	}
+	return CreditNoteDto{
+		ID: v.ID, OrderID: v.OrderID, InvoiceID: v.InvoiceID, NumberDisplay: v.NumberDisplay, Kind: v.Kind, Reason: v.Reason,
+		TaxableValuePaise: v.TaxableValuePaise, CGSTPaise: v.CGSTPaise, SGSTPaise: v.SGSTPaise, IGSTPaise: v.IGSTPaise,
+		RoundOffPaise: v.RoundOffPaise, AmountPaise: v.AmountPaise, Lines: lines, IssuedAt: v.IssuedAt,
+	}
+}
+
 // mapPricing answers a pricing refusal of a quotation line (the product master and the company's
 // discount rules) and reports whether err was one.
 func mapPricing(w http.ResponseWriter, err error) bool {

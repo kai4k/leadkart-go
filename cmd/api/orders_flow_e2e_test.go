@@ -197,11 +197,9 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 		t.Fatalf("order state=%s invoiceID=%q want invoiced + linked", ord.State, ord.InvoiceID)
 	}
 
-	// Operator credit note (post-delivery return, BRD §A-014): partial amount
-	// against the order's invoice → 201 with a gapless number.
-	resp = f.authedJSON(t, http.MethodPost, orderPath+"/credit-notes", tok, ordersports.MintCreditNoteRequest{
-		Reason: "partial return — 2 strips damaged", AmountPaise: 5000,
-	})
+	// Operator credit note (post-delivery return, BRD §A-014): two strips back,
+	// 2 x ₹90 of taxable value on the invoice's line → 201 with a gapless number.
+	resp = f.authedJSON(t, http.MethodPost, orderPath+"/credit-notes", tok, creditLine("partial return — 2 strips damaged", 18000))
 	if resp.status != http.StatusCreated {
 		t.Fatalf("mint credit note: status %d body %s", resp.status, resp.body)
 	}

@@ -46,7 +46,11 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 		require.NoError(t, err)
 		cn, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID("0190a000-0000-7000-8000-00000000c0" + string(rune('1'+i))), TenantID: scopeTenant, InvoiceID: inv.ID(), Number: n,
-			Kind: invoicenumber.KindCreditNote, Reason: "damaged in transit", AmountPaise: amount,
+			Kind: invoicenumber.KindCreditNote, Reason: "damaged in transit",
+			Credit: creditnote.Credit{
+				Lines:        []creditnote.Line{{Line: 0, ProductID: "p", HSN: "30049099", GSTRateBps: 1800, TaxablePaise: amount}},
+				TaxablePaise: amount, AmountPaise: amount,
+			},
 			IssuedAt: issued.Add(time.Duration(i+1) * time.Hour), IssuedByMembership: scopeMe,
 		})
 		require.NoError(t, err)

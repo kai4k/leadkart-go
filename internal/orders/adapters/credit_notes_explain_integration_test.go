@@ -35,9 +35,11 @@ func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.credit_notes (id, tenant_id, invoice_id, number_kind, number_financial_year, number_seq, number_display,
-			reason, amount_paise, issued_at, issued_by_membership_id)
+			reason, amount_paise, issued_at, issued_by_membership_id,
+			taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines)
 		SELECT gen_random_uuid(), md5('cn' || (g % 5))::uuid, md5('ci' || (g % 10000))::uuid, 'credit_note', '2026-27', g, 'CN/2026-27/' || g,
-		       'return', 100, now() - (g || ' minutes')::interval, gen_random_uuid()
+		       'return', 100, now() - (g || ' minutes')::interval, gen_random_uuid(),
+		       100, 0, 0, 0, 0, '[{"line": 0, "taxable_value_paise": 100}]'::jsonb
 		FROM generate_series(1, 30000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.credit_notes`)

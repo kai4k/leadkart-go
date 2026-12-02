@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -58,6 +59,48 @@ type jsonTaxLine struct {
 	SGSTPaise         int64  `json:"sgst_paise"`
 	IGSTPaise         int64  `json:"igst_paise"`
 	TaxAmountPaise    int64  `json:"tax_amount_paise"`
+}
+
+// jsonCreditLine is one credited line of a credit note (GOR-I6), stored in orders.credit_notes.lines.
+type jsonCreditLine struct {
+	Line              int    `json:"line"`
+	ProductID         string `json:"product_id"`
+	HSNCode           string `json:"hsn_code"`
+	GSTRateBps        int32  `json:"gst_rate_bps"`
+	TaxableValuePaise int64  `json:"taxable_value_paise"`
+	CGSTPaise         int64  `json:"cgst_paise"`
+	SGSTPaise         int64  `json:"sgst_paise"`
+	IGSTPaise         int64  `json:"igst_paise"`
+}
+
+func marshalCreditLines(lines []creditnote.Line) ([]byte, error) {
+	out := make([]jsonCreditLine, len(lines))
+	for i, l := range lines {
+		out[i] = jsonCreditLine{
+			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
+			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST,
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: marshal credit lines: %w", err)
+	}
+	return b, nil
+}
+
+func unmarshalCreditLines(raw []byte) ([]creditnote.Line, error) {
+	var in []jsonCreditLine
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, fmt.Errorf("orders repo: unmarshal credit lines: %w", err)
+	}
+	out := make([]creditnote.Line, len(in))
+	for i, j := range in {
+		out[i] = creditnote.Line{
+			Line: j.Line, ProductID: j.ProductID, HSN: j.HSNCode, GSTRateBps: j.GSTRateBps, TaxablePaise: j.TaxableValuePaise,
+			Tax: quotation.Tax{CGST: j.CGSTPaise, SGST: j.SGSTPaise, IGST: j.IGSTPaise},
+		}
+	}
+	return out, nil
 }
 
 func lineItemToJSON(li quotation.LineItem) jsonLineItem {

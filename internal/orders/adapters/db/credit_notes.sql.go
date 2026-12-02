@@ -15,7 +15,8 @@ const getCreditNoteByID = `-- name: GetCreditNoteByID :one
 SELECT id, tenant_id, invoice_id,
        number_kind, number_financial_year, number_seq, number_display,
        reason, amount_paise,
-       issued_at, issued_by_membership_id
+       issued_at, issued_by_membership_id,
+       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines
 FROM   orders.credit_notes
 WHERE  id = $1
 `
@@ -35,6 +36,12 @@ func (q *Queries) GetCreditNoteByID(ctx context.Context, id pgtype.UUID) (Orders
 		&i.AmountPaise,
 		&i.IssuedAt,
 		&i.IssuedByMembershipID,
+		&i.TaxableValuePaise,
+		&i.CgstPaise,
+		&i.SgstPaise,
+		&i.IgstPaise,
+		&i.RoundOffPaise,
+		&i.Lines,
 	)
 	return i, err
 }
@@ -45,12 +52,14 @@ INSERT INTO orders.credit_notes (
     id, tenant_id, invoice_id,
     number_kind, number_financial_year, number_seq, number_display,
     reason, amount_paise,
-    issued_at, issued_by_membership_id
+    issued_at, issued_by_membership_id,
+    taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9,
-    $10, $11
+    $10, $11,
+    $12, $13, $14, $15, $16, $17
 )
 `
 
@@ -66,10 +75,16 @@ type InsertCreditNoteParams struct {
 	AmountPaise          int64
 	IssuedAt             pgtype.Timestamptz
 	IssuedByMembershipID pgtype.UUID
+	TaxableValuePaise    int64
+	CgstPaise            int64
+	SgstPaise            int64
+	IgstPaise            int64
+	RoundOffPaise        int64
+	Lines                []byte
 }
 
 // Orders module — CreditNote queries (BRD §A-014). Append-only. Tenant
-// scoping via RLS.
+// scoping via RLS. A note carries its GST by line and head (GOR-I6).
 func (q *Queries) InsertCreditNote(ctx context.Context, arg InsertCreditNoteParams) error {
 	_, err := q.db.Exec(ctx, insertCreditNote,
 		arg.ID,
@@ -83,6 +98,12 @@ func (q *Queries) InsertCreditNote(ctx context.Context, arg InsertCreditNotePara
 		arg.AmountPaise,
 		arg.IssuedAt,
 		arg.IssuedByMembershipID,
+		arg.TaxableValuePaise,
+		arg.CgstPaise,
+		arg.SgstPaise,
+		arg.IgstPaise,
+		arg.RoundOffPaise,
+		arg.Lines,
 	)
 	return err
 }
@@ -91,7 +112,8 @@ const listCreditNotesByInvoice = `-- name: ListCreditNotesByInvoice :many
 SELECT id, tenant_id, invoice_id,
        number_kind, number_financial_year, number_seq, number_display,
        reason, amount_paise,
-       issued_at, issued_by_membership_id
+       issued_at, issued_by_membership_id,
+       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines
 FROM   orders.credit_notes
 WHERE  tenant_id = $1
   AND  invoice_id = $2
@@ -127,6 +149,12 @@ func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNo
 			&i.AmountPaise,
 			&i.IssuedAt,
 			&i.IssuedByMembershipID,
+			&i.TaxableValuePaise,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.Lines,
 		); err != nil {
 			return nil, err
 		}

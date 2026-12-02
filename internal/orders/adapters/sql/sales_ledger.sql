@@ -21,20 +21,20 @@ AND    i.id        = sqlc.arg('invoice_id')
 ON CONFLICT (tenant_id, source_id, line_no) DO NOTHING;
 
 -- name: InsertSalesLedgerForCreditNote :exec
--- One negative row: the pre-tax share of the credit (a credit note carries one amount, tax
--- included, and no product lines), credited to the seller of the invoice's order.
+-- One negative row per credited line: its product and its exact taxable value (GOR-I6: a credit
+-- note carries its lines), credited to the seller of the invoice's order.
 INSERT INTO orders.sales_ledger (
     tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id,
     product_id, occurred_at, paise, quantity, created_by_membership_id
 )
-SELECT c.tenant_id, c.id, 0, 'credit_note', o.seller_membership_id, o.customer_lead_id,
-       NULL, c.issued_at,
-       -(CASE WHEN i.grand_total_paise = 0 THEN 0
-              ELSE round(c.amount_paise::numeric * i.subtotal_paise / i.grand_total_paise)::bigint END),
+SELECT c.tenant_id, c.id, (l.n - 1)::int, 'credit_note', o.seller_membership_id, o.customer_lead_id,
+       (l.line->>'product_id')::uuid, c.issued_at,
+       -((l.line->>'taxable_value_paise')::bigint),
        0, c.issued_by_membership_id
 FROM   orders.credit_notes c
 JOIN   orders.invoices     i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
 JOIN   orders.orders       o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+CROSS  JOIN LATERAL jsonb_array_elements(c.lines) WITH ORDINALITY AS l(line, n)
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    c.id        = sqlc.arg('credit_note_id')
 ON CONFLICT (tenant_id, source_id, line_no) DO NOTHING;

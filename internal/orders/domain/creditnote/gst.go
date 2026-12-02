@@ -1,0 +1,216 @@
+package creditnote
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+)
+
+// GST of a sales credit note (review GOR-I6; CGST Act s.34 with Rule 53, GSTR-1 table 9B). A credit
+// note reverses lines of the invoice it is issued against, by taxable value: returned units at the
+// line's rate, or a price correction. Each credited line carries the invoice line's HSN and rate and
+// its tax by head, worked out on the invoice's frozen [quotation.TaxBasis] by the same injected
+// [quotation.TaxRule] the invoice was, so the note reports against the invoice's place of supply and
+// heads. A line is never credited past what it still stands for, in taxable value or in any head; the
+// note that credits the last of a line takes exactly what is left of each head, and the note that
+// credits the last of the invoice takes what is left of its round-off, so the notes on an invoice add
+// up to it to the paisa.
+
+// LineRequest asks to credit taxable value on one line of the invoice.
+type LineRequest struct {
+	// Line is the invoice line's position (0-based, the order of the invoice's items).
+	Line int
+	// TaxablePaise is the taxable value credited on it, before tax; positive.
+	TaxablePaise int64
+}
+
+// Line is one credited line: the invoice line it reverses, that line's product, HSN and rate, the
+// taxable value credited and its tax by head.
+type Line struct {
+	Line         int
+	ProductID    string
+	HSN          string
+	GSTRateBps   int32
+	TaxablePaise int64
+	Tax          quotation.Tax
+}
+
+// Credit is the money of a credit note: its lines, their taxable value and tax by head, the round-off
+// (non-zero only on the note that closes the invoice) and the amount credited to the customer.
+type Credit struct {
+	Lines         []Line
+	TaxablePaise  int64
+	Tax           quotation.Tax
+	RoundOffPaise int64
+	AmountPaise   int64
+}
+
+// LineError is a refused line of the request: Index is its position in the request (the field the
+// web marks is lines[Index].taxable_value_paise). Err is [ErrInvalid] or [ErrExceedsInvoice].
+type LineError struct {
+	Index int
+	Err   error
+}
+
+func (e *LineError) Error() string { return fmt.Sprintf("lines[%d]: %v", e.Index, e.Err) }
+
+// Unwrap lets errors.Is find the sentinel.
+func (e *LineError) Unwrap() error { return e.Err }
+
+// lineLeft is what an invoice line still stands for: its taxable value and heads less every credited
+// line of the notes already on the invoice.
+type lineLeft struct {
+	item    quotation.LineItem
+	taxable int64
+	tax     quotation.Tax
+}
+
+// remaining works out, per invoice line, what is still creditable, and the round-off not yet credited.
+func remaining(inv *invoice.Invoice, existing []*CreditNote, rule quotation.TaxRule) ([]lineLeft, int64, error) {
+	if rule == nil {
+		return nil, 0, fmt.Errorf("%w: %w", ErrInvalid, quotation.ErrNoTaxRule)
+	}
+	items := inv.LineItems()
+	left := make([]lineLeft, len(items))
+	for i, it := range items {
+		taxable, tax, err := quotation.LineTax(it, inv.TaxBasis(), rule)
+		if err != nil {
+			return nil, 0, fmt.Errorf("%w: invoice line %d: %w", ErrInvalid, i, err)
+		}
+		left[i] = lineLeft{item: it, taxable: taxable, tax: tax}
+	}
+	roundOff := inv.Totals().RoundOffPaise
+	for _, c := range existing {
+		for _, l := range c.Lines() {
+			if l.Line < 0 || l.Line >= len(left) {
+				return nil, 0, fmt.Errorf("%w: credit note %s credits line %d of an invoice of %d", ErrInvalid, c.ID(), l.Line, len(left))
+			}
+			left[l.Line].taxable -= l.TaxablePaise
+			left[l.Line].tax = left[l.Line].tax.Add(quotation.Tax{CGST: -l.Tax.CGST, SGST: -l.Tax.SGST, IGST: -l.Tax.IGST})
+		}
+		roundOff -= c.RoundOffPaise()
+	}
+	return left, roundOff, nil
+}
+
+// Price works out a credit note against inv that credits asks, given the notes already on it, by rule
+// (gsttax.Sales, injected by the app layer). A request without lines, a line named twice, a line the
+// invoice does not have or a non-positive value is [ErrInvalid]; a value past what the line still
+// stands for, or a head past what is left of it, is [ErrExceedsInvoice]. A refused line comes as a
+// [LineError] naming its position in asks.
+func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rule quotation.TaxRule) (Credit, error) {
+	if len(asks) == 0 {
+		return Credit{}, fmt.Errorf("%w: a credit note credits at least one line", ErrInvalid)
+	}
+	left, roundOffLeft, err := remaining(inv, existing, rule)
+	if err != nil {
+		return Credit{}, err
+	}
+	intrastate := !inv.TaxBasis().Interstate()
+	seen := map[int]bool{}
+	var out Credit
+	for i, a := range asks {
+		if a.Line < 0 || a.Line >= len(left) || seen[a.Line] || a.TaxablePaise <= 0 {
+			return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d (of %d, each once) with a positive taxable value (got %d)", ErrInvalid, a.Line, len(left), a.TaxablePaise)}
+		}
+		seen[a.Line] = true
+		l := left[a.Line]
+		if a.TaxablePaise > l.taxable {
+			return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d has %d paise of taxable value left to credit, %d asked", ErrExceedsInvoice, a.Line, l.taxable, a.TaxablePaise)}
+		}
+		tax := l.tax // the last of the line takes exactly what is left of each head
+		if a.TaxablePaise < l.taxable {
+			c, s, g, terr := rule.LineTax(intrastate, a.TaxablePaise, int(l.item.GstRateBps))
+			if terr != nil {
+				return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: %w", ErrInvalid, terr)}
+			}
+			tax = quotation.Tax{CGST: c, SGST: s, IGST: g}
+			if tax.CGST > l.tax.CGST || tax.SGST > l.tax.SGST || tax.IGST > l.tax.IGST {
+				return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d's tax by head %+v is past what is left of it %+v", ErrExceedsInvoice, a.Line, tax, l.tax)}
+			}
+		}
+		out.Lines = append(out.Lines, Line{
+			Line: a.Line, ProductID: l.item.ProductID, HSN: strings.TrimSpace(l.item.HSN), GSTRateBps: l.item.GstRateBps,
+			TaxablePaise: a.TaxablePaise, Tax: tax,
+		})
+		out.TaxablePaise += a.TaxablePaise
+		out.Tax = out.Tax.Add(tax)
+		left[a.Line].taxable -= a.TaxablePaise
+	}
+	if closesInvoice(left) {
+		out.RoundOffPaise = roundOffLeft
+	}
+	out.AmountPaise = out.TaxablePaise + out.Tax.Total() + out.RoundOffPaise
+	return out, nil
+}
+
+// closesInvoice reports whether nothing of any line is left to credit.
+func closesInvoice(left []lineLeft) bool {
+	for _, l := range left {
+		if l.taxable > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Remainder is a request that credits everything inv still stands for: every line with taxable value
+// left, for all of it (the cancellation note, which reverses the invoice). Empty when the invoice is
+// fully credited.
+func Remainder(inv *invoice.Invoice, existing []*CreditNote, rule quotation.TaxRule) ([]LineRequest, error) {
+	left, _, err := remaining(inv, existing, rule)
+	if err != nil {
+		return nil, err
+	}
+	var out []LineRequest
+	for i, l := range left {
+		if l.taxable > 0 {
+			out = append(out, LineRequest{Line: i, TaxablePaise: l.taxable})
+		}
+	}
+	return out, nil
+}
+
+// checkCredit enforces a credit note's money: lines non-empty, each with a positive taxable value and
+// no negative head, the totals the sums of the lines, the round-off a rupee's rounding at most, and
+// the amount taxable + tax + round-off.
+func checkCredit(c Credit) error {
+	if len(c.Lines) == 0 {
+		return fmt.Errorf("%w: lines required", ErrInvalid)
+	}
+	var taxable int64
+	var tax quotation.Tax
+	for i, l := range c.Lines {
+		if l.TaxablePaise <= 0 || l.Tax.CGST < 0 || l.Tax.SGST < 0 || l.Tax.IGST < 0 || l.Line < 0 {
+			return fmt.Errorf("%w: line[%d] %+v", ErrInvalid, i, l)
+		}
+		if strings.TrimSpace(l.HSN) == "" {
+			return fmt.Errorf("%w: line[%d] has no HSN code", ErrInvalid, i)
+		}
+		taxable += l.TaxablePaise
+		tax = tax.Add(l.Tax)
+	}
+	switch {
+	case taxable != c.TaxablePaise || tax != c.Tax:
+		return fmt.Errorf("%w: totals %d %+v are not the lines' %d %+v", ErrInvalid, c.TaxablePaise, c.Tax, taxable, tax)
+	case c.RoundOffPaise < -49 || c.RoundOffPaise > 50:
+		return fmt.Errorf("%w: round_off_paise %d outside -49..50", ErrInvalid, c.RoundOffPaise)
+	case c.AmountPaise != c.TaxablePaise+c.Tax.Total()+c.RoundOffPaise:
+		return fmt.Errorf("%w: amount %d is not taxable + tax + round-off", ErrInvalid, c.AmountPaise)
+	case c.AmountPaise <= 0:
+		return fmt.Errorf("%w: amount_paise must be positive (got %d)", ErrInvalid, c.AmountPaise)
+	}
+	return nil
+}
+
+// IsLineError reports whether err names a refused request line, and which.
+func IsLineError(err error) (*LineError, bool) {
+	var le *LineError
+	if errors.As(err, &le) {
+		return le, true
+	}
+	return nil, false
+}

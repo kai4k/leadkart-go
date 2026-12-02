@@ -6385,14 +6385,19 @@ paths:
         answers: 401, 403, 400, 404, then 409 and 422.
 
         Post-delivery return (BRD §A-014). Mints a credit_note (partial amount
-        allowed) against the order's invoice with a gapless number. Requires
-        `orders.orders.manage`. 404 if the order has no invoice.
+        allowed) against the order's invoice with a gapless number: the lines it
+        credits, by taxable value; Go works out each line's tax by head on the
+        invoice's place of supply (GOR-I6). Requires `orders.orders.manage`. 404 if
+        the order has no invoice.
 
-        The notes on one invoice (credit notes and the cancellation note
-        together) may never add up to more than the invoice's grand total:
-        a note that would pass it is `422 credit_note_exceeds_invoice` and
-        nothing is written. The check counts the notes already issued and runs
-        under a lock, so two concurrent notes cannot both fit.
+        A line is never credited past what it still stands for, in taxable value or in
+        any tax head, and the notes on one invoice (credit notes and the cancellation
+        note together) never add up to more than its grand total: a line that would pass
+        it is `422 credit_note_exceeds_invoice` with `errors: {"lines[i].taxable_value_paise":
+        ["credit_note_exceeds_invoice"]}` (i the request line), and nothing is written. A
+        line the invoice does not have, named twice, or with no value is `422
+        credit_note_invalid` on the same field. The check counts the notes already issued
+        and runs under a lock, so two concurrent notes cannot both fit.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -12176,10 +12181,22 @@ components:
 
     MintCreditNoteRequest:
       type: object
-      required: [reason, amount_paise]
+      required: [reason, lines]
+      description: |
+        GOR-I6: a credit note credits lines of the order's invoice by taxable value (returned units
+        at the line's sale rate, or a price correction). Go works out each line's CGST / SGST / IGST
+        on the invoice's place of supply by the invoice's own rule and stamps the line's HSN and rate.
       properties:
-        reason:       { type: string, minLength: 1 }
-        amount_paise: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, minLength: 1 }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [line, taxable_value_paise]
+            properties:
+              line:                { type: integer, minimum: 0, description: 'the invoice line, its 0-based position in `InvoiceDto.items`; each line at most once' }
+              taxable_value_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited on the line, before tax; at most what the line still stands for' }
 
     MintCreditNoteResponse:
       type: object
@@ -12587,15 +12604,41 @@ components:
 
     CreditNoteDto:
       type: object
-      required: [id, order_id, invoice_id, number_display, reason, amount_paise, issued_at]
+      required: [id, order_id, invoice_id, number_display, kind, reason, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, amount_paise, lines, issued_at]
+      description: |
+        GOR-I6: a credit note carries its GST like the invoice it reverses: the credited lines with their
+        HSN, rate and heads, worked out on the invoice's place of supply (IGST between states, CGST + SGST
+        within one), for GSTR-1 table 9B. `amount_paise` = taxable + heads + round-off; `round_off_paise`
+        is non-zero only on the note that credits the last of the invoice (it takes what is left of the
+        invoice's round-off, so the notes add up to the invoice to the paisa).
       properties:
-        id:             { type: string, format: uuid }
-        order_id:       { type: string, format: uuid }
-        invoice_id:     { type: string, format: uuid }
-        number_display: { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
-        reason:         { type: string }
-        amount_paise:   { type: integer, format: int64 }
-        issued_at:      { type: string, format: date-time }
+        id:                  { type: string, format: uuid }
+        order_id:            { type: string, format: uuid }
+        invoice_id:          { type: string, format: uuid }
+        number_display:      { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
+        kind:                { type: string, enum: [credit_note, cancellation_note] }
+        reason:              { type: string }
+        taxable_value_paise: { type: integer, format: int64, minimum: 1 }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        round_off_paise:     { type: integer, format: int64, minimum: -50, maximum: 50 }
+        amount_paise:        { type: integer, format: int64 }
+        lines:               { type: array, minItems: 1, items: { $ref: '#/components/schemas/CreditNoteLineDto' } }
+        issued_at:           { type: string, format: date-time }
+
+    CreditNoteLineDto:
+      type: object
+      required: [line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise]
+      properties:
+        line:                { type: integer, minimum: 0, description: 'the invoice line credited (0-based position in `InvoiceDto.items`)' }
+        product_id:          { type: string, format: uuid }
+        hsn_code:            { type: string, minLength: 4 }
+        gst_rate_bps:        { type: integer, enum: [0, 500, 1800, 4000] }
+        taxable_value_paise: { type: integer, format: int64, minimum: 1 }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
 
     ListCreditNotesResponse:
       type: object
