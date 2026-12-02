@@ -30,38 +30,45 @@ func TestQuotationHandlers_PanicOnAMissingDependency(t *testing.T) {
 	t.Parallel()
 	quotes, orders, numbers := quotationtest.NewFakeRepository(), ordertest.NewFakeRepository(), documentnumbertest.NewFakeAllocator()
 	approvals, catalog, policy := approvaltest.NewFakeRepository(), quotationtest.NewFakeCatalog(), quotationtest.Policy{}
+	states := quotationtest.SupplyStates{}
 	qid := func() quotation.ID { return quotation.ID(uuid.NewString()) }
 	oid := func() order.ID { return order.ID(uuid.NewString()) }
 	for name, build := range map[string]func(){
 		"create, no uow": func() {
-			command.NewCreateQuotationHandler(nil, quotes, numbers, catalog, policy, std30(), nil, qid)
+			command.NewCreateQuotationHandler(nil, quotes, numbers, catalog, policy, states, std30(), nil, qid)
 		},
 		"create, no store": func() {
-			command.NewCreateQuotationHandler(fakeUoW{}, nil, numbers, catalog, policy, std30(), nil, qid)
+			command.NewCreateQuotationHandler(fakeUoW{}, nil, numbers, catalog, policy, states, std30(), nil, qid)
 		},
 		"create, no numbers": func() {
-			command.NewCreateQuotationHandler(fakeUoW{}, quotes, nil, catalog, policy, std30(), nil, qid)
+			command.NewCreateQuotationHandler(fakeUoW{}, quotes, nil, catalog, policy, states, std30(), nil, qid)
 		},
 		"create, no catalogue": func() {
-			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, nil, policy, std30(), nil, qid)
+			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, nil, policy, states, std30(), nil, qid)
 		},
 		"create, no policy": func() {
-			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, catalog, nil, std30(), nil, qid)
+			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, catalog, nil, states, std30(), nil, qid)
+		},
+		"create, no supply states": func() {
+			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, catalog, policy, nil, std30(), nil, qid)
+		},
+		"revise, no supply states": func() {
+			command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvals, catalog, policy, nil, std30(), nil)
 		},
 		"create, no terms": func() {
-			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, catalog, policy, nil, nil, qid)
+			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, catalog, policy, states, nil, nil, qid)
 		},
 		"create, no ids": func() {
-			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, catalog, policy, std30(), nil, nil)
+			command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, catalog, policy, states, std30(), nil, nil)
 		},
 		"revise, no catalogue": func() {
-			command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvals, nil, policy, std30(), nil)
+			command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvals, nil, policy, states, std30(), nil)
 		},
 		"revise, no approvals": func() {
-			command.NewReviseQuotationHandler(fakeUoW{}, quotes, nil, catalog, policy, std30(), nil)
+			command.NewReviseQuotationHandler(fakeUoW{}, quotes, nil, catalog, policy, states, std30(), nil)
 		},
 		"revise, no terms": func() {
-			command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvals, catalog, policy, nil, nil)
+			command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvals, catalog, policy, states, nil, nil)
 		},
 		"approve, no uow": func() {
 			command.NewApproveQuotationHandler(nil, quotes, orders, approvals, numbers, policy, noSellers, nil, oid)

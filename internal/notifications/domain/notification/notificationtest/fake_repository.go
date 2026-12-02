@@ -115,6 +115,9 @@ func (r *FakeRepository) ListPageForRecipient(
 		if filter.Category != "" && n.Category() != filter.Category {
 			continue
 		}
+		if n.State() == notification.StateDismissed && !filter.ShowsDismissed() {
+			continue
+		}
 		matched = append(matched, n)
 	}
 	slices.SortFunc(matched, func(a, b *notification.Notification) int {

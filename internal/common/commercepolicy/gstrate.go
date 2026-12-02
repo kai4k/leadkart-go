@@ -12,12 +12,42 @@ import (
 
 // GST rate limits. A rate is basis points of the taxable value (500 is 5%).
 const (
-	GSTRateMaxBps          = 10000
 	GSTLabelMaxChars       = 40
 	GSTConfirmedByMaxChars = 120
 	// DateLayout is the wire form of a date (confirmed_on, a filing date).
 	DateLayout = "2006-01-02"
 )
+
+// GST 2.0 (in force from 22 September 2025): goods are taxed at one of these rates, in basis points:
+// nil, 5%, 18% and the 40% demerit rate, and at no other. This is the one rate rule: the company's GST
+// rate list, the product master, the purchase material master, every document line and the tax
+// arithmetic (common/gsttax) take only these. Pre-launch no document from before GST 2.0 exists, so the
+// retired 12% and 28% are kept nowhere.
+var gstSlabsBps = []int{0, 500, 1800, 4000}
+
+// MaxGSTRateBps is the highest GST rate (the 40% slab).
+const MaxGSTRateBps = 4000
+
+// GSTSlabsBps returns the GST 2.0 slabs (a copy), ascending.
+func GSTSlabsBps() []int { return slices.Clone(gstSlabsBps) }
+
+// IsGSTSlab reports whether rateBps is a GST 2.0 slab.
+func IsGSTSlab(rateBps int) bool { return slices.Contains(gstSlabsBps, rateBps) }
+
+// CodeNotAGSTSlab refuses a rate inside 0..[MaxGSTRateBps] that is not a GST 2.0 slab.
+const CodeNotAGSTSlab = "not_a_gst_slab"
+
+// GSTRateCode is the code a rate breaks, or "": [CodeOutOfRange] outside 0..[MaxGSTRateBps],
+// [CodeNotAGSTSlab] inside it but not a slab.
+func GSTRateCode(rateBps int) string {
+	switch {
+	case rateBps < 0 || rateBps > MaxGSTRateBps:
+		return CodeOutOfRange
+	case !IsGSTSlab(rateBps):
+		return CodeNotAGSTSlab
+	}
+	return ""
+}
 
 // GSTRate is one entry of a company's GST rate list. The company confirms each
 // rate by name; LeadKart does not check a rate against the law. A rate is
@@ -81,8 +111,8 @@ func Fields(err error) FieldErrors {
 // the label and the confirming person's name. Field names are the wire names.
 func CheckGSTRate(rateBps int, label, confirmedBy string) FieldErrors {
 	errs := FieldErrors{}
-	if rateBps < 0 || rateBps > GSTRateMaxBps {
-		errs.add("rate_bps", CodeOutOfRange)
+	if code := GSTRateCode(rateBps); code != "" {
+		errs.add("rate_bps", code)
 	}
 	checkLine(errs, "label", label, GSTLabelMaxChars)
 	checkLine(errs, "confirmed_by", confirmedBy, GSTConfirmedByMaxChars)

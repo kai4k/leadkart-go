@@ -78,6 +78,7 @@ var refusals = []refusal{
 	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
 	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},
 	{query.ErrInvalidFilter, http.StatusBadRequest, errCodeInvalidFilter},
+	{query.ErrSearchTooBroad, http.StatusBadRequest, "search_too_broad"},
 	{query.ErrTooManyRows, http.StatusUnprocessableEntity, "period_too_large"},
 	{command.ErrReceiptNotOfJobWorker, http.StatusUnprocessableEntity, "receipt_mismatch"},
 	{supplier.ErrInvalid, http.StatusUnprocessableEntity, "invalid_supplier"},
@@ -116,6 +117,8 @@ type TotalMismatchProblem struct {
 	httpanswer.Problem
 	InvoiceTotalPaise  int64 `json:"invoice_total_paise"`
 	ComputedTotalPaise int64 `json:"computed_total_paise"`
+	// TolerancePaise is the company's purchase.invoice_total_tolerance_paise the two were judged by.
+	TolerancePaise int64 `json:"tolerance_paise"`
 }
 
 // writeExtendedRefusal answers the refusals whose body carries members of its own (RFC 9457
@@ -128,7 +131,7 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteJSON(w, status, TotalMismatchProblem{
 			Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
 				Detail: mm.Error(), Error: code, Message: mm.Error()},
-			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise})
+			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise, TolerancePaise: mm.TolerancePaise})
 		return true
 	}
 	var dup *goodsreceipt.DuplicateError

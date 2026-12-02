@@ -47,7 +47,7 @@ func TestListGSTRatesHandler_StartsEmptyAndFiltersInactive(t *testing.T) {
 	at := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 	five, twelve := uuid.NewString(), uuid.NewString()
 	err = repo.UpdateByID(t.Context(), tenantID, func(s *commercesettings.Settings) (bool, error) {
-		if err := s.AddGSTRate(commercesettings.AddGSTRateInput{ID: twelve, RateBps: 1200, Label: "GST 12%", ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Now: at}); err != nil {
+		if err := s.AddGSTRate(commercesettings.AddGSTRateInput{ID: twelve, RateBps: 1800, Label: "GST 18%", ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Now: at}); err != nil {
 			return false, err
 		}
 		if err := s.AddGSTRate(commercesettings.AddGSTRateInput{ID: five, RateBps: 500, Label: "GST 5%", ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Now: at}); err != nil {

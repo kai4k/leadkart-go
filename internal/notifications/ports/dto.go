@@ -9,18 +9,28 @@ import "time"
 
 // NotificationDto is the wire shape of one inbox notification.
 type NotificationDto struct {
-	ID               string     `json:"id"`
-	Category         string     `json:"category"`
-	Title            string     `json:"title"`
-	Body             string     `json:"body,omitzero"`
-	State            string     `json:"state"`
-	SourceModule     string     `json:"source_module,omitzero"`
-	SourceEntityType string     `json:"source_entity_type,omitzero"`
-	SourceEntityID   string     `json:"source_entity_id,omitzero"`
-	DeepLink         string     `json:"deep_link,omitzero"`
-	CreatedAt        time.Time  `json:"created_at"`
-	ReadAt           *time.Time `json:"read_at,omitzero"`
-	DismissedAt      *time.Time `json:"dismissed_at,omitzero"`
+	ID               string `json:"id"`
+	Category         string `json:"category"`
+	Title            string `json:"title"`
+	Body             string `json:"body,omitzero"`
+	State            string `json:"state"`
+	SourceModule     string `json:"source_module,omitzero"`
+	SourceEntityType string `json:"source_entity_type,omitzero"`
+	SourceEntityID   string `json:"source_entity_id,omitzero"`
+	DeepLink         string `json:"deep_link,omitzero"`
+	// Target is the record or page the notification is about (INB-C2); absent when there is none.
+	Target      *NotificationTargetDto `json:"target,omitzero"`
+	CreatedAt   time.Time              `json:"created_at"`
+	ReadAt      *time.Time             `json:"read_at,omitzero"`
+	DismissedAt *time.Time             `json:"dismissed_at,omitzero"`
+}
+
+// NotificationTargetDto is a notification's link target: the web maps Kind to its own route. ID is the
+// record's id where one may stand in a URL (a lead, an order, an invoice, a batch ...); a page-only kind
+// (team, permission_requests, tasks, targets, leads) and anything naming a person or a member carry none.
+type NotificationTargetDto struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id,omitzero"`
 }
 
 // ListNotificationsResponse is the wire shape for GET /api/v1/notifications.
@@ -45,6 +55,7 @@ const (
 	errCodeInvalidCursor         = "invalid_cursor"
 	errCodeInvalidState          = "invalid_state"
 	errCodeInvalidCategory       = "invalid_category"
+	errCodeInvalidInclude        = "invalid_include"
 	errCodeInvalidNotificationID = "invalid_notification_id"
 	errCodeNotificationNotFound  = "notification_not_found"
 	errCodeInvalidTransition     = "invalid_transition"

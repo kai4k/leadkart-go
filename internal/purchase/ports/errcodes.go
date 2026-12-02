@@ -13,4 +13,8 @@ const (
 	errCodeForbidden        = "forbidden"
 	errCodeUnauthenticated  = "unauthenticated"
 	errCodeInternalError    = "internal_error"
+
+	// the lists' search box (`q`), the identity directory's codes
+	errCodeSearchQueryTooShort = "search_query_too_short"
+	errCodeSearchQueryTooLong  = "search_query_too_long"
 )

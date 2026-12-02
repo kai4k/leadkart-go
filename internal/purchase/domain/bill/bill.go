@@ -16,7 +16,8 @@
 //     GST, so its bill carries no tax heads and no input credit (reverse charge is out of scope: the
 //     bill is entered at its value).
 //   - The supplier's invoice total is entered with the bill. The computed total (taxable plus the
-//     heads) must agree with it within one rupee ([MaxRoundOffPaise]); the difference is the bill's
+//     heads) must agree with it within the company's tolerance ([Terms.InvoiceTotalTolerancePaise], one
+//     rupee by default); the difference is the bill's
 //     round-off line and the bill owes exactly the invoice total ([ErrTotalMismatch] otherwise).
 //   - The due date is the bill date plus the supplier's terms, capped at 45 days for a micro or small
 //     supplier (MSMED Act s.15; Income Tax s.43B(h)).
@@ -50,15 +51,16 @@ var (
 	ErrTotalMismatch = errors.New("bill: the invoice total does not match the lines")
 )
 
-// TotalMismatchError carries the two totals of a refused bill.
+// TotalMismatchError carries the two totals of a refused bill and the company's tolerance.
 type TotalMismatchError struct {
 	InvoiceTotalPaise  int64
 	ComputedTotalPaise int64
+	TolerancePaise     int64
 }
 
 func (e *TotalMismatchError) Error() string {
 	return fmt.Sprintf("%s: the supplier's invoice says %d paise, the lines and their tax come to %d paise (at most %d apart)",
-		ErrTotalMismatch, e.InvoiceTotalPaise, e.ComputedTotalPaise, MaxRoundOffPaise)
+		ErrTotalMismatch, e.InvoiceTotalPaise, e.ComputedTotalPaise, e.TolerancePaise)
 }
 
 // Is matches [ErrTotalMismatch].
@@ -70,9 +72,10 @@ const MaxLines = 200
 // MSMEDueCapDays is the longest credit a micro or small supplier may be given (MSMED Act s.15).
 const MSMEDueCapDays = 45
 
-// MaxRoundOffPaise is how far the supplier's invoice total may be from the computed total: one
-// rupee each way, the round-off of an invoice printed to the rupee.
-const MaxRoundOffPaise = 100
+// MaxRoundOffPaise bounds how far the supplier's invoice total may be from the computed total: the
+// company chooses its own tolerance (purchase.invoice_total_tolerance_paise, default one rupee, the
+// round-off of an invoice printed to the rupee) up to ₹100 each way (the column's CHECK).
+const MaxRoundOffPaise = 10000
 
 // ID is the bill primary key (UUIDv7).
 type ID string
@@ -150,6 +153,9 @@ type Terms struct {
 	MSMECapped       bool
 	// RateToleranceBps is the variance against the reference rate a bill accepts without review.
 	RateToleranceBps int
+	// InvoiceTotalTolerancePaise is how far the supplier's invoice total may be from the lines and
+	// their tax (the company's purchase.invoice_total_tolerance_paise), at most [MaxRoundOffPaise].
+	InvoiceTotalTolerancePaise int64
 }
 
 // NewInput is the constructor input.
@@ -286,8 +292,24 @@ func varies(rate, refRate int64, tolBps int) bool {
 	return diff*10000 > refRate*int64(tolBps)
 }
 
+// check refuses terms a bill cannot be judged by: negative terms or tolerances, an invoice tolerance
+// past [MaxRoundOffPaise], a missing state code.
+func (t Terms) check() error {
+	if t.PaymentTermsDays < 0 || t.RateToleranceBps < 0 {
+		return fmt.Errorf("%w: terms must be >= 0", ErrInvalid)
+	}
+	if t.InvoiceTotalTolerancePaise < 0 || t.InvoiceTotalTolerancePaise > MaxRoundOffPaise {
+		return fmt.Errorf("%w: the invoice total tolerance must be 0..%d paise", ErrInvalid, MaxRoundOffPaise)
+	}
+	if t.SupplierState == "" || t.CompanyState == "" {
+		return fmt.Errorf("%w: the supplier's and the company's state codes are required", ErrInvalid)
+	}
+	return nil
+}
+
 // New constructs a bill. It is held for review when a rate varies from its reference beyond the
-// tolerance; it is refused when the supplier's invoice total is more than a rupee from the lines.
+// tolerance; it is refused when the supplier's invoice total is further from the lines than the
+// company's tolerance.
 func New(in NewInput) (*Bill, error) {
 	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
@@ -309,11 +331,8 @@ func New(in NewInput) (*Bill, error) {
 	if key == "" || in.NumberSeq <= 0 || in.BillDate.IsZero() {
 		return nil, fmt.Errorf("%w: invoice_no with a letter or digit, number_seq and bill_date are required", ErrInvalid)
 	}
-	if in.Terms.PaymentTermsDays < 0 || in.Terms.RateToleranceBps < 0 {
-		return nil, fmt.Errorf("%w: terms must be >= 0", ErrInvalid)
-	}
-	if in.Terms.SupplierState == "" || in.Terms.CompanyState == "" {
-		return nil, fmt.Errorf("%w: the supplier's and the company's state codes are required", ErrInvalid)
+	if err := in.Terms.check(); err != nil {
+		return nil, err
 	}
 	if err := validate.NonNegative(ErrInvalid, "invoice_total_paise", in.InvoiceTotalPaise); err != nil {
 		return nil, err
@@ -324,8 +343,8 @@ func New(in NewInput) (*Bill, error) {
 	}
 	computed := taxable + tax.Total()
 	roundOff := in.InvoiceTotalPaise - computed
-	if roundOff > MaxRoundOffPaise || roundOff < -MaxRoundOffPaise {
-		return nil, &TotalMismatchError{InvoiceTotalPaise: in.InvoiceTotalPaise, ComputedTotalPaise: computed}
+	if tol := in.Terms.InvoiceTotalTolerancePaise; roundOff > tol || roundOff < -tol {
+		return nil, &TotalMismatchError{InvoiceTotalPaise: in.InvoiceTotalPaise, ComputedTotalPaise: computed, TolerancePaise: tol}
 	}
 	now := in.Now.UTC()
 	review := ReviewOK

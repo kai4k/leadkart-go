@@ -54,7 +54,7 @@ func (r *stockRig) product(t *testing.T, spec product.Spec) product.ID {
 	t.Helper()
 	r.seq++
 	spec.SKU = "STK-" + ids.NewV7().String()[24:]
-	spec.Name, spec.PackSize, spec.HSNCode, spec.GSTRateBps = "Stock Drug", "10", "3004", 1200
+	spec.Name, spec.PackSize, spec.HSNCode, spec.GSTRateBps = "Stock Drug", "10", "3004", 500
 	p, err := product.New(product.ID(ids.NewV7().String()), r.tid, r.actor, spec, fixedNow.Add(time.Duration(r.seq)*time.Minute))
 	require.NoError(t, err)
 	require.NoError(t, r.products.Add(r.ctx, p))

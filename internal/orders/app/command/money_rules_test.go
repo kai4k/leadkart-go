@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -38,7 +39,7 @@ func seedOrderRow(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID)
 		ConfirmedItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100, GstRateBps: 0,
 		}},
-		CreatedByMembershipID: actor, Now: now(),
+		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(t.Context(), o))
@@ -54,9 +55,9 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: invID(), TenantID: tid, OrderID: seedOrderRow(t, orders, tid), Number: num,
 		LineItems: []quotation.LineItem{{
-			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0,
+			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0, HSN: "3004",
 		}},
-		SubtotalPaise: grandTotal, TaxPaise: 0, GrandTotalPaise: grandTotal,
+		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{},
 		IssuedAt: now(), IssuedByMembershipID: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)

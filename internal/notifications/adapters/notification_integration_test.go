@@ -104,6 +104,38 @@ func TestNotificationRepository_RoundTripAndInbox(t *testing.T) {
 	require.Equal(t, int64(1), count)
 }
 
+// INB-C1: the inbox statement leaves the dismissed notifications out unless the filter shows them.
+func TestNotificationRepository_InboxLeavesDismissedOutByDefault(t *testing.T) {
+	repo := newNotificationRepo(t)
+	pool := repoFixture(t)
+	tid := seedTenant(t, pool)
+	ctx := tenantCtx(t, tid)
+	recipient := membership.ID(uuid.NewString())
+	live := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow)
+	gone := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow.Add(time.Minute))
+	require.NoError(t, repo.Add(ctx, live))
+	require.NoError(t, repo.Add(ctx, gone))
+	require.NoError(t, repo.UpdateByID(ctx, tid, gone.ID(), func(n *notification.Notification) (bool, error) {
+		return true, n.Dismiss(fixedNow.Add(2 * time.Minute))
+	}))
+	for name, tc := range map[string]struct {
+		filter notification.ListFilter
+		want   []notification.ID
+	}{
+		"default: the live one":        {notification.ListFilter{}, []notification.ID{live.ID()}},
+		"include dismissed: both":      {notification.ListFilter{IncludeDismissed: true}, []notification.ID{gone.ID(), live.ID()}},
+		"the dismissed state: only it": {notification.ListFilter{State: notification.StateDismissed}, []notification.ID{gone.ID()}},
+	} {
+		page, err := repo.ListPageForRecipient(ctx, tid, recipient, tc.filter, pagination.Cursor{}, 50)
+		require.NoError(t, err, name)
+		got := make([]notification.ID, 0, len(page.Items))
+		for _, n := range page.Items {
+			got = append(got, n.ID())
+		}
+		require.Equal(t, tc.want, got, name)
+	}
+}
+
 // TestNotificationRepository_NullCreatedByRoundTrips pins the system/cron path:
 // a notification with no human creator stores + reloads created_by as zero.
 func TestNotificationRepository_NullCreatedByRoundTrips(t *testing.T) {

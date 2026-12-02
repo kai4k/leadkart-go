@@ -21,7 +21,7 @@ var (
 )
 
 func (w *world) grnHandler() command.PostGoodsReceiptHandler {
-	return command.NewPostGoodsReceiptHandler(w.uow, w.receipts, w.orders, w.suppliers, w.materials, w.products, w.stock, w.nums, clock,
+	return command.NewPostGoodsReceiptHandler(w.uow, w.receipts, w.orders, w.suppliers, w.materials, w.products, w.stock, w.nums, w.limits, clock,
 		func() goodsreceipt.ID { return goodsreceipt.ID(newID()) }, newID)
 }
 
@@ -155,7 +155,7 @@ func TestPostGoodsReceiptHandler_WithoutAnOrderTakesStockFromTheMasters(t *testi
 	require.NoError(t, err)
 	l := w.receipts.Receipts[out.ReceiptID].Lines()[0]
 	require.Equal(t, "Paracetamol 500", l.Description)
-	require.Equal(t, 1200, l.GSTRateBps)
+	require.Equal(t, 500, l.GSTRateBps)
 	require.Len(t, w.stock.received, 1)
 
 	// everything rejected: it is recorded, and nothing enters stock
@@ -196,7 +196,7 @@ func TestPostGoodsReceiptHandler_SameDeliveryIsBookedOnce(t *testing.T) {
 }
 
 func (w *world) billHandler(companyState string) command.PostBillHandler {
-	return command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{state: companyState}, w.nums, clock,
+	return command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{state: companyState}, w.nums, w.limits, clock,
 		func() bill.ID { return bill.ID(newID()) })
 }
 
@@ -212,7 +212,7 @@ func (w *world) received() (supplier.ID, goodsreceipt.ID) {
 }
 
 // billCmd bills qty of the received medicine line. rate 0 leaves the rate out (the receipt's 5000 stands).
-// The invoice total is the intra-state one (12%: each head at 6%); an inter-state test sets its own.
+// The invoice total is the intra-state one (5%: each head at 2.5%); an inter-state test sets its own.
 func (w *world) billCmd(sup supplier.ID, grn goodsreceipt.ID, qty, rate int64) command.PostBillCommand {
 	line := command.BillLine{GRNID: grn.String(), GRNLineNo: 1, Qty: qty}
 	billed := int64(5000)
@@ -221,7 +221,7 @@ func (w *world) billCmd(sup supplier.ID, grn goodsreceipt.ID, qty, rate int64) c
 		billed = rate
 	}
 	return command.PostBillCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), InvoiceNo: "INV/0042",
-		BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, InvoiceTotalPaise: intraTotal(qty*billed, 1200),
+		BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, InvoiceTotalPaise: intraTotal(qty*billed, 500),
 		Lines: []command.BillLine{line}}
 }
 
@@ -243,8 +243,8 @@ func TestPostBillHandler_ThreeWayMatchAndGSTSplit(t *testing.T) {
 	require.Equal(t, bill.ReviewOK, out.Review)
 	b := w.bills.Bills[out.BillID]
 	require.EqualValues(t, 40*5000, b.Taxable(), "an empty rate takes the receipt's rate")
-	require.EqualValues(t, 12000, b.Tax().CGST)
-	require.EqualValues(t, 12000, b.Tax().SGST)
+	require.EqualValues(t, 5000, b.Tax().CGST)
+	require.EqualValues(t, 5000, b.Tax().SGST)
 	require.Equal(t, goodsreceipt.PartBilled, w.receipts.Receipts[grn].Billing())
 	// terms 30 days
 	require.Equal(t, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), b.DueOn())
@@ -275,6 +275,30 @@ func TestPostBillHandler_DuplicateInvoiceIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, bill.ErrDuplicate, "the same invoice, however it is typed")
 }
 
+// PUR-M4: the tolerances are the company's own: a 1% over-receipt allowance takes 101 of 100 in; a
+// 10% rate tolerance accepts the bill an 8% variance would hold; a ₹5 invoice tolerance takes an
+// invoice total ₹4 off the computed one.
+func TestPurchaseTolerancesAreTheCompanys(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.limits = fakeTolerances{t: command.Tolerances{OverReceiptBps: 100, RateToleranceBps: 1000, InvoiceTotalTolerancePaise: 500}}
+	sup := w.manufacturer(gstinKA)
+	po := w.placedOrder(sup, w.carton(0))
+	_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 101, 10, 0)}})
+	require.NoError(t, err, "1% over is within the company's allowance")
+
+	w = newWorld(t)
+	w.limits = fakeTolerances{t: command.Tolerances{RateToleranceBps: 1000, InvoiceTotalTolerancePaise: 500}}
+	sup2, grn := w.received()
+	cmd := w.billCmd(sup2, grn, 10, 5400)
+	cmd.InvoiceTotalPaise = 54000 + 2700 + 400
+	out, err := w.billHandler("06").Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, bill.ReviewOK, out.Review, "8% is within a 10% tolerance")
+	require.EqualValues(t, 400, w.bills.Bills[out.BillID].RoundOff())
+}
+
 func TestPostBillHandler_InterStateIsIGSTAndRateVarianceHolds(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -282,12 +306,12 @@ func TestPostBillHandler_InterStateIsIGSTAndRateVarianceHolds(t *testing.T) {
 	h := w.billHandler("06") // company in Haryana, supplier in Karnataka: IGST
 	// PO rate is 5000; a rate of 5400 is 8% over the 2% tolerance
 	cmd := w.billCmd(sup, grn, 10, 5400)
-	cmd.InvoiceTotalPaise = 54000 + 6480
+	cmd.InvoiceTotalPaise = 54000 + 2700
 	out, err := h.Handle(t.Context(), cmd)
 	require.NoError(t, err)
 	require.Equal(t, bill.ReviewNeedsReview, out.Review)
 	b := w.bills.Bills[out.BillID]
-	require.EqualValues(t, 6480, b.Tax().IGST)
+	require.EqualValues(t, 2700, b.Tax().IGST)
 	require.Zero(t, b.Tax().CGST)
 }
 
@@ -300,7 +324,7 @@ func TestPostBillHandler_Refusals(t *testing.T) {
 	_, err := w.billHandler("29").Handle(t.Context(), w.billCmd(other, grn, 1, 0))
 	require.ErrorIs(t, err, command.ErrWrongSupplier, "a bill takes only its own supplier's receipts")
 
-	noState := command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{err: command.ErrCompanyStateUnknown}, w.nums, clock,
+	noState := command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{err: command.ErrCompanyStateUnknown}, w.nums, w.limits, clock,
 		func() bill.ID { return bill.ID(newID()) })
 	_, err = noState.Handle(t.Context(), w.billCmd(sup, grn, 1, 0))
 	require.ErrorIs(t, err, command.ErrCompanyStateUnknown)
@@ -342,22 +366,22 @@ func TestPostBillHandler_InvoiceTotalWithinARupee(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup, grn := w.received()
-	cmd := w.billCmd(sup, grn, 7, 0) // 7 x 50.00 = 350.00 + 21.00 + 21.00 = 392.00
-	cmd.InvoiceTotalPaise = 39250    // printed with a 50-paise round-off
+	cmd := w.billCmd(sup, grn, 7, 0) // 7 x 50.00 = 350.00 + 8.75 + 8.75 = 367.50
+	cmd.InvoiceTotalPaise = 36800    // printed with a 50-paise round-off
 	out, err := w.billHandler("29").Handle(t.Context(), cmd)
 	require.NoError(t, err)
 	b := w.bills.Bills[out.BillID]
 	require.EqualValues(t, 50, b.RoundOff())
-	require.EqualValues(t, 39250, b.Outstanding())
+	require.EqualValues(t, 36800, b.Outstanding())
 
 	off := w.billCmd(sup, grn, 7, 0)
 	off.InvoiceNo = "INV/0099"
-	off.InvoiceTotalPaise = 39400
+	off.InvoiceTotalPaise = 36950
 	_, err = w.billHandler("29").Handle(t.Context(), off)
 	var mm *bill.TotalMismatchError
 	require.ErrorAs(t, err, &mm)
-	require.EqualValues(t, 39400, mm.InvoiceTotalPaise)
-	require.EqualValues(t, 39200, mm.ComputedTotalPaise)
+	require.EqualValues(t, 36950, mm.InvoiceTotalPaise)
+	require.EqualValues(t, 36750, mm.ComputedTotalPaise)
 }
 
 // PUR-I1: a supplier without a GSTIN charges no GST: no tax heads, no input credit.

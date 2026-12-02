@@ -61,7 +61,10 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 	products := inventoryadapters.NewProductRepository(pool, tx)
 	batches := inventoryadapters.NewBatchRepository(pool, tx)
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
-	window := inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)
+	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
+	window := inventorysellability.NewResolver(policy, now)
+	// the receipt and bill tolerances are the company's commerce policy (PUR-M4), read from the same replica
+	limits := bridges.PurchaseTolerances{Policy: policy}
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	stock := bridges.PurchaseStock{
@@ -90,8 +93,8 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 			ChangeMaterial:      purchasecommand.NewChangeMaterialHandler(materials, now, newLedgerID),
 			CreatePurchaseOrder: purchasecommand.NewCreatePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, numbers, now, newOrderID),
 			ChangePurchaseOrder: purchasecommand.NewChangePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, now),
-			PostGoodsReceipt:    purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, stock, numbers, now, newReceiptID, newLedgerID),
-			PostBill:            purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, now, newBillID),
+			PostGoodsReceipt:    purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, stock, numbers, limits, now, newReceiptID, newLedgerID),
+			PostBill:            purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:  purchasecommand.NewAcceptBillVarianceHandler(bills, now),
 			RecordPayment:       purchasecommand.NewRecordPaymentHandler(tx, payments, bills, suppliers, paymentReader, numbers, now, newPaymentID),
 			ApplyAdvance:        purchasecommand.NewApplyAdvanceHandler(tx, payments, bills, now),

@@ -15,14 +15,14 @@ INSERT INTO purchase.suppliers (
 -- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key
 FROM   purchase.suppliers
 WHERE  id = $1;
 
 -- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE;
@@ -36,12 +36,13 @@ WHERE id = $1;
 
 -- name: ListSuppliersPage :many
 -- The supplier list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter '' = all,
--- 'active' or 'inactive'; kind '' = every kind.
+-- 'active' or 'inactive'; kind '' = every kind. restrict_ids narrows to ids (the suppliers a search named).
 SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('active_filter')::text = '' OR is_active = (sqlc.arg('active_filter')::text = 'active'))
 AND    (sqlc.arg('kind')::text = '' OR kind = sqlc.arg('kind'))
+AND    (NOT sqlc.arg('restrict_ids')::boolean OR id = ANY(sqlc.arg('ids')::uuid[]))
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
@@ -53,6 +54,19 @@ FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
 ORDER  BY is_active DESC, lower(name), id
 LIMIT  sqlc.arg('row_limit');
+
+-- name: SearchSupplierIDsByName :many
+-- The suppliers whose name STARTS with the typed text, case-insensitively (the purchase lists' `q`): a
+-- range over name_key, lower(btrim(name)) in byte order, [lower(q), lower(q) || U+10FFFF), plain
+-- comparisons an index may serve behind row-level security (migration 20261130080003). Served by
+-- idx_purchase_suppliers_tenant_name_key. The caller never sends an empty prefix.
+SELECT id
+FROM   purchase.suppliers
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  name_key >= lower(sqlc.arg('name_prefix')::text)
+  AND  name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+ORDER  BY name_key, id
+LIMIT  sqlc.arg('row_limit')::int;
 
 -- name: SupplierNames :many
 SELECT id, name

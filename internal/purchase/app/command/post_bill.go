@@ -57,19 +57,21 @@ type PostBillHandler struct {
 	suppliers supplier.Repository
 	company   CompanyStateResolver
 	numbers   docnumber.Allocator
+	limits    TolerancesReader
 	now       func() time.Time
 	newID     func() bill.ID
 }
 
-// NewPostBillHandler wires the handler; newID is required, now nil → time.Now.
-func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, now func() time.Time, newID func() bill.ID) PostBillHandler {
-	if newID == nil {
-		panic("command: NewPostBillHandler newID required")
+// NewPostBillHandler wires the handler; the tolerances (rate variance, invoice total) and newID are
+// required, now nil → time.Now.
+func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() bill.ID) PostBillHandler {
+	if newID == nil || limits == nil {
+		panic("command: NewPostBillHandler tolerances and newID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, now: now, newID: newID}
+	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
 }
 
 // Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, ErrCompanyStateUnknown,
@@ -109,6 +111,10 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		if err != nil {
 			return fmt.Errorf("post bill: %w", err)
 		}
+		limits, err := h.limits.PurchaseTolerances(ctx, cmd.TenantID)
+		if err != nil {
+			return fmt.Errorf("post bill: tolerances: %w", err)
+		}
 		d := sup.Details()
 		// a supplier without a GSTIN charges no GST: its bill carries no tax heads and no input credit
 		// (reverse charge is out of scope)
@@ -117,7 +123,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 			Lines: lines, Now: h.now(),
 			Terms: bill.Terms{SupplierState: d.StateCode, CompanyState: companyState, SupplierRegistered: d.GSTIN != "",
 				TaxOf: billTax(d.StateCode, companyState), PaymentTermsDays: d.PaymentTermsDays, MSMECapped: d.MSMECategory.DueDateCapped(),
-				RateToleranceBps: RateToleranceBps}})
+				RateToleranceBps: limits.RateToleranceBps, InvoiceTotalTolerancePaise: limits.InvoiceTotalTolerancePaise}})
 		if err != nil {
 			return err
 		}

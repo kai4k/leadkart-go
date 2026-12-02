@@ -187,16 +187,18 @@ FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    ($3::text = '' OR state = $3)
-AND    ($4::text = '' OR category = $4)
-AND    (created_at, id) < ($5::timestamptz, $6::uuid)
+AND    ($4::boolean OR state <> 'dismissed')
+AND    ($5::text = '' OR category = $5)
+AND    (created_at, id) < ($6::timestamptz, $7::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $7
+LIMIT  $8
 `
 
 type ListNotificationsForRecipientPageParams struct {
 	TenantID              pgtype.UUID
 	RecipientMembershipID pgtype.UUID
 	StateFilter           string
+	IncludeDismissed      bool
 	CategoryFilter        string
 	CursorCreatedAt       pgtype.Timestamptz
 	CursorID              pgtype.UUID
@@ -204,12 +206,14 @@ type ListNotificationsForRecipientPageParams struct {
 }
 
 // Inbox keyset pagination (ADR 0038): newest-first, (created_at, id) DESC.
-// $4 = state filter (” = no filter), $5 = category filter (” = no filter).
+// $4 = state filter (” = no filter), $5 = category filter (” = no filter). include_dismissed false
+// leaves the dismissed notifications out (INB-C1: the inbox lists the live ones).
 func (q *Queries) ListNotificationsForRecipientPage(ctx context.Context, arg ListNotificationsForRecipientPageParams) ([]NotificationsNotification, error) {
 	rows, err := q.db.Query(ctx, listNotificationsForRecipientPage,
 		arg.TenantID,
 		arg.RecipientMembershipID,
 		arg.StateFilter,
+		arg.IncludeDismissed,
 		arg.CategoryFilter,
 		arg.CursorCreatedAt,
 		arg.CursorID,

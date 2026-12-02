@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -342,6 +343,13 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 // mapPricing answers a pricing refusal of a quotation line (the product master and the company's
 // discount rules) and reports whether err was one.
 func mapPricing(w http.ResponseWriter, err error) bool {
+	var missing *quotation.HSNMissingError
+	if errors.As(err, &missing) {
+		field := fmt.Sprintf("items[%d].product_id", missing.Line)
+		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeProductHSNMissing, err.Error(),
+			map[string][]string{field: {errCodeProductHSNMissing}})
+		return true
+	}
 	code := ""
 	switch {
 	case errors.Is(err, quotation.ErrProductNotFound):
@@ -452,10 +460,17 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, RateOverridden: li.RateOverridden,
+			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
 		}
 	}
 	return out
+}
+
+func salesTaxToDto(v query.TaxView) SalesTaxDto {
+	return SalesTaxDto{
+		PlaceOfSupply: v.PlaceOfSupply, CompanyStateCode: v.CompanyState,
+		CGSTPaise: v.CGSTPaise, SGSTPaise: v.SGSTPaise, IGSTPaise: v.IGSTPaise, RoundOffPaise: v.RoundOffPaise,
+	}
 }
 
 func approvalToDto(v query.ApprovalView) ApprovalDto {
@@ -474,7 +489,7 @@ func quotationToDto(v query.QuotationView) QuotationDto {
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, CustomerLeadID: v.CustomerLeadID,
 		CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164, State: v.State,
 		RevisionNumber: v.RevisionNumber, Items: viewItemsToDto(v.Items),
-		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise,
+		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
 		RejectionReason: v.RejectionReason, CreatedAt: v.CreatedAt, CreditTermsDays: v.CreditTermsDays,
 	}
 }
@@ -482,14 +497,14 @@ func quotationToDto(v query.QuotationView) QuotationDto {
 func orderToDto(v query.OrderView) OrderDto {
 	var override *CreditOverrideDto
 	if v.CreditOverrideAt != nil {
-		override = &CreditOverrideDto{ByMembershipID: v.CreditOverrideBy, Reason: v.CreditOverrideReason, At: *v.CreditOverrideAt}
+		override = &CreditOverrideDto{ByMembershipID: v.CreditOverrideBy, ByName: v.CreditOverrideByName, Reason: v.CreditOverrideReason, At: *v.CreditOverrideAt}
 	}
 	return OrderDto{
 		CreditTermsDays: v.CreditTermsDays, CreditOverride: override,
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, ApprovedQuotationID: v.ApprovedQuotationID,
 		CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
 		State: v.State, Items: viewItemsToDto(v.Items),
-		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise,
+		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
 		InvoiceID: v.InvoiceID, ConsignmentNoteID: v.ConsignmentNoteID,
 		ConfirmedAt: v.ConfirmedAt, PackedAt: v.PackedAt, InvoicedAt: v.InvoicedAt,
 		DispatchedAt: v.DispatchedAt, DeliveredAt: v.DeliveredAt, CompletedAt: v.CompletedAt,
@@ -500,8 +515,17 @@ func orderToDto(v query.OrderView) OrderDto {
 func invoiceToDto(v query.InvoiceView) InvoiceDto {
 	return InvoiceDto{
 		ID: v.ID, OrderID: v.OrderID, NumberDisplay: v.NumberDisplay, Items: viewItemsToDto(v.Items),
-		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, IssuedAt: v.IssuedAt,
+		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
+		TaxLines: taxLinesToDto(v.TaxLines), IssuedAt: v.IssuedAt,
 	}
+}
+
+func taxLinesToDto(lines []query.TaxLineView) []TaxLineDto {
+	out := make([]TaxLineDto, len(lines))
+	for i, l := range lines {
+		out[i] = TaxLineDto(l)
+	}
+	return out
 }
 
 func paymentToDto(v query.PaymentView) PaymentDto {

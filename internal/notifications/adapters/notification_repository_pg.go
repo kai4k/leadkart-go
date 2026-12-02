@@ -207,6 +207,7 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 			RecipientMembershipID: pgconv.PgUUID(rid),
 			StateFilter:           filter.State.String(),
 			CategoryFilter:        filter.Category.String(),
+			IncludeDismissed:      filter.ShowsDismissed(),
 			CursorCreatedAt:       cursorCreatedAt,
 			CursorID:              cursorID,
 			//nolint:gosec // pageSize clamped to MaxPageSize by the caller

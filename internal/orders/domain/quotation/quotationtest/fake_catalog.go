@@ -12,7 +12,7 @@ import (
 func DefaultPrice(productID string) quotation.CatalogPrice {
 	return quotation.CatalogPrice{
 		ProductID: productID, SKU: "SKU-1", Name: "Item", Active: true,
-		MrpPaise: 10000, DefaultSaleRatePaise: 9000, GstRateBps: 1200,
+		MrpPaise: 10000, DefaultSaleRatePaise: 9000, GstRateBps: 500, HSN: "30049099",
 	}
 }
 

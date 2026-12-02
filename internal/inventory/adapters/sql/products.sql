@@ -211,7 +211,7 @@ LIMIT  sqlc.arg('limit');
 -- has no sellable batch. The lateral is one product's batches through idx_batches_product
 -- (product_id, then expiry_date bounded below by min_sellable); MIN needs no order.
 SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
-       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise
+       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise, p.hsn_code
 FROM   inventory.products p
 LEFT   JOIN LATERAL (
            SELECT min(sb.mrp_paise) AS mrp_paise

@@ -56,6 +56,42 @@ func TestListInbox_ReturnsRecipientViewsOnly(t *testing.T) {
 	}
 }
 
+// INB-C1: the inbox lists the live notifications; a dismissed one shows only when asked for
+// (include dismissed, or the dismissed state). INB-C2: each view names its target.
+func TestListInbox_LeavesDismissedOutUnlessAskedAndNamesTheTarget(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := tenant.ID(ids.NewV7().String())
+	mine := membership.ID(ids.NewV7().String())
+	seed(t, repo, tid, mine, 3)
+	var gone *notification.Notification
+	for _, n := range repo.Store {
+		gone = n
+		break
+	}
+	require.NoError(t, gone.Dismiss(fixedNow.Add(time.Hour)))
+
+	h := query.NewListInboxHandler(repo)
+	list := func(f notification.ListFilter) []query.NotificationView {
+		t.Helper()
+		page, err := h.Handle(t.Context(), query.ListInboxQuery{TenantID: tid, RecipientMembershipID: mine, Filter: f, PageSize: 50})
+		require.NoError(t, err)
+		return page.Items
+	}
+	live := list(notification.ListFilter{})
+	require.Len(t, live, 2, "the dismissed one is left out by default")
+	for _, v := range live {
+		require.NotEqual(t, "dismissed", v.State)
+		require.Equal(t, "lead", v.TargetKind)
+		require.Equal(t, v.SourceEntityID, v.TargetID)
+	}
+	require.Len(t, list(notification.ListFilter{IncludeDismissed: true}), 3)
+	only := list(notification.ListFilter{State: notification.StateDismissed})
+	require.Len(t, only, 1)
+	require.Equal(t, gone.ID().String(), only[0].ID)
+	require.Len(t, list(notification.ListFilter{State: notification.StateUnread, IncludeDismissed: true}), 2, "a state filter decides on its own")
+}
+
 func TestUnreadCount_CountsOnlyUnreadForRecipient(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()

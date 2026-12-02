@@ -820,7 +820,14 @@ type OrdersInvoice struct {
 	IssuedByMembershipID pgtype.UUID
 	TermsDays            int32
 	// The printed due date: invoice business date plus terms_days, written at issue and never changed. An extension lives in invoice_due_date_changes and receivables.due_on.
-	DueOn pgtype.Date
+	DueOn            pgtype.Date
+	CompanyStateCode string
+	// GST state code the invoice was taxed for, copied from its order; IGST when it differs from company_state_code, else CGST + SGST.
+	PlaceOfSupply string
+	CgstPaise     int64
+	SgstPaise     int64
+	IgstPaise     int64
+	RoundOffPaise int64
 }
 
 type OrdersInvoiceDueDateChange struct {
@@ -871,6 +878,13 @@ type OrdersOrder struct {
 	CreditOverrideByMembershipID pgtype.UUID
 	CreditOverrideReason         *string
 	CreditOverrideAt             pgtype.Timestamptz
+	CompanyStateCode             string
+	// GST state code of the customer (the lead's state, else the company's), frozen from the approved quotation revision; '' when neither is known.
+	PlaceOfSupply string
+	CgstPaise     int64
+	SgstPaise     int64
+	IgstPaise     int64
+	RoundOffPaise int64
 }
 
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
@@ -1160,6 +1174,15 @@ type PurchaseBill struct {
 	CreatedByMembershipID          pgtype.UUID
 }
 
+// The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
+type PurchaseBillReceipt struct {
+	TenantID              pgtype.UUID
+	GoodsReceiptID        pgtype.UUID
+	BillID                pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 type PurchaseDebitNote struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
@@ -1309,6 +1332,7 @@ type PurchaseSupplier struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	NameKey               *string
 }
 
 type PurchaseSupplierPayment struct {

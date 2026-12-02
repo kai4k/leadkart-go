@@ -25,6 +25,7 @@ func (b CatalogPrices) CatalogPrices(ctx context.Context, tenantID tenant.ID, pr
 		out[id] = quotation.CatalogPrice{
 			ProductID: p.ProductID, SKU: p.SKU, Name: p.Name, Active: p.Active,
 			MrpPaise: p.MrpPaise, DefaultSaleRatePaise: p.DefaultSaleRatePaise, GstRateBps: p.GstRateBps,
+			HSN: p.HSN,
 		}
 	}
 	return out, nil

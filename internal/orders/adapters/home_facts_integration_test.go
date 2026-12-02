@@ -241,7 +241,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
 		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id)
 		 SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, s.state,
-		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 1200)),
+		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 500, 'hsn', '30049099')),
 		        (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000), g,
 		        CASE WHEN s.rank >= 3 THEN a.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN a.at + interval '2 hours' END,
 		        CASE WHEN s.rank >= 5 THEN a.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN a.at + interval '1 day' END,

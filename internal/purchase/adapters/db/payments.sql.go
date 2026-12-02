@@ -251,17 +251,22 @@ FROM   purchase.debit_notes d
 JOIN   purchase.suppliers s ON s.id = d.supplier_id
 WHERE  d.tenant_id = $1
 AND    ($2::uuid IS NULL OR d.supplier_id = $2::uuid)
-AND    (d.created_at, d.id) < ($3::timestamptz, $4::uuid)
+AND    (NOT $3::boolean OR d.supplier_id = ANY($4::uuid[]))
+AND    ($5::bigint IS NULL OR d.number_seq = $5::bigint)
+AND    (d.created_at, d.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY d.created_at DESC, d.id DESC
-LIMIT  $5
+LIMIT  $8
 `
 
 type ListDebitNotesPageParams struct {
-	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListDebitNotesPageRow struct {
@@ -281,6 +286,9 @@ func (q *Queries) ListDebitNotesPage(ctx context.Context, arg ListDebitNotesPage
 	rows, err := q.db.Query(ctx, listDebitNotesPage,
 		arg.TenantID,
 		arg.SupplierID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,

@@ -237,8 +237,8 @@ type AddGSTRateInput struct {
 	Now         time.Time
 }
 
-// AddGSTRate adds a confirmed, active rate. The same rate under the same label
-// (case-insensitive) is refused as a duplicate; reactivate instead.
+// AddGSTRate adds a confirmed, active rate: a GST 2.0 slab ([commercepolicy.CheckGSTRate]). The same rate
+// under the same label (case-insensitive) is refused as a duplicate; reactivate instead.
 func (s *Settings) AddGSTRate(in AddGSTRateInput) error {
 	if _, err := uuid.Parse(in.ID); err != nil {
 		return fmt.Errorf("%w: gst rate id not a valid uuid", ErrInvalid)

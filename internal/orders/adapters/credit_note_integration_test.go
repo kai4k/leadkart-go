@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -43,6 +44,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		ConfirmedItems:        []quotation.LineItem{sampleLineItem()},
 		CreatedByMembershipID: actor,
 		Now:                   nowUTC(),
+		TaxRule:               gsttax.Sales{},
 	})
 	require.NoError(t, err)
 
@@ -59,9 +61,8 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		inv, err := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: o.ID(), Number: num,
-			LineItems: o.ConfirmedItems(), SubtotalPaise: o.SubtotalPaise(),
-			TaxPaise: o.TaxPaise(), GrandTotalPaise: o.GrandTotalPaise(),
-			IssuedAt: nowUTC(), IssuedByMembershipID: actor,
+			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
+			IssuedAt: nowUTC(), IssuedByMembershipID: actor, TaxRule: gsttax.Sales{},
 		})
 		if err != nil {
 			return err
@@ -111,16 +112,16 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 
 	// (a)+(b) cancellation note round trip.
-	require.NoError(t, mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 100800))
+	require.NoError(t, mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 94500))
 	notes, err := repo.ListByInvoice(t.Context(), tid, invID)
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
 	require.Equal(t, invoicenumber.KindCancellationNote, notes[0].Kind())
 	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
-	require.Equal(t, int64(100800), notes[0].AmountPaise())
+	require.Equal(t, int64(94500), notes[0].AmountPaise())
 
 	// (c) duplicate cancellation rejected with the domain sentinel.
-	err = mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 100800)
+	err = mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 94500)
 	require.ErrorIs(t, err, creditnote.ErrCancellationAlreadyExists)
 
 	// (d) credit notes stack; gapless CN sequence reused the rolled-back 2.

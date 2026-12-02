@@ -51,7 +51,7 @@ func (r *MaterialRepository) Add(ctx context.Context, m *material.Material) erro
 		d := m.Details()
 		err = r.q.WithTx(tx).InsertMaterial(ctx, db.InsertMaterialParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), Name: d.Name, NameKey: m.NameKey(), Unit: d.Unit, Hsn: d.HSN,
-			GstRateBps: int32(d.GSTRateBps), ReorderLevel: d.ReorderLevel, QuantityOnHand: m.OnHand(), IsActive: m.IsActive(), //nolint:gosec // bounded 0..2800 by the aggregate
+			GstRateBps: int32(d.GSTRateBps), ReorderLevel: d.ReorderLevel, QuantityOnHand: m.OnHand(), IsActive: m.IsActive(), //nolint:gosec // bounded 0..4000 by the aggregate
 			Version: m.Version(), CreatedAt: pgconv.PgRequiredTimestamp(m.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(m.UpdatedAt()),
 			CreatedByMembershipID: pgconv.PgUUID(by),
 		})
@@ -104,7 +104,7 @@ func (r *MaterialRepository) UpdateByID(ctx context.Context, tenantID tenant.ID,
 		d := m.Details()
 		err = q.UpdateMaterial(ctx, db.UpdateMaterialParams{
 			ID: pgconv.PgUUID(uid), Name: d.Name, NameKey: m.NameKey(), Unit: d.Unit, Hsn: d.HSN,
-			GstRateBps: int32(d.GSTRateBps), ReorderLevel: d.ReorderLevel, QuantityOnHand: m.OnHand(), IsActive: m.IsActive(), //nolint:gosec // bounded 0..2800 by the aggregate
+			GstRateBps: int32(d.GSTRateBps), ReorderLevel: d.ReorderLevel, QuantityOnHand: m.OnHand(), IsActive: m.IsActive(), //nolint:gosec // bounded 0..4000 by the aggregate
 			Version: m.Version(), UpdatedAt: pgconv.PgRequiredTimestamp(m.UpdatedAt()),
 		})
 		if err != nil {

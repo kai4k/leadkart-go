@@ -48,7 +48,7 @@ func confirmWithoutCredit(uow fakeUoW, orders order.Repository, enq command.Outb
 }
 
 // tokenPaid drives quote → approve → token and returns the order of a fresh customer; its grand
-// total is 100,800 paise (sampleItem: 10 x 9,000 plus 12% GST).
+// total is 94,500 paise (sampleItem: 10 x 9,000 plus 5% GST).
 func tokenPaid(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.ID, membership.ID, string) {
 	t.Helper()
 	p := tokenPaidQuoted(t, nil)
@@ -122,12 +122,12 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverLimit},
 		},
 		{
-			// the order is 100,800 (10 x 9,000 + 12% GST) with a 25,000 token paid: 75,800 is the credit it
+			// the order is 94,500 (10 x 9,000 + 5% GST) with a 25,000 token paid: 69,500 is the credit it
 			// asks for, so a limit of 85,000 that the gross would break holds nothing (RCV-I5)
 			name: "the gate judges what is still unpaid, not the gross", rules: creditOn(85_000, "block"), wantTerms: 30,
 		},
 		{
-			name: "what is unpaid still counts", rules: creditOn(75_799, "block"),
+			name: "what is unpaid still counts", rules: creditOn(69_499, "block"),
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverLimit},
 		},
 		{
@@ -257,8 +257,8 @@ func TestQuotation_LongTermsNeedCreditManageAtTheQuotation(t *testing.T) {
 	standard := command.NewStandardTerms(accounts, creditOff())
 	quotes := quotationtest.NewFakeRepository()
 	catalog, policy := quotationtest.NewFakeCatalog(), quotationtest.Policy{}
-	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, policy, standard, now, qID)
-	revise := command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, policy, standard, now)
+	create := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, policy, quotationtest.SupplyStates{}, standard, now, qID)
+	revise := command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, policy, quotationtest.SupplyStates{}, standard, now)
 	quote := func(terms *int, canManage bool) (quotation.ID, error) {
 		return create.Handle(ctx, command.CreateQuotationCommand{
 			TenantID: tid, CustomerLeadID: lead, Items: []command.QuotationLine{sampleItem()}, CreatedByMembershipID: actor,

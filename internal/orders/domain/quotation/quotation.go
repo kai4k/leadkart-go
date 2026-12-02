@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -61,35 +62,23 @@ func (c CustomerLeadID) String() string { return string(c) }
 // off it. RateOverridden marks a sale rate a permitted member typed (where the
 // company allows it, pricing.rate_override); its DiscountBps is measured from it.
 type LineItem struct {
-	ProductID      string
-	SKU            string
-	Description    string
-	Quantity       int32
-	UnitMrpPaise   int64
-	ListRatePaise  int64
-	DiscountBps    int32
-	UnitSalePaise  int64
-	GstRateBps     int32 // basis points (12% = 1200)
+	ProductID     string
+	SKU           string
+	Description   string
+	Quantity      int32
+	UnitMrpPaise  int64
+	ListRatePaise int64
+	DiscountBps   int32
+	UnitSalePaise int64
+	GstRateBps    int32 // basis points (12% = 1200)
+	// HSN is the product's HSN code from the product master, stamped when the line is priced (the
+	// invoice prints it; GSTR-1 summarises by it). Empty only on a line priced before it was kept.
+	HSN            string
 	RateOverridden bool
 }
 
-// Totals sums items to (subtotal, tax, grand), the one money rule of a quotation, the order made
-// from it and its invoice (RW2-1). Per ADR 0061:
-//
-//	line_subtotal = unit_sale_paise * quantity
-//	line_tax      = line_subtotal * gst_rate_bps / 10000
-//
-// Integer-only, tax floored per line — the bps representation carries no rounding risk.
-func Totals(items []LineItem) (subtotal, tax, grand int64) {
-	for _, it := range items {
-		lineSubtotal := it.UnitSalePaise * int64(it.Quantity)
-		lineTax := lineSubtotal * int64(it.GstRateBps) / 10000
-		subtotal += lineSubtotal
-		tax += lineTax
-	}
-	grand = subtotal + tax
-	return
-}
+// Totals of a set of lines are [ComputeTotals] on the document's [TaxBasis]: the one money rule of a
+// quotation, the order made from it and its invoice (RW2-1, PUR-I26).
 
 // Validate enforces per-item invariants. Used by ctor + mutators.
 func (li LineItem) Validate() error {
@@ -106,6 +95,9 @@ func (li LineItem) Validate() error {
 	if err := textlimit.NoNUL("description", li.Description); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	if err := textlimit.NoNUL("hsn", li.HSN); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	if li.Quantity <= 0 {
 		return fmt.Errorf("%w: line.quantity must be positive (got %d)", ErrInvalid, li.Quantity)
 	}
@@ -118,8 +110,8 @@ func (li LineItem) Validate() error {
 		return fmt.Errorf("%w: line.unit_sale_paise (%d) exceeds line.unit_mrp_paise (%d)",
 			ErrInvalid, li.UnitSalePaise, li.UnitMrpPaise)
 	}
-	if li.GstRateBps < 0 || li.GstRateBps > 10000 {
-		return fmt.Errorf("%w: line.gst_rate_bps must be 0..10000 (got %d)", ErrInvalid, li.GstRateBps)
+	if !commercepolicy.IsGSTSlab(int(li.GstRateBps)) {
+		return fmt.Errorf("%w: line.gst_rate_bps must be a GST slab %v (got %d)", ErrInvalid, commercepolicy.GSTSlabsBps(), li.GstRateBps)
 	}
 	if li.DiscountBps < 0 || li.DiscountBps >= FullDiscountBps {
 		return fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, li.DiscountBps)
@@ -137,6 +129,14 @@ type Revision struct {
 	Note                string
 	RevisedAt           time.Time
 	RevisedByMembership membership.ID
+	// TaxBasis is the place of supply, the company's state and the round-off rule the revision is
+	// taxed on, read when the revision was made: the order made from it copies it.
+	TaxBasis TaxBasis
+}
+
+// Totals is the revision's money by [ComputeTotals] under rule.
+func (r Revision) Totals(rule TaxRule) (Totals, error) {
+	return ComputeTotals(r.Items, r.TaxBasis, rule)
 }
 
 // State is the lifecycle position of the Quotation aggregate.
@@ -227,6 +227,23 @@ type NewInput struct {
 	NumberSeq int64
 	// CreditTermsDays asks for credit terms for this quotation's order (nil = the standard terms).
 	CreditTermsDays *int
+	// TaxBasis is what revision 1 is taxed on ([NewTaxBasis]); the zero value is a supply within the
+	// state with no round-off.
+	TaxBasis TaxBasis
+}
+
+// checkItems validates a revision's lines and its tax basis. Whether the tax rule takes each line's
+// rate is the app's question before the revision is made ([ComputeTotals] with the injected rule).
+func checkItems(items []LineItem, basis TaxBasis) error {
+	if len(items) == 0 || len(items) > MaxLineItems {
+		return fmt.Errorf("%w: a revision holds 1..%d lines", ErrInvalid, MaxLineItems)
+	}
+	for i := range items {
+		if err := items[i].Validate(); err != nil {
+			return fmt.Errorf("%w: item[%d]: %w", ErrInvalid, i, err)
+		}
+	}
+	return basis.Validate()
 }
 
 // New constructs a draft Quotation seeded with revision 1. A nil error
@@ -253,13 +270,8 @@ func New(in NewInput) (*Quotation, error) {
 	if err := validTerms(in.CreditTermsDays); err != nil {
 		return nil, err
 	}
-	if len(in.InitialItems) == 0 || len(in.InitialItems) > MaxLineItems {
-		return nil, fmt.Errorf("%w: initial_items must hold 1..%d lines", ErrInvalid, MaxLineItems)
-	}
-	for i := range in.InitialItems {
-		if err := in.InitialItems[i].Validate(); err != nil {
-			return nil, fmt.Errorf("%w: item[%d]: %w", ErrInvalid, i, err)
-		}
+	if err := checkItems(in.InitialItems, in.TaxBasis); err != nil {
+		return nil, err
 	}
 	if err := textlimit.NoNUL("note", in.InitialNote); err != nil { // stored in the jsonb revision
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -279,6 +291,7 @@ func New(in NewInput) (*Quotation, error) {
 			Note:                strings.TrimSpace(in.InitialNote),
 			RevisedAt:           in.Now,
 			RevisedByMembership: in.CreatedByMembershipID,
+			TaxBasis:            in.TaxBasis,
 		}},
 		createdAt:             in.Now,
 		createdByMembershipID: in.CreatedByMembershipID,
@@ -397,6 +410,9 @@ type ReviseInput struct {
 	// CreditTermsDays is the credit terms the revision asks for, like its items: a revision is whole,
 	// so nil goes back to the customer's standard terms (RCV-M12).
 	CreditTermsDays *int
+	// TaxBasis is what the revision is taxed on, read afresh for each revision (the lead's state may
+	// have been corrected since the last one).
+	TaxBasis TaxBasis
 }
 
 // MaxRevisions caps the negotiation history. The full revision list persists
@@ -414,13 +430,8 @@ func (q *Quotation) Revise(in ReviseInput) error {
 	if len(q.revisions) >= MaxRevisions {
 		return fmt.Errorf("%w: revision limit %d reached — raise a fresh quotation", ErrInvalid, MaxRevisions)
 	}
-	if len(in.Items) == 0 || len(in.Items) > MaxLineItems {
-		return fmt.Errorf("%w: revision items must hold 1..%d lines", ErrInvalid, MaxLineItems)
-	}
-	for i := range in.Items {
-		if err := in.Items[i].Validate(); err != nil {
-			return fmt.Errorf("%w: item[%d]: %w", ErrInvalid, i, err)
-		}
+	if err := checkItems(in.Items, in.TaxBasis); err != nil {
+		return err
 	}
 	if err := textlimit.NoNUL("note", in.Note); err != nil { // stored in the jsonb revision
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -443,6 +454,7 @@ func (q *Quotation) Revise(in ReviseInput) error {
 		Note:                strings.TrimSpace(in.Note),
 		RevisedAt:           in.Now,
 		RevisedByMembership: in.RevisedByMembership,
+		TaxBasis:            in.TaxBasis,
 	}
 	q.revisions = append(q.revisions, rev)
 	q.creditTermsDays = in.CreditTermsDays

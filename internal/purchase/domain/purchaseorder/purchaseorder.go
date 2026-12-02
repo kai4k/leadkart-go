@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -98,12 +99,12 @@ type LineInput struct {
 	OrderedQty  int64
 	FreeQty     int64
 	RatePaise   int64
-	// TaxPaise is the GST of the line (common/gsttax.Tax), at most the taxable value at 28%.
+	// TaxPaise is the GST of the line (common/gsttax.Tax), at most the taxable value at the highest slab (40%).
 	TaxPaise int64
 }
 
-// maxTaxOf bounds the tax of a taxable value: 28% of it, rounded up.
-func maxTaxOf(taxable int64) int64 { return (taxable*2800 + 9999) / 10000 }
+// maxTaxOf bounds the tax of a taxable value: the highest slab (40%) of it, rounded up.
+func maxTaxOf(taxable int64) int64 { return (taxable*commercepolicy.MaxGSTRateBps + 9999) / 10000 }
 
 // LineReceipt is the quantity one goods-receipt line takes in against a PO line.
 type LineReceipt struct {
@@ -173,8 +174,8 @@ func buildLines(in []LineInput) ([]Line, error) {
 		if err := validate.Rate(ErrInvalid, fmt.Sprintf("line %d rate_paise", i+1), l.RatePaise); err != nil {
 			return nil, err
 		}
-		if l.GSTRateBps < 0 || l.GSTRateBps > 2800 {
-			return nil, fmt.Errorf("%w: line %d: gst_rate_bps must be 0..2800", ErrInvalid, i+1)
+		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
+			return nil, fmt.Errorf("%w: line %d: gst_rate_bps must be a GST slab %v", ErrInvalid, i+1, commercepolicy.GSTSlabsBps())
 		}
 		desc, err := validate.Text(ErrInvalid, "description", l.Description, 200, true)
 		if err != nil {

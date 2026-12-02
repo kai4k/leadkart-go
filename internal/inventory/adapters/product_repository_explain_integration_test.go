@@ -52,7 +52,7 @@ func TestKeysetProductsPage_UsesIndexUnderRLS(t *testing.T) {
 				DosageForm: "Tablet",
 				PackSize:   "10",
 				HSNCode:    "3004",
-				GSTRateBps: 1200,
+				GSTRateBps: 500,
 			}, fixedNow)
 		if err != nil {
 			t.Fatalf("product.New %d: %v", i, err)

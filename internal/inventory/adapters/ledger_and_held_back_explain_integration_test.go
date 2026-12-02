@@ -151,7 +151,7 @@ func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t
 	owner := seedOwner(t, "qt", "inventory.batches", "inventory.products")
 	// 6 companies x 2,000 products with one batch each; one product in 100 holds quarantined units
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at)
-		SELECT md5('qp' || g)::uuid, md5('qt' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 1200,
+		SELECT md5('qp' || g)::uuid, md5('qt' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
 		       now() - (g || ' minutes')::interval, now()
 		FROM generate_series(1, 12000) g`)
 	require.NoError(t, err)

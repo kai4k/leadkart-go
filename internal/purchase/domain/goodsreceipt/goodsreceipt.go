@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -217,8 +218,8 @@ func buildLine(n int, l LineInput) (Line, error) {
 	if l.ReceivedQty+l.FreeQty+l.RejectedQty == 0 {
 		return Line{}, fmt.Errorf("%w: %s: nothing was received", ErrInvalid, pre)
 	}
-	if l.GSTRateBps < 0 || l.GSTRateBps > 2800 || l.POLineNo < 0 {
-		return Line{}, fmt.Errorf("%w: %s: gst_rate_bps or po_line_no out of range", ErrInvalid, pre)
+	if !commercepolicy.IsGSTSlab(l.GSTRateBps) || l.POLineNo < 0 {
+		return Line{}, fmt.Errorf("%w: %s: gst_rate_bps not a GST slab or po_line_no out of range", ErrInvalid, pre)
 	}
 	desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, true)
 	if err != nil {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -138,6 +140,31 @@ func pageQuery(w http.ResponseWriter, r *http.Request) (query.Page, bool) {
 		return query.Page{}, false
 	}
 	return query.Page{Cursor: cursor, PageSize: pagination.ClampPageSize(size)}, true
+}
+
+// maxSearchRunes bounds the search text of a list.
+const maxSearchRunes = 100
+
+// searchPageQuery is [pageQuery] for a list with a search box: `q`, trimmed, is a document number or the
+// start of a supplier's name (2..100 characters; 400 search_query_too_short / search_query_too_long).
+func searchPageQuery(w http.ResponseWriter, r *http.Request) (query.Page, bool) {
+	p, ok := pageQuery(w, r)
+	if !ok {
+		return p, false
+	}
+	raw := strings.TrimSpace(r.URL.Query().Get("q"))
+	switch n := utf8.RuneCountInString(raw); {
+	case n == 0:
+		return p, true
+	case n < 2:
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchQueryTooShort, "q must be at least 2 characters")
+		return p, false
+	case n > maxSearchRunes:
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchQueryTooLong, "q must be at most 100 characters")
+		return p, false
+	}
+	p.Q = raw
+	return p, true
 }
 
 // created answers a create: 201 with the new id, its number and any warnings (ADR 0074's own envelope for a create).

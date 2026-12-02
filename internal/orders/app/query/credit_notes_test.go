@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
@@ -14,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 const (
@@ -31,8 +33,10 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no, LineItems: scopeItems(),
-		SubtotalPaise: 10000, TaxPaise: 1200, GrandTotalPaise: 11200, IssuedAt: issued, IssuedByMembershipID: scopeMe,
+		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no,
+		LineItems: []quotation.LineItem{{ProductID: "p", SKU: "S", Description: "d", Quantity: 1, UnitMrpPaise: 10000, UnitSalePaise: 10000, GstRateBps: 1800, HSN: "30049099"}},
+		Totals:    quotation.Totals{SubtotalPaise: 10000, Tax: quotation.Tax{CGST: 900, SGST: 900}, GrandTotalPaise: 11800}, TaxRule: gsttax.Sales{},
+		IssuedAt: issued, IssuedByMembershipID: scopeMe,
 	})
 	require.NoError(t, err)
 	require.NoError(t, invoices.Add(t.Context(), inv))
@@ -75,6 +79,19 @@ func TestListCreditNotesByOrder(t *testing.T) {
 	}
 	_, err = h.Handle(t.Context(), query.ListCreditNotesByOrderQuery{TenantID: scopeTenant, OrderID: "0190a000-0000-7000-8000-0000000000ee", Scope: inScope})
 	require.ErrorIs(t, err, query.ErrOrderNotFound)
+}
+
+// The invoice read answers the invoice's per-HSN summary (GSTR-1's HSN table) as it was issued.
+func TestGetInvoiceByOrder_AnswersThePerHSNSummary(t *testing.T) {
+	t.Parallel()
+	orders, orderID := newScopedOrder(t, cnLead)
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	invoices, _ := invoiceWithNotes(t, orderID)
+	got, err := query.NewGetInvoiceByOrderHandler(orders, invoices, leads).Handle(t.Context(),
+		query.GetInvoiceByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})})
+	require.NoError(t, err)
+	require.Equal(t, []query.TaxLineView{{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 10000, CGSTPaise: 900, SGSTPaise: 900, TaxAmountPaise: 1800}},
+		got.TaxLines)
 }
 
 // An order with no invoice yet has no credit notes: an empty list, not a 404.

@@ -112,11 +112,22 @@ type CashLedger interface {
 	CashPaidOn(ctx context.Context, tenantID tenant.ID, supplierID string, day time.Time) (int64, error)
 }
 
-// Tolerances are the company-wide receipt and billing tolerances. They are constants today: the
-// company policy replica (ADR 0070) has no purchase keys yet, and PO approval is off.
-const (
+// Tolerances are the company's receipt and billing tolerances: its commerce policy's purchase group
+// (PUR-M4; defaults no over-receipt, 2% rate variance, invoice total within ₹1).
+type Tolerances struct {
 	// OverReceiptBps is the excess over the ordered quantity a receipt may take in (0 = none).
-	OverReceiptBps = 0
-	// RateToleranceBps is the variance of a billed rate against the order rate (2%) a bill accepts without review.
-	RateToleranceBps = 200
-)
+	OverReceiptBps int
+	// RateToleranceBps is the variance of a billed rate against its reference rate a bill accepts
+	// without review.
+	RateToleranceBps int
+	// InvoiceTotalTolerancePaise is how far a supplier's invoice total may be from the lines and their tax.
+	InvoiceTotalTolerancePaise int64
+}
+
+// TolerancesReader reads the company's purchase tolerances from its commerce policy, through the
+// transaction on ctx when there is one. Purchase owns the question; the composition root binds it to
+// the event-fed policy replica (ADR 0070) the receipt's stock step already reads, so Purchase keeps
+// no second copy of the policy.
+type TolerancesReader interface {
+	PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (Tolerances, error)
+}

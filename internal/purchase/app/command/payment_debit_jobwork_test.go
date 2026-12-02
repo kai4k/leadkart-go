@@ -21,7 +21,7 @@ func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
 		func() payment.ID { return payment.ID(newID()) })
 }
 
-// billed posts a bill of 40 units (taxable 200000 + 12% = 224000) and returns it.
+// billed posts a bill of 40 units (taxable 200000 + 5% = 210000) and returns it.
 func (w *world) billed() (supplier.ID, bill.ID) {
 	w.t.Helper()
 	sup, grn := w.received()
@@ -44,7 +44,7 @@ func TestRecordPaymentHandler_BillWiseAllocationAndAdvance(t *testing.T) {
 	out, err := h.Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 100000}))
 	require.NoError(t, err)
 	require.Equal(t, "PAY-0001", out.Number)
-	require.EqualValues(t, 124000, w.bills.Bills[b].Outstanding())
+	require.EqualValues(t, 110000, w.bills.Bills[b].Outstanding())
 	require.EqualValues(t, 200000, w.payments.Payments[out.PaymentID].OnAccountPaise(), "what is not allocated is an advance on account")
 }
 
@@ -53,12 +53,12 @@ func TestRecordPaymentHandler_NeverMoreThanTheBillOwes(t *testing.T) {
 	w := newWorld(t)
 	sup, b := w.billed()
 	h := w.payHandler(0)
-	_, err := h.Handle(t.Context(), w.pay(sup, 224001, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 224001}))
+	_, err := h.Handle(t.Context(), w.pay(sup, 210001, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 210001}))
 	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
-	require.EqualValues(t, 224000, w.bills.Bills[b].Outstanding())
+	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding())
 	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
 
-	_, err = h.Handle(t.Context(), w.pay(sup, 224000, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 224000}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 210000, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 210000}))
 	require.NoError(t, err)
 	_, err = h.Handle(t.Context(), w.pay(sup, 1, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 1}))
 	require.ErrorIs(t, err, bill.ErrExceedsOutstanding, "a settled bill takes nothing more")
@@ -97,13 +97,13 @@ func TestRecordPaymentHandler_Refusals(t *testing.T) {
 func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	sup, b := w.billed() // owes 224000
+	sup, b := w.billed() // owes 210000
 	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT))
 	require.NoError(t, err)
 	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, clock)
 
 	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
-		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 224001}}})
+		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 210001}}})
 	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
 	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
 		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 300001}}})
@@ -119,10 +119,10 @@ func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
 	require.NoError(t, err)
 	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, clock)
 	_, err = fh.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: fresh.tenantID, PaymentID: fadv.PaymentID,
-		Allocations: []payment.Allocation{{BillID: fb.String(), AmountPaise: 224000}}})
+		Allocations: []payment.Allocation{{BillID: fb.String(), AmountPaise: 210000}}})
 	require.NoError(t, err)
 	require.Zero(t, fresh.bills.Bills[fb].Outstanding())
-	require.EqualValues(t, 76000, fresh.payments.Payments[fadv.PaymentID].OnAccountPaise())
+	require.EqualValues(t, 90000, fresh.payments.Payments[fadv.PaymentID].OnAccountPaise())
 }
 
 func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
@@ -173,15 +173,15 @@ func TestIssueDebitNoteHandler_ExpiredGoodsGoBackAndLowerTheBill(t *testing.T) {
 	n := w.notes.Notes[out.NoteID]
 	l := n.Lines()[0]
 	require.EqualValues(t, 5000, l.RatePaise, "the rate is the bill's, not the client's")
-	require.Equal(t, 1200, l.GSTRateBps)
+	require.Equal(t, 500, l.GSTRateBps)
 	require.Equal(t, w.productID, l.ProductID)
 	cgst, sgst, igst := n.Heads()
-	require.EqualValues(t, 4500, cgst)
-	require.EqualValues(t, 4500, sgst)
+	require.EqualValues(t, 1875, cgst)
+	require.EqualValues(t, 1875, sgst)
 	require.Zero(t, igst)
-	// 15 x 50.00 = 750.00 + 12% = 840.00 comes off the bill
-	require.EqualValues(t, 224000-84000, w.bills.Bills[b].Outstanding())
-	require.EqualValues(t, 84000, w.bills.Bills[b].Debited())
+	// 15 x 50.00 = 750.00 + 5% = 787.50 comes off the bill
+	require.EqualValues(t, 210000-78750, w.bills.Bills[b].Outstanding())
+	require.EqualValues(t, 78750, w.bills.Bills[b].Debited())
 }
 
 func TestIssueDebitNoteHandler_RefusalsWriteNothing(t *testing.T) {
@@ -231,8 +231,8 @@ func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
 		Reason: debitnote.ReasonShort, Lines: []command.DebitNoteLine{{Description: "short supply", BillLineNo: 1, Qty: 2}}})
 	require.NoError(t, err)
 	require.Empty(t, w.stock.returned, "a short note has no stock lines")
-	// 2 x 50.00 (the billed rate) + 6% + 6%
-	require.EqualValues(t, 11200, w.notes.Notes[out.NoteID].Amount())
+	// 2 x 50.00 (the billed rate) + 2.5% + 2.5%
+	require.EqualValues(t, 10500, w.notes.Notes[out.NoteID].Amount())
 
 	h := command.NewRecordCreditNoteHandler(w.notes, clock)
 	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: "CN/22"})
@@ -321,7 +321,7 @@ func TestReceiveJobWorkHandler_ITC04FactsAndTheReceiptLink(t *testing.T) {
 		ChallanDate: fixedNow, Lines: []command.JobWorkLine{{MaterialID: carton.String(), QtySent: 400, ValuePaise: 80000}}})
 	require.NoError(t, err)
 	c := w.challans.Challans[sent.ChallanID]
-	require.Equal(t, 1200, c.Lines()[0].GSTRateBps, "the GST rate is stamped for ITC-04")
+	require.Equal(t, 1800, c.Lines()[0].GSTRateBps, "the GST rate is stamped for ITC-04")
 	require.Equal(t, jobwork.GoodsInputs, c.Lines()[0].GoodsType)
 
 	h := w.receiveBackHandler()

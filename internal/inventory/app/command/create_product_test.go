@@ -17,17 +17,17 @@ import (
 // The company lists the product handlers read: a 12% rate, a nil rate (0%), a
 // deactivated 5% rate, and two drug schedule classes under the given mode.
 type lists struct {
-	twelve, nilRated, retired string
-	classA, classB            string
+	eighteen, nilRated, retired string
+	classA, classB              string
 	// classOff is a class of the list that was made inactive (ADR 0073).
 	classOff string
 }
 
 func policyLists(mode string) (sellabilitytest.Policy, lists) {
-	l := lists{twelve: uuid.NewString(), nilRated: uuid.NewString(), retired: uuid.NewString(), classA: uuid.NewString(), classB: uuid.NewString(), classOff: uuid.NewString()}
+	l := lists{eighteen: uuid.NewString(), nilRated: uuid.NewString(), retired: uuid.NewString(), classA: uuid.NewString(), classB: uuid.NewString(), classOff: uuid.NewString()}
 	p := commercepolicy.Default()
 	p.Tax.GSTRates = []commercepolicy.GSTRate{
-		{ID: l.twelve, RateBps: 1200, Label: "GST 12%", ConfirmedBy: "CA", ConfirmedOn: "2026-10-30", Active: true},
+		{ID: l.eighteen, RateBps: 1800, Label: "GST 18%", ConfirmedBy: "CA", ConfirmedOn: "2026-10-30", Active: true},
 		{ID: l.nilRated, RateBps: 0, Label: "Nil", ConfirmedBy: "CA", ConfirmedOn: "2026-10-30", Active: true},
 		{ID: l.retired, RateBps: 500, Label: "GST 5%", ConfirmedBy: "CA", ConfirmedOn: "2026-10-30", Active: false},
 	}
@@ -65,7 +65,7 @@ func TestCreateProductHandler_HappyPath_TakesTheRateOfTheChosenListEntry(t *test
 	t.Parallel()
 	repo := newFakeProductRepo()
 	h, l := newCreate(repo, commercepolicy.DrugScheduleOptional)
-	cmd := baseCreate(t, "AMOX-500", l.twelve)
+	cmd := baseCreate(t, "AMOX-500", l.eighteen)
 	cmd.DefaultSaleRatePaise, cmd.GenericName, cmd.Composition, cmd.StorageCondition = 12500, " amoxicillin ", "Amoxicillin 500 mg", "Below 25 C"
 
 	out, err := h.Handle(t.Context(), cmd)
@@ -73,7 +73,7 @@ func TestCreateProductHandler_HappyPath_TakesTheRateOfTheChosenListEntry(t *test
 		t.Fatalf("Handle: %v", err)
 	}
 	p, _ := repo.GetByID(t.Context(), cmd.TenantID, out.ProductID)
-	if p.GSTRateBps() != 1200 || p.GSTRateID() != l.twelve || p.DefaultSaleRatePaise() != 12500 || p.GenericName() != "amoxicillin" || p.StorageCondition() != "Below 25 C" {
+	if p.GSTRateBps() != 1800 || p.GSTRateID() != l.eighteen || p.DefaultSaleRatePaise() != 12500 || p.GenericName() != "amoxicillin" || p.StorageCondition() != "Below 25 C" {
 		t.Fatalf("stored rate %d id %s default %d generic %q storage %q", p.GSTRateBps(), p.GSTRateID(), p.DefaultSaleRatePaise(), p.GenericName(), p.StorageCondition())
 	}
 	if p.DrugScheduleClassID() != "" {
@@ -135,7 +135,7 @@ func TestCreateProductHandler_DrugScheduleFollowsTheCompanyModeAndList(t *testin
 			t.Parallel()
 			repo := newFakeProductRepo()
 			h, l := newCreate(repo, tc.mode)
-			cmd := baseCreate(t, "S-1", l.twelve)
+			cmd := baseCreate(t, "S-1", l.eighteen)
 			if tc.schedule != nil {
 				cmd.DrugScheduleGiven = true
 				switch *tc.schedule {
@@ -178,7 +178,7 @@ func TestCreateProductHandler_RejectsInvalidSpec(t *testing.T) {
 	repo := newFakeProductRepo()
 	h, l := newCreate(repo, commercepolicy.DrugScheduleOptional)
 
-	_, err := h.Handle(t.Context(), baseCreate(t, "", l.twelve))
+	_, err := h.Handle(t.Context(), baseCreate(t, "", l.eighteen))
 	if !errors.Is(err, product.ErrInvalid) {
 		t.Fatalf("err: got %v want ErrInvalid", err)
 	}
@@ -192,7 +192,7 @@ func TestCreateProductHandler_DuplicateSKU_ReturnsErrSKUTaken(t *testing.T) {
 	t.Parallel()
 	repo := newFakeProductRepo()
 	h, l := newCreate(repo, commercepolicy.DrugScheduleOptional)
-	cmd := baseCreate(t, "DUP-1", l.twelve)
+	cmd := baseCreate(t, "DUP-1", l.eighteen)
 	_ = seedProduct(t, repo, cmd.TenantID, cmd.ActorMembershipID, "DUP-1") // arch-test:ignore-err — seed helper, error reported via t.Fatalf inside helper
 
 	if _, err := h.Handle(t.Context(), cmd); !errors.Is(err, product.ErrSKUTaken) {
@@ -205,7 +205,7 @@ func TestCreateProductHandler_SKUOfAnInactiveProduct_ReturnsErrSKUTakenByInactiv
 	t.Parallel()
 	repo := newFakeProductRepo()
 	h, l := newCreate(repo, commercepolicy.DrugScheduleOptional)
-	cmd := baseCreate(t, "OLD-1", l.twelve)
+	cmd := baseCreate(t, "OLD-1", l.eighteen)
 	old := seedProduct(t, repo, cmd.TenantID, cmd.ActorMembershipID, "OLD-1")
 	if err := old.Deactivate(cmd.ActorMembershipID, fixedNow); err != nil {
 		t.Fatal(err)
@@ -224,7 +224,7 @@ func TestCreateProductHandler_RepoAddError_Propagates(t *testing.T) {
 	repo.AddErr = errSentinel
 	h, l := newCreate(repo, commercepolicy.DrugScheduleOptional)
 
-	if _, err := h.Handle(t.Context(), baseCreate(t, "X-1", l.twelve)); !errors.Is(err, errSentinel) {
+	if _, err := h.Handle(t.Context(), baseCreate(t, "X-1", l.eighteen)); !errors.Is(err, errSentinel) {
 		t.Fatalf("err: got %v want errSentinel propagated", err)
 	}
 }
@@ -247,7 +247,7 @@ func TestCreateProductHandler_FormFields(t *testing.T) {
 			t.Parallel()
 			repo := newFakeProductRepo()
 			h, l := newCreate(repo, commercepolicy.DrugScheduleOptional)
-			cmd := baseCreate(t, "FORM-1", l.twelve)
+			cmd := baseCreate(t, "FORM-1", l.eighteen)
 			cmd.ProductCategory, cmd.ReorderLevel, cmd.ExpiryAlertThresholdDays = "Cardiac", 40, tc.threshold
 
 			out, err := h.Handle(t.Context(), cmd)

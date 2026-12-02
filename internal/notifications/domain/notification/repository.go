@@ -24,6 +24,17 @@ var ErrDuplicateInDedupWindow = errors.New("notification: duplicate within dedup
 type ListFilter struct {
 	State    State
 	Category Category
+	// IncludeDismissed keeps the dismissed notifications in a list with no State (INB-C1: an inbox lists
+	// the live ones by default). A State filter decides on its own: State dismissed lists only those.
+	IncludeDismissed bool
+}
+
+// ShowsDismissed reports whether the filter's list holds dismissed notifications.
+func (f ListFilter) ShowsDismissed() bool {
+	if f.State != "" {
+		return f.State == StateDismissed
+	}
+	return f.IncludeDismissed
 }
 
 // Repository persists [Notification] aggregates.

@@ -117,16 +117,29 @@ type world struct {
 	stock     *fakeStock
 	products  fakeCatalogue
 	productID string
+	// limits is the company's purchase tolerances (the policy defaults unless a test changes them)
+	limits fakeTolerances
 }
+
+// fakeTolerances answers the company's purchase tolerances.
+type fakeTolerances struct{ t command.Tolerances }
+
+func (f fakeTolerances) PurchaseTolerances(context.Context, tenant.ID) (command.Tolerances, error) {
+	return f.t, nil
+}
+
+// defaultTolerances are the commerce policy's defaults (no over-receipt, 2%, ₹1).
+var defaultTolerances = fakeTolerances{t: command.Tolerances{OverReceiptBps: 0, RateToleranceBps: 200, InvoiceTotalTolerancePaise: 100}}
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, nums: &counter{},
 		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
 		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
-		notes: debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID()}
+		notes: debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID(),
+		limits: defaultTolerances}
 	w.products = fakeCatalogue{products: map[string]command.ItemFacts{
-		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 1200, Active: true},
+		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true},
 	}}
 	return w
 }
@@ -159,7 +172,7 @@ func (w *world) carton(onHand int64) material.ID {
 	w.t.Helper()
 	h := command.NewCreateMaterialHandler(w.materials, clock, func() material.ID { return material.ID(newID()) })
 	out, err := h.Handle(w.t.Context(), command.CreateMaterialCommand{TenantID: w.tenantID, Actor: w.actor,
-		Details: material.Details{Name: "Carton 10x10", Unit: "nos", HSN: "4819", GSTRateBps: 1200}})
+		Details: material.Details{Name: "Carton 10x10", Unit: "nos", HSN: "4819", GSTRateBps: 1800}})
 	require.NoError(w.t, err)
 	if onHand > 0 {
 		adj := command.NewChangeMaterialHandler(w.materials, clock, newID)

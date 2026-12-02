@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -40,7 +41,26 @@ type LineItemView struct {
 	DiscountBps    int32
 	UnitSalePaise  int64
 	GstRateBps     int32
+	HSN            string
 	RateOverridden bool
+}
+
+// TaxView is a sales document's GST by head and the states it was worked out between (PUR-I26):
+// IGST between states, CGST + SGST within one, and the rupee round-off.
+type TaxView struct {
+	CompanyState  string
+	PlaceOfSupply string
+	CGSTPaise     int64
+	SGSTPaise     int64
+	IGSTPaise     int64
+	RoundOffPaise int64
+}
+
+func taxViewOf(b quotation.TaxBasis, t quotation.Totals) TaxView {
+	return TaxView{
+		CompanyState: b.CompanyState, PlaceOfSupply: b.PlaceOfSupply,
+		CGSTPaise: t.Tax.CGST, SGSTPaise: t.Tax.SGST, IGSTPaise: t.Tax.IGST, RoundOffPaise: t.RoundOffPaise,
+	}
 }
 
 // OrderView is the read projection of an Order aggregate.
@@ -59,6 +79,7 @@ type OrderView struct {
 	SubtotalPaise      int64
 	TaxPaise           int64
 	GrandTotalPaise    int64
+	Tax                TaxView
 	InvoiceID          string
 	ConsignmentNoteID  string
 	ConfirmedAt        *time.Time
@@ -76,6 +97,9 @@ type OrderView struct {
 	CreditOverrideBy     string
 	CreditOverrideReason string
 	CreditOverrideAt     *time.Time
+	// CreditOverrideByName is the overrider's display name (filled by the handlers; empty without a
+	// member directory or for a member gone from it).
+	CreditOverrideByName string
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -90,11 +114,12 @@ type QuotationView struct {
 	State             string
 	RevisionNumber    int64
 	Items             []LineItemView
-	// SubtotalPaise, TaxPaise, GrandTotalPaise are the current revision's totals by quotation.Totals,
-	// the rule the order and the invoice use (RW2-1).
+	// SubtotalPaise, TaxPaise, GrandTotalPaise are the current revision's totals by
+	// quotation.ComputeTotals, the rule the order and the invoice use (RW2-1, PUR-I26).
 	SubtotalPaise   int64
 	TaxPaise        int64
 	GrandTotalPaise int64
+	Tax             TaxView
 	RejectionReason string
 	CreatedAt       time.Time
 	// CreditTermsDays is the credit terms the quotation asks for (nil = the customer's standard terms).
@@ -110,7 +135,30 @@ type InvoiceView struct {
 	SubtotalPaise   int64
 	TaxPaise        int64
 	GrandTotalPaise int64
-	IssuedAt        time.Time
+	Tax             TaxView
+	// TaxLines is the invoice's per-HSN summary (one row per HSN and rate), as issued.
+	TaxLines []TaxLineView
+	IssuedAt time.Time
+}
+
+// TaxLineView is one row of an invoice's per-HSN summary: the taxable value and each head of the
+// lines with that HSN and rate, adding up across the rows to the invoice's taxable value and tax.
+type TaxLineView struct {
+	HSNCode           string
+	GSTRateBps        int32
+	TaxableValuePaise int64
+	CGSTPaise         int64
+	SGSTPaise         int64
+	IGSTPaise         int64
+	TaxAmountPaise    int64
+}
+
+func taxLinesView(lines []invoice.TaxLine) []TaxLineView {
+	out := make([]TaxLineView, len(lines))
+	for i, l := range lines {
+		out[i] = TaxLineView(l)
+	}
+	return out
 }
 
 // PaymentView is the read projection of a Payment aggregate.
@@ -131,7 +179,7 @@ func lineItemsView(items []quotation.LineItem) []LineItemView {
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, RateOverridden: li.RateOverridden,
+			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
 		}
 	}
 	return out
@@ -154,6 +202,7 @@ type GetOrderHandler struct {
 	orders    order.Repository
 	leads     leadscope.LeadSource
 	customers customerNames
+	members   MemberNameReader
 }
 
 // NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
@@ -164,7 +213,8 @@ func NewGetOrderHandler(orders order.Repository, leads leadscope.LeadSource, opt
 	if leads == nil {
 		panic("query: NewGetOrderHandler leads required")
 	}
-	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{newSettings(opts).customers}}
+	st := newSettings(opts)
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -185,6 +235,9 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 	}
 	one := []OrderView{OrderViewOf(o)}
 	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
+		return nil, fmt.Errorf("orders get_order: %w", err)
+	}
+	if err := nameOverriders(ctx, h.members, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
 	return &one[0], nil
@@ -234,7 +287,11 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 	if !visible {
 		return nil, ErrQuotationNotFound
 	}
-	one := []QuotationView{QuotationViewOf(quo)}
+	v, err := QuotationViewOf(quo)
+	if err != nil {
+		return nil, fmt.Errorf("orders get_quotation: %w", err)
+	}
+	one := []QuotationView{v}
 	if err := h.customers.nameQuotations(ctx, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
 	}
@@ -308,6 +365,8 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		SubtotalPaise:   inv.SubtotalPaise(),
 		TaxPaise:        inv.TaxPaise(),
 		GrandTotalPaise: inv.GrandTotalPaise(),
+		Tax:             taxViewOf(inv.TaxBasis(), inv.Totals()),
+		TaxLines:        taxLinesView(inv.TaxLines()),
 		IssuedAt:        inv.IssuedAt(),
 	}
 	return &v, nil
@@ -382,6 +441,7 @@ func OrderViewOf(o *order.Order) OrderView {
 		SubtotalPaise:        o.SubtotalPaise(),
 		TaxPaise:             o.TaxPaise(),
 		GrandTotalPaise:      o.GrandTotalPaise(),
+		Tax:                  taxViewOf(o.TaxBasis(), o.Totals()),
 		InvoiceID:            o.InvoiceID(),
 		ConsignmentNoteID:    o.ConsignmentNoteID(),
 		ConfirmedAt:          o.ConfirmedAt(),
@@ -396,14 +456,20 @@ func OrderViewOf(o *order.Order) OrderView {
 	}
 }
 
-// QuotationViewOf maps a Quotation aggregate (current revision) to its read model.
-func QuotationViewOf(quo *quotation.Quotation) QuotationView {
+// QuotationViewOf maps a Quotation aggregate (current revision) to its read model. The totals are
+// worked out on the revision's frozen basis; a revision the tax rule refuses (never stored: the
+// aggregate checks it) is an error.
+func QuotationViewOf(quo *quotation.Quotation) (QuotationView, error) {
 	rev := quo.CurrentRevision()
-	subtotal, tax, grand := quotation.Totals(rev.Items)
+	t, err := rev.Totals(gsttax.Sales{})
+	if err != nil {
+		return QuotationView{}, fmt.Errorf("orders quotation %s totals: %w", quo.ID(), err)
+	}
 	return QuotationView{
-		SubtotalPaise:   subtotal,
-		TaxPaise:        tax,
-		GrandTotalPaise: grand,
+		SubtotalPaise:   t.SubtotalPaise,
+		TaxPaise:        t.TaxPaise(),
+		GrandTotalPaise: t.GrandTotalPaise,
+		Tax:             taxViewOf(rev.TaxBasis, t),
 		ID:              quo.ID().String(),
 		TenantID:        quo.TenantID().String(),
 		NumberDisplay:   documentnumber.Format(documentnumber.KindQuotation, quo.NumberSeq()),
@@ -414,5 +480,5 @@ func QuotationViewOf(quo *quotation.Quotation) QuotationView {
 		RejectionReason: quo.RejectionReason(),
 		CreatedAt:       quo.CreatedAt(),
 		CreditTermsDays: quo.CreditTermsDays(),
-	}
+	}, nil
 }

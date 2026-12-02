@@ -20,9 +20,26 @@ var (
 func carton(t *testing.T) *material.Material {
 	t.Helper()
 	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Actor: actor,
-		Details: material.Details{Name: "  Carton 10x10  ", Unit: "nos", HSN: "4819", GSTRateBps: 1200, ReorderLevel: 500}, Now: now})
+		Details: material.Details{Name: "  Carton 10x10  ", Unit: "nos", HSN: "4819", GSTRateBps: 1800, ReorderLevel: 500}, Now: now})
 	require.NoError(t, err)
 	return m
+}
+
+// GST 2.0 (22 Sept 2025): a material's rate is one of the slabs 0, 5, 18 and 40%; a retired slab
+// (12%, 28%) or any other value is refused, on create and on edit.
+func TestNew_RateIsAGSTSlab(t *testing.T) {
+	t.Parallel()
+	for rate, ok := range map[int]bool{0: true, 500: true, 1800: true, 4000: true, 1200: false, 2800: false, 4001: false, -1: false} {
+		_, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Actor: actor,
+			Details: material.Details{Name: "Carton", Unit: "nos", GSTRateBps: rate}, Now: now})
+		if ok {
+			require.NoError(t, err, "rate %d", rate)
+		} else {
+			require.ErrorIs(t, err, material.ErrInvalid, "rate %d", rate)
+		}
+	}
+	m := carton(t)
+	require.ErrorIs(t, m.Update(material.Details{Name: "Carton", Unit: "nos", GSTRateBps: 1200}, now), material.ErrInvalid)
 }
 
 func TestNew(t *testing.T) {

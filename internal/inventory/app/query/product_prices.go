@@ -25,6 +25,8 @@ type ProductPrice struct {
 	MrpPaise             int64
 	DefaultSaleRatePaise int64
 	GstRateBps           int32
+	// HSN is the product's HSN code: the sales line carries it to the invoice (PUR-I26).
+	HSN string
 }
 
 // ProductPriceReader reads the prices of a set of products in one statement; minSellable is the

@@ -64,7 +64,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		`CREATE TEMP TABLE perf_leads ON COMMIT DROP AS
 		   SELECT id, row_number() OVER (ORDER BY id) AS rn FROM crm.crm_leads WHERE tenant_id = $1::uuid`,
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at)
-		   SELECT gen_random_uuid(), $1::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 1200, CASE WHEN g % 10 = 0 THEN 500 ELSE 0 END, timestamptz '2025-05-01', timestamptz '2025-05-01'
+		   SELECT gen_random_uuid(), $1::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 500, CASE WHEN g % 10 = 0 THEN 500 ELSE 0 END, timestamptz '2025-05-01', timestamptz '2025-05-01'
 		   FROM generate_series(1, 300) g`,
 		`CREATE TEMP TABLE perf_products ON COMMIT DROP AS
 		   SELECT id, row_number() OVER (ORDER BY id) AS rn FROM inventory.products WHERE tenant_id = $1::uuid`,
@@ -78,7 +78,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
 		                                confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id)
 		     SELECT gen_random_uuid(), $1::uuid, gen_random_uuid(), l.id, s.state,
-		            (SELECT jsonb_agg(jsonb_build_object('product_id', pr.id, 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 1200))
+		            (SELECT jsonb_agg(jsonb_build_object('product_id', pr.id, 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 500, 'hsn', '3004'))
 		               FROM generate_series(1, 5) k JOIN perf_products pr ON pr.rn = 1 + ((g * k) % 300)),
 		            (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000), g,
 		            CASE WHEN s.rank >= 3 THEN c.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN c.at + interval '2 hours' END,

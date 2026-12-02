@@ -11,7 +11,54 @@ import (
 func catalogPrice() quotation.CatalogPrice {
 	return quotation.CatalogPrice{
 		ProductID: "p-1", SKU: "AMOX-500", Name: "Amoxicillin 500", Active: true,
-		MrpPaise: 10000, DefaultSaleRatePaise: 8000, GstRateBps: 1200,
+		MrpPaise: 10000, DefaultSaleRatePaise: 8000, GstRateBps: 500, HSN: "3004",
+	}
+}
+
+// PUR-I26: the line's HSN and GST rate come from the product master with its price.
+func TestPriceLine_StampsHSNAndRateFromTheMaster(t *testing.T) {
+	t.Parallel()
+	p := catalogPrice()
+	p.HSN = "30049099"
+	li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 2}, p)
+	require.NoError(t, err)
+	require.Equal(t, "30049099", li.HSN)
+	require.Equal(t, int32(500), li.GstRateBps)
+}
+
+// GSTR-1 needs an HSN on every taxable sale: a product without one cannot be priced onto a line, and the
+// refusal names the line (items[i].product_id) so the form can point at it.
+func TestPriceLines_AProductWithoutAnHSNIsRefusedOnItsLine(t *testing.T) {
+	t.Parallel()
+	p := catalogPrice()
+	for _, hsn := range []string{"", "   "} {
+		bare := p
+		bare.ProductID, bare.HSN = "p-2", hsn
+		_, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-2", Quantity: 1}, bare)
+		require.ErrorIs(t, err, quotation.ErrProductHSNMissing, "hsn %q", hsn)
+
+		_, err = quotation.PriceLines([]quotation.LineRequest{{ProductID: "p-1", Quantity: 1}, {ProductID: "p-2", Quantity: 1}},
+			map[string]quotation.CatalogPrice{"p-1": p, "p-2": bare})
+		require.ErrorIs(t, err, quotation.ErrProductHSNMissing)
+		var missing *quotation.HSNMissingError
+		require.ErrorAs(t, err, &missing)
+		require.Equal(t, 1, missing.Line)
+		require.Equal(t, "p-2", missing.ProductID)
+	}
+}
+
+// GST 2.0 is the only rate rule: a line carries 0, 5, 18 or 40%, never the retired 12% or 28%.
+func TestLineItem_RateIsAGSTSlab(t *testing.T) {
+	t.Parallel()
+	li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-1", Quantity: 1}, catalogPrice())
+	require.NoError(t, err)
+	for _, rate := range []int32{0, 500, 1800, 4000} {
+		li.GstRateBps = rate
+		require.NoError(t, li.Validate(), "rate %d", rate)
+	}
+	for _, rate := range []int32{-1, 1200, 2800, 4001} {
+		li.GstRateBps = rate
+		require.ErrorIs(t, li.Validate(), quotation.ErrInvalid, "rate %d", rate)
 	}
 }
 
@@ -69,7 +116,7 @@ func TestPriceLine(t *testing.T) {
 			require.Equal(t, tc.req.DiscountBps, li.DiscountBps)
 			require.Equal(t, "AMOX-500", li.SKU)
 			require.Equal(t, "Amoxicillin 500", li.Description)
-			require.Equal(t, int32(1200), li.GstRateBps)
+			require.Equal(t, int32(500), li.GstRateBps)
 			require.Equal(t, tc.req.Quantity, li.Quantity)
 		})
 	}

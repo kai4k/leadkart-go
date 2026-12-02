@@ -7,14 +7,16 @@ INSERT INTO orders.orders (
     invoice_id, consignment_note_id,
     confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
     completed_at, cancelled_at, cancellation_reason,
-    created_at, created_by_membership_id, number_seq, seller_membership_id
+    created_at, created_by_membership_id, number_seq, seller_membership_id,
+    company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16,
     $17, $18, $19,
-    $20, $21, $22, $23
+    $20, $21, $22, $23,
+    $24, $25, $26, $27, $28, $29
 );
 
 -- name: GetOrderByID :one
@@ -24,7 +26,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  id = $1;
 
@@ -36,7 +39,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY(sqlc.arg('ids')::uuid[])
@@ -51,7 +55,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE;
@@ -96,7 +101,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))

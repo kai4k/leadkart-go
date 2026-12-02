@@ -76,6 +76,8 @@ FROM   purchase.debit_notes d
 JOIN   purchase.suppliers s ON s.id = d.supplier_id
 WHERE  d.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR d.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR d.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (d.created_at, d.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY d.created_at DESC, d.id DESC
 LIMIT  sqlc.arg('row_limit');

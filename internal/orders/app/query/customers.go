@@ -26,6 +26,38 @@ type settings struct {
 	scopedListLog
 	customers leadcontact.Directory
 	policy    PolicyReader
+	members   MemberNameReader
+}
+
+// WithMemberNames wires the member directory an order's credit override names its overrider from
+// (RCV-M27: the web shows a name, never asks for one).
+func WithMemberNames(names MemberNameReader) Option {
+	return func(s *settings) { s.members = names }
+}
+
+// nameOverriders fills CreditOverrideByName on the views that were confirmed past a credit hold, with
+// one read of the member directory; without a directory the names stay empty.
+func nameOverriders(ctx context.Context, names MemberNameReader, tid tenant.ID, views []OrderView) error {
+	if names == nil {
+		return nil
+	}
+	var ids []string
+	for _, v := range views {
+		if v.CreditOverrideBy != "" {
+			ids = append(ids, v.CreditOverrideBy)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	got, err := names.MemberNames(ctx, tenancy.ID(tid), ids)
+	if err != nil {
+		return fmt.Errorf("credit overrider names: %w", err)
+	}
+	for i := range views {
+		views[i].CreditOverrideByName = got[views[i].CreditOverrideBy]
+	}
+	return nil
 }
 
 // WithPolicy wires Orders' replica of the commerce policy, the source of the company's business day

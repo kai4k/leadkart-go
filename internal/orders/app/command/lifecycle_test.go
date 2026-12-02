@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -53,7 +54,7 @@ func cnID() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 func payID() payment.ID   { return payment.ID(uuid.NewString()) }
 
 // sampleItem is a line the fake catalogue prices at quotationtest.DefaultPrice (MRP ₹100, list ₹90,
-// GST 12%): ten units, no discount.
+// GST 5%, HSN 30049099): ten units, no discount.
 func sampleItem() command.QuotationLine {
 	return command.QuotationLine{ProductID: uuid.NewString(), Quantity: 10}
 }
@@ -61,7 +62,7 @@ func sampleItem() command.QuotationLine {
 // newCreateQuote is the create handler over the fake catalogue, the default policy and a customer
 // standard of 30 days.
 func newCreateQuote(quotes quotation.Repository, numbers documentnumber.Allocator) command.CreateQuotationHandler {
-	return command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, quotationtest.NewFakeCatalog(), quotationtest.Policy{}, std30(), now, qID)
+	return command.NewCreateQuotationHandler(fakeUoW{}, quotes, numbers, quotationtest.NewFakeCatalog(), quotationtest.Policy{}, quotationtest.SupplyStates{}, std30(), now, qID)
 }
 
 // newApproveQuote is the conversion handler with no approval requests, the default policy and
@@ -233,9 +234,10 @@ func TestCompensateOrderCancellation(t *testing.T) {
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: invID(), TenantID: tid, OrderID: orderID, Number: num,
 		LineItems: []quotation.LineItem{{
-			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1200,
+			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1800, HSN: "3004",
 		}},
-		SubtotalPaise: 90000, TaxPaise: 10800, GrandTotalPaise: 100800,
+		Totals:   quotation.Totals{SubtotalPaise: 90000, Tax: quotation.Tax{CGST: 8100, SGST: 8100}, GrandTotalPaise: 106200},
+		TaxRule:  gsttax.Sales{},
 		IssuedAt: now(), IssuedByMembershipID: actor,
 	})
 	require.NoError(t, err)
@@ -255,7 +257,7 @@ func TestCompensateOrderCancellation(t *testing.T) {
 	notes, err := creditNotes.ListByInvoice(ctx, tid, inv.ID())
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
-	require.Equal(t, int64(100800), notes[0].AmountPaise())
+	require.Equal(t, int64(106200), notes[0].AmountPaise())
 
 	// Replay → no error, nothing new.
 	res, err = h.Handle(ctx, cmd)

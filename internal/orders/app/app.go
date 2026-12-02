@@ -111,6 +111,9 @@ type Queries struct {
 	GetReceivable   query.GetReceivableHandler
 	// GetCustomerAccount is a customer's credit account with the exposure the gate judges it by.
 	GetCustomerAccount query.GetCustomerAccountHandler
+	// ListCustomerAccounts is the Payments > Customers list: who owes something or has an account,
+	// longest overdue first, in the caller's lead scope.
+	ListCustomerAccounts query.ListCustomerAccountsHandler
 	// ListCheques is the register by list (to deposit, post-dated, in clearing, bounced, ...);
 	// GetCheque is one cheque with its allocations, returns and derived Section 138 clock.
 	ListCheques query.ListChequesPageHandler

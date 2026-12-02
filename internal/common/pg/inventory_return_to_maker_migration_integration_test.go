@@ -38,7 +38,7 @@ func TestMigration_ReturnToMakerDownWorksOnData(t *testing.T) {
 	tenantID := seedTenant(ctx, t, db, "return-to-maker", at)
 	productID, batchID := uuid.NewString(), uuid.NewString()
 	exec(ctx, t, db, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at)
-		VALUES ($1, $2, 'RTM-1', 'Return drug', 'Tablet', '10', '3004', 1200, $3, $3)`, productID, tenantID, at)
+		VALUES ($1, $2, 'RTM-1', 'Return drug', 'Tablet', '10', '3004', 500, $3, $3)`, productID, tenantID, at)
 	exec(ctx, t, db, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
 		manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at)
 		VALUES ($1, $2, $3, 'LOT-1', '2025-01-01', '2026-10-31', 'Acme', 'ML-1', 100, 50, 0, $4, $4)`, batchID, productID, tenantID, at)

@@ -15,13 +15,16 @@ package gsttax
 import (
 	"errors"
 	"fmt"
+
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 )
 
-// ErrInvalid is returned for a negative or out-of-range amount, or an out-of-range rate.
+// ErrInvalid is returned for a negative or out-of-range amount, or a rate that is not a GST slab.
 var ErrInvalid = errors.New("gsttax: invalid")
 
-// MaxRateBps bounds a rate given in basis points: 28% is the highest GST slab.
-const MaxRateBps = 2800
+// A rate is one of the GST 2.0 slabs (in force from 22 September 2025: 0, 5, 18 and 40%,
+// commercepolicy.GSTSlabsBps) and nothing else: pre-launch no document dated before GST 2.0 exists, so
+// the retired 12% and 28% are refused like any other rate.
 
 // MaxTaxablePaise bounds the taxable value of one line (₹1 lakh crore) so taxable × rate never
 // overflows int64.
@@ -73,19 +76,40 @@ func Compute(supplierState, recipientState string, taxablePaise int64, rateBps i
 	if err := checkStates(supplierState, recipientState); err != nil {
 		return Split{}, err
 	}
+	return ComputeHeads(Intrastate(supplierState, recipientState), taxablePaise, rateBps)
+}
+
+// ComputeHeads is [Compute] once the place of supply has been judged: CGST + SGST when intrastate,
+// IGST otherwise. The sales documents keep the two state codes and judge it themselves (a side whose
+// state is not known is taxed as a supply within the state).
+func ComputeHeads(intrastate bool, taxablePaise int64, rateBps int) (Split, error) {
 	if err := checkAmount(taxablePaise); err != nil {
 		return Split{}, err
 	}
 	if err := checkRate(rateBps); err != nil {
 		return Split{}, err
 	}
-	if !Intrastate(supplierState, recipientState) {
+	if !intrastate {
 		return Split{IGST: halfUp(taxablePaise*int64(rateBps), 10000)}, nil
 	}
 	// each head at half the rate, on its own: taxable × (rate/2) / 10000 = taxable × rate / 20000
 	head := halfUp(taxablePaise*int64(rateBps), 20000)
 	return Split{CGST: head, SGST: head}, nil
 }
+
+// Sales is this package's rule as the value the sales documents are given (Orders' quotation.TaxRule):
+// their domain stays free of this package and the app layer injects it, as Purchase injects it into its
+// bill. One rule, the buy and the sell side.
+type Sales struct{}
+
+// LineTax is [ComputeHeads] by head.
+func (Sales) LineTax(intrastate bool, taxablePaise int64, rateBps int) (cgst, sgst, igst int64, err error) {
+	s, err := ComputeHeads(intrastate, taxablePaise, rateBps)
+	return s.CGST, s.SGST, s.IGST, err
+}
+
+// RoundOff is [RoundOff].
+func (Sales) RoundOff(totalPaise int64) int64 { return RoundOff(totalPaise) }
 
 // Tax is the tax of a line at rateBps as one head, for a document whose place of supply is not fixed
 // yet (a purchase order's value). A tax invoice always uses [Compute].
@@ -126,8 +150,8 @@ func checkAmount(taxablePaise int64) error {
 }
 
 func checkRate(rateBps int) error {
-	if rateBps < 0 || rateBps > MaxRateBps {
-		return fmt.Errorf("%w: rate %d bps out of range", ErrInvalid, rateBps)
+	if !commercepolicy.IsGSTSlab(rateBps) {
+		return fmt.Errorf("%w: rate %d bps is not a GST slab %v", ErrInvalid, rateBps, commercepolicy.GSTSlabsBps())
 	}
 	return nil
 }

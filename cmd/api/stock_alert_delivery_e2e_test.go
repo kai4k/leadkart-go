@@ -148,6 +148,56 @@ func TestE2E_StockAlerts_AnExpiryAlertReachesTheCompanyAdministrator(t *testing.
 		}
 	}
 
+	// INB-C2: each alert names its record for the web's route: the batch, the product; never the
+	// source key's dedup suffix. INB-C1: a dismissed alert leaves the inbox unless asked for.
+	type wire struct {
+		ID     string `json:"id"`
+		Title  string `json:"title"`
+		Target *struct {
+			Kind string `json:"kind"`
+			ID   string `json:"id"`
+		} `json:"target"`
+	}
+	list := func(query string) []wire {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/notifications?page_size=100"+query, tok, nil)
+		var page struct {
+			Items []wire `json:"items"`
+		}
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+			t.Fatalf("inbox%s: %d %s", query, r.status, r.body)
+		}
+		return page.Items
+	}
+	var reorder wire
+	for _, it := range list("") {
+		switch {
+		case strings.Contains(it.Title, "OLD"):
+			if it.Target == nil || it.Target.Kind != "batch" || it.Target.ID != oldID {
+				t.Errorf("expired-batch target %+v, want batch %s", it.Target, oldID)
+			}
+		case strings.Contains(it.Title, "Below reorder"):
+			reorder = it
+			if it.Target == nil || it.Target.Kind != "product" || it.Target.ID != p {
+				t.Errorf("reorder target %+v, want product %s", it.Target, p)
+			}
+		}
+	}
+	if d := f.authedJSON(t, http.MethodPost, "/api/v1/notifications/"+reorder.ID+"/dismiss", tok, nil); d.status >= 300 {
+		t.Fatalf("dismiss: %d %s", d.status, d.body)
+	}
+	for _, it := range list("") {
+		if it.ID == reorder.ID {
+			t.Errorf("a dismissed notification is in the default inbox")
+		}
+	}
+	if got := list("&include=dismissed"); len(got) != 3 {
+		t.Errorf("include=dismissed: %d notifications, want all 3", len(got))
+	}
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/notifications?include=everything", tok, nil); r.status != http.StatusBadRequest {
+		t.Errorf("include=everything: %d, want 400", r.status)
+	}
+
 	// No daily repeat: scanning again inside the same tier and day raises nothing.
 	if n, err := scanner.ScanExpiry(t.Context(), tid); err != nil || n != 0 {
 		t.Fatalf("a second scan raised %d alerts, err %v; want 0", n, err)

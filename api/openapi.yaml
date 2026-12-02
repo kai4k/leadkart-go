@@ -4702,6 +4702,9 @@ paths:
         bind everyone: with `pricing.discount_enabled` off any discount is 422 `discount_disabled`; a
         line above `pricing.discount_max_bps` is 422 `discount_over_company_cap`. Unknown, inactive
         and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced`.
+        GSTR-1 needs an HSN on every taxable sale: a product without an HSN code is 422
+        `product_hsn_missing` with `errors: {"items[i].product_id": ["product_hsn_missing"]}` naming
+        the line (0-based), and nothing is written.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -5444,6 +5447,33 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/customer-accounts:
+    get:
+      tags: [orders]
+      summary: List customer accounts
+      description: |
+        RCV-I12, the Payments > Customers list: every customer in the caller's lead scope (ADR 0075/0076; a
+        scope that sees no lead is an empty page) who owes something on an open invoice or whose account was
+        set (terms, limit or hold). Ordered longest overdue first: by the oldest open due date, then the
+        customers who owe nothing, then by lead id (keyset; pass `next_cursor` back as `cursor`).
+        `outstanding_paise` sums the open receivables; `overdue_paise` is the part due before today less the
+        company's `credit.overdue_grace_days`. The unbilled exposure and the credit `state` are on the single
+        read (`GET /orders/customer-accounts/{leadId}`). Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: One page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCustomerAccountsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/customer-accounts/{leadId}:
     get:
       tags: [orders]
@@ -6828,6 +6858,8 @@ paths:
         Returns the authenticated membership's own notifications, newest first.
         Optional `?state=` and `?category=` filters. Recipient scoping is
         enforced server-side — a caller only ever sees their own inbox.
+        INB-C1: dismissed notifications are left out unless `include=dismissed`
+        (or `state=dismissed`, which lists only those); a `state` filter decides on its own.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -6835,6 +6867,11 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [unread, read, dismissed] }
+        - name: include
+          in: query
+          required: false
+          description: '`dismissed` keeps the dismissed notifications in a list with no `state` filter. Any other value is 400 `invalid_include`.'
+          schema: { type: string, enum: [dismissed] }
         - name: category
           in: query
           required: false
@@ -7054,7 +7091,10 @@ paths:
         company confirms each rate by name (`confirmed_by`, `confirmed_on`);
         LeadKart does not check a rate against the law. `reason` is required. The same
         `rate_bps` under the same `label` (any case) is `422` with
-        `errors.label: [duplicate]`. Adding a rate moves the policy to a new version.
+        `errors.label: [duplicate]`. GST 2.0: a rate that is not one of the slabs 0, 5, 18
+        and 40% is `422` with `errors.rate_bps: [not_a_gst_slab]` (above 40% or below 0:
+        `out_of_range`; see CreateCompanyGstRateRequest). Adding a rate moves the policy to a
+        new version.
         Returns `201` with the rate and the new `policy_version`.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -7083,7 +7123,8 @@ paths:
         Requires `company_settings.tax.manage` (Administrator tier or above). A rate is
         deactivated (`active: false`), never deleted, because products and documents
         refer to it; the rate itself (`rate_bps`) never changes: add a new rate
-        instead. Supplied-key partial update; `reason` is required. An edit that
+        instead. Every listed rate is a GST 2.0 slab (the list never held another).
+        Supplied-key partial update; `reason` is required. An edit that
         changes nothing leaves the policy version where it is. Returns `200` with the
         rate and the `policy_version`.
       parameters:
@@ -7425,8 +7466,9 @@ paths:
     get:
       tags: [purchase]
       summary: List suppliers
-      description: Newest first, keyset on `(created_at, id)` DESC. Gate `purchase.suppliers.read`.
+      description: Newest first, keyset on `(created_at, id)` DESC. Gate `purchase.suppliers.read`. `q` keeps the suppliers whose name starts with it.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: active
           in: query
           required: false
@@ -7757,8 +7799,9 @@ paths:
     get:
       tags: [purchase]
       summary: List purchase orders
-      description: Newest first (keyset). `view=awaiting` (or `open`) lists the orders placed or part received. Gate `purchase.orders.read`.
+      description: Newest first (keyset). `view=awaiting` (or `open`) lists the orders placed or part received. Gate `purchase.orders.read`. `q` is an order number (`PO-0012`, `po12`, `12`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: view
           in: query
           required: false
@@ -7913,15 +7956,16 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`po_not_receivable`, `over_receipt` (accepted units above the order, or free units above the scheme), `batch_mismatch` (the batch exists with another expiry or MRP), `batch_expired`, `batch_conflict` (another receipt created the same new batch at the same moment: post again), `insufficient_material_stock`, `duplicate_receipt` (this challan's line is already booked; `existing_number` names the receipt)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`po_not_receivable`, `over_receipt` (accepted units above the order plus the company's `purchase.over_receipt_bps` allowance, default 0, or free units above the scheme), `batch_mismatch` (the batch exists with another expiry or MRP), `batch_expired`, `batch_conflict` (another receipt created the same new batch at the same moment: post again), `insufficient_material_stock`, `duplicate_receipt` (this challan's line is already booked; `existing_number` names the receipt)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `licence_required`, `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [purchase]
       summary: List goods receipts
-      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. Gate `purchase.orders.read`.
+      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: to_bill
           in: query
           required: false
@@ -7982,14 +8026,15 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`duplicate_bill`, `over_billed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise` and `computed_total_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `company_state_unknown` (set the company GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `company_state_unknown` (set the company GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [purchase]
       summary: List bills
-      description: Newest first (keyset). Gate `purchase.bills.read`.
+      description: Newest first (keyset). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: supplier_id
           in: query
           required: false
@@ -8264,8 +8309,9 @@ paths:
     get:
       tags: [purchase]
       summary: List debit notes
-      description: Newest first (keyset). Gate `purchase.bills.read`.
+      description: Newest first (keyset). Gate `purchase.bills.read`. `q` is a debit-note number (`DN-0012`) or the start of the supplier's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: supplier_id
           in: query
           required: false
@@ -8349,8 +8395,9 @@ paths:
     get:
       tags: [purchase]
       summary: List job-work challans
-      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. Gate `purchase.jobwork.read`.
+      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. Gate `purchase.jobwork.read`. `q` is a challan number (`JW-0012`) or the start of the job worker's name.
       parameters:
+        - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: open
           in: query
           required: false
@@ -8533,6 +8580,18 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    PurchaseSearch:
+      name: q
+      in: query
+      required: false
+      schema: { type: string, minLength: 2, maxLength: 100 }
+      description: |
+        PUR-I24: the list's search box, trimmed. A document number of the list's kind (the printed form, without its dash or
+        leading zeros, any case, or the bare number) keeps that one document; any other text keeps the documents of the
+        suppliers whose name STARTS with it, any case (the customer search's rule). A name no supplier starts with is an
+        empty page. Shorter than 2 or longer than 100 characters: 400 `search_query_too_short` / `search_query_too_long`;
+        a prefix that starts more than 500 supplier names: 400 `search_too_broad` (type more of it). Combines with the
+        list's other filters.
     StatusFilter:
       name: status
       in: query
@@ -8986,7 +9045,7 @@ components:
       description: |
         A company's commerce policy, grouped as the PATCH `changes` are. Integer
         money is paise; `*_bps` are basis points (500 is 5%). Dates are `YYYY-MM-DD`.
-      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule, targets, approvals]
+      required: [expiry, fulfilment, pricing, invoice, tax, doc, einvoice, eway, payment, credit, drug_schedule, targets, approvals, purchase]
       properties:
         expiry:
           type: object
@@ -9087,6 +9146,14 @@ components:
           properties:
             discount_limit_bps: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
             write_off_limit_paise: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
+        purchase:
+          type: object
+          description: 'PUR-M4: how far a supplier''s goods and documents may stray from the order before Purchase holds or refuses them. PATCH keys `purchase.<name>` (`company_settings.manage`).'
+          required: [over_receipt_bps, rate_tolerance_bps, invoice_total_tolerance_paise]
+          properties:
+            over_receipt_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Accepted units a goods receipt may take in above the ordered quantity, in basis points of it (default 0: none). Beyond it: 409 `over_receipt`.' }
+            rate_tolerance_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Variance of a billed rate against its reference rate (the order''s, else the receipt''s) a bill accepts without review (default 200 = 2%).' }
+            invoice_total_tolerance_paise: { type: integer, format: int64, minimum: 0, maximum: 10000, description: 'How far the supplier''s invoice total may be from the lines and their tax; the difference is the bill''s round-off line (default 100 = one rupee). Beyond it: 422 `invoice_total_mismatch`.' }
 
     CompanyApprovalTierLimits:
       type: object
@@ -9207,7 +9274,7 @@ components:
       required: [id, rate_bps, label, confirmed_by, confirmed_on, active]
       properties:
         id: { type: string, format: uuid }
-        rate_bps: { type: integer, minimum: 0, maximum: 10000 }
+        rate_bps: { type: integer, enum: [0, 500, 1800, 4000], description: 'A GST 2.0 slab (0, 5, 18 or 40%).' }
         label: { type: string, maxLength: 40 }
         confirmed_by: { type: string, maxLength: 120, description: 'The person who confirmed the rate for the company.' }
         confirmed_on: { type: string, format: date }
@@ -9232,12 +9299,17 @@ components:
       type: object
       required: [rate_bps, label, confirmed_by, confirmed_on, reason]
       description: |
-        Refusals: `errors.rate_bps` (`required`, `out_of_range`), `errors.label` /
+        GST 2.0 (in force since 22 Sept 2025): `rate_bps` is one of the slabs 0, 500,
+        1800 and 4000 (0, 5, 18 and 40%); any other rate, the retired 12% and 28%
+        included, is refused with `not_a_gst_slab` (below 0 or above 4000: `out_of_range`).
+        A product takes its rate only from this list, and the product master refuses any
+        other rate too.
+        Refusals: `errors.rate_bps` (`required`, `out_of_range`, `not_a_gst_slab`), `errors.label` /
         `errors.confirmed_by` (`required`, `too_long`, `invalid_characters`; `label` also
         `duplicate`), `errors.confirmed_on` (`invalid_format`, `in_future`),
         `errors.reason` (`required`, `too_long`, `invalid_characters`).
       properties:
-        rate_bps: { type: integer, minimum: 0, maximum: 10000 }
+        rate_bps: { type: integer, enum: [0, 500, 1800, 4000] }
         label: { type: string, maxLength: 40 }
         confirmed_by: { type: string, maxLength: 120 }
         confirmed_on: { type: string, format: date }
@@ -10849,7 +10921,7 @@ components:
         dosage_form:   { type: string, minLength: 1, maxLength: 50 }
         pack_size:     { type: string, minLength: 1, maxLength: 100 }
         hsn_code:      { type: string, minLength: 4, maxLength: 10, description: 'Indian HSN code; 4..10 digits' }
-        gst_rate_bps:  { type: integer, minimum: 0, maximum: 10000, description: 'GST rate in basis points (1200 = 12%)' }
+        gst_rate_bps:  { type: integer, enum: [0, 500, 1800, 4000], description: 'GST rate in basis points, a GST 2.0 slab (0, 5, 18 or 40%): the product master refuses any other.' }
         manufacturer:  { type: string, maxLength: 200 }
         is_active:     { type: boolean }
         created_at:    { type: string, format: date-time }
@@ -11226,7 +11298,8 @@ components:
         list_rate_paise: { type: integer, format: int64, minimum: 0 }
         discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999 }
         unit_sale_paise: { type: integer, format: int64, minimum: 1 }
-        gst_rate_bps:    { type: integer, format: int32, minimum: 0, maximum: 10000 }
+        gst_rate_bps:    { type: integer, format: int32, enum: [0, 500, 1800, 4000], description: 'From the product master: a GST 2.0 slab (0, 5, 18 or 40%), the only rates the tax rule takes.' }
+        hsn:             { type: string, example: '30049099', description: 'PUR-I26: the product''s HSN code from the product master, stamped when the line is priced. Every priced line carries one (a product without an HSN is 422 `product_hsn_missing`).' }
         rate_overridden: { type: boolean, description: 'A quotation line whose sale rate a permitted member typed (`unit_rate_paise`); its `discount_bps` is measured from it. Absent otherwise.' }
 
     QuotationLineRequest:
@@ -11414,11 +11487,29 @@ components:
 
     QuotationDto:
       type: object
-      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
+      required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
       properties:
-        subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (ADR 0061: GST per line, floored)' }
-        tax_paise:         { type: integer, format: int64 }
-        grand_total_paise: { type: integer, format: int64 }
+        subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (PUR-I26: GST by head, see `place_of_supply`)' }
+        tax_paise:         { type: integer, format: int64, description: 'cgst + sgst + igst' }
+        grand_total_paise: { type: integer, format: int64, description: 'subtotal + tax + round-off' }
+        place_of_supply:
+          type: string
+          pattern: '^([0-9]{2})?$'
+          example: '27'
+          description: |
+            PUR-I26: the GST of a quotation (its current revision), an order and an invoice, by head, and the states
+            it was worked out between. The quotation reads them when each revision is made; the order copies the
+            approved revision's and the invoice its order's, so the three print the same figures. `place_of_supply`
+            is the customer lead's state as a GST state code, else the company's own; `company_state_code` is the
+            first two digits of the company's GSTIN; either is "" when unknown. IGST when both are known and differ,
+            else CGST + SGST. Each head is worked out per line on its own and rounded half up to the paisa (the
+            purchase bill's rule). `round_off_paise` (-50..50) takes the total to the rupee when the company's
+            `invoice.round_off` is `nearest_rupee` (else 0).
+        company_state_code: { type: string, pattern: '^([0-9]{2})?$', example: '29' }
+        cgst_paise:         { type: integer, format: int64, minimum: 0 }
+        sgst_paise:         { type: integer, format: int64, minimum: 0 }
+        igst_paise:         { type: integer, format: int64, minimum: 0 }
+        round_off_paise:    { type: integer, format: int64, minimum: -50, maximum: 50 }
         id:               { type: string, format: uuid }
         tenant_id:        { type: string, format: uuid }
         number_display:   { type: string, example: 'QT-0935', description: 'LB-8: the company''s quotation number, gap-free, never reset' }
@@ -11853,7 +11944,7 @@ components:
 
     OrderDto:
       type: object
-      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, created_at]
+      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
       properties:
         id:                    { type: string, format: uuid }
         tenant_id:             { type: string, format: uuid }
@@ -11867,6 +11958,12 @@ components:
         subtotal_paise:      { type: integer, format: int64 }
         tax_paise:           { type: integer, format: int64 }
         grand_total_paise:   { type: integer, format: int64 }
+        place_of_supply:     { type: string, pattern: '^([0-9]{2})?$', description: 'PUR-I26: frozen from the approved quotation revision (see QuotationDto.place_of_supply).' }
+        company_state_code:  { type: string, pattern: '^([0-9]{2})?$' }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        round_off_paise:     { type: integer, format: int64, minimum: -50, maximum: 50 }
         invoice_id:          { type: string, format: uuid }
         consignment_note_id: { type: string, format: uuid }
         confirmed_at:        { type: string, format: date-time }
@@ -11885,9 +11982,10 @@ components:
         credit_override:
           type: object
           description: 'Set when the order was confirmed past a credit hold: who, why and when.'
-          required: [by_membership_id, reason, at]
+          required: [by_membership_id, by_name, reason, at]
           properties:
             by_membership_id: { type: string, format: uuid }
+            by_name: { type: string, description: 'RCV-M27: the overrider''s display name (as `GET /users/names` says it); empty for a member gone from the directory.' }
             reason: { type: string }
             at: { type: string, format: date-time }
         credit_warnings:
@@ -12140,6 +12238,34 @@ components:
       properties:
         credit_override_reason: { type: string, minLength: 1, maxLength: 300, description: 'Confirms past a credit hold; needs `orders.credit.override`.' }
         credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'Credit terms for this order; longer than the customer''s standard needs `orders.credit.manage`.' }
+
+    ListCustomerAccountsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CustomerAccountRowDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string, description: 'Present when has_more is true; pass it back as `cursor`.' }
+
+    CustomerAccountRowDto:
+      type: object
+      description: 'One customer of the Payments > Customers list. A null `terms_days` / `limit_paise` is the company default (the `effective_*` fields say what applies; a limit of 0 is no limit); `version` 0 = never set.'
+      required: [customer_lead_id, customer_name, outstanding_paise, overdue_paise, oldest_due_on, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version]
+      properties:
+        customer_lead_id:      { type: string, format: uuid }
+        customer_name:         { type: string, description: 'The lead''s contact name; empty when the lead is gone.' }
+        outstanding_paise:     { type: integer, format: int64, minimum: 0 }
+        overdue_paise:         { type: integer, format: int64, minimum: 0 }
+        oldest_due_on:         { type: [string, 'null'], format: date, description: 'The oldest open due date; null when nothing is owed.' }
+        terms_days:            { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        effective_terms_days:  { type: integer, minimum: 0, maximum: 365 }
+        limit_paise:           { type: [integer, 'null'], format: int64, minimum: 0 }
+        effective_limit_paise: { type: integer, format: int64, minimum: 0 }
+        hold:                  { type: string, enum: [auto, on, off] }
+        hold_reason:           { type: string }
+        version:               { type: integer, format: int64, minimum: 0 }
 
     CustomerAccountDto:
       type: object
@@ -12457,7 +12583,7 @@ components:
 
     InvoiceDto:
       type: object
-      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, issued_at]
+      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at]
       properties:
         id:                { type: string, format: uuid }
         order_id:          { type: string, format: uuid }
@@ -12466,7 +12592,35 @@ components:
         subtotal_paise:    { type: integer, format: int64 }
         tax_paise:         { type: integer, format: int64 }
         grand_total_paise: { type: integer, format: int64 }
+        place_of_supply:    { type: string, pattern: '^([0-9]{2})?$', description: 'PUR-I26: copied from the order (see QuotationDto.place_of_supply).' }
+        company_state_code: { type: string, pattern: '^([0-9]{2})?$' }
+        cgst_paise:         { type: integer, format: int64, minimum: 0 }
+        sgst_paise:         { type: integer, format: int64, minimum: 0 }
+        igst_paise:         { type: integer, format: int64, minimum: 0 }
+        round_off_paise:    { type: integer, format: int64, minimum: -50, maximum: 50 }
+        tax_lines:
+          type: array
+          description: |
+            The per-HSN summary of the tax invoice (GSTR-1's HSN table), built from the lines
+            when the invoice is issued: one row per HSN and rate, in the order each first appears
+            on the lines. Each head is the sum of the lines' heads (each line rounded half up to
+            the paisa), so the rows add up to `subtotal_paise`, `cgst_paise`, `sgst_paise`,
+            `igst_paise` and `tax_paise`. Every row has an HSN: a product without one is never
+            priced onto a line (422 `product_hsn_missing`), and the invoice refuses a line without one.
+          items: { $ref: '#/components/schemas/InvoiceTaxLineDto' }
         issued_at:         { type: string, format: date-time }
+
+    InvoiceTaxLineDto:
+      type: object
+      required: [hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, tax_amount_paise]
+      properties:
+        hsn_code:            { type: string, minLength: 4, example: '30049099' }
+        gst_rate_bps:        { type: integer, format: int32, enum: [0, 500, 1800, 4000] }
+        taxable_value_paise: { type: integer, format: int64, minimum: 0 }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        tax_amount_paise:    { type: integer, format: int64, minimum: 0, description: 'cgst_paise + sgst_paise + igst_paise' }
 
     # ===== Notifications ===================================================
     NotificationDto:
@@ -12481,7 +12635,19 @@ components:
         source_module:      { type: string }
         source_entity_type: { type: string }
         source_entity_id:   { type: string }
-        deep_link:          { type: string }
+        deep_link:          { type: string, description: 'Go''s own path, kept for compatibility; the web routes from `target`.' }
+        target:
+          type: object
+          description: |
+            INB-C2: the record or page the notification is about, so the web maps `kind` to its own route and never
+            parses `source_entity_id` (several carry a date or a tier for the dedup window). `id` is the record's id
+            (a UUID) and is present only for a record whose id may stand in a URL; the page-only kinds (`leads`,
+            `tasks`, `targets`, `team`, `permission_requests`) and anything that would name a person or a member carry
+            none. Absent for a notice with no page (a manual one, or a source this list does not know yet).
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests] }
+            id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }
         dismissed_at:       { type: string, format: date-time }
@@ -12637,7 +12803,7 @@ components:
         name: { type: string, maxLength: 200 }
         unit: { type: string, maxLength: 20 }
         hsn: { type: string, maxLength: 8 }
-        gst_rate_bps: { type: integer, minimum: 0, maximum: 2800 }
+        gst_rate_bps: { type: integer, enum: [0, 500, 1800, 4000], description: 'GST 2.0 (in force since 22 Sept 2025): one of the slabs 0, 5, 18 and 40%. Any other rate (the retired 12% and 28% included) is 422 invalid.' }
         reorder_level: { type: integer, format: int64, minimum: 0 }
 
     PurchaseMaterialAdjustRequest:
@@ -12915,8 +13081,11 @@ components:
           minimum: 0
           description: |
             The total printed on the supplier's invoice. The lines and their tax (each head on its own) must
-            come within one rupee of it; the difference is `round_off_paise` and the bill owes exactly this
-            total. Beyond a rupee: 422 `invoice_total_mismatch` with `invoice_total_paise` and `computed_total_paise`.
+            come within the company's `purchase.invoice_total_tolerance_paise` of it (commerce policy, default
+            100 = one rupee, at most 10000); the difference is `round_off_paise` and the bill owes exactly this
+            total. Beyond it: 422 `invoice_total_mismatch` with `invoice_total_paise`, `computed_total_paise`
+            and `tolerance_paise`. A rate further than `purchase.rate_tolerance_bps` (default 200) from its
+            reference rate holds the bill for review.
         lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/PurchaseBillLineRequest' } }
 
     PurchaseBillLine:
@@ -13109,7 +13278,7 @@ components:
         bill_line_no: { type: integer }
         description: { type: string, maxLength: 200 }
         hsn: { type: string }
-        gst_rate_bps: { type: integer, minimum: 0, maximum: 2800 }
+        gst_rate_bps: { type: integer, enum: [0, 500, 1800, 4000] }
         qty: { type: integer, format: int64, minimum: 1 }
         rate_paise: { type: integer, format: int64, minimum: 1 }
         cgst_paise: { type: integer, format: int64 }
@@ -13165,7 +13334,7 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
-        amount_paise: { type: integer, format: int64, description: The value with GST, what comes off the bill }
+        amount_paise: { type: integer, format: int64, description: 'The value with GST, what comes off the bill' }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
 
@@ -13215,7 +13384,7 @@ components:
         line_no: { type: integer, minimum: 1 }
         qty_returned: { type: integer, format: int64, minimum: 0 }
         qty_consumed: { type: integer, format: int64, minimum: 0 }
-        qty_lost: { type: integer, format: int64, minimum: 0, description: Losses and wastes (ITC-04 table 5A); off the balance, never back into stock }
+        qty_lost: { type: integer, format: int64, minimum: 0, description: 'Losses and wastes (ITC-04 table 5A); off the balance, never back into stock' }
 
     PurchaseChallanReceiptRequest:
       type: object

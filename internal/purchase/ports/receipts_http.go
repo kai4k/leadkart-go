@@ -106,7 +106,7 @@ func (s server) listReceipts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r)
+	p, ok := searchPageQuery(w, r)
 	if !ok {
 		return
 	}

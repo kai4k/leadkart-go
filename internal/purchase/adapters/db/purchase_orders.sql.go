@@ -123,17 +123,22 @@ JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
 AND    o.state IN ('placed', 'part_received')
 AND    ($2::uuid IS NULL OR o.supplier_id = $2::uuid)
-AND    (o.created_at, o.id) < ($3::timestamptz, $4::uuid)
+AND    (NOT $3::boolean OR o.supplier_id = ANY($4::uuid[]))
+AND    ($5::bigint IS NULL OR o.number_seq = $5::bigint)
+AND    (o.created_at, o.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $5
+LIMIT  $8
 `
 
 type ListAwaitingOrdersPageParams struct {
-	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListAwaitingOrdersPageRow struct {
@@ -154,6 +159,9 @@ func (q *Queries) ListAwaitingOrdersPage(ctx context.Context, arg ListAwaitingOr
 	rows, err := q.db.Query(ctx, listAwaitingOrdersPage,
 		arg.TenantID,
 		arg.SupplierID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -192,18 +200,23 @@ JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
 AND    (cardinality($2::text[]) = 0 OR o.state = ANY($2::text[]))
 AND    ($3::uuid IS NULL OR o.supplier_id = $3::uuid)
-AND    (o.created_at, o.id) < ($4::timestamptz, $5::uuid)
+AND    (NOT $4::boolean OR o.supplier_id = ANY($5::uuid[]))
+AND    ($6::bigint IS NULL OR o.number_seq = $6::bigint)
+AND    (o.created_at, o.id) < ($7::timestamptz, $8::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $6
+LIMIT  $9
 `
 
 type ListPurchaseOrdersPageParams struct {
-	TenantID        pgtype.UUID
-	States          []string
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	States            []string
+	SupplierID        pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListPurchaseOrdersPageRow struct {
@@ -220,11 +233,16 @@ type ListPurchaseOrdersPageRow struct {
 // The order list, newest first, keyset on (created_at, id) DESC. states empty = every state; the
 // "awaiting receipt" view passes placed + part_received. supplier_id NULL = every supplier. The two
 // optional filters stay catch-all terms: the plan test runs the shipped text under both plan modes.
+// The search (`q`): restrict_suppliers narrows to the suppliers whose name starts with it
+// (SearchSupplierIDsByName), number_seq to the one document it names; both off = no search.
 func (q *Queries) ListPurchaseOrdersPage(ctx context.Context, arg ListPurchaseOrdersPageParams) ([]ListPurchaseOrdersPageRow, error) {
 	rows, err := q.db.Query(ctx, listPurchaseOrdersPage,
 		arg.TenantID,
 		arg.States,
 		arg.SupplierID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,

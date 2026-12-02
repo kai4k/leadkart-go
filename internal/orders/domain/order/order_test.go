@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -27,7 +28,8 @@ func sampleItems() []quotation.LineItem {
 			Quantity:      100,
 			UnitMrpPaise:  9500,
 			UnitSalePaise: 6500,
-			GstRateBps:    1200,
+			GstRateBps:    1800,
+			HSN:           "30049099",
 		},
 		{
 			ProductID:     ids.NewV7().String(),
@@ -36,7 +38,8 @@ func sampleItems() []quotation.LineItem {
 			Quantity:      50,
 			UnitMrpPaise:  4500,
 			UnitSalePaise: 3000,
-			GstRateBps:    1200,
+			GstRateBps:    1800,
+			HSN:           "30049099",
 		},
 	}
 }
@@ -52,7 +55,38 @@ func sampleNewInput(t *testing.T) order.NewInput {
 		ConfirmedItems:        sampleItems(),
 		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
+		TaxRule:               gsttax.Sales{},
 	}
+}
+
+// PUR-I26: the order is taxed on the basis its quotation revision froze, by head, and keeps it.
+func TestOrder_New_TaxesOnTheQuotationsBasis(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.ConfirmedItems = []quotation.LineItem{{ProductID: "p1", SKU: "A", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500, HSN: "3004"}}
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}
+	o, err := order.New(in)
+	require.NoError(t, err)
+	require.Equal(t, in.TaxBasis, o.TaxBasis())
+	// 35.30 + IGST 1.77 = 37.07, rounded to ₹37 with a -0.07 round-off
+	want := quotation.Totals{SubtotalPaise: 3530, Tax: quotation.Tax{IGST: 177}, RoundOffPaise: -7, GrandTotalPaise: 3700}
+	require.Equal(t, want, o.Totals())
+	require.Equal(t, int64(177), o.TaxPaise())
+	require.Equal(t, int64(3700), o.GrandTotalPaise())
+
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"}
+	o, err = order.New(in)
+	require.NoError(t, err)
+	require.Equal(t, quotation.Tax{CGST: 88, SGST: 88}, o.Totals().Tax)
+
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "KA"}
+	_, err = order.New(in)
+	require.ErrorIs(t, err, order.ErrInvalid)
+
+	// the rule is injected by the app layer (the domain is free of common/gsttax): no rule, no order
+	in.TaxBasis, in.TaxRule = quotation.TaxBasis{}, nil
+	_, err = order.New(in)
+	require.ErrorIs(t, err, quotation.ErrNoTaxRule)
 }
 
 func TestOrder_New_ComputesTotals(t *testing.T) {
@@ -64,11 +98,11 @@ func TestOrder_New_ComputesTotals(t *testing.T) {
 	}
 
 	// 100 * 6500 = 650000 + 50 * 3000 = 150000 → subtotal 800000
-	// tax = 650000 * 0.12 + 150000 * 0.12 = 78000 + 18000 = 96000
-	// grand = 896000
+	// tax = 650000 * 0.18 + 150000 * 0.18 = 117000 + 27000 = 144000
+	// grand = 944000
 	const wantSubtotal int64 = 800000
-	const wantTax int64 = 96000
-	const wantGrand int64 = 896000
+	const wantTax int64 = 144000
+	const wantGrand int64 = 944000
 	if o.SubtotalPaise() != wantSubtotal {
 		t.Errorf("subtotal=%d want %d", o.SubtotalPaise(), wantSubtotal)
 	}
@@ -321,9 +355,8 @@ func TestOrder_UnmarshalFromDB_DoesNotEmit(t *testing.T) {
 		CustomerLeadID:        original.CustomerLeadID(),
 		State:                 order.StateConfirmed,
 		ConfirmedItems:        original.ConfirmedItems(),
-		SubtotalPaise:         original.SubtotalPaise(),
-		TaxPaise:              original.TaxPaise(),
-		GrandTotalPaise:       original.GrandTotalPaise(),
+		TaxBasis:              original.TaxBasis(),
+		Totals:                original.Totals(),
 		CreatedAt:             original.CreatedAt(),
 		CreatedByMembershipID: original.CreatedByMembershipID(),
 	}

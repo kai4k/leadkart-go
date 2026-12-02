@@ -265,7 +265,12 @@ func TestE2E_CompanySettings_GSTRateListStartsEmptyAndDeactivatesNeverDeletes(t 
 	if five.ID == "" || !five.Active || five.PolicyVersion != 1 || five.ConfirmedBy != "A. Mehta (CA)" {
 		t.Fatalf("created = %+v", five)
 	}
-	csDecode[csports.GSTRateChangedDto](t, f.authedJSON(t, http.MethodPost, csRates, tok, body(1200, "GST 12%")), http.StatusCreated)
+	csDecode[csports.GSTRateChangedDto](t, f.authedJSON(t, http.MethodPost, csRates, tok, body(1800, "GST 18%")), http.StatusCreated)
+	// GST 2.0 (22 Sept 2025): only the slabs 0, 5, 18 and 40% are added; the retired 12% is refused
+	if r := f.authedJSON(t, http.MethodPost, csRates, tok, body(1200, "GST 12%")); r.status != http.StatusUnprocessableEntity ||
+		!slices.Equal(csFieldErrors(t, r)["rate_bps"], []string{"not_a_gst_slab"}) {
+		t.Fatalf("a retired slab: %d %s", r.status, r.body)
+	}
 
 	dup := f.authedJSON(t, http.MethodPost, csRates, tok, body(500, "gst 5%"))
 	if dup.status != http.StatusUnprocessableEntity || !slices.Equal(csFieldErrors(t, dup)["label"], []string{"duplicate"}) {
@@ -288,7 +293,7 @@ func TestE2E_CompanySettings_GSTRateListStartsEmptyAndDeactivatesNeverDeletes(t 
 	}
 	all := csDecode[csports.ListGSTRatesResponse](t, f.authedJSON(t, http.MethodGet, csRates, tok, nil), http.StatusOK)
 	active := csDecode[csports.ListGSTRatesResponse](t, f.authedJSON(t, http.MethodGet, csRates+"?active=true", tok, nil), http.StatusOK)
-	if len(all.Items) != 2 || all.Items[0].RateBps != 500 || len(active.Items) != 1 || active.Items[0].RateBps != 1200 {
+	if len(all.Items) != 2 || all.Items[0].RateBps != 500 || len(active.Items) != 1 || active.Items[0].RateBps != 1800 {
 		t.Fatalf("all=%+v active=%+v", all.Items, active.Items)
 	}
 	if r := f.authedJSON(t, http.MethodPatch, csRates+"/"+uuid.NewString(), tok, map[string]any{"active": false, "reason": "r"}); r.status != http.StatusNotFound {

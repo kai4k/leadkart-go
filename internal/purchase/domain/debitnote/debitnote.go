@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -131,10 +132,10 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		if l.RatePaise == 0 {
 			return nil, fmt.Errorf("%w: %s: a line debits a positive rate", ErrInvalid, pre)
 		}
-		if l.GSTRateBps < 0 || l.GSTRateBps > 2800 {
-			return nil, fmt.Errorf("%w: %s: gst_rate_bps must be 0..2800", ErrInvalid, pre)
+		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
+			return nil, fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
 		}
-		if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || l.Tax()*10000 > l.Taxable()*2800+10000 {
+		if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || l.Tax()*10000 > l.Taxable()*commercepolicy.MaxGSTRateBps+10000 {
 			return nil, fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
 		}
 		desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)

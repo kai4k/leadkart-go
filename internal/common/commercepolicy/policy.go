@@ -34,6 +34,18 @@ type Policy struct {
 	DrugSchedule DrugSchedule `json:"drug_schedule"`
 	Targets      Targets      `json:"targets"`
 	Approvals    Approvals    `json:"approvals"`
+	Purchase     Purchase     `json:"purchase"`
+}
+
+// Purchase is how far a supplier's goods and documents may stray from the order before Purchase
+// holds them (PUR-M4). OverReceiptBps is the excess over the ordered quantity a receipt may take in
+// (0 = none); RateToleranceBps the variance of a billed rate against its reference rate a bill
+// accepts without review; InvoiceTotalTolerancePaise how far the supplier's invoice total may be
+// from the lines and their tax (the bill's round-off line).
+type Purchase struct {
+	OverReceiptBps             int   `json:"over_receipt_bps"`
+	RateToleranceBps           int   `json:"rate_tolerance_bps"`
+	InvoiceTotalTolerancePaise int64 `json:"invoice_total_tolerance_paise"`
 }
 
 // Targets is how a sales target is measured. Basis billed counts the invoices issued in the
@@ -238,6 +250,9 @@ func Default() Policy {
 		DrugSchedule: DrugSchedule{Mode: DrugScheduleOptional, Classes: defaultData().scheduleClasses()},
 		Targets:      Targets{Basis: TargetsBilled},
 		Approvals:    defaultApprovals(),
+		// no over-receipt, a 2% rate variance, an invoice total within one rupee: the rules Purchase
+		// held as constants before they were settings
+		Purchase: Purchase{OverReceiptBps: 0, RateToleranceBps: 200, InvoiceTotalTolerancePaise: 100},
 	}
 }
 

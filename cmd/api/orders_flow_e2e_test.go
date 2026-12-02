@@ -26,7 +26,7 @@ import (
 )
 
 // ordersSampleItems seeds a product in the token's company (list rate ₹90, MRP ₹100 on its one
-// batch, GST 12%) and answers one line of ten units of it: every price on a quotation line comes
+// batch, GST 18%) and answers one line of ten units of it: every price on a quotation line comes
 // from the product master (approvals, price integrity), so a quote needs a real product.
 func ordersSampleItems(t *testing.T, f e2eFixture, tok string) []ordersports.QuotationLineRequest {
 	t.Helper()
@@ -41,7 +41,7 @@ func (f e2eFixture) seedPricedProduct(t *testing.T, tenantID string, mrp, listRa
 	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, default_sale_rate_paise, created_at, updated_at)
-VALUES ($1, $2, $3, 'Paracetamol 500mg', 'Tablet', '10', '30049099', 1200, $4, now(), now())`, id, tenantID, "SKU-"+id[:8], listRate); err != nil {
+VALUES ($1, $2, $3, 'Paracetamol 500mg', 'Tablet', '10', '30049099', 1800, $4, now(), now())`, id, tenantID, "SKU-"+id[:8], listRate); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
@@ -104,7 +104,7 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	}
 	orderPath := "/api/v1/orders/orders/" + approved.OrderID
 
-	// Order read: quotation_approved with computed totals (90000 + 12% GST).
+	// Order read: quotation_approved with computed totals (90000 + 18% GST).
 	var ord ordersports.OrderDto
 	mustGet := func(stage string) {
 		t.Helper()
@@ -117,8 +117,8 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 		}
 	}
 	mustGet("post-approve")
-	if ord.State != "quotation_approved" || ord.GrandTotalPaise != 100800 {
-		t.Fatalf("order state=%s total=%d want quotation_approved 100800", ord.State, ord.GrandTotalPaise)
+	if ord.State != "quotation_approved" || ord.GrandTotalPaise != 106200 {
+		t.Fatalf("order state=%s total=%d want quotation_approved 106200", ord.State, ord.GrandTotalPaise)
 	}
 
 	// Token payment (payments.record gate) → token_paid.
@@ -167,8 +167,16 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	if err := json.Unmarshal(resp.body, &invDto); err != nil {
 		t.Fatalf("get invoice decode: %v", err)
 	}
-	if invDto.GrandTotalPaise != 100800 || invDto.NumberDisplay != inv.NumberDisplay {
+	if invDto.GrandTotalPaise != 106200 || invDto.NumberDisplay != inv.NumberDisplay {
 		t.Fatalf("invoice dto total=%d number=%s", invDto.GrandTotalPaise, invDto.NumberDisplay)
+	}
+	// ...and carries its per-HSN summary: one HSN at 18%, adding up to the invoice's taxable value and tax.
+	if len(invDto.TaxLines) != 1 {
+		t.Fatalf("invoice tax_lines = %+v want one row", invDto.TaxLines)
+	}
+	if tl := invDto.TaxLines[0]; tl.HSNCode != "30049099" || tl.GSTRateBps != 1800 || tl.TaxableValuePaise != invDto.SubtotalPaise ||
+		tl.TaxAmountPaise != invDto.TaxPaise || tl.CGSTPaise+tl.SGSTPaise+tl.IGSTPaise != tl.TaxAmountPaise {
+		t.Fatalf("invoice tax line %+v want 30049099 @1800 taxable %d tax %d", tl, invDto.SubtotalPaise, invDto.TaxPaise)
 	}
 
 	// Payments list shows the token receipt.

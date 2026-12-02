@@ -104,7 +104,7 @@ func caller(id string, rank int, perms ...approval.Kind) decide.Caller {
 
 func (w *world) quote(discountBps int32) quotation.ID {
 	w.t.Helper()
-	id, err := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, std30(), now, qID).Handle(w.t.Context(), command.CreateQuotationCommand{
+	id, err := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID).Handle(w.t.Context(), command.CreateQuotationCommand{
 		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
 		Items: []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 2, DiscountBps: discountBps}},
 	})
@@ -132,7 +132,7 @@ func (w *world) decide(id approval.ID, c decide.Caller, action command.DecideAct
 
 func (w *world) revise(id quotation.ID, discountBps int32) {
 	w.t.Helper()
-	require.NoError(w.t, command.NewReviseQuotationHandler(fakeUoW{}, w.quotes, w.approvals, w.catalog, w.policy, std30(), now).Handle(w.t.Context(), command.ReviseQuotationCommand{
+	require.NoError(w.t, command.NewReviseQuotationHandler(fakeUoW{}, w.quotes, w.approvals, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now).Handle(w.t.Context(), command.ReviseQuotationCommand{
 		TenantID: w.tid, QuotationID: id, RevisedByMembership: rep,
 		Items: []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 1, DiscountBps: discountBps}},
 	}))
@@ -144,8 +144,8 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	pid := uuid.NewString()
-	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1200}
-	id, err := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, std30(), now, qID).Handle(t.Context(), command.CreateQuotationCommand{
+	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1800, HSN: "30049099"}
+	id, err := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID).Handle(t.Context(), command.CreateQuotationCommand{
 		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
 		Items: []command.QuotationLine{{ProductID: pid, Quantity: 4, DiscountBps: 400}},
 	})
@@ -154,7 +154,7 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	li := q.CurrentRevision().Items[0]
 	require.Equal(t, quotation.LineItem{
 		ProductID: pid, SKU: "PCM-650", Description: "Paracetamol 650", Quantity: 4,
-		UnitMrpPaise: 3000, ListRatePaise: 2500, DiscountBps: 400, UnitSalePaise: 2400, GstRateBps: 1200,
+		UnitMrpPaise: 3000, ListRatePaise: 2500, DiscountBps: 400, UnitSalePaise: 2400, GstRateBps: 1800, HSN: "30049099",
 	}, li)
 	require.Equal(t, 1, w.catalog.Calls, "one catalogue read per command")
 }
@@ -165,7 +165,7 @@ func TestQuotationLines_RefuseWhatTheCatalogueDoesNotHold(t *testing.T) {
 	w.catalog.Strict = true
 	inactive := uuid.NewString()
 	w.catalog.Prices[inactive] = quotation.CatalogPrice{ProductID: inactive, SKU: "OLD", Name: "Old", MrpPaise: 100}
-	create := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, std30(), now, qID)
+	create := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID)
 	for name, tc := range map[string]struct {
 		product string
 		want    error
@@ -186,7 +186,7 @@ func TestQuotationLines_FollowTheCompanyDiscountRules(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.DiscountMaxBps = 1500 }}
-	create := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, std30(), now, qID)
+	create := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID)
 	_, err := create.Handle(t.Context(), command.CreateQuotationCommand{
 		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
 		Items: []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 1, DiscountBps: 1600}},
@@ -194,7 +194,7 @@ func TestQuotationLines_FollowTheCompanyDiscountRules(t *testing.T) {
 	require.ErrorIs(t, err, quotation.ErrDiscountOverCap)
 
 	w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.DiscountEnabled = false }}
-	create = command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, std30(), now, qID)
+	create = command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID)
 	_, err = create.Handle(t.Context(), command.CreateQuotationCommand{
 		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
 		Items: []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 1, DiscountBps: 1}},
@@ -211,7 +211,7 @@ func TestQuotationLines_ATypedRate(t *testing.T) {
 	w := newWorld(t) // the fake catalogue lists every product at 9,000 (MRP 10,000)
 	line := []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 2, RatePaise: 8280}}
 	create := func(may bool) (quotation.ID, error) {
-		return command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, std30(), now, qID).Handle(t.Context(), command.CreateQuotationCommand{
+		return command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID).Handle(t.Context(), command.CreateQuotationCommand{
 			TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep, Items: line, MayOverrideRate: may,
 		})
 	}

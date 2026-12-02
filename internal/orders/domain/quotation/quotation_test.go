@@ -25,7 +25,8 @@ func sampleItem() quotation.LineItem {
 		Quantity:      100,
 		UnitMrpPaise:  9500,
 		UnitSalePaise: 6500,
-		GstRateBps:    1200,
+		GstRateBps:    500,
+		HSN:           "30049099",
 	}
 }
 

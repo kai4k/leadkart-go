@@ -67,21 +67,23 @@ type PostGoodsReceiptHandler struct {
 	stock     StockReceiver
 	stamper   itemStamper
 	numbers   docnumber.Allocator
+	limits    TolerancesReader
 	now       func() time.Time
 	newID     func() goodsreceipt.ID
 	newMoveID func() string
 }
 
-// NewPostGoodsReceiptHandler wires the handler; both ID factories are required, now nil → time.Now.
-func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, materials material.Repository, products ProductFinder, stock StockReceiver, numbers docnumber.Allocator, now func() time.Time, newID func() goodsreceipt.ID, newMoveID func() string) PostGoodsReceiptHandler {
-	if newID == nil || newMoveID == nil {
-		panic("command: NewPostGoodsReceiptHandler ID factories required")
+// NewPostGoodsReceiptHandler wires the handler; the tolerances (the over-receipt allowance) and both ID
+// factories are required, now nil → time.Now.
+func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, materials material.Repository, products ProductFinder, stock StockReceiver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() goodsreceipt.ID, newMoveID func() string) PostGoodsReceiptHandler {
+	if newID == nil || newMoveID == nil || limits == nil {
+		panic("command: NewPostGoodsReceiptHandler tolerances and ID factories required")
 	}
 	if now == nil {
 		now = time.Now
 	}
 	return PostGoodsReceiptHandler{uow: uow, receipts: receipts, orders: orders, suppliers: suppliers, materials: materials, stock: stock,
-		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, now: now, newID: newID, newMoveID: newMoveID}
+		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, limits: limits, now: now, newID: newID, newMoveID: newMoveID}
 }
 
 // Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, supplier.ErrLicenceRequired
@@ -154,7 +156,11 @@ func (h PostGoodsReceiptHandler) refuseBooked(ctx context.Context, cmd PostGoods
 func (h PostGoodsReceiptHandler) resolveLines(ctx context.Context, cmd PostGoodsReceiptCommand, sup *supplier.Supplier) ([]goodsreceipt.LineInput, error) {
 	var poLines []purchaseorder.Line
 	if cmd.PurchaseOrderID != "" {
-		err := h.orders.UpdateByID(ctx, cmd.TenantID, purchaseorder.ID(cmd.PurchaseOrderID), func(po *purchaseorder.PurchaseOrder) (bool, error) {
+		limits, err := h.limits.PurchaseTolerances(ctx, cmd.TenantID)
+		if err != nil {
+			return nil, fmt.Errorf("post goods receipt: tolerances: %w", err)
+		}
+		err = h.orders.UpdateByID(ctx, cmd.TenantID, purchaseorder.ID(cmd.PurchaseOrderID), func(po *purchaseorder.PurchaseOrder) (bool, error) {
 			if po.SupplierID() != cmd.SupplierID {
 				return false, ErrWrongSupplier
 			}
@@ -166,7 +172,7 @@ func (h PostGoodsReceiptHandler) resolveLines(ctx context.Context, cmd PostGoods
 				}
 				rs = append(rs, purchaseorder.LineReceipt{LineNo: l.POLineNo, Qty: l.ReceivedQty, Free: l.FreeQty})
 			}
-			if err := po.ApplyReceipt(rs, OverReceiptBps, h.now()); err != nil {
+			if err := po.ApplyReceipt(rs, limits.OverReceiptBps, h.now()); err != nil {
 				return false, err
 			}
 			poLines = po.Lines()

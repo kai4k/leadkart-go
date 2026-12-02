@@ -20,7 +20,7 @@ var (
 
 func medicine() goodsreceipt.LineInput {
 	return goodsreceipt.LineInput{Kind: goodsreceipt.LineProduct, ItemID: ids.NewV7().String(), BatchNumber: " B-77 ",
-		MfgDate: mfg, ExpiryDate: expiry, MRPPaise: 12000, RatePaise: 5000, ReceivedQty: 100, FreeQty: 25, RejectedQty: 3, GSTRateBps: 1200}
+		MfgDate: mfg, ExpiryDate: expiry, MRPPaise: 12000, RatePaise: 5000, ReceivedQty: 100, FreeQty: 25, RejectedQty: 3, GSTRateBps: 500}
 }
 
 func input(lines ...goodsreceipt.LineInput) goodsreceipt.NewInput {

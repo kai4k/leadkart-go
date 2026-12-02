@@ -19,16 +19,33 @@ import (
 // product master: list_rate_paise is the rate the discount is measured against; rate_overridden marks
 // a quotation line whose sale rate a permitted member typed.
 type LineItemDto struct {
-	ProductID      string `json:"product_id"`
-	SKU            string `json:"sku"`
-	Description    string `json:"description,omitzero"`
-	Quantity       int32  `json:"quantity"`
-	UnitMrpPaise   int64  `json:"unit_mrp_paise,omitzero"`
-	ListRatePaise  int64  `json:"list_rate_paise,omitzero"`
-	DiscountBps    int32  `json:"discount_bps"`
-	UnitSalePaise  int64  `json:"unit_sale_paise"`
-	GstRateBps     int32  `json:"gst_rate_bps"`
+	ProductID     string `json:"product_id"`
+	SKU           string `json:"sku"`
+	Description   string `json:"description,omitzero"`
+	Quantity      int32  `json:"quantity"`
+	UnitMrpPaise  int64  `json:"unit_mrp_paise,omitzero"`
+	ListRatePaise int64  `json:"list_rate_paise,omitzero"`
+	DiscountBps   int32  `json:"discount_bps"`
+	UnitSalePaise int64  `json:"unit_sale_paise"`
+	GstRateBps    int32  `json:"gst_rate_bps"`
+	// HSN is the product's HSN code from the product master (PUR-I26); absent on a line priced before
+	// it was kept.
+	HSN            string `json:"hsn,omitzero"`
 	RateOverridden bool   `json:"rate_overridden,omitzero"`
+}
+
+// SalesTaxDto is a sales document's GST by head (PUR-I26), embedded in the quotation, order and
+// invoice: place_of_supply and company_state_code are GST state codes ("" when unknown); IGST when
+// they differ, else CGST + SGST, each worked out per line and rounded half up; round_off_paise takes
+// the total to the rupee where the company asks for it. tax_paise = cgst + sgst + igst and
+// grand_total_paise = subtotal + tax + round-off.
+type SalesTaxDto struct {
+	PlaceOfSupply    string `json:"place_of_supply"`
+	CompanyStateCode string `json:"company_state_code"`
+	CGSTPaise        int64  `json:"cgst_paise"`
+	SGSTPaise        int64  `json:"sgst_paise"`
+	IGSTPaise        int64  `json:"igst_paise"`
+	RoundOffPaise    int64  `json:"round_off_paise"`
 }
 
 // QuotationLineRequest is one line a caller asks for: the product, how many, and the discount off its
@@ -133,8 +150,9 @@ type QuotationDto struct {
 	SubtotalPaise     int64         `json:"subtotal_paise"`
 	TaxPaise          int64         `json:"tax_paise"`
 	GrandTotalPaise   int64         `json:"grand_total_paise"`
-	RejectionReason   string        `json:"rejection_reason,omitzero"`
-	CreatedAt         time.Time     `json:"created_at"`
+	SalesTaxDto
+	RejectionReason string    `json:"rejection_reason,omitzero"`
+	CreatedAt       time.Time `json:"created_at"`
 	// Discount is on the single read and every write answer; the list leaves it out.
 	Discount *QuotationDiscountDto `json:"discount,omitzero"`
 	// CreditTermsDays is the credit terms the quotation asks for; absent means the customer's standard terms.
@@ -157,17 +175,18 @@ type OrderDto struct {
 	SubtotalPaise       int64         `json:"subtotal_paise"`
 	TaxPaise            int64         `json:"tax_paise"`
 	GrandTotalPaise     int64         `json:"grand_total_paise"`
-	InvoiceID           string        `json:"invoice_id,omitzero"`
-	ConsignmentNoteID   string        `json:"consignment_note_id,omitzero"`
-	ConfirmedAt         *time.Time    `json:"confirmed_at,omitzero"`
-	PackedAt            *time.Time    `json:"packed_at,omitzero"`
-	InvoicedAt          *time.Time    `json:"invoiced_at,omitzero"`
-	DispatchedAt        *time.Time    `json:"dispatched_at,omitzero"`
-	DeliveredAt         *time.Time    `json:"delivered_at,omitzero"`
-	CompletedAt         *time.Time    `json:"completed_at,omitzero"`
-	CancelledAt         *time.Time    `json:"cancelled_at,omitzero"`
-	CancellationReason  string        `json:"cancellation_reason,omitzero"`
-	CreatedAt           time.Time     `json:"created_at"`
+	SalesTaxDto
+	InvoiceID          string     `json:"invoice_id,omitzero"`
+	ConsignmentNoteID  string     `json:"consignment_note_id,omitzero"`
+	ConfirmedAt        *time.Time `json:"confirmed_at,omitzero"`
+	PackedAt           *time.Time `json:"packed_at,omitzero"`
+	InvoicedAt         *time.Time `json:"invoiced_at,omitzero"`
+	DispatchedAt       *time.Time `json:"dispatched_at,omitzero"`
+	DeliveredAt        *time.Time `json:"delivered_at,omitzero"`
+	CompletedAt        *time.Time `json:"completed_at,omitzero"`
+	CancelledAt        *time.Time `json:"cancelled_at,omitzero"`
+	CancellationReason string     `json:"cancellation_reason,omitzero"`
+	CreatedAt          time.Time  `json:"created_at"`
 	// Receivable is what the order's invoice owes, from Go's receivables projection: present on the
 	// single read (and the order write answers) once the order is invoiced, to a caller holding
 	// orders.invoices.read; absent from the list.
@@ -193,9 +212,11 @@ type OrderReceivableDto struct {
 
 // CreditOverrideDto records a confirm past a credit hold: who, why and when.
 type CreditOverrideDto struct {
-	ByMembershipID string    `json:"by_membership_id"`
-	Reason         string    `json:"reason"`
-	At             time.Time `json:"at"`
+	ByMembershipID string `json:"by_membership_id"`
+	// ByName is the overrider's display name ("" for a member gone from the directory).
+	ByName string    `json:"by_name"`
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
 }
 
 // ConfirmOrderRequest is the optional body of POST /orders/orders/{id}/confirm.
@@ -306,7 +327,23 @@ type InvoiceDto struct {
 	SubtotalPaise   int64         `json:"subtotal_paise"`
 	TaxPaise        int64         `json:"tax_paise"`
 	GrandTotalPaise int64         `json:"grand_total_paise"`
-	IssuedAt        time.Time     `json:"issued_at"`
+	SalesTaxDto
+	// TaxLines is the per-HSN summary of the invoice (GSTR-1's HSN table): one row per HSN and rate,
+	// adding up across the rows to subtotal_paise and tax_paise.
+	TaxLines []TaxLineDto `json:"tax_lines"`
+	IssuedAt time.Time    `json:"issued_at"`
+}
+
+// TaxLineDto is one row of an invoice's per-HSN summary. Each head is the sum of the lines' heads
+// (each line rounded half up to the paisa); tax_amount_paise = cgst + sgst + igst.
+type TaxLineDto struct {
+	HSNCode           string `json:"hsn_code"`
+	GSTRateBps        int32  `json:"gst_rate_bps"`
+	TaxableValuePaise int64  `json:"taxable_value_paise"`
+	CGSTPaise         int64  `json:"cgst_paise"`
+	SGSTPaise         int64  `json:"sgst_paise"`
+	IGSTPaise         int64  `json:"igst_paise"`
+	TaxAmountPaise    int64  `json:"tax_amount_paise"`
 }
 
 // ReceivableDto is one invoice's receivable: what is billed, received, credited and still owed,

@@ -166,7 +166,7 @@ func TestE2E_OrdersList_Orders(t *testing.T) {
 	if st != http.StatusOK || len(page.Items) != 1 || page.Items[0].ID != seed.orderID {
 		t.Fatalf("list: %d %s", st, body)
 	}
-	if page.Items[0].State != "quotation_approved" || page.Items[0].GrandTotalPaise != 100800 || page.Items[0].TenantID != owner.TenantID {
+	if page.Items[0].State != "quotation_approved" || page.Items[0].GrandTotalPaise != 106200 || page.Items[0].TenantID != owner.TenantID {
 		t.Fatalf("order dto: %+v", page.Items[0])
 	}
 	if _, got, _ := listOrders(t, f, tok, "?status=cancelled", nil); len(got.Items) != 0 || got.Items == nil {

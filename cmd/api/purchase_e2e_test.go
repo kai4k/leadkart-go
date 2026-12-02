@@ -57,7 +57,7 @@ func newPurchaseRig(t *testing.T) purchaseRig {
 		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
 		t.Fatalf("company statutory: %d %s", x.status, x.body)
 	}
-	rate := e2eRate(t, f, r.tok, 1200)
+	rate := e2eRate(t, f, r.tok, 500) // GST 2.0: medicines at the 5% slab
 	p := f.authedJSON(t, http.MethodPost, "/api/v1/inventory/products", r.tok, invports.CreateProductRequest{
 		SKU: "PUR-001", Name: "Paracetamol 500", DosageForm: "tablet", PackSize: "10x10", HSNCode: "30049099", GSTRateID: rate})
 	if p.status != http.StatusCreated {
@@ -189,16 +189,18 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("batch mismatch: %d %v, want 409 batch_mismatch", st, out)
 	}
 
-	// the bill: 40 units, inter-state (supplier 27, company 29) so IGST; 40 x 50.00 + 12% = 2,240.00
-	invoiceTotal := int64(224000)
+	// the bill: 40 units, inter-state (supplier 27, company 29) so IGST; 40 x 50.00 + 5% = 2,100.00
+	invoiceTotal := int64(210000)
 	billReq := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: time.Now().UTC().Format(time.DateOnly),
 		InvoiceTotalPaise: &invoiceTotal, Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40}}}
 	// attack: an invoice total more than a rupee off the lines is refused with both numbers
 	wrong := billReq
-	wrongTotal := int64(225000)
+	wrongTotal := int64(211000)
 	wrong.InvoiceTotalPaise = &wrongTotal
 	if st, out = r.post(t, "/bills", wrong); st != http.StatusUnprocessableEntity || codeOf(out) != "invoice_total_mismatch" ||
-		out["invoice_total_paise"].(float64) != 225000 || out["computed_total_paise"].(float64) != 224000 {
+		out["invoice_total_paise"].(float64) != 211000 || out["computed_total_paise"].(float64) != 210000 ||
+		out["tolerance_paise"].(float64) != 100 { // PUR-M4: the company's tolerance (the policy default) is named
+
 		t.Fatalf("invoice total mismatch: %d %v", st, out)
 	}
 	st, out = r.post(t, "/bills", billReq)
@@ -206,8 +208,13 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("post bill: %d %v", st, out)
 	}
 	bill, _ := out["id"].(string)
+	// the receipt names the bill that covers it (bill_receipts, written with the bill)
+	if covering, _ := r.get(t, "/goods-receipts/"+grn)["bills"].([]any); len(covering) != 1 ||
+		covering[0].(map[string]any)["id"] != bill {
+		t.Fatalf("receipt bills %v, want the one bill %s", covering, bill)
+	}
 	b := r.get(t, "/bills/"+bill)
-	if b["igst_paise"].(float64) != 24000 || b["cgst_paise"].(float64) != 0 || b["total_paise"].(float64) != 224000 {
+	if b["igst_paise"].(float64) != 10000 || b["cgst_paise"].(float64) != 0 || b["total_paise"].(float64) != 210000 {
 		t.Fatalf("bill tax: %v", b)
 	}
 	// attack: the same invoice again, however it is typed
@@ -217,7 +224,7 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("duplicate bill: %d %v, want 409 duplicate_bill", st, out)
 	}
 	// attack: billing more than was received and not yet billed
-	overTotal := int64(21*5000 + 21*600)
+	overTotal := int64(21*5000 + 21*250)
 	overBill := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0043", BillDate: billReq.BillDate, InvoiceTotalPaise: &overTotal,
 		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 21}}}
 	if st, out = r.post(t, "/bills", overBill); st != http.StatusConflict || codeOf(out) != "over_billed" {
@@ -229,23 +236,23 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		return purchaseports.PaymentRequest{SupplierID: r.supplierID, AmountPaise: amount, Method: "neft", Reference: "UTR1", PaidOn: billReq.BillDate,
 			Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: alloc}}}
 	}
-	if st, out = r.post(t, "/payments", payment(300000, 224001)); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
+	if st, out = r.post(t, "/payments", payment(300000, 210001)); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
 		t.Fatalf("over-allocation: %d %v, want 409 exceeds_outstanding", st, out)
 	}
-	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 224000 {
+	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 210000 {
 		t.Fatalf("a refused payment changed the bill to %v", got)
 	}
 	if st, out = r.post(t, "/payments", payment(250000, 100000)); st != http.StatusCreated || out["number"] != "PAY-0001" {
 		t.Fatalf("pay: %d %v", st, out)
 	}
-	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 124000 {
-		t.Fatalf("outstanding %v, want 124000", got)
+	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 110000 {
+		t.Fatalf("outstanding %v, want 110000", got)
 	}
-	if sup := r.get(t, "/suppliers/"+r.supplierID); sup["outstanding_paise"].(float64) != 124000 || sup["on_account_paise"].(float64) != 150000 {
+	if sup := r.get(t, "/suppliers/"+r.supplierID); sup["outstanding_paise"].(float64) != 110000 || sup["on_account_paise"].(float64) != 150000 {
 		t.Fatalf("supplier balance: %v", sup)
 	}
 	// payables ageing: the bill is due in 30 days, so it is not yet due
-	if ag := r.get(t, "/payables/ageing-buckets"); ag["not_due"].(map[string]any)["amount_paise"].(float64) != 124000 {
+	if ag := r.get(t, "/payables/ageing-buckets"); ag["not_due"].(map[string]any)["amount_paise"].(float64) != 110000 {
 		t.Fatalf("ageing: %v", ag)
 	}
 
@@ -263,14 +270,15 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	if _, onHand, q := r.batchOf(t, grn); onHand != 56 || q != 0 {
 		t.Fatalf("after the return: on hand %d quarantined %d, want 56 and 0", onHand, q)
 	}
-	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 124000-56000 {
-		t.Fatalf("outstanding after the note %v, want 68000", got)
+	// the note is 10 x 50.00 + 5% = 525.00
+	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 110000-52500 {
+		t.Fatalf("outstanding after the note %v, want 57500", got)
 	}
 	// attack: free stock cannot go back (nothing is quarantined any more)
 	if st, out = r.post(t, "/debit-notes", note); st != http.StatusConflict || codeOf(out) != "not_quarantined" {
 		t.Fatalf("return of free stock: %d %v, want 409 not_quarantined", st, out)
 	}
-	if got := r.get(t, "/bills/"+bill)["debited_paise"].(float64); got != 56000 {
+	if got := r.get(t, "/bills/"+bill)["debited_paise"].(float64); got != 52500 {
 		t.Fatalf("a refused note still debited the bill: %v", got)
 	}
 
@@ -284,11 +292,11 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	pays, _ := r.get(t, "/payments")["items"].([]any)
 	payID, _ := pays[0].(map[string]any)["id"].(string)
 	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
-		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 68001}}}); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
+		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 57501}}}); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
 		t.Fatalf("advance over the bill: %d %v", st, out)
 	}
 	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
-		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 68000}}}); st != http.StatusOK || out["on_account_paise"].(float64) != 82000 {
+		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 57500}}}); st != http.StatusOK || out["on_account_paise"].(float64) != 92500 {
 		t.Fatalf("apply advance: %d %v", st, out)
 	}
 	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 0 {
@@ -303,11 +311,15 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 
 func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	r := newPurchaseRig(t)
-	st, out := r.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton 10x10"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1200)})
+	st, out := r.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton 10x10"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1800)})
 	if st != http.StatusCreated {
 		t.Fatalf("create material: %d %v", st, out)
 	}
 	mat, _ := out["id"].(string)
+	// GST 2.0: a retired slab (12%) is refused on the material master
+	if st, out := r.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton old"), Unit: ptr("nos"), GSTRateBps: intPtr(1200)}); st != http.StatusUnprocessableEntity {
+		t.Fatalf("a material at 12%%: %d %v, want 422", st, out)
+	}
 	if st, out = r.post(t, "/materials/"+mat+"/adjustments", purchaseports.MaterialAdjustRequest{Delta: 1000, Reason: "opening stock"}); st != http.StatusOK {
 		t.Fatalf("opening stock: %d %v", st, out)
 	}
@@ -357,7 +369,7 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	if rec, _ := itc["received"].([]any); len(rec) != 1 {
 		t.Fatalf("ITC-04 table 5A: %v", itc["received"])
 	}
-	if sent, _ := itc["sent"].([]any); sent[0].(map[string]any)["igst_rate_bps"].(float64) != 1200 {
+	if sent, _ := itc["sent"].([]any); sent[0].(map[string]any)["igst_rate_bps"].(float64) != 1800 {
 		t.Fatalf("ITC-04 table 4 rates: %v", sent[0])
 	}
 	csv := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv&table=4", r.tok, nil)
@@ -372,6 +384,53 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 
 // ADR 0072 shape: a goods receipt is ONE transaction. On a pool of one connection a step that opened a
 // transaction (or took a second connection) of its own would wait forever; this must complete.
+// PUR-I24: every purchase list takes `q`: a document number of its kind or the start of a supplier's
+// name, any case; a name no supplier starts with is an empty page, never the whole list.
+func TestE2E_Purchase_ListSearch(t *testing.T) {
+	r := newPurchaseRig(t)
+	po := r.placedOrder(t)
+	st, out := r.post(t, "/goods-receipts", r.receipt(po, 10, 0, 0))
+	if st != http.StatusCreated {
+		t.Fatalf("post receipt: %d %v", st, out)
+	}
+	count := func(path string) int {
+		t.Helper()
+		items, _ := r.get(t, path)["items"].([]any)
+		return len(items)
+	}
+	for path, want := range map[string]int{
+		"/orders?q=sun":            1, // Sun Remedies
+		"/orders?q=SUN%20RE":       1,
+		"/orders?q=PO-0001":        1,
+		"/orders?q=po1":            1,
+		"/orders?q=PO-0002":        0,
+		"/orders?q=remedies":       0, // starts with, like the customer search
+		"/orders?q=zz":             0,
+		"/goods-receipts?q=sun":    1,
+		"/goods-receipts?q=GRN-1":  1,
+		"/goods-receipts?q=zz":     0,
+		"/bills?q=sun":             0, // no bill yet
+		"/debit-notes?q=sun":       0,
+		"/job-work-challans?q=sun": 0,
+		"/suppliers?q=sun":         1,
+		"/suppliers?q=zz":          0,
+	} {
+		if got := count(path); got != want {
+			t.Errorf("GET %s: %d rows, want %d", path, got, want)
+		}
+	}
+	for path, code := range map[string]string{
+		"/orders?q=s": "search_query_too_short",
+		"/suppliers?q=" + strings.Repeat("x", 101): "search_query_too_long",
+	} {
+		x := r.f.authedJSON(t, http.MethodGet, purchaseBase+path, r.tok, nil)
+		var p map[string]any
+		if err := json.Unmarshal(x.body, &p); err != nil || x.status != http.StatusBadRequest || codeOf(p) != code {
+			t.Errorf("GET %s: %d %s, want 400 %s", path, x.status, x.body, code)
+		}
+	}
+}
+
 func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *testing.T) {
 	r := newPurchaseRig(t)
 	cfg := r.f.Pool.Config().Copy()

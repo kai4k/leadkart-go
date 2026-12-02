@@ -32,6 +32,8 @@ FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR g.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
 LIMIT  sqlc.arg('row_limit');
@@ -47,6 +49,8 @@ JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
 AND    g.billing IN ('unbilled', 'part_billed')
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR g.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
 LIMIT  sqlc.arg('row_limit');

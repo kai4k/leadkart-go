@@ -50,7 +50,7 @@ func TestProductRepository_Add_DuplicateSKU_ReturnsErrSKUTaken(t *testing.T) {
 	spec := product.Spec{
 		SKU: "DUP-1", Name: "First",
 		DosageForm: "Tablet", PackSize: "10",
-		HSNCode: "3004", GSTRateBps: 1200,
+		HSNCode: "3004", GSTRateBps: 500,
 	}
 	first, _ := product.New(product.ID(ids.NewV7().String()), tid, actor, spec, fixedNow)
 	if err := products.Add(ctx, first); err != nil {
@@ -75,7 +75,7 @@ func TestProductRepository_Add_SKUHeldByInactiveProduct_ReturnsErrSKUTakenByInac
 
 	products := adapters.NewProductRepository(pool, pg.NewTransactor(pool))
 	actor := membership.ID(ids.NewV7().String())
-	spec := product.Spec{SKU: "OLD-1", Name: "First", DosageForm: "Tablet", PackSize: "10", HSNCode: "3004", GSTRateBps: 1200}
+	spec := product.Spec{SKU: "OLD-1", Name: "First", DosageForm: "Tablet", PackSize: "10", HSNCode: "3004", GSTRateBps: 500}
 	first, _ := product.New(product.ID(ids.NewV7().String()), tid, actor, spec, fixedNow)
 	if err := products.Add(ctx, first); err != nil {
 		t.Fatalf("first Add: %v", err)

@@ -45,16 +45,17 @@ func (q *Queries) BillInvoiceExists(ctx context.Context, arg BillInvoiceExistsPa
 
 const billsOfReceipt = `-- name: BillsOfReceipt :many
 SELECT b.id, b.number_seq, b.invoice_no, b.total_paise, b.outstanding_paise
-FROM   purchase.bills b
-WHERE  b.tenant_id = $1
-AND    b.lines @> jsonb_build_array(jsonb_build_object('grn_id', $2::text))
+FROM   purchase.bill_receipts br
+JOIN   purchase.bills b ON b.id = br.bill_id
+WHERE  br.tenant_id = $1
+AND    br.goods_receipt_id = $2::uuid
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  $3
 `
 
 type BillsOfReceiptParams struct {
 	TenantID pgtype.UUID
-	GrnID    string
+	GrnID    pgtype.UUID
 	RowLimit int32
 }
 
@@ -66,9 +67,9 @@ type BillsOfReceiptRow struct {
 	OutstandingPaise int64
 }
 
-// The bills that cover a receipt, for the receipt's detail (idx_purchase_bills_lines_gin serves the
-// containment). The three-way match itself reads nothing here: the receipt row carries its billed
-// quantities and the bill handler locks it.
+// The bills that cover a receipt, for the receipt's detail: the receipt's links by primary key
+// (tenant, receipt), each bill by its own. The three-way match itself reads nothing here: the receipt row
+// carries its billed quantities and the bill handler locks it.
 func (q *Queries) BillsOfReceipt(ctx context.Context, arg BillsOfReceiptParams) ([]BillsOfReceiptRow, error) {
 	rows, err := q.db.Query(ctx, billsOfReceipt, arg.TenantID, arg.GrnID, arg.RowLimit)
 	if err != nil {
@@ -267,6 +268,32 @@ func (q *Queries) InsertBill(ctx context.Context, arg InsertBillParams) error {
 	return err
 }
 
+const insertBillReceipt = `-- name: InsertBillReceipt :exec
+INSERT INTO purchase.bill_receipts (tenant_id, goods_receipt_id, bill_id, created_at, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT DO NOTHING
+`
+
+type InsertBillReceiptParams struct {
+	TenantID              pgtype.UUID
+	GoodsReceiptID        pgtype.UUID
+	BillID                pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
+// One receipt a bill covers, written in the bill's transaction (migration 20261130080004).
+func (q *Queries) InsertBillReceipt(ctx context.Context, arg InsertBillReceiptParams) error {
+	_, err := q.db.Exec(ctx, insertBillReceipt,
+		arg.TenantID,
+		arg.GoodsReceiptID,
+		arg.BillID,
+		arg.CreatedAt,
+		arg.CreatedByMembershipID,
+	)
+	return err
+}
+
 const listBillsPage = `-- name: ListBillsPage :many
 SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
        b.total_paise, b.outstanding_paise, b.created_at
@@ -274,17 +301,22 @@ FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = $1
 AND    ($2::uuid IS NULL OR b.supplier_id = $2::uuid)
-AND    (b.created_at, b.id) < ($3::timestamptz, $4::uuid)
+AND    (NOT $3::boolean OR b.supplier_id = ANY($4::uuid[]))
+AND    ($5::bigint IS NULL OR b.number_seq = $5::bigint)
+AND    (b.created_at, b.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
-LIMIT  $5
+LIMIT  $8
 `
 
 type ListBillsPageParams struct {
-	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	RestrictSuppliers bool
+	SupplierIds       []pgtype.UUID
+	NumberSeq         *int64
+	CursorCreatedAt   pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListBillsPageRow struct {
@@ -306,6 +338,9 @@ func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([
 	rows, err := q.db.Query(ctx, listBillsPage,
 		arg.TenantID,
 		arg.SupplierID,
+		arg.RestrictSuppliers,
+		arg.SupplierIds,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,

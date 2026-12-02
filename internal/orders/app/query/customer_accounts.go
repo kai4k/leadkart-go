@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
@@ -34,6 +35,120 @@ type CustomerAccountView struct {
 	OverduePaise      int64
 	OldestDueOn       *time.Time
 	State             customeraccount.State
+}
+
+// CustomerAccountRow is one customer of the Payments > Customers list: what they owe on open invoices
+// (and how much of it is past due, from the oldest due date), and their account (nil terms or limit =
+// the company default; Version 0 = never set).
+type CustomerAccountRow struct {
+	CustomerLeadID   string
+	CustomerName     string
+	OutstandingPaise int64
+	OverduePaise     int64
+	OldestDueOn      *time.Time
+	TermsDays        *int
+	LimitPaise       *int64
+	Hold             string
+	HoldReason       string
+	Version          int64
+	// EffectiveTermsDays and EffectiveLimitPaise are what applies (the account's, else the company's).
+	EffectiveTermsDays  int
+	EffectiveLimitPaise int64
+	// SortDueOn is the keyset value (the oldest open due date; the far future for a customer who owes nothing).
+	SortDueOn time.Time
+}
+
+// CustomerAccountFilter narrows the list to a lead scope.
+type CustomerAccountFilter struct {
+	RestrictToLeads bool
+	LeadIDs         []string
+	// OverdueBefore is the first due date that is not overdue (today less the company's grace days).
+	OverdueBefore time.Time
+}
+
+// CustomerAccountLister reads the customers list (one row more than the page, for HasMore).
+type CustomerAccountLister interface {
+	ListAccounts(ctx context.Context, tenantID tenant.ID, f CustomerAccountFilter, cursor pagination.Cursor, limit int) ([]CustomerAccountRow, error)
+}
+
+// ListCustomerAccountsQuery is GET /orders/customer-accounts: the customers the caller may see who owe
+// something or have an account, longest overdue first.
+type ListCustomerAccountsQuery struct {
+	TenantID tenant.ID
+	Cursor   pagination.Cursor
+	PageSize int
+	Scope    leadscope.Scope
+}
+
+// ListCustomerAccountsHandler reads one page of the customers list.
+type ListCustomerAccountsHandler struct {
+	rows      CustomerAccountLister
+	leads     leadscope.LeadSource
+	customers customerNames
+	policy    PolicyReader
+	now       func() time.Time
+}
+
+// NewListCustomerAccountsHandler wires the handler (WithPolicy required: the business date, the grace
+// days and the defaults come from it).
+func NewListCustomerAccountsHandler(rows CustomerAccountLister, leads leadscope.LeadSource, opts ...Option) ListCustomerAccountsHandler {
+	if rows == nil || leads == nil {
+		panic("query: NewListCustomerAccountsHandler rows and leads required")
+	}
+	st := newSettings(opts)
+	if st.policy == nil {
+		panic("query: NewListCustomerAccountsHandler needs WithPolicy")
+	}
+	return ListCustomerAccountsHandler{rows: rows, leads: leads, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
+}
+
+// Handle reads the page under the caller's lead scope (ADR 0075/0076): a restricted scope that sees no
+// lead is an empty page.
+func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerAccountsQuery) (pagination.Page[CustomerAccountRow], error) {
+	if q.TenantID.IsZero() {
+		return pagination.Page[CustomerAccountRow]{}, errors.New("orders list_customer_accounts: tenant id required")
+	}
+	p, err := h.policy.ReadPolicy(ctx, q.TenantID)
+	if err != nil {
+		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: policy: %w", err)
+	}
+	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	if err != nil {
+		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
+	}
+	if restricted && len(leadIDs) == 0 {
+		return pagination.Page[CustomerAccountRow]{Items: []CustomerAccountRow{}}, nil
+	}
+	c := p.Policy.Credit
+	today := expiry.BusinessDay(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes)
+	size := pagination.ClampPageSize(q.PageSize)
+	rows, err := h.rows.ListAccounts(ctx, q.TenantID, CustomerAccountFilter{
+		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: today.AddDate(0, 0, -c.OverdueGraceDays),
+	}, q.Cursor, size+1)
+	if err != nil {
+		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
+	}
+	for i := range rows {
+		rows[i].EffectiveTermsDays, rows[i].EffectiveLimitPaise = c.DefaultTermsDays, c.DefaultLimitPaise
+		if rows[i].TermsDays != nil {
+			rows[i].EffectiveTermsDays = *rows[i].TermsDays
+		}
+		if rows[i].LimitPaise != nil {
+			rows[i].EffectiveLimitPaise = *rows[i].LimitPaise
+		}
+	}
+	if err := fill(ctx, h.customers, q.TenantID, rows,
+		func(v *CustomerAccountRow) string { return v.CustomerLeadID },
+		func(v *CustomerAccountRow, k leadcontact.Contact) { v.CustomerName = k.Name }); err != nil {
+		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
+	}
+	page := pagination.BuildPage(rows, size, func(v CustomerAccountRow) pagination.Cursor {
+		return pagination.Cursor{SortValue: v.SortDueOn, ID: v.CustomerLeadID}
+	})
+	if page.Items == nil {
+		page.Items = []CustomerAccountRow{}
+	}
+	return page, nil
 }
 
 // GetCustomerAccountQuery reads one customer's account under the caller's lead scope.

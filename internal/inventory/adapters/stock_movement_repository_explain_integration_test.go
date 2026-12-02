@@ -48,7 +48,7 @@ func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
 
 	p, err := product.New(product.ID(ids.NewV7().String()), tid, actor,
 		product.Spec{SKU: "MOV-EXPL", Name: "MovExpl", DosageForm: "Tablet",
-			PackSize: "10", HSNCode: "3004", GSTRateBps: 1200}, fixedNow)
+			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)
 	if err != nil {
 		t.Fatalf("product.New: %v", err)
 	}

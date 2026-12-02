@@ -107,9 +107,9 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 				OrderID:              o.ID(),
 				Number:               num,
 				LineItems:            o.ConfirmedItems(),
-				SubtotalPaise:        o.SubtotalPaise(),
-				TaxPaise:             o.TaxPaise(),
-				GrandTotalPaise:      o.GrandTotalPaise(),
+				TaxBasis:             o.TaxBasis(),
+				Totals:               o.Totals(),
+				TaxRule:              salesTax, // the invoice checks the order's figures and builds its per-HSN summary
 				IssuedAt:             now,
 				IssuedByMembershipID: cmd.IssuedByMembership,
 			})

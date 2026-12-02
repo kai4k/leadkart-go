@@ -56,6 +56,8 @@ FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR b.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR b.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');
@@ -96,14 +98,21 @@ FROM   purchase.bills b
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
 AND    b.outstanding_paise > 0;
 
+-- name: InsertBillReceipt :exec
+-- One receipt a bill covers, written in the bill's transaction (migration 20261130080004).
+INSERT INTO purchase.bill_receipts (tenant_id, goods_receipt_id, bill_id, created_at, created_by_membership_id)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT DO NOTHING;
+
 -- name: BillsOfReceipt :many
--- The bills that cover a receipt, for the receipt's detail (idx_purchase_bills_lines_gin serves the
--- containment). The three-way match itself reads nothing here: the receipt row carries its billed
--- quantities and the bill handler locks it.
+-- The bills that cover a receipt, for the receipt's detail: the receipt's links by primary key
+-- (tenant, receipt), each bill by its own. The three-way match itself reads nothing here: the receipt row
+-- carries its billed quantities and the bill handler locks it.
 SELECT b.id, b.number_seq, b.invoice_no, b.total_paise, b.outstanding_paise
-FROM   purchase.bills b
-WHERE  b.tenant_id = sqlc.arg('tenant_id')
-AND    b.lines @> jsonb_build_array(jsonb_build_object('grn_id', sqlc.arg('grn_id')::text))
+FROM   purchase.bill_receipts br
+JOIN   purchase.bills b ON b.id = br.bill_id
+WHERE  br.tenant_id = sqlc.arg('tenant_id')
+AND    br.goods_receipt_id = sqlc.arg('grn_id')::uuid
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');
 

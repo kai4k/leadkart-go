@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -24,7 +25,8 @@ func sampleItem() quotation.LineItem {
 		Quantity:      100,
 		UnitMrpPaise:  9500,
 		UnitSalePaise: 6500,
-		GstRateBps:    1200,
+		GstRateBps:    500,
+		HSN:           "30049099",
 	}
 }
 
@@ -35,20 +37,14 @@ func sampleNumber() invoicenumber.Number {
 func sampleNewInput(t *testing.T) invoice.NewInput {
 	t.Helper()
 	return invoice.NewInput{
-		ID:        invoice.ID(ids.NewV7().String()),
-		TenantID:  tenant.ID(ids.NewV7().String()),
-		OrderID:   order.ID(ids.NewV7().String()),
-		Number:    sampleNumber(),
-		LineItems: []quotation.LineItem{sampleItem()},
-		TaxLines: []invoice.TaxLine{{
-			HSNCode:           "30041020",
-			GSTRateBps:        1200,
-			TaxableValuePaise: 650000,
-			TaxAmountPaise:    78000,
-		}},
-		SubtotalPaise:        650000,
-		TaxPaise:             78000,
-		GrandTotalPaise:      728000,
+		ID:                   invoice.ID(ids.NewV7().String()),
+		TenantID:             tenant.ID(ids.NewV7().String()),
+		OrderID:              order.ID(ids.NewV7().String()),
+		Number:               sampleNumber(),
+		LineItems:            []quotation.LineItem{sampleItem()},
+		TaxBasis:             quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"},
+		Totals:               quotation.Totals{SubtotalPaise: 650000, Tax: quotation.Tax{CGST: 16250, SGST: 16250}, GrandTotalPaise: 682500},
+		TaxRule:              gsttax.Sales{},
 		IssuedAt:             fixedNow(),
 		IssuedByMembershipID: membership.ID(ids.NewV7().String()),
 		TermsDays:            30,
@@ -66,7 +62,7 @@ func TestInvoice_New_HappyPath(t *testing.T) {
 	if inv.Number().String() != "INV/2026-27/00047" {
 		t.Errorf("Number=%s", inv.Number())
 	}
-	if inv.GrandTotalPaise() != 728000 {
+	if inv.GrandTotalPaise() != 682500 {
 		t.Errorf("GrandTotalPaise=%d", inv.GrandTotalPaise())
 	}
 	if got := len(inv.LineItems()); got != 1 {
@@ -90,19 +86,37 @@ func TestInvoice_New_RejectsInvalid(t *testing.T) {
 			in.Number = invoicenumber.MustNew(invoicenumber.KindCreditNote, "2026-27", 1)
 		}},
 		{"empty items", func(in *invoice.NewInput) { in.LineItems = nil }},
-		{"grand != subtotal+tax", func(in *invoice.NewInput) { in.GrandTotalPaise = 999999 }},
+		{"grand != subtotal+tax", func(in *invoice.NewInput) { in.Totals.GrandTotalPaise = 999999 }},
 		{"negative subtotal", func(in *invoice.NewInput) {
-			in.SubtotalPaise = -1
-			in.GrandTotalPaise = -1 + in.TaxPaise
+			in.Totals.SubtotalPaise = -1
+			in.Totals.GrandTotalPaise = -1 + in.Totals.TaxPaise()
 		}},
+		// PUR-I26: the heads follow the place of supply, the round-off stays within half a rupee
+		{"IGST within the state", func(in *invoice.NewInput) {
+			in.Totals.Tax = quotation.Tax{IGST: 32500}
+		}},
+		{"totals the lines do not come to", func(in *invoice.NewInput) {
+			in.Totals.Tax, in.Totals.GrandTotalPaise = quotation.Tax{CGST: 16251, SGST: 16250}, 682501
+		}},
+		// GSTR-1 needs an HSN on every taxable sale: no line without one is invoiced (pricing refuses such a
+		// product first), so the summary never has an empty-HSN row
+		{"a line without an HSN", func(in *invoice.NewInput) {
+			li := sampleItem()
+			li.HSN = " "
+			in.LineItems = []quotation.LineItem{li}
+		}},
+		{"no tax rule", func(in *invoice.NewInput) { in.TaxRule = nil }},
+		{"CGST between states", func(in *invoice.NewInput) { in.TaxBasis.PlaceOfSupply = "27" }},
+		{"round-off over half a rupee", func(in *invoice.NewInput) {
+			in.Totals.RoundOffPaise, in.Totals.GrandTotalPaise = 51, 682551
+		}},
+		{"grand without the round-off", func(in *invoice.NewInput) { in.Totals.RoundOffPaise = 20 }},
+		{"bad place of supply", func(in *invoice.NewInput) { in.TaxBasis.PlaceOfSupply = "K" }},
 		{"zero issued at", func(in *invoice.NewInput) { in.IssuedAt = time.Time{} }},
 		{"zero issuer", func(in *invoice.NewInput) { in.IssuedByMembershipID = "" }},
 		{"negative terms", func(in *invoice.NewInput) { in.TermsDays = -1 }},
 		{"terms over a year", func(in *invoice.NewInput) { in.TermsDays = 366 }},
 		{"no due date", func(in *invoice.NewInput) { in.DueOn = time.Time{} }},
-		{"tax line bad hsn", func(in *invoice.NewInput) {
-			in.TaxLines = []invoice.TaxLine{{HSNCode: "", GSTRateBps: 1200, TaxableValuePaise: 1, TaxAmountPaise: 1}}
-		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -126,9 +140,8 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 		Number:               original.Number(),
 		LineItems:            original.LineItems(),
 		TaxLines:             original.TaxLines(),
-		SubtotalPaise:        original.SubtotalPaise(),
-		TaxPaise:             original.TaxPaise(),
-		GrandTotalPaise:      original.GrandTotalPaise(),
+		TaxBasis:             original.TaxBasis(),
+		Totals:               original.Totals(),
 		IssuedAt:             original.IssuedAt(),
 		IssuedByMembershipID: original.IssuedByMembershipID(),
 		TermsDays:            original.TermsDays(),
@@ -143,5 +156,69 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 	}
 	if len(hydrated.LineItems()) != len(original.LineItems()) {
 		t.Errorf("line items count mismatch")
+	}
+	if hydrated.Totals() != original.Totals() || hydrated.TaxBasis() != original.TaxBasis() {
+		t.Errorf("totals or place of supply lost on the roundtrip")
+	}
+}
+
+// PUR-I26: a rounded invoice owes subtotal + heads + round-off.
+func TestInvoice_New_RoundOffInTheGrandTotal(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	// 35.30 at 5% between states: IGST 1.77 (1.765 up), 37.07 rounded to 37 (-0.07)
+	in.LineItems = []quotation.LineItem{{ProductID: ids.NewV7().String(), SKU: "S", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500, HSN: "3004"}}
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}
+	in.Totals = quotation.Totals{SubtotalPaise: 3530, Tax: quotation.Tax{IGST: 177}, RoundOffPaise: -7, GrandTotalPaise: 3700}
+	inv, err := invoice.New(in)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if inv.GrandTotalPaise() != 3700 || inv.TaxPaise() != 177 || inv.TaxBasis().PlaceOfSupply != "27" {
+		t.Errorf("got grand %d tax %d basis %+v", inv.GrandTotalPaise(), inv.TaxPaise(), inv.TaxBasis())
+	}
+}
+
+// The per-HSN summary of a B2B GST invoice (GSTR-1): one row per (HSN, rate), each head the sum of the
+// lines' own heads (each line rounded per head), so the rows add up to the invoice's taxable value and
+// tax exactly; lines of one HSN at two rates are two rows.
+func TestInvoice_New_BuildsThePerHSNSummary(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.LineItems = []quotation.LineItem{
+		// 35.30 at 5%: 0.88 + 0.88 a line; two such lines are 1.76 + 1.76 (never 1.77 + 1.77 of 70.60)
+		{ProductID: ids.NewV7().String(), SKU: "A", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500, HSN: "30049099"},
+		{ProductID: ids.NewV7().String(), SKU: "B", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500, HSN: "30049099"},
+		{ProductID: ids.NewV7().String(), SKU: "C", Quantity: 2, UnitSalePaise: 10000, GstRateBps: 1800, HSN: "30049099"},
+		{ProductID: ids.NewV7().String(), SKU: "D", Quantity: 1, UnitSalePaise: 5000, GstRateBps: 1800, HSN: "4819"},
+	}
+	totals, err := quotation.ComputeTotals(in.LineItems, in.TaxBasis, gsttax.Sales{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Totals = totals
+	inv, err := invoice.New(in)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	want := []invoice.TaxLine{
+		{HSNCode: "30049099", GSTRateBps: 500, TaxableValuePaise: 7060, CGSTPaise: 176, SGSTPaise: 176, TaxAmountPaise: 352},
+		{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 20000, CGSTPaise: 1800, SGSTPaise: 1800, TaxAmountPaise: 3600},
+		{HSNCode: "4819", GSTRateBps: 1800, TaxableValuePaise: 5000, CGSTPaise: 450, SGSTPaise: 450, TaxAmountPaise: 900},
+	}
+	got := inv.TaxLines()
+	if len(got) != len(want) {
+		t.Fatalf("tax lines %+v", got)
+	}
+	var taxable, tax int64
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("row %d = %+v, want %+v", i, got[i], want[i])
+		}
+		taxable += got[i].TaxableValuePaise
+		tax += got[i].TaxAmountPaise
+	}
+	if taxable != inv.SubtotalPaise() || tax != inv.TaxPaise() {
+		t.Errorf("the rows add up to %d + %d, the invoice is %d + %d", taxable, tax, inv.SubtotalPaise(), inv.TaxPaise())
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -100,10 +101,11 @@ func newFixture(t *testing.T) *fixture {
 		CustomerLeadID:      quotation.CustomerLeadID(uuid.NewString()),
 		ConfirmedItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "SKU-1", Quantity: 10,
-			UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 1200,
+			UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 500, HSN: "30049099",
 		}},
 		CreatedByMembershipID: f.actor,
 		Now:                   now(),
+		TaxRule:               gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(f.actor, now()))

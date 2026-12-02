@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/hsncode"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -39,8 +40,6 @@ const (
 	HSNCodeMinLength    = 4 // shortest HSN code; the full rule lives in common/hsncode
 	HSNCodeMaxLength    = 8 // longest HSN code (the DB CHECK still allows up to 10: rows stored before the rule)
 	ManufacturerMaxLen  = 200
-	GSTRateBpsMin       = 0     // 0%
-	GSTRateBpsMax       = 10000 // 100% — practical ceiling; basis points
 	// ReorderLevelMin floors the reorder_level field. 0 disables the
 	// per-product reorder alert (the ReorderScanJob skips zero rows).
 	ReorderLevelMin = 0
@@ -137,7 +136,7 @@ type UpdateSpec struct {
 //   - Name trimmed, 1..NameMaxLength
 //   - DosageForm + PackSize trimmed, length-bounded
 //   - HSNCode trimmed, 4, 6 or 8 digits, leading zero allowed (common/hsncode)
-//   - GSTRateBps in [0, 10000] (basis points; 1200 = 12%)
+//   - GSTRateBps a GST 2.0 slab: 0, 500, 1800 or 4000 (basis points; 1800 = 18%)
 //   - Manufacturer trimmed, <=ManufacturerMaxLen
 type Product struct {
 	id                       ID
@@ -166,6 +165,15 @@ type Product struct {
 
 // validateUUID enforces the H6 reviewer rule: every domain ID must parse as a
 // UUID at AGGREGATE-CONSTRUCTION time, not later at the adapter boundary.
+// checkGSTRate is the one rate rule: a GST 2.0 slab (0, 5, 18 or 40%). Pre-launch no product carries a
+// rate from before GST 2.0, so the retired 12% and 28% are refused like any other rate.
+func checkGSTRate(rateBps int) error {
+	if !commercepolicy.IsGSTSlab(rateBps) {
+		return fmt.Errorf("%w: gst_rate_bps %d is not a GST slab %v", ErrInvalid, rateBps, commercepolicy.GSTSlabsBps())
+	}
+	return nil
+}
+
 func validateUUID(name, val string) error {
 	val = strings.TrimSpace(val)
 	if val == "" {
@@ -212,9 +220,8 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 		return nil, fmt.Errorf("%w: hsn_code: %w", ErrInvalid, err)
 	}
 	hsn := hsnCode.String()
-	if spec.GSTRateBps < GSTRateBpsMin || spec.GSTRateBps > GSTRateBpsMax {
-		return nil, fmt.Errorf("%w: gst_rate_bps %d not in [%d,%d]",
-			ErrInvalid, spec.GSTRateBps, GSTRateBpsMin, GSTRateBpsMax)
+	if err := checkGSTRate(spec.GSTRateBps); err != nil {
+		return nil, err
 	}
 	manufacturer := strings.TrimSpace(spec.Manufacturer)
 	if err := textlimit.Chars("manufacturer", manufacturer, ManufacturerMaxLen); err != nil {
@@ -367,9 +374,8 @@ func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) 
 	}
 	if spec.GSTRateBps != nil {
 		v := *spec.GSTRateBps
-		if v < GSTRateBpsMin || v > GSTRateBpsMax {
-			return fmt.Errorf("%w: gst_rate_bps %d not in [%d,%d]",
-				ErrInvalid, v, GSTRateBpsMin, GSTRateBpsMax)
+		if err := checkGSTRate(v); err != nil {
+			return err
 		}
 		if v != p.gstRateBps {
 			p.gstRateBps = v
