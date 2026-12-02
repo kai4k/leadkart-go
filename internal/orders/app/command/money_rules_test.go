@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -38,7 +39,7 @@ func seedOrderRow(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID)
 		ConfirmedItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100, GstRateBps: 0,
 		}},
-		CreatedByMembershipID: actor, Now: now(),
+		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(t.Context(), o))
@@ -56,7 +57,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0,
 		}},
-		Totals:   quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal},
+		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{},
 		IssuedAt: now(), IssuedByMembershipID: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)

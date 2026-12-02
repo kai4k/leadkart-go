@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -33,6 +34,7 @@ func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, le
 		ConfirmedItems:        []quotation.LineItem{sampleLineItem()},
 		CreatedByMembershipID: membership.ID(uuid.NewString()),
 		Now:                   at,
+		TaxRule:               gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), o))

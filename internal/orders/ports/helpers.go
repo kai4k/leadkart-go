@@ -508,8 +508,16 @@ func invoiceToDto(v query.InvoiceView) InvoiceDto {
 	return InvoiceDto{
 		ID: v.ID, OrderID: v.OrderID, NumberDisplay: v.NumberDisplay, Items: viewItemsToDto(v.Items),
 		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
-		IssuedAt: v.IssuedAt,
+		TaxLines: taxLinesToDto(v.TaxLines), IssuedAt: v.IssuedAt,
 	}
+}
+
+func taxLinesToDto(lines []query.TaxLineView) []TaxLineDto {
+	out := make([]TaxLineDto, len(lines))
+	for i, l := range lines {
+		out[i] = TaxLineDto(l)
+	}
+	return out
 }
 
 func paymentToDto(v query.PaymentView) PaymentDto {

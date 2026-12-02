@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -24,7 +25,7 @@ func seedOrderAt(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, ac
 			ProductID: uuid.NewString(), SKU: "SKU-1", Quantity: 10,
 			UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 1200,
 		}},
-		CreatedByMembershipID: actor, Now: now(),
+		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(actor, now()))

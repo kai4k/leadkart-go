@@ -20,8 +20,11 @@ import (
 // ErrInvalid is returned for a negative or out-of-range amount, or an out-of-range rate.
 var ErrInvalid = errors.New("gsttax: invalid")
 
-// MaxRateBps bounds a rate given in basis points: 28% is the highest GST slab.
-const MaxRateBps = 2800
+// MaxRateBps bounds a rate given in basis points: 40% is the highest GST slab (GST 2.0, from 22
+// September 2025: slabs 0, 5, 18 and 40%, commercepolicy.GSTSlabsBps). The arithmetic takes any rate up to
+// it, so a document dated before GST 2.0 (12%, 28%) still computes; which rates a product may carry is the
+// company rate list's rule.
+const MaxRateBps = 4000
 
 // MaxTaxablePaise bounds the taxable value of one line (₹1 lakh crore) so taxable × rate never
 // overflows int64.
@@ -93,6 +96,20 @@ func ComputeHeads(intrastate bool, taxablePaise int64, rateBps int) (Split, erro
 	head := halfUp(taxablePaise*int64(rateBps), 20000)
 	return Split{CGST: head, SGST: head}, nil
 }
+
+// Sales is this package's rule as the value the sales documents are given (Orders' quotation.TaxRule):
+// their domain stays free of this package and the app layer injects it, as Purchase injects it into its
+// bill. One rule, the buy and the sell side.
+type Sales struct{}
+
+// LineTax is [ComputeHeads] by head.
+func (Sales) LineTax(intrastate bool, taxablePaise int64, rateBps int) (cgst, sgst, igst int64, err error) {
+	s, err := ComputeHeads(intrastate, taxablePaise, rateBps)
+	return s.CGST, s.SGST, s.IGST, err
+}
+
+// RoundOff is [RoundOff].
+func (Sales) RoundOff(totalPaise int64) int64 { return RoundOff(totalPaise) }
 
 // Tax is the tax of a line at rateBps as one head, for a document whose place of supply is not fixed
 // yet (a purchase order's value). A tax invoice always uses [Compute].

@@ -328,7 +328,22 @@ type InvoiceDto struct {
 	TaxPaise        int64         `json:"tax_paise"`
 	GrandTotalPaise int64         `json:"grand_total_paise"`
 	SalesTaxDto
-	IssuedAt time.Time `json:"issued_at"`
+	// TaxLines is the per-HSN summary of the invoice (GSTR-1's HSN table): one row per HSN and rate,
+	// adding up across the rows to subtotal_paise and tax_paise.
+	TaxLines []TaxLineDto `json:"tax_lines"`
+	IssuedAt time.Time    `json:"issued_at"`
+}
+
+// TaxLineDto is one row of an invoice's per-HSN summary. Each head is the sum of the lines' heads
+// (each line rounded half up to the paisa); tax_amount_paise = cgst + sgst + igst.
+type TaxLineDto struct {
+	HSNCode           string `json:"hsn_code"`
+	GSTRateBps        int32  `json:"gst_rate_bps"`
+	TaxableValuePaise int64  `json:"taxable_value_paise"`
+	CGSTPaise         int64  `json:"cgst_paise"`
+	SGSTPaise         int64  `json:"sgst_paise"`
+	IGSTPaise         int64  `json:"igst_paise"`
+	TaxAmountPaise    int64  `json:"tax_amount_paise"`
 }
 
 // ReceivableDto is one invoice's receivable: what is billed, received, credited and still owed,

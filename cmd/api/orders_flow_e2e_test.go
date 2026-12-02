@@ -170,6 +170,14 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	if invDto.GrandTotalPaise != 100800 || invDto.NumberDisplay != inv.NumberDisplay {
 		t.Fatalf("invoice dto total=%d number=%s", invDto.GrandTotalPaise, invDto.NumberDisplay)
 	}
+	// ...and carries its per-HSN summary: one HSN at 12%, adding up to the invoice's taxable value and tax.
+	if len(invDto.TaxLines) != 1 {
+		t.Fatalf("invoice tax_lines = %+v want one row", invDto.TaxLines)
+	}
+	if tl := invDto.TaxLines[0]; tl.HSNCode != "30049099" || tl.GSTRateBps != 1200 || tl.TaxableValuePaise != invDto.SubtotalPaise ||
+		tl.TaxAmountPaise != invDto.TaxPaise || tl.CGSTPaise+tl.SGSTPaise+tl.IGSTPaise != tl.TaxAmountPaise {
+		t.Fatalf("invoice tax line %+v want 30049099 @1200 taxable %d tax %d", tl, invDto.SubtotalPaise, invDto.TaxPaise)
+	}
 
 	// Payments list shows the token receipt.
 	resp = f.authedJSON(t, http.MethodGet, orderPath+"/payments", tok, nil)

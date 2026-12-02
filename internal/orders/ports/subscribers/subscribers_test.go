@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -104,6 +105,7 @@ func newFixture(t *testing.T) *fixture {
 		}},
 		CreatedByMembershipID: f.actor,
 		Now:                   now(),
+		TaxRule:               gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(f.actor, now()))

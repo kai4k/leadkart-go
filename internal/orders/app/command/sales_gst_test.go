@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -52,8 +53,8 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	rev := q.CurrentRevision()
 	require.Equal(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}, rev.TaxBasis)
 	require.Equal(t, "30049099", rev.Items[0].HSN)
-	want := quotation.Totals{SubtotalPaise: 27000, Tax: gsttax.Split{IGST: 3240}, RoundOffPaise: -40, GrandTotalPaise: 30200}
-	got, err := rev.Totals()
+	want := quotation.Totals{SubtotalPaise: 27000, Tax: quotation.Tax{IGST: 3240}, RoundOffPaise: -40, GrandTotalPaise: 30200}
+	got, err := rev.Totals(gsttax.Sales{})
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
@@ -66,8 +67,8 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	}))
 	q, err = quotes.GetByID(ctx, tid, qid)
 	require.NoError(t, err)
-	within := quotation.Totals{SubtotalPaise: 27000, Tax: gsttax.Split{CGST: 1620, SGST: 1620}, RoundOffPaise: -40, GrandTotalPaise: 30200}
-	got, err = q.CurrentRevision().Totals()
+	within := quotation.Totals{SubtotalPaise: 27000, Tax: quotation.Tax{CGST: 1620, SGST: 1620}, RoundOffPaise: -40, GrandTotalPaise: 30200}
+	got, err = q.CurrentRevision().Totals(gsttax.Sales{})
 	require.NoError(t, err)
 	require.Equal(t, within, got)
 
@@ -103,21 +104,30 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	require.Equal(t, res.InvoiceID, inv.ID())
 	require.Equal(t, within, inv.Totals())
 	require.Equal(t, o.TaxBasis(), inv.TaxBasis())
+	// the invoice carries its per-HSN summary, adding up to its taxable value and tax
+	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", GSTRateBps: 1200, TaxableValuePaise: 27000, CGSTPaise: 1620, SGSTPaise: 1620, TaxAmountPaise: 3240}},
+		inv.TaxLines())
 }
 
-// A product above the highest GST slab the tax rule knows is refused when the quotation is priced.
-func TestSalesGST_ARateTheRuleDoesNotKnowIsRefused(t *testing.T) {
+// GST 2.0: a product at the 40% slab quotes; one above the highest slab is refused when it is priced.
+func TestSalesGST_TheFortyPercentSlabQuotesAndAboveItIsRefused(t *testing.T) {
 	t.Parallel()
-	product := uuid.NewString()
-	catalog := quotationtest.NewFakeCatalog()
-	price := quotationtest.DefaultPrice(product)
-	price.GstRateBps = 4000
-	catalog.Prices[product] = price
-	create := command.NewCreateQuotationHandler(fakeUoW{}, quotationtest.NewFakeRepository(), documentnumbertest.NewFakeAllocator(),
-		catalog, quotationtest.Policy{}, quotationtest.SupplyStates{}, std30(), now, qID)
-	_, err := create.Handle(t.Context(), command.CreateQuotationCommand{
-		TenantID: tenant.ID(uuid.NewString()), CustomerLeadID: uuid.NewString(), CreatedByMembershipID: membership.ID(uuid.NewString()),
-		Items: []command.QuotationLine{{ProductID: product, Quantity: 1}},
-	})
-	require.ErrorIs(t, err, quotation.ErrInvalid)
+	for rate, ok := range map[int32]bool{4000: true, 4001: false} {
+		product := uuid.NewString()
+		catalog := quotationtest.NewFakeCatalog()
+		price := quotationtest.DefaultPrice(product)
+		price.GstRateBps = rate
+		catalog.Prices[product] = price
+		create := command.NewCreateQuotationHandler(fakeUoW{}, quotationtest.NewFakeRepository(), documentnumbertest.NewFakeAllocator(),
+			catalog, quotationtest.Policy{}, quotationtest.SupplyStates{}, std30(), now, qID)
+		_, err := create.Handle(t.Context(), command.CreateQuotationCommand{
+			TenantID: tenant.ID(uuid.NewString()), CustomerLeadID: uuid.NewString(), CreatedByMembershipID: membership.ID(uuid.NewString()),
+			Items: []command.QuotationLine{{ProductID: product, Quantity: 1}},
+		})
+		if ok {
+			require.NoError(t, err, "rate %d", rate)
+		} else {
+			require.ErrorIs(t, err, quotation.ErrInvalid, "rate %d", rate)
+		}
+	}
 }

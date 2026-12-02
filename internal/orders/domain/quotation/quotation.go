@@ -133,8 +133,10 @@ type Revision struct {
 	TaxBasis TaxBasis
 }
 
-// Totals is the revision's money by [ComputeTotals].
-func (r Revision) Totals() (Totals, error) { return ComputeTotals(r.Items, r.TaxBasis) }
+// Totals is the revision's money by [ComputeTotals] under rule.
+func (r Revision) Totals(rule TaxRule) (Totals, error) {
+	return ComputeTotals(r.Items, r.TaxBasis, rule)
+}
 
 // State is the lifecycle position of the Quotation aggregate.
 type State string
@@ -229,7 +231,8 @@ type NewInput struct {
 	TaxBasis TaxBasis
 }
 
-// checkItems validates a revision's lines and that its totals can be worked out.
+// checkItems validates a revision's lines and its tax basis. Whether the tax rule takes each line's
+// rate is the app's question before the revision is made ([ComputeTotals] with the injected rule).
 func checkItems(items []LineItem, basis TaxBasis) error {
 	if len(items) == 0 || len(items) > MaxLineItems {
 		return fmt.Errorf("%w: a revision holds 1..%d lines", ErrInvalid, MaxLineItems)
@@ -239,11 +242,7 @@ func checkItems(items []LineItem, basis TaxBasis) error {
 			return fmt.Errorf("%w: item[%d]: %w", ErrInvalid, i, err)
 		}
 	}
-	if err := basis.Validate(); err != nil {
-		return err
-	}
-	_, err := ComputeTotals(items, basis)
-	return err
+	return basis.Validate()
 }
 
 // New constructs a draft Quotation seeded with revision 1. A nil error

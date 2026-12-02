@@ -37,30 +37,48 @@ func (id ID) IsZero() bool { return id == "" }
 // String implements [fmt.Stringer].
 func (id ID) String() string { return string(id) }
 
-// TaxLine is the per-HSN tax breakdown row — one entry per distinct
-// (HSNCode, GSTRateBps) pair. Required for GSTR-1 export.
+// TaxLine is the per-HSN summary of a tax invoice: one row per distinct (HSNCode, GSTRateBps), required
+// on a B2B GST invoice and the source of the GSTR-1 HSN table. The heads are the sums of the lines' own
+// heads (each line rounded per head, as the invoice's totals are), so the rows add up to the invoice's
+// taxable value and tax exactly. HSNCode is empty only for lines priced before the HSN was kept.
 type TaxLine struct {
 	HSNCode           string
-	GSTRateBps        int32 // basis points (12% = 1200) per inventory canon
+	GSTRateBps        int32 // basis points (18% = 1800)
 	TaxableValuePaise int64
-	TaxAmountPaise    int64
+	CGSTPaise         int64
+	SGSTPaise         int64
+	IGSTPaise         int64
+	// TaxAmountPaise is CGST + SGST + IGST.
+	TaxAmountPaise int64
 }
 
-// Validate runs the per-line invariants.
-func (tl TaxLine) Validate() error {
-	if strings.TrimSpace(tl.HSNCode) == "" {
-		return fmt.Errorf("%w: tax_line.hsn_code required", ErrInvalid)
+// BuildTaxLines summarises items by (HSN, rate) on basis by rule, in the order each pair first appears.
+func BuildTaxLines(items []quotation.LineItem, basis quotation.TaxBasis, rule quotation.TaxRule) ([]TaxLine, error) {
+	type key struct {
+		hsn  string
+		rate int32
 	}
-	if tl.GSTRateBps < 0 || tl.GSTRateBps > 10000 {
-		return fmt.Errorf("%w: tax_line.gst_rate_bps must be 0..10000 (got %d)", ErrInvalid, tl.GSTRateBps)
+	idx := map[key]int{}
+	var out []TaxLine
+	for i, it := range items {
+		taxable, tax, err := quotation.LineTax(it, basis, rule)
+		if err != nil {
+			return nil, fmt.Errorf("item[%d]: %w", i, err)
+		}
+		k := key{hsn: strings.TrimSpace(it.HSN), rate: it.GstRateBps}
+		j, seen := idx[k]
+		if !seen {
+			j = len(out)
+			idx[k] = j
+			out = append(out, TaxLine{HSNCode: k.hsn, GSTRateBps: k.rate})
+		}
+		out[j].TaxableValuePaise += taxable
+		out[j].CGSTPaise += tax.CGST
+		out[j].SGSTPaise += tax.SGST
+		out[j].IGSTPaise += tax.IGST
+		out[j].TaxAmountPaise += tax.Total()
 	}
-	if tl.TaxableValuePaise < 0 {
-		return fmt.Errorf("%w: tax_line.taxable_value_paise must be >= 0", ErrInvalid)
-	}
-	if tl.TaxAmountPaise < 0 {
-		return fmt.Errorf("%w: tax_line.tax_amount_paise must be >= 0", ErrInvalid)
-	}
-	return nil
+	return out, nil
 }
 
 // Invoice is the aggregate root. Append-only.
@@ -90,11 +108,12 @@ type NewInput struct {
 	OrderID   order.ID
 	Number    invoicenumber.Number
 	LineItems []quotation.LineItem
-	TaxLines  []TaxLine
 	// TaxBasis and Totals are the order's (order.Order.TaxBasis / Totals): the invoice prints what
-	// the order was made for, by head, with its place of supply.
+	// the order was made for, by head, with its place of supply. New checks Totals against the lines
+	// worked out by TaxRule (gsttax.Sales, injected by the app layer) and builds the per-HSN summary.
 	TaxBasis             quotation.TaxBasis
 	Totals               quotation.Totals
+	TaxRule              quotation.TaxRule
 	IssuedAt             time.Time
 	IssuedByMembershipID membership.ID
 	// TermsDays is the credit terms the invoice was issued on; DueOn is the printed due date
@@ -104,33 +123,28 @@ type NewInput struct {
 	DueOn     time.Time
 }
 
-// maxRoundOffPaise bounds a round-off line: a total rounded to the nearest rupee moves by at most 50 paise.
-const maxRoundOffPaise = 50
-
-// checkTotals enforces the money shape of a tax invoice: non-negative amounts, the heads the place of
-// supply allows (IGST between states, CGST + SGST within one), a round-off within half a rupee, and
-// grand total = subtotal + tax + round-off.
-func checkTotals(t quotation.Totals, b quotation.TaxBasis) error {
-	if err := b.Validate(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
+// checkTotals enforces the money of a tax invoice: its totals are exactly what its lines come to on its
+// basis by the rule (the heads the place of supply allows, each line rounded per head, the round-off),
+// and the per-HSN summary is built from the same lines, so it adds up to them.
+func checkTotals(in NewInput) ([]TaxLine, error) {
+	if err := in.TaxBasis.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if t.SubtotalPaise < 0 || t.Tax.CGST < 0 || t.Tax.SGST < 0 || t.Tax.IGST < 0 || t.GrandTotalPaise < 0 {
-		return fmt.Errorf("%w: amounts must be >= 0", ErrInvalid)
+	if in.TaxRule == nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, quotation.ErrNoTaxRule)
 	}
-	if b.Interstate() && t.Tax.CGST+t.Tax.SGST != 0 {
-		return fmt.Errorf("%w: a supply between states carries IGST only", ErrInvalid)
+	want, err := quotation.ComputeTotals(in.LineItems, in.TaxBasis, in.TaxRule)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if !b.Interstate() && t.Tax.IGST != 0 {
-		return fmt.Errorf("%w: a supply within the state carries CGST and SGST only", ErrInvalid)
+	if in.Totals != want {
+		return nil, fmt.Errorf("%w: totals %+v are not what the lines come to (%+v)", ErrInvalid, in.Totals, want)
 	}
-	if t.RoundOffPaise < -maxRoundOffPaise || t.RoundOffPaise > maxRoundOffPaise {
-		return fmt.Errorf("%w: round_off_paise must be within ±%d", ErrInvalid, maxRoundOffPaise)
+	lines, err := BuildTaxLines(in.LineItems, in.TaxBasis, in.TaxRule)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if t.GrandTotalPaise != t.SubtotalPaise+t.TaxPaise()+t.RoundOffPaise {
-		return fmt.Errorf("%w: grand_total_paise (%d) must equal subtotal (%d) + tax (%d) + round-off (%d)",
-			ErrInvalid, t.GrandTotalPaise, t.SubtotalPaise, t.TaxPaise(), t.RoundOffPaise)
-	}
-	return nil
+	return lines, nil
 }
 
 // New constructs an Invoice. Validates every invariant.
@@ -159,12 +173,8 @@ func New(in NewInput) (*Invoice, error) {
 			return nil, fmt.Errorf("%w: item[%d]: %w", ErrInvalid, i, err)
 		}
 	}
-	for i := range in.TaxLines {
-		if err := in.TaxLines[i].Validate(); err != nil {
-			return nil, fmt.Errorf("%w: tax_line[%d]: %w", ErrInvalid, i, err)
-		}
-	}
-	if err := checkTotals(in.Totals, in.TaxBasis); err != nil {
+	taxes, err := checkTotals(in)
+	if err != nil {
 		return nil, err
 	}
 	if in.IssuedAt.IsZero() {
@@ -182,8 +192,6 @@ func New(in NewInput) (*Invoice, error) {
 
 	items := make([]quotation.LineItem, len(in.LineItems))
 	copy(items, in.LineItems)
-	taxes := make([]TaxLine, len(in.TaxLines))
-	copy(taxes, in.TaxLines)
 
 	return &Invoice{
 		id:                   in.ID,

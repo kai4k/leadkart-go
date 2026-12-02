@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -135,7 +136,29 @@ type InvoiceView struct {
 	TaxPaise        int64
 	GrandTotalPaise int64
 	Tax             TaxView
-	IssuedAt        time.Time
+	// TaxLines is the invoice's per-HSN summary (one row per HSN and rate), as issued.
+	TaxLines []TaxLineView
+	IssuedAt time.Time
+}
+
+// TaxLineView is one row of an invoice's per-HSN summary: the taxable value and each head of the
+// lines with that HSN and rate, adding up across the rows to the invoice's taxable value and tax.
+type TaxLineView struct {
+	HSNCode           string
+	GSTRateBps        int32
+	TaxableValuePaise int64
+	CGSTPaise         int64
+	SGSTPaise         int64
+	IGSTPaise         int64
+	TaxAmountPaise    int64
+}
+
+func taxLinesView(lines []invoice.TaxLine) []TaxLineView {
+	out := make([]TaxLineView, len(lines))
+	for i, l := range lines {
+		out[i] = TaxLineView(l)
+	}
+	return out
 }
 
 // PaymentView is the read projection of a Payment aggregate.
@@ -343,6 +366,7 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		TaxPaise:        inv.TaxPaise(),
 		GrandTotalPaise: inv.GrandTotalPaise(),
 		Tax:             taxViewOf(inv.TaxBasis(), inv.Totals()),
+		TaxLines:        taxLinesView(inv.TaxLines()),
 		IssuedAt:        inv.IssuedAt(),
 	}
 	return &v, nil
@@ -437,7 +461,7 @@ func OrderViewOf(o *order.Order) OrderView {
 // aggregate checks it) is an error.
 func QuotationViewOf(quo *quotation.Quotation) (QuotationView, error) {
 	rev := quo.CurrentRevision()
-	t, err := rev.Totals()
+	t, err := rev.Totals(gsttax.Sales{})
 	if err != nil {
 		return QuotationView{}, fmt.Errorf("orders quotation %s totals: %w", quo.ID(), err)
 	}

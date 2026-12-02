@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -235,7 +234,7 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 // order or the invoice (only its result is): it mattered once, when the totals were worked out.
 func salesTax(companyState, placeOfSupply string, subtotal, cgst, sgst, igst, roundOff, grand int64) (quotation.TaxBasis, quotation.Totals) {
 	return quotation.TaxBasis{CompanyState: companyState, PlaceOfSupply: placeOfSupply, RoundOff: roundOff != 0},
-		quotation.Totals{SubtotalPaise: subtotal, Tax: gsttax.Split{CGST: cgst, SGST: sgst, IGST: igst}, RoundOffPaise: roundOff, GrandTotalPaise: grand}
+		quotation.Totals{SubtotalPaise: subtotal, Tax: quotation.Tax{CGST: cgst, SGST: sgst, IGST: igst}, RoundOffPaise: roundOff, GrandTotalPaise: grand}
 }
 
 func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {

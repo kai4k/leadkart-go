@@ -158,6 +158,8 @@ type NewInput struct {
 	NumberSeq int64
 	// TaxBasis is the approved revision's basis (quotation.Revision.TaxBasis), copied and frozen.
 	TaxBasis quotation.TaxBasis
+	// TaxRule is the GST rule the totals are worked out by (gsttax.Sales, injected by the app layer).
+	TaxRule quotation.TaxRule
 }
 
 // New constructs an Order in state quotation_approved. Sole entry point — an
@@ -198,7 +200,7 @@ func New(in NewInput) (*Order, error) {
 	if err := in.TaxBasis.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	totals, err := quotation.ComputeTotals(itemsCopy, in.TaxBasis)
+	totals, err := quotation.ComputeTotals(itemsCopy, in.TaxBasis, in.TaxRule)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}

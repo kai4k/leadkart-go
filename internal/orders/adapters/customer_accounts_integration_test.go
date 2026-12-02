@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -241,7 +242,7 @@ func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenant.ID, lead string,
 	o, err := order.New(order.NewInput{
 		NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
 		CustomerLeadID: quotation.CustomerLeadID(lead), ConfirmedItems: []quotation.LineItem{sampleLineItem()},
-		CreatedByMembershipID: actor, Now: nowUTC(),
+		CreatedByMembershipID: actor, Now: nowUTC(), TaxRule: gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(actor, nowUTC()))

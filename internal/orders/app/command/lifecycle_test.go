@@ -236,7 +236,8 @@ func TestCompensateOrderCancellation(t *testing.T) {
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1200,
 		}},
-		Totals:   quotation.Totals{SubtotalPaise: 90000, Tax: gsttax.Split{CGST: 5400, SGST: 5400}, GrandTotalPaise: 100800},
+		Totals:   quotation.Totals{SubtotalPaise: 90000, Tax: quotation.Tax{CGST: 5400, SGST: 5400}, GrandTotalPaise: 100800},
+		TaxRule:  gsttax.Sales{},
 		IssuedAt: now(), IssuedByMembershipID: actor,
 	})
 	require.NoError(t, err)

@@ -53,6 +53,7 @@ func sampleNewInput(t *testing.T) order.NewInput {
 		ConfirmedItems:        sampleItems(),
 		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
+		TaxRule:               gsttax.Sales{},
 	}
 }
 
@@ -66,7 +67,7 @@ func TestOrder_New_TaxesOnTheQuotationsBasis(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, in.TaxBasis, o.TaxBasis())
 	// 35.10 + IGST 0.35 = 35.45, rounded to ₹35 with a -0.45 round-off
-	want := quotation.Totals{SubtotalPaise: 3510, Tax: gsttax.Split{IGST: 35}, RoundOffPaise: -45, GrandTotalPaise: 3500}
+	want := quotation.Totals{SubtotalPaise: 3510, Tax: quotation.Tax{IGST: 35}, RoundOffPaise: -45, GrandTotalPaise: 3500}
 	require.Equal(t, want, o.Totals())
 	require.Equal(t, int64(35), o.TaxPaise())
 	require.Equal(t, int64(3500), o.GrandTotalPaise())
@@ -74,11 +75,16 @@ func TestOrder_New_TaxesOnTheQuotationsBasis(t *testing.T) {
 	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"}
 	o, err = order.New(in)
 	require.NoError(t, err)
-	require.Equal(t, gsttax.Split{CGST: 18, SGST: 18}, o.Totals().Tax)
+	require.Equal(t, quotation.Tax{CGST: 18, SGST: 18}, o.Totals().Tax)
 
 	in.TaxBasis = quotation.TaxBasis{CompanyState: "KA"}
 	_, err = order.New(in)
 	require.ErrorIs(t, err, order.ErrInvalid)
+
+	// the rule is injected by the app layer (the domain is free of common/gsttax): no rule, no order
+	in.TaxBasis, in.TaxRule = quotation.TaxBasis{}, nil
+	_, err = order.New(in)
+	require.ErrorIs(t, err, quotation.ErrNoTaxRule)
 }
 
 func TestOrder_New_ComputesTotals(t *testing.T) {

@@ -39,6 +39,13 @@ func sampleLineItem() quotation.LineItem {
 	}
 }
 
+// gstLine is ten units at salePaise with the given rate and HSN.
+func gstLine(salePaise int64, rateBps int32, hsn string) quotation.LineItem {
+	li := sampleLineItem()
+	li.UnitSalePaise, li.GstRateBps, li.HSN = salePaise, rateBps, hsn
+	return li
+}
+
 // TestQuotationRepository_RoundTrip pins JSONB revision survival through
 // Add → GetByID.
 func TestQuotationRepository_RoundTrip(t *testing.T) {
@@ -79,6 +86,7 @@ func newApprovedOrder(t *testing.T, repo *adapters.OrderRepository, tid tenant.I
 		ConfirmedItems:        []quotation.LineItem{sampleLineItem()},
 		CreatedByMembershipID: actor,
 		Now:                   nowUTC(),
+		TaxRule:               gsttax.Sales{},
 	})
 	require.NoError(t, err)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -139,7 +147,7 @@ func TestSalesGST_BasisAndHeadsRoundTrip(t *testing.T) {
 
 	o, err := order.New(order.NewInput{NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid,
 		ApprovedQuotationID: q.ID(), CustomerLeadID: q.CustomerLeadID(), ConfirmedItems: []quotation.LineItem{item},
-		CreatedByMembershipID: actor, Now: nowUTC(), TaxBasis: basis})
+		CreatedByMembershipID: actor, Now: nowUTC(), TaxBasis: basis, TaxRule: gsttax.Sales{}})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(ctx, o))
 	gotO, err := orders.GetByID(t.Context(), tid, o.ID())
@@ -198,15 +206,17 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 		}
 		built, berr := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-			ID:        invoice.ID(uuid.NewString()),
-			TenantID:  tid,
-			OrderID:   orderID,
-			Number:    num,
-			LineItems: []quotation.LineItem{sampleLineItem()},
-			// between states with a round-off line: every head and the place of supply round-trip
-			TaxBasis: quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
-			Totals: quotation.Totals{SubtotalPaise: 90010, Tax: gsttax.Split{IGST: 10801}, RoundOffPaise: -11,
+			ID:       invoice.ID(uuid.NewString()),
+			TenantID: tid,
+			OrderID:  orderID,
+			Number:   num,
+			// 10 x 90.01 = 900.10 between states at 12%: IGST 108.01, 1008.11 rounded to 1008 (-0.11);
+			// every head, the round-off, the place of supply and the per-HSN summary round-trip
+			LineItems: []quotation.LineItem{gstLine(9001, 1200, "30049099")},
+			TaxBasis:  quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
+			Totals: quotation.Totals{SubtotalPaise: 90010, Tax: quotation.Tax{IGST: 10801}, RoundOffPaise: -11,
 				GrandTotalPaise: 100800},
+			TaxRule:              gsttax.Sales{},
 			IssuedAt:             nowUTC(),
 			IssuedByMembershipID: actor,
 		})
@@ -225,6 +235,8 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	require.Equal(t, invoicenumber.KindInvoice, got.Number().Kind())
 	require.Equal(t, inv.Totals(), got.Totals(), "PUR-I26: the heads and the round-off are stored")
 	require.Equal(t, inv.TaxBasis(), got.TaxBasis(), "PUR-I26: the place of supply is stored")
+	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", GSTRateBps: 1200, TaxableValuePaise: 90010, IGSTPaise: 10801, TaxAmountPaise: 10801}},
+		got.TaxLines(), "the per-HSN summary is stored with its heads")
 
 	// Second invoice for the same order is rejected.
 	dupErr := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -233,8 +245,8 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 		dup, berr := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, Number: num,
-			LineItems: []quotation.LineItem{sampleLineItem()},
-			Totals:    quotation.Totals{SubtotalPaise: 1, GrandTotalPaise: 1}, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
+			LineItems: []quotation.LineItem{gstLine(1, 0, "3004")},
+			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
 		})
 		require.NoError(t, berr)
 		return repo.Add(ctx, dup)

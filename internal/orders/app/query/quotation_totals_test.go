@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -35,7 +36,7 @@ func TestQuotationView_CarriesTheOrdersTotals(t *testing.T) {
 	require.Equal(t, int64(2170), v.GrandTotalPaise)
 	require.Equal(t, query.TaxView{CompanyState: "29", PlaceOfSupply: "29", CGSTPaise: 85, SGSTPaise: 85}, v.Tax)
 	require.Equal(t, "30049099", v.Items[0].HSN)
-	tot, err := quotation.ComputeTotals(items, basis)
+	tot, err := quotation.ComputeTotals(items, basis, gsttax.Sales{})
 	require.NoError(t, err)
 	require.Equal(t, [3]int64{v.SubtotalPaise, v.TaxPaise, v.GrandTotalPaise}, [3]int64{tot.SubtotalPaise, tot.TaxPaise(), tot.GrandTotalPaise}, "the view and the order's rule agree")
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -52,6 +53,10 @@ type SupplyStatesReader interface {
 	SupplyStates(ctx context.Context, tenantID tenant.ID, leadID string) (company, customer string, err error)
 }
 
+// salesTax is the GST rule the sales documents are given: common/gsttax, the one rule of the buy and
+// the sell side (Orders' domain takes it by injection, PUR-I26).
+var salesTax quotation.TaxRule = gsttax.Sales{} //nolint:gochecknoglobals // a stateless rule value, never written
+
 // pricedRevision is a revision's priced lines and the basis they are taxed on.
 type pricedRevision struct {
 	items []quotation.LineItem
@@ -74,6 +79,10 @@ func priceRevision(
 	}
 	basis, err := quotation.NewTaxBasis(company, customer, p.Policy.Invoice.RoundOff == commercepolicy.RoundOffNearestRupee)
 	if err != nil {
+		return pricedRevision{}, err
+	}
+	// every line must be one the tax rule takes (a rate above the highest slab is refused here, 422)
+	if _, err := quotation.ComputeTotals(items, basis, salesTax); err != nil {
 		return pricedRevision{}, err
 	}
 	return pricedRevision{items: items, basis: basis}, nil
@@ -524,6 +533,7 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 			CustomerLeadID:        leadID,
 			ConfirmedItems:        items,
 			TaxBasis:              basis,
+			TaxRule:               salesTax,
 			CreatedByMembershipID: cmd.ApprovedByMembership,
 			Now:                   h.now().UTC(),
 		})

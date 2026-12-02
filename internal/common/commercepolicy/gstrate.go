@@ -19,6 +19,34 @@ const (
 	DateLayout = "2006-01-02"
 )
 
+// GST 2.0 (in force from 22 September 2025): goods are taxed at one of these rates, in basis points:
+// nil, 5%, 18% and the 40% demerit rate. A company's GST rate list may hold only these (the list is the
+// only source of a product's rate), and no document line is taxed above [MaxGSTRateBps].
+var gstSlabsBps = []int{0, 500, 1800, 4000}
+
+// MaxGSTRateBps is the highest GST rate (the 40% slab): the bound of every rate on a document line.
+const MaxGSTRateBps = 4000
+
+// GSTSlabsBps returns the GST 2.0 slabs (a copy), ascending.
+func GSTSlabsBps() []int { return slices.Clone(gstSlabsBps) }
+
+// IsGSTSlab reports whether rateBps is a GST 2.0 slab.
+func IsGSTSlab(rateBps int) bool { return slices.Contains(gstSlabsBps, rateBps) }
+
+// CodeNotAGSTSlab refuses a rate that is not a GST 2.0 slab.
+const CodeNotAGSTSlab = "not_a_gst_slab"
+
+// CheckGSTSlab is the rule a NEW or changed list entry meets on top of [CheckGSTRate]: its rate is a GST
+// 2.0 slab. Stored entries are not re-judged by it ([Validate] keeps the range check), so a policy stored
+// before the rule stays readable.
+func CheckGSTSlab(rateBps int) FieldErrors {
+	errs := FieldErrors{}
+	if !IsGSTSlab(rateBps) {
+		errs.add("rate_bps", CodeNotAGSTSlab)
+	}
+	return errs
+}
+
 // GSTRate is one entry of a company's GST rate list. The company confirms each
 // rate by name; LeadKart does not check a rate against the law. A rate is
 // deactivated, never deleted, because products and documents refer to it.

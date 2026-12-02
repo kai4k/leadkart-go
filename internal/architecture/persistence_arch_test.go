@@ -588,7 +588,6 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 		"humantext":      true, // the one rule for text people type that others read; pure rune checks
 		"parcel":         true, // the pack rules Orders and Dispatch must agree on; stdlib only
 		"commercepolicy": true, // the one company commerce policy value object + setting registry that companysettings, Orders and Inventory share (ADR 0070); stdlib + humantext + textlimit only
-		"gsttax":         true, // the one GST-by-head rule (per-head half-up, IGST vs CGST+SGST, rupee round-off) the buy and the sell side share (PUR-I26); pure arithmetic, stdlib only
 	}
 
 	type violation struct {
@@ -632,7 +631,7 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 		t.Logf("DOMAIN-PURITY VIOLATIONS — %d", len(violations))
 		t.Logf("Per ADR 0002 + 0047 + Vernon IDDD ch. 4: domain is pure Go.")
 		t.Logf("Allowed common/* leaves: errs, ids, slug, email, phone, pan,")
-		t.Logf("gst, postaladdress, druglicence, pagination, tenancy, humantext, parcel, textlimit, hsncode, expiry, commercepolicy, lifecycle, gsttax.")
+		t.Logf("gst, postaladdress, druglicence, pagination, tenancy, humantext, parcel, textlimit, hsncode, expiry, commercepolicy, lifecycle.")
 		for _, v := range violations {
 			t.Errorf("%s\n  imports: %s\n  why: %s", v.file, v.imp, v.reason)
 		}
