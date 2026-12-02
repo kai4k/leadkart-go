@@ -11,7 +11,6 @@ import (
 
 const (
 	periodLayout        = "2006-01"
-	flagOver24h         = "over_24h"
 	orderStateCancelled = "cancelled"
 	orderStateComplete  = "complete"
 	orderStateConfirmed = "confirmed"
@@ -460,13 +459,13 @@ func stockAlerts(clk clock, a homefacts.StockAlerts) *StockAlerts {
 		row := Row{ID: it.BatchID, Kind: it.Kind, Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber}}
 		switch it.Kind {
 		case homefacts.AlertBatchExpiring:
-			row.Flag, row.Subject.Days = new("expiring"), new(int64(it.Expiry.Sub(today).Hours()/24))
+			row.Flag, row.Subject.Days = new(flagExpiring), new(int64(it.Expiry.Sub(today).Hours()/24))
 		case homefacts.AlertBatchExpired:
-			row.Flag, row.Subject.Days = new("expired"), new(int64(today.Sub(it.Expiry).Hours()/24))
+			row.Flag, row.Subject.Days = new(flagExpired), new(int64(today.Sub(it.Expiry).Hours()/24))
 		case homefacts.AlertLowStock:
-			row.ID, row.Flag = it.ProductID, new("low")
+			row.ID, row.Flag = it.ProductID, new(flagLow)
 		case homefacts.AlertBatchHeld:
-			row.Flag = new("held")
+			row.Flag = new(flagHeld)
 		}
 		out.Items = append(out.Items, row)
 	}

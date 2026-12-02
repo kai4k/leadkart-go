@@ -158,10 +158,10 @@ var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resol
 	todayRemindersToSend: overdueRow,
 	todayLateDeliveries:  lateDeliveryRow,
 	todayBatchExpiring: func(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
-		return stockRow(kind, homefacts.AlertBatchExpiring, "expiring", clk, g)
+		return stockRow(kind, homefacts.AlertBatchExpiring, flagExpiring, clk, g)
 	},
 	todayBatchesHeld: func(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
-		return stockRow(kind, homefacts.AlertBatchHeld, "held", clk, g)
+		return stockRow(kind, homefacts.AlertBatchHeld, flagHeld, clk, g)
 	},
 	todayPermissions: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
 		return approvalKindRow(kind, "", g)
@@ -212,9 +212,9 @@ func chequeToDepositRow(kind string, clk clock, g gathered, nm resolved) (Row, b
 	}}
 	switch {
 	case f.StaleOn.Sub(clk.today) <= 7*24*time.Hour:
-		row.Flag = new("overdue")
+		row.Flag = new(flagOverdue)
 	case waited > 2:
-		row.Flag = new("late")
+		row.Flag = new(flagLate)
 	}
 	return row, true
 }
@@ -232,9 +232,9 @@ func chequeNoticeRow(kind string, clk clock, g gathered, nm resolved) (Row, bool
 	row := Row{ID: f.ChequeID, Kind: kind, Subject: Subject{Name: nm.lead(f.CustomerLeadID).Name, Ref: f.Number, Days: new(left), Items: new(c.NoticesDue)}}
 	switch {
 	case left < 0:
-		row.Flag = new("overdue")
+		row.Flag = new(flagOverdue)
 	case left <= 5:
-		row.Flag = new("late")
+		row.Flag = new(flagLate)
 	}
 	return row, true
 }
@@ -255,7 +255,7 @@ func followUpRow(kind string, clk clock, g gathered, _ resolved) (Row, bool) {
 	r := a.Rows[0]
 	row := Row{ID: r.ID, Kind: kind, Subject: Subject{Name: r.LeadName, Place: r.City, At: r.DueAt.In(clk.loc).Format(time.RFC3339), Items: new(a.DueToday)}}
 	if r.DueAt.Before(clk.started) {
-		row.Flag = new("late")
+		row.Flag = new(flagLate)
 	}
 	return row, true
 }
@@ -276,7 +276,7 @@ func overdueRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
 		return Row{}, false
 	}
 	r := rc.Oldest[0]
-	return Row{ID: r.InvoiceID, Kind: kind, Flag: new("overdue"), AmountPaise: new(rc.OverduePaise), Subject: Subject{
+	return Row{ID: r.InvoiceID, Kind: kind, Flag: new(flagOverdue), AmountPaise: new(rc.OverduePaise), Subject: Subject{
 		Name: nm.lead(r.CustomerLeadID).Name, Ref: r.InvoiceNumber, Days: new(daysOverdue(clk, r.DueOn)), Items: new(rc.OverdueInvoices),
 	}}, true
 }
@@ -287,7 +287,7 @@ func lateDeliveryRow(kind string, clk clock, g gathered, nm resolved) (Row, bool
 	}
 	c := g.dispatch.Road[0]
 	lead := nm.lead(c.CustomerLeadID)
-	return Row{ID: c.ID, Kind: kind, Flag: new("late"), Subject: Subject{
+	return Row{ID: c.ID, Kind: kind, Flag: new(flagLate), Subject: Subject{
 		Name: lead.Name, Place: lead.City, Days: new(lateDays(clk.started, c.ExpectedAt)), Items: new(g.dispatch.Late),
 	}}, true
 }
