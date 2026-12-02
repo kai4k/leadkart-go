@@ -127,6 +127,26 @@ func newE2EFixtureIdle(t *testing.T, now func() time.Time, cascade bool, grace, 
 // needs an interleaving the HTTP surface cannot produce by itself.
 func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace, idle time.Duration, wire func(w *identityWiring, pool *pgxpool.Pool)) e2eFixture {
 	t.Helper()
+	return newE2EFixtureClocks(t, now, nil, cascade, grace, idle, wire)
+}
+
+// newE2EFixtureOnBusinessClock wires Identity, Orders and Home on the one clock now, so a test about the
+// business calendar (which month is current, which is past, the Home's day-25 prompt) reads every
+// period from that clock and never from a literal month that the wall clock leaves behind.
+func newE2EFixtureOnBusinessClock(t *testing.T, now func() time.Time) e2eFixture {
+	t.Helper()
+	return newE2EFixtureClocks(t, now, now, false, 0, 0, nil)
+}
+
+// newE2EFixtureClocks is the one fixture builder: now is Identity's (and Platform's and CRM's) clock;
+// appsNow, when non-nil, is also Orders' and Home's (nil leaves them on the wall clock, as every
+// fixture before the business-clock one).
+func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bool, grace, idle time.Duration, wire func(w *identityWiring, pool *pgxpool.Pool)) e2eFixture {
+	t.Helper()
+	homeNow := appsNow
+	if homeNow == nil {
+		homeNow = time.Now
+	}
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.AppConfig{
 		JWT: config.JWTConfig{
@@ -158,9 +178,9 @@ func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
-	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
+	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, appsNow), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
 		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"))),
-		withHome(buildHomeApp(pool, time.Now)),
+		withHome(buildHomeApp(pool, homeNow)),
 		withPurchase(buildPurchaseApp(pool, time.Now)))))
 	t.Cleanup(srv.Close)
 	return e2eFixture{

@@ -18,12 +18,14 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -67,6 +69,19 @@ func one(member string, value int64, version int) ordersports.SetSalesTargetsReq
 	return ordersports.SetSalesTargetsRequest{Plans: []ordersports.SetSalesTargetPlan{{MembershipID: member, ValuePaise: &value, ExpectedVersion: version}}}
 }
 
+// businessMonth is the company's business month at now (the default business-day offset of a new
+// company), the month the server reads from the same clock: every period a test names comes from it.
+func businessMonth(now time.Time) targetplan.Period {
+	return targetplan.PeriodOf(expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes))
+}
+
+// monthOn is the business-calendar clock of a targets test: the given day of the current wall-clock
+// business month at 08:00 UTC, so the test reads like a calendar and never names a month that rots.
+func monthOn(day int) time.Time {
+	m := businessMonth(time.Now()).Start()
+	return time.Date(m.Year(), m.Month(), day, 8, 0, 0, 0, time.UTC)
+}
+
 func nodesByID(b ordersports.SalesTargetsResponse) map[string]ordersports.SalesTargetNodeDto {
 	out := map[string]ordersports.SalesTargetNodeDto{}
 	for _, n := range b.Nodes {
@@ -76,9 +91,10 @@ func nodesByID(b ordersports.SalesTargetsResponse) map[string]ordersports.SalesT
 }
 
 func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
-	now := time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
-	f := newE2EFixtureAt(t, func() time.Time { return now })
+	now := monthOn(15)
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
+	cur, prev := businessMonth(now).String(), businessMonth(now).Prev().String()
 	owner := f.registerAndLogin(t, "targets")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
 
@@ -95,10 +111,10 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 	managerTok := f.loginToken(t, manager.email, manager.password)
 	repTok := f.loginToken(t, rep.email, rep.password)
 
-	// the manager sets their rep's November target; the answer is the board of that month
-	status, board, body := c.put(managerTok, "2026-11", one(rep.membershipID, 650000, 0))
+	// the manager sets their rep's target for this month; the answer is the board of that month
+	status, board, body := c.put(managerTok, cur, one(rep.membershipID, 650000, 0))
 	// the board names the company's business month and day (the read's clock is the server's)
-	if status != http.StatusOK || board.Basis != "billed" || len(board.CurrentPeriod) != len("2026-11") || board.CurrentDay < 1 {
+	if status != http.StatusOK || board.Basis != "billed" || board.CurrentPeriod != cur || board.CurrentDay != 15 {
 		t.Fatalf("manager sets the rep's target: %d %s", status, body)
 	}
 	byID := nodesByID(board)
@@ -113,10 +129,10 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 	}
 
 	// never your own (403), never outside your team (404, as an unknown member)
-	if s, _, b := c.put(managerTok, "2026-11", one(manager.membershipID, 1, 0)); s != http.StatusForbidden {
+	if s, _, b := c.put(managerTok, cur, one(manager.membershipID, 1, 0)); s != http.StatusForbidden {
 		t.Errorf("own target: %d %s, want 403", s, b)
 	}
-	r := f.authedJSON(t, http.MethodPut, "/api/v1/sales-targets/2026-11", managerTok, one(peer.membershipID, 1, 0))
+	r := f.authedJSON(t, http.MethodPut, "/api/v1/sales-targets/"+cur, managerTok, one(peer.membershipID, 1, 0))
 	var refusal struct {
 		Error        string `json:"error"`
 		MembershipID string `json:"membership_id"`
@@ -125,12 +141,12 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 		t.Errorf("outside the team: %d %s, want 404 member_not_found naming the member", r.status, r.body)
 	}
 	// a rep holds no targets.manage
-	if s, _, b := c.put(repTok, "2026-11", one(rep.membershipID, 9, 0)); s != http.StatusForbidden {
+	if s, _, b := c.put(repTok, cur, one(rep.membershipID, 9, 0)); s != http.StatusForbidden {
 		t.Errorf("rep sets targets: %d %s, want 403", s, b)
 	}
 
 	// a stale version is a conflict that names the member, the month and the stored version
-	r = f.authedJSON(t, http.MethodPut, "/api/v1/sales-targets/2026-11", managerTok, one(rep.membershipID, 700000, 0))
+	r = f.authedJSON(t, http.MethodPut, "/api/v1/sales-targets/"+cur, managerTok, one(rep.membershipID, 700000, 0))
 	var conflict struct {
 		Error          string `json:"error"`
 		MembershipID   string `json:"membership_id"`
@@ -138,38 +154,38 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 		CurrentVersion int    `json:"current_version"`
 	}
 	if r.status != http.StatusConflict || json.Unmarshal(r.body, &conflict) != nil || conflict.Error != "target_version_conflict" ||
-		conflict.MembershipID != rep.membershipID || conflict.Period != "2026-11" || conflict.CurrentVersion != 1 {
+		conflict.MembershipID != rep.membershipID || conflict.Period != cur || conflict.CurrentVersion != 1 {
 		t.Errorf("stale version: %d %s", r.status, r.body)
 	}
 
 	// a past month is locked for a manager; the owner needs a reason (spaces are none)
-	if s, _, b := c.put(managerTok, "2026-10", one(rep.membershipID, 1, 0)); s != http.StatusUnprocessableEntity {
+	if s, _, b := c.put(managerTok, prev, one(rep.membershipID, 1, 0)); s != http.StatusUnprocessableEntity {
 		t.Errorf("past month, manager: %d %s, want 422 period_locked", s, b)
 	}
-	if s, _, b := c.put(owner.AccessToken, "2026-10", ordersports.SetSalesTargetsRequest{Reason: "   ", Plans: one(rep.membershipID, 1, 0).Plans}); s != http.StatusUnprocessableEntity {
+	if s, _, b := c.put(owner.AccessToken, prev, ordersports.SetSalesTargetsRequest{Reason: "   ", Plans: one(rep.membershipID, 1, 0).Plans}); s != http.StatusUnprocessableEntity {
 		t.Errorf("past month, owner without a reason: %d %s, want 422 reason_required", s, b)
 	}
-	if s, _, b := c.put(owner.AccessToken, "2026-10", ordersports.SetSalesTargetsRequest{Reason: "October correction", Plans: one(rep.membershipID, 500000, 0).Plans}); s != http.StatusOK {
+	if s, _, b := c.put(owner.AccessToken, prev, ordersports.SetSalesTargetsRequest{Reason: "last month's correction", Plans: one(rep.membershipID, 500000, 0).Plans}); s != http.StatusOK {
 		t.Errorf("past month, owner with a reason: %d %s, want 200", s, b)
 	}
 
 	// who sees what: the rep sees their own node only, the owner everyone, a range sums its months
-	if s, b := c.get(repTok, "?from=2026-11&to=2026-11"); s != http.StatusOK || len(b.Nodes) != 1 || b.Nodes[0].MembershipID != rep.membershipID || b.Nodes[0].CanSet {
+	if s, b := c.get(repTok, "?from="+cur+"&to="+cur); s != http.StatusOK || len(b.Nodes) != 1 || b.Nodes[0].MembershipID != rep.membershipID || b.Nodes[0].CanSet {
 		t.Errorf("rep's board: %d %+v", s, b.Nodes)
 	}
 	if _, b := c.get(managerTok, ""); b.MayEditPast {
 		t.Error("a manager may not reopen a past month")
 	}
-	if s, b := c.get(owner.AccessToken, "?from=2026-10&to=2026-11"); s != http.StatusOK || len(b.Nodes) < 3 || !b.MayEditPast {
+	if s, b := c.get(owner.AccessToken, "?from="+prev+"&to="+cur); s != http.StatusOK || len(b.Nodes) < 3 || !b.MayEditPast {
 		t.Errorf("owner's board: %d %+v", s, b.Nodes)
 	} else if n := nodesByID(b)[rep.membershipID]; n.TargetPaise == nil || *n.TargetPaise != 1150000 {
 		t.Errorf("a range adds its months: %+v", n)
 	}
 	// no range is the company's current month
-	if s, b := c.get(repTok, ""); s != http.StatusOK || b.From != "2026-11" || b.To != "2026-11" {
+	if s, b := c.get(repTok, ""); s != http.StatusOK || b.From != cur || b.To != cur {
 		t.Errorf("no range: %d %+v", s, b)
 	}
-	if s, _ := c.get(repTok, "?from=2026-11"); s != http.StatusBadRequest {
+	if s, _ := c.get(repTok, "?from="+cur); s != http.StatusBadRequest {
 		t.Errorf("half a range: %d, want 400", s)
 	}
 	if s, _ := c.get(repTok, "?from=2026-13&to=2026-14"); s != http.StatusBadRequest {
@@ -177,15 +193,15 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 	}
 
 	// clearing keeps the plan; the history keeps every version
-	if s, _, b := c.put(managerTok, "2026-11", ordersports.SetSalesTargetsRequest{Plans: []ordersports.SetSalesTargetPlan{{MembershipID: rep.membershipID, ExpectedVersion: 1}}}); s != http.StatusOK {
+	if s, _, b := c.put(managerTok, cur, ordersports.SetSalesTargetsRequest{Plans: []ordersports.SetSalesTargetPlan{{MembershipID: rep.membershipID, ExpectedVersion: 1}}}); s != http.StatusOK {
 		t.Fatalf("clear: %d %s", s, b)
 	}
-	hr := f.authedJSON(t, http.MethodGet, "/api/v1/sales-targets/"+rep.membershipID+"/2026-11/history", managerTok, nil)
+	hr := f.authedJSON(t, http.MethodGet, "/api/v1/sales-targets/"+rep.membershipID+"/"+cur+"/history", managerTok, nil)
 	var hist ordersports.SalesTargetHistoryResponse
 	if hr.status != http.StatusOK || json.Unmarshal(hr.body, &hist) != nil || len(hist.Versions) != 2 || hist.Versions[0].ValuePaise != nil || hist.Versions[1].ValuePaise == nil {
 		t.Errorf("history: %d %s", hr.status, hr.body)
 	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/sales-targets/"+peer.membershipID+"/2026-11/history", managerTok, nil); r.status != http.StatusNotFound {
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/sales-targets/"+peer.membershipID+"/"+cur+"/history", managerTok, nil); r.status != http.StatusNotFound {
 		t.Errorf("a member outside the scope: %d, want 404", r.status)
 	}
 }
@@ -195,9 +211,10 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 // nobody else: not the owner, not a manager above or beside them (404). The Administrator tier
 // sets anyone it outranks, never the owner; nobody sets their own.
 func TestE2E_SalesTargets_WhoMaySet_FollowsTheTreeAndTheRank(t *testing.T) {
-	now := time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
-	f := newE2EFixtureAt(t, func() time.Time { return now })
+	now := monthOn(15)
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
+	next := businessMonth(now).Next().String()
 	owner := f.registerAndLogin(t, "reach")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
 	p := permission.IdentityPermissions
@@ -239,13 +256,13 @@ func TestE2E_SalesTargets_WhoMaySet_FollowsTheTreeAndTheRank(t *testing.T) {
 		{"owner: the administrator", owner.AccessToken, admin.membershipID, http.StatusOK},
 		{"owner: themself", owner.AccessToken, owner.MembershipID, http.StatusForbidden},
 	} {
-		if s, _, b := c.put(tc.tok, "2026-12", one(tc.target, 100000, 0)); s != tc.want {
+		if s, _, b := c.put(tc.tok, next, one(tc.target, 100000, 0)); s != tc.want {
 			t.Errorf("%s: %d %s, want %d", tc.who, s, b, tc.want)
 		}
 	}
 
 	// the board shows the accounts holder every order (read_all) but offers only their report
-	_, board := c.get(accountsTok, "?from=2026-12&to=2026-12")
+	_, board := c.get(accountsTok, "?from="+next+"&to="+next)
 	for _, n := range board.Nodes {
 		if n.CanSet != (n.MembershipID == clerk.membershipID) {
 			t.Errorf("can_set of %s = %v", n.Name, n.CanSet)
@@ -256,9 +273,10 @@ func TestE2E_SalesTargets_WhoMaySet_FollowsTheTreeAndTheRank(t *testing.T) {
 // Review TGR-I2: a member who may set targets but not read orders gets the write committed and
 // answered 204, never the board the GET would refuse them.
 func TestE2E_SalesTargets_ASaveByACallerWhoCannotReadIsAnswered204(t *testing.T) {
-	now := time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
-	f := newE2EFixtureAt(t, func() time.Time { return now })
+	now := monthOn(15)
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
+	next := businessMonth(now).Next().String()
 	owner := f.registerAndLogin(t, "noread")
 	p := permission.IdentityPermissions
 	writer, tok := f.writerWith(t, owner, "writer", []string{}, []string{p.Orders.Orders.Read})
@@ -266,17 +284,21 @@ func TestE2E_SalesTargets_ASaveByACallerWhoCannotReadIsAnswered204(t *testing.T)
 	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	f.setManager(t, owner.AccessToken, rep.membershipID, writer.membershipID)
 
-	f.want204(t, "save without orders.orders.read", f.authedJSON(t, http.MethodPut, "/api/v1/sales-targets/2026-12", tok, one(rep.membershipID, 100000, 0)))
-	if _, b := c.get(owner.AccessToken, "?from=2026-12&to=2026-12"); nodesByID(b)[rep.membershipID].TargetPaise == nil {
+	f.want204(t, "save without orders.orders.read", f.authedJSON(t, http.MethodPut, "/api/v1/sales-targets/"+next, tok, one(rep.membershipID, 100000, 0)))
+	if _, b := c.get(owner.AccessToken, "?from="+next+"&to="+next); nodesByID(b)[rep.membershipID].TargetPaise == nil {
 		t.Error("the 204 save did not commit")
 	}
 }
 
 // Review TGR-I7: a quarter spread over its months is one save: all of the months or none.
 func TestE2E_SalesTargets_ASaveAcrossMonthsIsAllOrNone(t *testing.T) {
-	now := time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
-	f := newE2EFixtureAt(t, func() time.Time { return now })
+	now := monthOn(15)
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
+	// the quarter after next: three months ahead of the business month, and the one after it
+	m1 := businessMonth(now).Next().Next()
+	m2, m3 := m1.Next(), m1.Next().Next()
+	m4 := m3.Next()
 	owner := f.registerAndLogin(t, "spread")
 	rep := f.createMember(t, owner, "rep")
 	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
@@ -284,27 +306,27 @@ func TestE2E_SalesTargets_ASaveAcrossMonthsIsAllOrNone(t *testing.T) {
 	plan := func(period string, value int64, version int) ordersports.SetSalesTargetMonthPlan {
 		return ordersports.SetSalesTargetMonthPlan{Period: period, SetSalesTargetPlan: ordersports.SetSalesTargetPlan{MembershipID: rep.membershipID, ValuePaise: v(value), ExpectedVersion: version}}
 	}
-	// March is already set, so a spread that read it at version 0 is stale there
-	if s, _, b := c.put(owner.AccessToken, "2027-03", one(rep.membershipID, 1, 0)); s != http.StatusOK {
-		t.Fatalf("seed March: %d %s", s, b)
+	// the third month is already set, so a spread that read it at version 0 is stale there
+	if s, _, b := c.put(owner.AccessToken, m3.String(), one(rep.membershipID, 1, 0)); s != http.StatusOK {
+		t.Fatalf("seed the third month: %d %s", s, b)
 	}
-	stale := ordersports.SetSalesTargetMonthsRequest{Plans: []ordersports.SetSalesTargetMonthPlan{plan("2027-01", 300000, 0), plan("2027-02", 300000, 0), plan("2027-03", 300001, 0)}}
+	stale := ordersports.SetSalesTargetMonthsRequest{Plans: []ordersports.SetSalesTargetMonthPlan{plan(m1.String(), 300000, 0), plan(m2.String(), 300000, 0), plan(m3.String(), 300001, 0)}}
 	if s, _, b := c.putMonths(owner.AccessToken, stale); s != http.StatusConflict {
 		t.Fatalf("a stale month: %d %s, want 409", s, b)
 	}
-	if _, b := c.get(owner.AccessToken, "?from=2027-01&to=2027-02"); nodesByID(b)[rep.membershipID].TargetPaise != nil {
-		t.Fatalf("January and February were saved although March was refused: %+v", nodesByID(b)[rep.membershipID])
+	if _, b := c.get(owner.AccessToken, "?from="+m1.String()+"&to="+m2.String()); nodesByID(b)[rep.membershipID].TargetPaise != nil {
+		t.Fatalf("the first two months were saved although the third was refused: %+v", nodesByID(b)[rep.membershipID])
 	}
 	stale.Plans[2].ExpectedVersion = 1
 	s, board, b := c.putMonths(owner.AccessToken, stale)
-	if s != http.StatusOK || board.From != "2027-01" || board.To != "2027-03" {
+	if s != http.StatusOK || board.From != m1.String() || board.To != m3.String() {
 		t.Fatalf("the spread: %d %s", s, b)
 	}
 	if n := nodesByID(board)[rep.membershipID]; n.TargetPaise == nil || *n.TargetPaise != 900001 {
 		t.Errorf("the answer is the board of the months saved: %+v", n)
 	}
 	if s, _, b := c.putMonths(owner.AccessToken, ordersports.SetSalesTargetMonthsRequest{Plans: []ordersports.SetSalesTargetMonthPlan{
-		plan("2027-01", 1, 1), plan("2027-02", 1, 1), plan("2027-03", 1, 2), plan("2027-04", 1, 0),
+		plan(m1.String(), 1, 1), plan(m2.String(), 1, 1), plan(m3.String(), 1, 2), plan(m4.String(), 1, 0),
 	}}); s != http.StatusUnprocessableEntity {
 		t.Errorf("four months: %d %s, want 422 too_many_periods", s, b)
 	}
@@ -314,7 +336,7 @@ func TestE2E_SalesTargets_ASaveAcrossMonthsIsAllOrNone(t *testing.T) {
 // order for a customer assigned to the rep: the rep's achieved is the order, the owner's nothing.
 func TestE2E_SalesTargets_AnOrderIsCreditedToTheCustomersRep(t *testing.T) {
 	now := time.Now().UTC()
-	f := newE2EFixtureAt(t, func() time.Time { return now })
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
 	owner := f.registerAndLogin(t, "credit")
 	rep := f.createMember(t, owner, "rep")
@@ -346,9 +368,10 @@ func TestE2E_SalesTargets_AnOrderIsCreditedToTheCustomersRep(t *testing.T) {
 // Review TGR-I4: from day 25 the owner's Home counts the people a target is for who have none for
 // next month: the members who sell, never the owner, never a dispatcher, never a leaver.
 func TestE2E_SalesTargets_TheHomeCountsThePeopleWhoSell(t *testing.T) {
-	now := time.Date(2026, 11, 26, 8, 0, 0, 0, time.UTC)
-	f := newE2EFixtureAt(t, func() time.Time { return now })
+	now := monthOn(26)
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
+	next := businessMonth(now).Next().String()
 	owner := f.registerAndLogin(t, "toset")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
 	member := func(prefix, roleName string) createdMember {
@@ -396,18 +419,18 @@ func TestE2E_SalesTargets_TheHomeCountsThePeopleWhoSell(t *testing.T) {
 	if got := toSet(); got != 3 {
 		t.Errorf("targets to set = %d, want 3 (the manager and the two reps)", got)
 	}
-	if s, _, b := c.put(owner.AccessToken, "2026-12", one(rep.membershipID, 100000, 0)); s != http.StatusOK {
+	if s, _, b := c.put(owner.AccessToken, next, one(rep.membershipID, 100000, 0)); s != http.StatusOK {
 		t.Fatalf("set: %d %s", s, b)
 	}
-	if s, _, b := c.put(owner.AccessToken, "2026-12", one(manager.membershipID, 100000, 0)); s != http.StatusOK {
+	if s, _, b := c.put(owner.AccessToken, next, one(manager.membershipID, 100000, 0)); s != http.StatusOK {
 		t.Fatalf("set: %d %s", s, b)
 	}
 	if got := toSet(); got != 1 {
 		t.Errorf("targets to set = %d, want 1 once two of the three are set", got)
 	}
 
-	// the grid of December offers exactly the same people
-	_, board := c.get(owner.AccessToken, "?from=2026-12&to=2026-12")
+	// the grid of next month offers exactly the same people
+	_, board := c.get(owner.AccessToken, "?from="+next+"&to="+next)
 	settable := 0
 	for _, n := range board.Nodes {
 		if n.CanSet && n.Active {
