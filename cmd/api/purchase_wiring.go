@@ -63,8 +63,9 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
 	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
 	window := inventorysellability.NewResolver(policy, now)
-	// the receipt and bill tolerances are the company's commerce policy (PUR-M4), read from the same replica
-	limits := bridges.PurchaseTolerances{Policy: policy}
+	// the receipt and bill tolerances are the company's commerce policy (PUR-M4), read from Purchase's
+	// own replica of it (ADR 0070 D6, addendum G4)
+	limits := purchaseadapters.NewPolicyReplicaRepository(pool, tx)
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	stock := bridges.PurchaseStock{

@@ -126,9 +126,8 @@ type Tolerances struct {
 }
 
 // TolerancesReader reads the company's purchase tolerances from its commerce policy, through the
-// transaction on ctx when there is one. Purchase owns the question; the composition root binds it to
-// the event-fed policy replica (ADR 0070) the receipt's stock step already reads, so Purchase keeps
-// no second copy of the policy.
+// transaction on ctx when there is one: Purchase's own event-fed replica of the policy
+// (purchase.policy_replica, ADR 0070 D6 and its 2026-12-03 addendum G4); no module reads another's.
 type TolerancesReader interface {
 	PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (Tolerances, error)
 }

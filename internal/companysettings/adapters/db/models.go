@@ -1298,6 +1298,14 @@ type PurchaseMaterialMovement struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+// Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
+type PurchasePolicyReplica struct {
+	TenantID  pgtype.UUID
+	Version   int64
+	Policy    []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
 type PurchasePurchaseOrder struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
