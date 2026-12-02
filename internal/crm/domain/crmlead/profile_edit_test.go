@@ -38,14 +38,39 @@ func TestNewManual_NeedsAValidPincode(t *testing.T) {
 func TestNewManual_StoresTheNameAndPlaceTrimmed(t *testing.T) {
 	t.Parallel()
 	l, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{
-		ContactName: "  Mahesh Agarwal ", PhoneE164: "+919876543210", City: " Indore ", District: "Indore\t", State: " Madhya Pradesh", Pincode: "452001",
+		ContactName: "  Mahesh Agarwal ", PhoneE164: "+919876543210", City: " Indore ", District: "Indore\t", StateCode: " 23", Pincode: "452001",
 	}, ids.NewV7().String(), time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	p := l.Profile()
 	require.Equal(t, "Mahesh Agarwal", p.ContactName)
 	require.Equal(t, "Indore", p.City)
 	require.Equal(t, "Indore", p.District)
-	require.Equal(t, "Madhya Pradesh", p.State)
+	require.Equal(t, "23", p.StateCode)
+}
+
+// GOR-I1: a lead's state is a code from the one list; a name, a misspelling or a retired code is
+// refused on its field, and an edit can clear it.
+func TestProfile_StateIsACurrentGSTStateCode(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"Maharashtra", "Maharastra", "MH", "7", "28", "25", "99"} {
+		_, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{
+			ContactName: "Pune Medicos", PhoneE164: "+919876543210", StateCode: bad, Pincode: "411001",
+		}, ids.NewV7().String(), time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC))
+		require.ErrorIs(t, err, crmlead.ErrStateCodeInvalid, "state %q", bad)
+		require.ErrorIs(t, err, crmlead.ErrInvalid)
+	}
+	l, now := handLead(t)
+	editor := ids.NewV7().String()
+	changed, err := l.UpdateProfile(crmlead.ProfilePatch{StateCode: ptr("27")}, editor, now.Add(time.Hour))
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "27", l.Profile().StateCode)
+	_, err = l.UpdateProfile(crmlead.ProfilePatch{StateCode: ptr("Maharashtra")}, editor, now.Add(2*time.Hour))
+	require.ErrorIs(t, err, crmlead.ErrStateCodeInvalid)
+	changed, err = l.UpdateProfile(crmlead.ProfilePatch{StateCode: ptr("")}, editor, now.Add(3*time.Hour))
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Empty(t, l.Profile().StateCode)
 }
 
 func TestUpdateProfile_ChangesOnlyWhatIsSentAndStampsWho(t *testing.T) {

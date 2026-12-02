@@ -60,6 +60,7 @@ func TestWriteQuotationResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 		ID: quotation.ID(id), TenantID: tenant.ID(tid), CustomerLeadID: quotation.CustomerLeadID(lead),
 		InitialItems:          []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Description: "d", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100, GstRateBps: 500}},
 		CreatedByMembershipID: "0190a000-0000-7000-8000-0000000000aa", Now: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC),
+		TaxBasis: quotationtest.Within,
 	})
 	if err != nil {
 		t.Fatalf("quotation.New: %v", err)

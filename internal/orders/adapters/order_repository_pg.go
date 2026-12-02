@@ -223,6 +223,7 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 		SellerMembershipID:    pgconv.PgUUID(seller),
 		CompanyStateCode:      o.TaxBasis().CompanyState,
 		PlaceOfSupply:         o.TaxBasis().PlaceOfSupply,
+		RoundOffRule:          o.TaxBasis().RoundOff,
 		CgstPaise:             o.Totals().Tax.CGST,
 		SgstPaise:             o.Totals().Tax.SGST,
 		IgstPaise:             o.Totals().Tax.IGST,
@@ -230,11 +231,10 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 	}, nil
 }
 
-// salesTax rebuilds a stored document's basis and totals. The round-off rule is not stored on the
-// order or the invoice (only its result is): it mattered once, when the totals were worked out.
-func salesTax(companyState, placeOfSupply string, subtotal, cgst, sgst, igst, roundOff, grand int64) (quotation.TaxBasis, quotation.Totals) {
-	return quotation.TaxBasis{CompanyState: companyState, PlaceOfSupply: placeOfSupply, RoundOff: roundOff != 0},
-		quotation.Totals{SubtotalPaise: subtotal, Tax: quotation.Tax{CGST: cgst, SGST: sgst, IGST: igst}, RoundOffPaise: roundOff, GrandTotalPaise: grand}
+// salesTax rebuilds a stored document's basis and totals. The basis is stored whole (both states and
+// the round-off rule the document was made under, GOR-M16), never inferred from its figures.
+func salesTax(basis quotation.TaxBasis, subtotal, cgst, sgst, igst, roundOff, grand int64) (quotation.TaxBasis, quotation.Totals) {
+	return basis, quotation.Totals{SubtotalPaise: subtotal, Tax: quotation.Tax{CGST: cgst, SGST: sgst, IGST: igst}, RoundOffPaise: roundOff, GrandTotalPaise: grand}
 }
 
 func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
@@ -308,7 +308,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 	if err != nil {
 		return nil, err
 	}
-	basis, totals := salesTax(row.CompanyStateCode, row.PlaceOfSupply, row.SubtotalPaise,
+	basis, totals := salesTax(quotation.TaxBasis{CompanyState: row.CompanyStateCode, PlaceOfSupply: row.PlaceOfSupply, RoundOff: row.RoundOffRule}, row.SubtotalPaise,
 		row.CgstPaise, row.SgstPaise, row.IgstPaise, row.RoundOffPaise, row.GrandTotalPaise)
 	return order.UnmarshalFromDB(order.Snapshot{
 		TaxBasis:              basis,

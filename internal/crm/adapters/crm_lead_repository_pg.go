@@ -412,7 +412,7 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		PhoneE164:               p.PhoneE164,
 		City:                    p.City,
 		District:                p.District,
-		State:                   p.State,
+		StateCode:               pgconv.ZeroToNil(p.StateCode),
 		Pincode:                 p.Pincode,
 		BusinessType:            p.BusinessType.String(),
 		MedicineSystem:          p.MedicineSystem.String(),
@@ -464,7 +464,7 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		PhoneE164:                    p.PhoneE164,
 		City:                         p.City,
 		District:                     p.District,
-		State:                        p.State,
+		StateCode:                    pgconv.ZeroToNil(p.StateCode),
 		Pincode:                      p.Pincode,
 		BusinessType:                 p.BusinessType.String(),
 		MedicineSystem:               p.MedicineSystem.String(),
@@ -500,6 +500,14 @@ func drainLeadEvents(ctx context.Context, tx pgx.Tx, l *crmlead.CrmLead) error {
 	return writeOutboxEvents(ctx, tx, tid, mapped)
 }
 
+// deref is a nullable text column as the domain holds it: "" for NULL.
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 // rowToLead hydrates the aggregate from the sqlc row.
 func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 	extra := crmlead.ExtraProfile{}
@@ -528,7 +536,7 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 			PhoneE164:      row.PhoneE164,
 			City:           row.City,
 			District:       row.District,
-			State:          row.State,
+			StateCode:      deref(row.StateCode),
 			Pincode:        row.Pincode,
 			BusinessType:   crmlead.BusinessType(row.BusinessType),
 			MedicineSystem: crmlead.MedicineSystem(row.MedicineSystem),

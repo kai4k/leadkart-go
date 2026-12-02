@@ -31,8 +31,9 @@ var (
 	ErrNotQuarantined = errors.New("purchase: the units are not in quarantine")
 	// ErrBatchNotFound — the batch to send back does not exist (404 batch_not_found).
 	ErrBatchNotFound = errors.New("purchase: batch not found")
-	// ErrCompanyStateUnknown — the company has no GSTIN, so its state is unknown (422 company_state_unknown).
-	ErrCompanyStateUnknown = errors.New("purchase: the company's state is unknown (set the company GSTIN)")
+	// ErrCompanyGSTINMissing — the company has no GSTIN, so its state is unknown and no tax head can be
+	// chosen (422 company_gstin_missing, the code Orders answers for the same company, GOR-I2).
+	ErrCompanyGSTINMissing = errors.New("purchase: the company has no GSTIN (record it to know its state)")
 	// ErrSupplierInactive — an inactive supplier takes no new document (422 supplier_inactive).
 	ErrSupplierInactive = errors.New("purchase: supplier is inactive")
 	// ErrWrongSupplier — the document names another supplier than the one it refers to (422 supplier_mismatch).

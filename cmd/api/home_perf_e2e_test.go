@@ -76,7 +76,8 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		          timestamptz '2025-05-01', timestamptz '2025-05-01'
 		   FROM perf_products p CROSS JOIN generate_series(1, 5) k`,
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
-		                                confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id)
+		                                confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id,
+		                                company_state_code, place_of_supply, round_off_rule)
 		     SELECT gen_random_uuid(), $1::uuid, gen_random_uuid(), l.id, s.state,
 		            (SELECT jsonb_agg(jsonb_build_object('product_id', pr.id, 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 500, 'hsn', '3004'))
 		               FROM generate_series(1, 5) k JOIN perf_products pr ON pr.rn = 1 + ((g * k) % 300)),
@@ -84,7 +85,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		            CASE WHEN s.rank >= 3 THEN c.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN c.at + interval '2 hours' END,
 		            CASE WHEN s.rank >= 5 THEN c.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN c.at + interval '1 day' END,
 		            CASE WHEN s.rank >= 7 THEN c.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN c.at + interval '3 days' END,
-		            CASE WHEN s.state = 'cancelled' THEN c.at + interval '1 hour' END, c.at, $2::uuid, $2::uuid
+		            CASE WHEN s.state = 'cancelled' THEN c.at + interval '1 hour' END, c.at, $2::uuid, $2::uuid, '29', '29', false
 		     FROM generate_series(1, 20000) g
 		     CROSS JOIN LATERAL (SELECT now() - (20000 - g) * interval '21 minutes' AS at) c
 		     CROSS JOIN LATERAL (SELECT CASE
@@ -94,9 +95,10 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		     CROSS JOIN LATERAL (SELECT st.state, CASE st.state WHEN 'quotation_approved' THEN 1 WHEN 'token_paid' THEN 2 WHEN 'confirmed' THEN 3
 		            WHEN 'packed' THEN 4 WHEN 'invoiced' THEN 5 WHEN 'dispatched' THEN 6 WHEN 'complete' THEN 8 ELSE 0 END AS rank) s
 		     JOIN perf_leads l ON l.rn = 1 + (g % 2000)`,
-		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on)
+		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on,
+		                              company_state_code, place_of_supply, round_off_rule)
 		   SELECT gen_random_uuid(), $1::uuid, x.id, 'invoice', '2025-26', row_number() OVER (ORDER BY x.created_at), 'INV/' || row_number() OVER (ORDER BY x.created_at),
-		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid, 30, x.invoiced_at::date + 30
+		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid, 30, x.invoiced_at::date + 30, '29', '29', false
 		   FROM orders.orders x
 		   WHERE x.tenant_id = $1::uuid AND x.state IN ('complete', 'invoiced', 'dispatched')`,
 		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity, created_by_membership_id)

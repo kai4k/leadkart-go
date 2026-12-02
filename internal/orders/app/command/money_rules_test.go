@@ -39,7 +39,7 @@ func seedOrderRow(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID)
 		ConfirmedItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100, GstRateBps: 0,
 		}},
-		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{},
+		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 	})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(t.Context(), o))
@@ -57,7 +57,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0, HSN: "3004",
 		}},
-		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{},
+		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 		IssuedAt: now(), IssuedByMembershipID: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)

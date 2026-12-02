@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 // seedInvoiceGraph persists the order + invoice the credit-note FK chain
@@ -45,6 +46,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		CreatedByMembershipID: actor,
 		Now:                   nowUTC(),
 		TaxRule:               gsttax.Sales{},
+		TaxBasis:              quotationtest.Within,
 	})
 	require.NoError(t, err)
 

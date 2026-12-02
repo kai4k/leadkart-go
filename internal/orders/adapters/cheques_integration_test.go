@@ -29,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -267,7 +268,7 @@ func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
 	require.NoError(t, err)
 	second, err := order.New(order.NewInput{NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid,
 		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(first.CustomerLeadID().String()),
-		ConfirmedItems: []quotation.LineItem{sampleLineItem()}, CreatedByMembershipID: actor, Now: nowUTC(), TaxRule: gsttax.Sales{}})
+		ConfirmedItems: []quotation.LineItem{sampleLineItem()}, CreatedByMembershipID: actor, Now: nowUTC(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(ctx, second))
 	today := expiry.BusinessDay(time.Now(), 330)

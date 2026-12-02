@@ -239,14 +239,16 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
-		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id)
+		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id,
+		                            company_state_code, place_of_supply, round_off_rule)
 		 SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, s.state,
 		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 500, 'hsn', '30049099')),
 		        (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000), g,
 		        CASE WHEN s.rank >= 3 THEN a.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN a.at + interval '2 hours' END,
 		        CASE WHEN s.rank >= 5 THEN a.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN a.at + interval '1 day' END,
 		        CASE WHEN s.rank >= 7 THEN a.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN a.at + interval '3 days' END,
-		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid
+		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid,
+		        '29', '29', false
 		 FROM (SELECT $1::uuid AS id, $2::int AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
 		 CROSS JOIN LATERAL generate_series(1, c.n) g
 		 CROSS JOIN LATERAL (SELECT timestamptz '2026-01-01' + g * interval '40 minutes' AS at) a
@@ -256,8 +258,10 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		        WHEN g % 100 < 98 THEN 'invoiced' ELSE 'dispatched' END AS state) st
 		 CROSS JOIN LATERAL (SELECT st.state, CASE st.state WHEN 'quotation_approved' THEN 1 WHEN 'token_paid' THEN 2 WHEN 'confirmed' THEN 3
 		        WHEN 'packed' THEN 4 WHEN 'invoiced' THEN 5 WHEN 'dispatched' THEN 6 WHEN 'complete' THEN 8 ELSE 0 END AS rank) s`,
-		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on)
-		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid, 30, o.invoiced_at::date + 30
+		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on,
+		                              company_state_code, place_of_supply, round_off_rule)
+		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid, 30, o.invoiced_at::date + 30,
+		        '29', '29', false
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state IN ('complete', 'invoiced', 'dispatched')`,
 		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity, created_by_membership_id)

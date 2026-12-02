@@ -25,10 +25,11 @@ func TestE2E_OrdersCustomerNamesNumbersAndSearch(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "ordernames")
 	tok := owner.AccessToken
+	f.gstRegister(t, owner.TenantID)
 
 	newLead := func(name, phone string) string {
 		t.Helper()
-		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, crmports.CreateLeadRequest{ContactName: name, PhoneE164: phone, Pincode: "452001"})
+		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, crmports.CreateLeadRequest{ContactName: name, PhoneE164: phone, Pincode: "452001", StateCode: "23"})
 		var c crmports.CreateLeadResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 			t.Fatalf("create lead %q: %d %s", name, r.status, r.body)

@@ -30,12 +30,11 @@ type jsonLineItem struct {
 	DiscountBps    int32  `json:"discount_bps"`
 	UnitSalePaise  int64  `json:"unit_sale_paise"`
 	GstRateBps     int32  `json:"gst_rate_bps"`
-	HSN            string `json:"hsn,omitempty"`
+	HSN            string `json:"hsn"`
 	RateOverridden bool   `json:"rate_overridden,omitempty"`
 }
 
-// jsonTaxBasis is a revision's place of supply (PUR-I26). A revision stored before it was kept has
-// none: a supply within the state, no round-off.
+// jsonTaxBasis is a revision's company state, place of supply and round-off rule (PUR-I26, GOR-I1).
 type jsonTaxBasis struct {
 	CompanyState  string `json:"company_state_code"`
 	PlaceOfSupply string `json:"place_of_supply"`

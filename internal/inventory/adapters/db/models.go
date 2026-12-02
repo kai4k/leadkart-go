@@ -179,7 +179,6 @@ type CrmCrmLead struct {
 	PhoneE164               string
 	City                    string
 	District                string
-	State                   string
 	Pincode                 string
 	BusinessType            string
 	MedicineSystem          string
@@ -205,6 +204,8 @@ type CrmCrmLead struct {
 	ProfileUpdatedAt             pgtype.Timestamptz
 	ProfileUpdatedByMembershipID pgtype.UUID
 	ContactNameKey               *string
+	// The customer's state as a GST state code (common/gststate.Current); NULL = not recorded. The place of supply of its quotations (GOR-I1).
+	StateCode *string
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -824,6 +825,7 @@ type OrdersInvoice struct {
 	CompanyStateCode string
 	// GST state code the invoice was taxed for, copied from its order; IGST when it differs from company_state_code, else CGST + SGST.
 	PlaceOfSupply string
+	RoundOffRule  bool
 	CgstPaise     int64
 	SgstPaise     int64
 	IgstPaise     int64
@@ -879,8 +881,10 @@ type OrdersOrder struct {
 	CreditOverrideReason         *string
 	CreditOverrideAt             pgtype.Timestamptz
 	CompanyStateCode             string
-	// GST state code of the customer (the lead's state, else the company's), frozen from the approved quotation revision; '' when neither is known.
+	// GST state code of the customer (the state recorded on the lead), frozen from the approved quotation revision; never inferred.
 	PlaceOfSupply string
+	// Whether the company rounded the document total to the rupee (invoice.round_off = nearest_rupee) when the revision was made.
+	RoundOffRule  bool
 	CgstPaise     int64
 	SgstPaise     int64
 	IgstPaise     int64

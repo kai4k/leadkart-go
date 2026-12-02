@@ -28,3 +28,30 @@ func TestMapPricing_AProductWithoutAnHSNNamesItsLine(t *testing.T) {
 	require.Equal(t, "product_hsn_missing", body.Error)
 	require.Equal(t, map[string][]string{"items[2].product_id": {"product_hsn_missing"}}, body.Errors)
 }
+
+// GOR-I1, GOR-I2: a customer without a recorded state is 422 customer_state_missing on
+// customer_lead_id; a company without a GSTIN is 422 company_gstin_missing. Neither is a bare 422
+// validation_failed, and neither is answered as a supply within the state.
+func TestMapPricing_TheSupplyStatesAreNamed(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err    error
+		code   string
+		fields map[string][]string
+	}{
+		"customer state": {fmt.Errorf("orders create_quotation: %w", quotation.ErrCustomerStateMissing), "customer_state_missing",
+			map[string][]string{"customer_lead_id": {"customer_state_missing"}}},
+		"company gstin": {fmt.Errorf("orders revise_quotation: %w", quotation.ErrCompanyGSTINMissing), "company_gstin_missing", nil},
+	} {
+		w := httptest.NewRecorder()
+		require.True(t, mapPricing(w, tc.err), name)
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, name)
+		var body struct {
+			Error  string              `json:"error"`
+			Errors map[string][]string `json:"errors"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), name)
+		require.Equal(t, tc.code, body.Error, name)
+		require.Equal(t, tc.fields, body.Errors, name)
+	}
+}

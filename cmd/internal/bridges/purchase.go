@@ -162,7 +162,7 @@ type PurchaseCompany struct {
 
 var _ purchasecommand.CompanyStateResolver = PurchaseCompany{}
 
-// StateCode answers the company's GST state code, or ErrCompanyStateUnknown when it has no GSTIN.
+// StateCode answers the company's GST state code, or ErrCompanyGSTINMissing when it has no GSTIN.
 func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (string, error) {
 	t, err := b.Tenants.GetByID(ctx, tenantID)
 	if err != nil {
@@ -170,7 +170,7 @@ func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (str
 	}
 	g := t.Statutory().GST()
 	if g.IsZero() {
-		return "", purchasecommand.ErrCompanyStateUnknown
+		return "", purchasecommand.ErrCompanyGSTINMissing
 	}
 	return fmt.Sprintf("%02d", g.StateCode()), nil
 }

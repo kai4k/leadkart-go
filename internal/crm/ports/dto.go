@@ -22,7 +22,8 @@ type LeadDto struct {
 	PhoneE164               string         `json:"phone_e164"`
 	City                    string         `json:"city,omitzero"`
 	District                string         `json:"district,omitzero"`
-	State                   string         `json:"state,omitzero"`
+	StateCode               string         `json:"state_code,omitzero"` // GST state code (GOR-I1)
+	State                   string         `json:"state,omitzero"`      // its name, from the one list
 	Pincode                 string         `json:"pincode,omitzero"`
 	BusinessType            string         `json:"business_type,omitzero"`
 	MedicineSystem          string         `json:"medicine_system,omitzero"`
@@ -67,7 +68,7 @@ type CreateLeadRequest struct {
 	PhoneE164            string `json:"phone_e164"`
 	City                 string `json:"city,omitzero"`
 	District             string `json:"district,omitzero"`
-	State                string `json:"state,omitzero"`
+	StateCode            string `json:"state_code,omitzero"` // a GST state code from the one list
 	Pincode              string `json:"pincode"`
 	BusinessType         string `json:"business_type,omitzero"`
 	MedicineSystem       string `json:"medicine_system,omitzero"`
@@ -86,7 +87,7 @@ type UpdateLeadRequest struct {
 	PhoneE164      *string `json:"phone_e164"`
 	City           *string `json:"city"`
 	District       *string `json:"district"`
-	State          *string `json:"state"`
+	StateCode      *string `json:"state_code"` // a GST state code from the one list; "" clears it
 	Pincode        *string `json:"pincode"`
 	BusinessType   *string `json:"business_type"`
 	MedicineSystem *string `json:"medicine_system"`
@@ -304,6 +305,7 @@ const (
 	errCodeDuplicatePhone        = "duplicate_phone"
 	errCodePhoneInvalid          = "phone_invalid"
 	errCodePincodeInvalid        = "pincode_invalid"
+	errCodeStateCodeInvalid      = "state_code_invalid"
 	errCodeContactNameRequired   = "contact_name_required"
 	errCodeBusinessTypeInvalid   = "business_type_invalid"
 	errCodeMedicineSystemInvalid = "medicine_system_invalid"

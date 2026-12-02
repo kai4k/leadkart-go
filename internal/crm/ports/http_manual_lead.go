@@ -64,7 +64,7 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid,
 			Profile: crmlead.Profile{
 				ContactName: req.ContactName, PhoneE164: strings.TrimSpace(req.PhoneE164),
-				City: req.City, District: req.District, State: req.State, Pincode: strings.TrimSpace(req.Pincode),
+				City: req.City, District: req.District, StateCode: req.StateCode, Pincode: strings.TrimSpace(req.Pincode),
 				BusinessType: crmlead.BusinessType(req.BusinessType), MedicineSystem: crmlead.MedicineSystem(req.MedicineSystem),
 			},
 			CreatedByMembershipID: c.MembershipID,
@@ -135,7 +135,7 @@ func handleUpdateLead(log *slog.Logger, a app.Application) http.Handler {
 func (q UpdateLeadRequest) patch() crmlead.ProfilePatch {
 	p := crmlead.ProfilePatch{
 		ContactName: q.ContactName, PhoneE164: q.PhoneE164, City: q.City, District: q.District,
-		State: q.State, Pincode: q.Pincode,
+		StateCode: q.StateCode, Pincode: q.Pincode,
 	}
 	if q.PhoneE164 != nil {
 		trimmed := strings.TrimSpace(*q.PhoneE164)
@@ -188,6 +188,8 @@ func profileErrorCode(err error) string {
 		return errCodePhoneInvalid
 	case errors.Is(err, crmlead.ErrPincodeInvalid):
 		return errCodePincodeInvalid
+	case errors.Is(err, crmlead.ErrStateCodeInvalid):
+		return errCodeStateCodeInvalid
 	case errors.Is(err, crmlead.ErrBusinessTypeInvalid):
 		return errCodeBusinessTypeInvalid
 	case errors.Is(err, crmlead.ErrMedicineSystemInvalid):

@@ -375,11 +375,12 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		if !requireQuotationInScope(w, log, r, a, tid, id, "revise quotation") {
+		lead, ok := quotationCustomerInScope(w, log, r, a, tid, id, "revise quotation")
+		if !ok {
 			return
 		}
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
-			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor, CreditTermsDays: req.CreditTermsDays,
+			TenantID: tid, QuotationID: id, CustomerLeadID: lead, Items: items, Note: req.Note, RevisedByMembership: actor, CreditTermsDays: req.CreditTermsDays,
 			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
 			CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})

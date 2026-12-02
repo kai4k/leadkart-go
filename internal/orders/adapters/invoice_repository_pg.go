@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // InvoiceRepository is the pgx/sqlc-backed [invoice.Repository]. Append-only.
@@ -172,6 +173,7 @@ func insertInvoiceParams(inv *invoice.Invoice) (db.InsertInvoiceParams, error) {
 		DueOn:                pgconv.PgDate(inv.DueOn()),
 		CompanyStateCode:     inv.TaxBasis().CompanyState,
 		PlaceOfSupply:        inv.TaxBasis().PlaceOfSupply,
+		RoundOffRule:         inv.TaxBasis().RoundOff,
 		CgstPaise:            inv.Totals().Tax.CGST,
 		SgstPaise:            inv.Totals().Tax.SGST,
 		IgstPaise:            inv.Totals().Tax.IGST,
@@ -192,7 +194,7 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: rebuild invoice number: %w", err)
 	}
-	basis, totals := salesTax(row.CompanyStateCode, row.PlaceOfSupply, row.SubtotalPaise,
+	basis, totals := salesTax(quotation.TaxBasis{CompanyState: row.CompanyStateCode, PlaceOfSupply: row.PlaceOfSupply, RoundOff: row.RoundOffRule}, row.SubtotalPaise,
 		row.CgstPaise, row.SgstPaise, row.IgstPaise, row.RoundOffPaise, row.GrandTotalPaise)
 	return invoice.UnmarshalFromDB(invoice.Snapshot{
 		TaxBasis:             basis,

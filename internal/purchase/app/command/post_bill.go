@@ -74,7 +74,7 @@ func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts
 	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
 }
 
-// Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, ErrCompanyStateUnknown,
+// Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, ErrCompanyGSTINMissing,
 // goodsreceipt.ErrNotFound, ErrWrongSupplier, goodsreceipt.ErrOverBilled, bill.ErrInvalid, bill.ErrDuplicate.
 func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostBillResult, error) {
 	if err := requireTenant("post bill", cmd.TenantID); err != nil {

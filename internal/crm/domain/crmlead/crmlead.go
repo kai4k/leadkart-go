@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -135,9 +136,12 @@ var pincodePattern = regexp.MustCompile(pincodeRegex)
 type Profile struct {
 	ContactName    string
 	PhoneE164      string
-	City           string
-	District       string
-	State          string
+	City     string
+	District string
+	// StateCode is the customer's state as a GST state code, one of common/gststate.Current ("27"
+	// for Maharashtra); "" when not recorded. The sales documents take their place of supply from it,
+	// so it is a picked code, never typed text (GOR-I1).
+	StateCode      string
 	Pincode        string
 	BusinessType   BusinessType   // "" | "PCD" | "ThirdParty"
 	MedicineSystem MedicineSystem // "" | "Allopathic" | "Ayurvedic"
@@ -342,7 +346,7 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 		PhoneE164:      s.MobileE164,
 		City:           s.City,
 		District:       s.District,
-		State:          s.State,
+		StateCode:      stateCodeOf(s.State),
 		Pincode:        s.PinCode,
 		BusinessType:   bizType,
 		MedicineSystem: medSystem,
@@ -765,8 +769,18 @@ func (p Profile) trimmed() Profile {
 	p.ContactName = strings.TrimSpace(p.ContactName)
 	p.City = strings.TrimSpace(p.City)
 	p.District = strings.TrimSpace(p.District)
-	p.State = strings.TrimSpace(p.State)
+	p.StateCode = strings.TrimSpace(p.StateCode)
 	return p
+}
+
+// stateCodeOf is the GST state code of a state the Platform lead form names as text: an exact match
+// of a current state's code, alpha code or name (gststate.Resolve), else "" (not recorded: the lead
+// cannot be quoted until someone picks its state). No guess.
+func stateCodeOf(typed string) string {
+	if s, ok := gststate.Resolve(typed); ok {
+		return s.GSTCode
+	}
+	return ""
 }
 
 func validateProfile(p Profile) error {
@@ -790,6 +804,9 @@ func validateProfile(p Profile) error {
 		// DB-backed Reader interface). So the exact regex is replicated
 		// crmlead-locally; both must stay in lockstep with BRD §A-B.1.
 		return fmt.Errorf("%w: %w: pincode %q must match %s", ErrInvalid, ErrPincodeInvalid, p.Pincode, pincodeRegex)
+	}
+	if p.StateCode != "" && !gststate.IsCurrentCode(p.StateCode) {
+		return fmt.Errorf("%w: %w: state_code %q is not the GST code of a current state or union territory", ErrInvalid, ErrStateCodeInvalid, p.StateCode)
 	}
 	if !p.BusinessType.IsValid() {
 		return fmt.Errorf("%w: %w: business_type %q not in {PCD, ThirdParty}", ErrInvalid, ErrBusinessTypeInvalid, p.BusinessType)

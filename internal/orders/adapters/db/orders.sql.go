@@ -19,7 +19,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -57,6 +57,7 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.CreditOverrideAt,
 		&i.CompanyStateCode,
 		&i.PlaceOfSupply,
+		&i.RoundOffRule,
 		&i.CgstPaise,
 		&i.SgstPaise,
 		&i.IgstPaise,
@@ -73,7 +74,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE
@@ -114,6 +115,7 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.CreditOverrideAt,
 		&i.CompanyStateCode,
 		&i.PlaceOfSupply,
+		&i.RoundOffRule,
 		&i.CgstPaise,
 		&i.SgstPaise,
 		&i.IgstPaise,
@@ -130,7 +132,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -182,6 +184,7 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.CreditOverrideAt,
 			&i.CompanyStateCode,
 			&i.PlaceOfSupply,
+			&i.RoundOffRule,
 			&i.CgstPaise,
 			&i.SgstPaise,
 			&i.IgstPaise,
@@ -206,7 +209,7 @@ INSERT INTO orders.orders (
     confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
     completed_at, cancelled_at, cancellation_reason,
     created_at, created_by_membership_id, number_seq, seller_membership_id,
-    company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
+    company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
@@ -214,7 +217,7 @@ INSERT INTO orders.orders (
     $12, $13, $14, $15, $16,
     $17, $18, $19,
     $20, $21, $22, $23,
-    $24, $25, $26, $27, $28, $29
+    $24, $25, $26, $27, $28, $29, $30
 )
 `
 
@@ -244,6 +247,7 @@ type InsertOrderParams struct {
 	SellerMembershipID    pgtype.UUID
 	CompanyStateCode      string
 	PlaceOfSupply         string
+	RoundOffRule          bool
 	CgstPaise             int64
 	SgstPaise             int64
 	IgstPaise             int64
@@ -278,6 +282,7 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 		arg.SellerMembershipID,
 		arg.CompanyStateCode,
 		arg.PlaceOfSupply,
+		arg.RoundOffRule,
 		arg.CgstPaise,
 		arg.SgstPaise,
 		arg.IgstPaise,
@@ -333,7 +338,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -413,6 +418,7 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.CreditOverrideAt,
 			&i.CompanyStateCode,
 			&i.PlaceOfSupply,
+			&i.RoundOffRule,
 			&i.CgstPaise,
 			&i.SgstPaise,
 			&i.IgstPaise,

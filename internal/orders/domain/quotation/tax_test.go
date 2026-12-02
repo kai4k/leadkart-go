@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 // rule is the GST rule the app layer injects: the buy side's common/gsttax.
@@ -35,14 +36,6 @@ func TestComputeTotals(t *testing.T) {
 			quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27"},
 			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{IGST: 357}, GrandTotalPaise: 4886},
 		},
-		"unknown company state is a supply within the state": {
-			quotation.TaxBasis{PlaceOfSupply: "27"},
-			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{CGST: 178, SGST: 178}, GrandTotalPaise: 4885},
-		},
-		"nothing known: within the state": {
-			quotation.TaxBasis{},
-			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{CGST: 178, SGST: 178}, GrandTotalPaise: 4885},
-		},
 		"rounded to the rupee": {
 			quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
 			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{IGST: 357}, RoundOffPaise: 14, GrandTotalPaise: 4900},
@@ -62,16 +55,18 @@ func TestComputeTotals(t *testing.T) {
 func TestComputeTotals_RefusesARateTheTaxRuleDoesNotKnowAndNeedsTheRule(t *testing.T) {
 	t.Parallel()
 	for _, rate := range []int32{4001, 1200, 2800} {
-		_, err := quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: rate}}, quotation.TaxBasis{}, rule)
+		_, err := quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: rate}}, quotationtest.Within, rule)
 		require.ErrorIs(t, err, quotation.ErrInvalid, "rate %d", rate)
 	}
-	_, err := quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: 4000}}, quotation.TaxBasis{}, rule)
+	_, err := quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: 4000}}, quotationtest.Within, rule)
 	require.NoError(t, err, "GST 2.0's 40% slab")
-	_, err = quotation.ComputeTotals(nil, quotation.TaxBasis{}, nil)
+	_, err = quotation.ComputeTotals(nil, quotationtest.Within, nil)
 	require.ErrorIs(t, err, quotation.ErrNoTaxRule)
 }
 
-// The place of supply is the customer's state; a lead that names none is taxed where the company is.
+// GOR-I1, GOR-I2: the place of supply is the customer's recorded state and the company's state is its
+// GSTIN's; neither is ever inferred. A company without a GSTIN, or a customer without a state, is
+// refused by name, and no totals are worked out on such a basis.
 func TestNewTaxBasis(t *testing.T) {
 	t.Parallel()
 	b, err := quotation.NewTaxBasis("29", "27", true)
@@ -79,18 +74,26 @@ func TestNewTaxBasis(t *testing.T) {
 	require.Equal(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}, b)
 	require.True(t, b.Interstate())
 
-	b, err = quotation.NewTaxBasis("29", "", false)
+	b, err = quotation.NewTaxBasis("29", "29", false)
 	require.NoError(t, err)
-	require.Equal(t, "29", b.PlaceOfSupply, "no customer state: the company's own")
 	require.False(t, b.Interstate())
 
-	b, err = quotation.NewTaxBasis("", "27", false)
-	require.NoError(t, err)
-	require.Equal(t, quotation.TaxBasis{PlaceOfSupply: "27"}, b)
-	require.False(t, b.Interstate(), "a company without a GSTIN has no state to compare")
+	_, err = quotation.NewTaxBasis("29", "", false)
+	require.ErrorIs(t, err, quotation.ErrCustomerStateMissing, "no customer state: never the company's own")
+	require.ErrorIs(t, err, quotation.ErrInvalid)
+	_, err = quotation.NewTaxBasis("", "27", false)
+	require.ErrorIs(t, err, quotation.ErrCompanyGSTINMissing, "no GSTIN: no GST")
+	_, err = quotation.NewTaxBasis("", "", false)
+	require.ErrorIs(t, err, quotation.ErrCompanyGSTINMissing)
 
-	for _, bad := range [][2]string{{"2", "29"}, {"29", "KA"}, {"AB", ""}} {
+	for _, bad := range [][2]string{{"2", "29"}, {"29", "KA"}, {"AB", "29"}} {
 		_, err := quotation.NewTaxBasis(bad[0], bad[1], false)
 		require.ErrorIs(t, err, quotation.ErrInvalid, bad)
+	}
+
+	items := []quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: 500}}
+	for _, basis := range []quotation.TaxBasis{{PlaceOfSupply: "27"}, {CompanyState: "29"}, {}} {
+		_, err := quotation.ComputeTotals(items, basis, rule)
+		require.ErrorIs(t, err, quotation.ErrInvalid, "%+v", basis)
 	}
 }

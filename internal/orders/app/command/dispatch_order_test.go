@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 // seedOrderAt persists an order walked to the given state (packed, invoiced or cancelled).
@@ -25,7 +26,7 @@ func seedOrderAt(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, ac
 			ProductID: uuid.NewString(), SKU: "SKU-1", Quantity: 10,
 			UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 500, HSN: "30049099",
 		}},
-		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{},
+		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(actor, now()))

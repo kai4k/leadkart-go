@@ -4,9 +4,11 @@
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 
-// PUR-I26 end to end on the wired stack: the quotation is taxed between the company's state (its
-// GSTIN) and the customer lead's (the state typed on the lead), each line carries its HSN, and the
-// order copies the quotation's place of supply and figures by head.
+// PUR-I26, GOR-I1, GOR-I2 end to end on the wired stack: the quotation is taxed between the company's
+// state (its GSTIN) and the customer lead's (the GST state code picked on the lead), each line carries
+// its HSN, and the order copies the quotation's place of supply and figures by head. A lead whose state
+// is not recorded, or a misspelt state, is never taxed as a supply within the state; a company without
+// a GSTIN charges no GST.
 
 package main
 
@@ -23,22 +25,35 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "salesgst")
 	tok := owner.AccessToken
-	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+owner.TenantID+"/statutory", tok,
-		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
-		t.Fatalf("company statutory: %d %s", x.status, x.body)
-	}
-	newLead := func(name, phone, state string) string {
+	newLead := func(name, phone, stateCode string) string {
 		t.Helper()
-		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, crmports.CreateLeadRequest{ContactName: name, PhoneE164: phone, Pincode: "411001", State: state})
+		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, crmports.CreateLeadRequest{ContactName: name, PhoneE164: phone, Pincode: "411001", StateCode: stateCode})
 		var c crmports.CreateLeadResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 			t.Fatalf("create lead %q: %d %s", name, r.status, r.body)
 		}
 		return c.ID
 	}
+	post := func(lead string) httpResp {
+		t.Helper()
+		return f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, tok)})
+	}
+	refused := func(r httpResp, code, field string) {
+		t.Helper()
+		var er struct {
+			Error  string              `json:"error"`
+			Errors map[string][]string `json:"errors"`
+		}
+		if r.status != http.StatusUnprocessableEntity || json.Unmarshal(r.body, &er) != nil || er.Error != code {
+			t.Fatalf("quote: %d %s, want 422 %s", r.status, r.body, code)
+		}
+		if field != "" && (len(er.Errors[field]) != 1 || er.Errors[field][0] != code) {
+			t.Fatalf("quote: errors %v, want %s: [%s]", er.Errors, field, code)
+		}
+	}
 	quote := func(lead string) ordersports.QuotationDto {
 		t.Helper()
-		r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, tok)})
+		r := post(lead)
 		var c ordersports.CreateQuotationResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 			t.Fatalf("create quotation: %d %s", r.status, r.body)
@@ -51,29 +66,51 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 		return q
 	}
 
-	// a Pune chemist: Maharashtra (27) from Karnataka (29) is IGST; 10 x ₹90 at 18%
-	pune := quote(newLead("Pune Medicos", "+919800000021", "Maharashtra"))
-	if pune.PlaceOfSupply != "27" || pune.CompanyStateCode != "29" {
-		t.Fatalf("place of supply %q from %q, want 27 from 29", pune.PlaceOfSupply, pune.CompanyStateCode)
-	}
-	if pune.IGSTPaise != 16200 || pune.CGSTPaise != 0 || pune.SGSTPaise != 0 || pune.TaxPaise != 16200 || pune.GrandTotalPaise != 106200 {
-		t.Errorf("between states: igst %d cgst %d sgst %d tax %d grand %d, want IGST 16200 only, grand 106200",
-			pune.IGSTPaise, pune.CGSTPaise, pune.SGSTPaise, pune.TaxPaise, pune.GrandTotalPaise)
-	}
-	if len(pune.Items) != 1 || pune.Items[0].HSN != "30049099" {
-		t.Errorf("line HSN %+v, want the product master's 30049099", pune.Items)
+	// GOR-I2: before the company records its GSTIN, nothing is quoted with GST
+	pune := newLead("Pune Medicos", "+919800000021", "27")
+	refused(post(pune), "company_gstin_missing", "")
+	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+owner.TenantID+"/statutory", tok,
+		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
+		t.Fatalf("company statutory: %d %s", x.status, x.body)
 	}
 
-	// a Bengaluru chemist typed as "KA", and one with no state: both within Karnataka
-	for _, lead := range []string{newLead("Blr Pharma", "+919800000022", "KA"), newLead("No State Stores", "+919800000023", "")} {
-		q := quote(lead)
-		if q.PlaceOfSupply != "29" || q.CGSTPaise != 8100 || q.SGSTPaise != 8100 || q.IGSTPaise != 0 {
-			t.Errorf("within the state: pos %q cgst %d sgst %d igst %d, want 29 and 8100 + 8100", q.PlaceOfSupply, q.CGSTPaise, q.SGSTPaise, q.IGSTPaise)
-		}
+	// a Pune chemist: Maharashtra (27) from Karnataka (29) is IGST; 10 x ₹90 at 18%
+	q := quote(pune)
+	if q.PlaceOfSupply != "27" || q.CompanyStateCode != "29" {
+		t.Fatalf("place of supply %q from %q, want 27 from 29", q.PlaceOfSupply, q.CompanyStateCode)
+	}
+	if q.IGSTPaise != 16200 || q.CGSTPaise != 0 || q.SGSTPaise != 0 || q.TaxPaise != 16200 || q.GrandTotalPaise != 106200 {
+		t.Errorf("between states: igst %d cgst %d sgst %d tax %d grand %d, want IGST 16200 only, grand 106200",
+			q.IGSTPaise, q.CGSTPaise, q.SGSTPaise, q.TaxPaise, q.GrandTotalPaise)
+	}
+	if len(q.Items) != 1 || q.Items[0].HSN != "30049099" {
+		t.Errorf("line HSN %+v, want the product master's 30049099", q.Items)
+	}
+
+	// a Bengaluru chemist (29): within Karnataka
+	if w := quote(newLead("Blr Pharma", "+919800000022", "29")); w.PlaceOfSupply != "29" || w.CGSTPaise != 8100 || w.SGSTPaise != 8100 || w.IGSTPaise != 0 {
+		t.Errorf("within the state: pos %q cgst %d sgst %d igst %d, want 29 and 8100 + 8100", w.PlaceOfSupply, w.CGSTPaise, w.SGSTPaise, w.IGSTPaise)
+	}
+
+	// GOR-I1: a lead with no state is refused on customer_lead_id, never taxed where the company is
+	noState := newLead("No State Stores", "+919800000023", "")
+	refused(post(noState), "customer_state_missing", "customer_lead_id")
+	// a misspelt state is no state: the lead refuses it on its field and nothing is guessed
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, map[string]any{
+		"contact_name": "Typo Traders", "phone_e164": "+919800000024", "pincode": "411001", "state_code": "Maharastra",
+	}); r.status != http.StatusUnprocessableEntity || decodeErrorCode(t, r.body) != "state_code_invalid" {
+		t.Fatalf("misspelt state: %d %s, want 422 state_code_invalid", r.status, r.body)
+	}
+	// once the state is picked, the same lead quotes
+	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/crm/leads/"+noState, tok, map[string]any{"state_code": "27"}); r.status != http.StatusOK {
+		t.Fatalf("pick the state: %d %s", r.status, r.body)
+	}
+	if got := quote(noState); got.PlaceOfSupply != "27" || got.IGSTPaise != 16200 {
+		t.Errorf("after the state is picked: pos %q igst %d, want 27 and IGST 16200", got.PlaceOfSupply, got.IGSTPaise)
 	}
 
 	// the order copies the quotation's basis and heads
-	a := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations/"+pune.ID+"/approve", tok, nil)
+	a := f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations/"+q.ID+"/approve", tok, nil)
 	var ap ordersports.ApproveQuotationResponse
 	if a.status != http.StatusOK || json.Unmarshal(a.body, &ap) != nil {
 		t.Fatalf("approve: %d %s", a.status, a.body)
@@ -82,7 +119,7 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+ap.OrderID, tok, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &o) != nil {
 		t.Fatalf("get order: %d %s", r.status, r.body)
 	}
-	if o.SalesTaxDto != pune.SalesTaxDto || o.GrandTotalPaise != pune.GrandTotalPaise || o.Items[0].HSN != "30049099" {
-		t.Errorf("order tax %+v grand %d, want the quotation's %+v grand %d", o.SalesTaxDto, o.GrandTotalPaise, pune.SalesTaxDto, pune.GrandTotalPaise)
+	if o.SalesTaxDto != q.SalesTaxDto || o.GrandTotalPaise != q.GrandTotalPaise || o.Items[0].HSN != "30049099" {
+		t.Errorf("order tax %+v grand %d, want the quotation's %+v grand %d", o.SalesTaxDto, o.GrandTotalPaise, q.SalesTaxDto, q.GrandTotalPaise)
 	}
 }

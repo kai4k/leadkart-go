@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 func sampleLineItem() quotation.LineItem {
@@ -61,6 +62,7 @@ func TestQuotationRepository_RoundTrip(t *testing.T) {
 		InitialNote:           "first quote",
 		CreatedByMembershipID: actor,
 		Now:                   nowUTC(),
+		TaxBasis:              quotationtest.Within,
 	})
 	require.NoError(t, err)
 
@@ -88,6 +90,7 @@ func newApprovedOrder(t *testing.T, repo *adapters.OrderRepository, tid tenant.I
 		CreatedByMembershipID: actor,
 		Now:                   nowUTC(),
 		TaxRule:               gsttax.Sales{},
+		TaxBasis:              quotationtest.Within,
 	})
 	require.NoError(t, err)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -247,7 +250,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, Number: num,
 			LineItems: []quotation.LineItem{gstLine(1, 0, "3004")},
-			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
+			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
 		})
 		require.NoError(t, berr)
 		return repo.Add(ctx, dup)
