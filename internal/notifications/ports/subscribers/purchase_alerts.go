@@ -67,7 +67,7 @@ func (h *PurchaseAlertSubscriber) HandleOrderOverdue(ctx context.Context, evt *p
 		Category:     notification.CategoryPurchaseOrderOverdue,
 		Title:        fmt.Sprintf("%s (%s) is %d days late", evt.Number, evt.SupplierName, evt.DaysLate),
 		Body:         fmt.Sprintf("The goods were expected on %s.", evt.ExpectedOn.UTC().Format(alertDateLayout)),
-		SourceModule: "purchase", SourceEntityType: "purchase_order_overdue",
+		SourceModule: "purchase", SourceEntityType: SourcePurchaseOrderOverdue,
 		SourceEntityID: fmt.Sprintf("%s:%s", evt.OrderID, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
 		DeepLink:       "/purchase/orders/" + evt.OrderID.String(),
 	})
@@ -87,7 +87,7 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 	return h.notify(ctx, tid, people, command.CreateNotificationCommand{
 		Category: notification.CategoryPurchaseBillDue, Title: title,
 		Body:         fmt.Sprintf("Rs %d.%02d is still owed.", evt.OutstandingPaise/100, evt.OutstandingPaise%100),
-		SourceModule: "purchase", SourceEntityType: "purchase_bill_due",
+		SourceModule: "purchase", SourceEntityType: SourcePurchaseBillDue,
 		SourceEntityID: fmt.Sprintf("%s:%s", evt.BillID, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
 		DeepLink:       "/purchase/bills/" + evt.BillID.String(),
 	})

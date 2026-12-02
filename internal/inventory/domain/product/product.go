@@ -163,8 +163,6 @@ type Product struct {
 	events                   []Event
 }
 
-// validateUUID enforces the H6 reviewer rule: every domain ID must parse as a
-// UUID at AGGREGATE-CONSTRUCTION time, not later at the adapter boundary.
 // checkGSTRate is the one rate rule: a GST 2.0 slab (0, 5, 18 or 40%). Pre-launch no product carries a
 // rate from before GST 2.0, so the retired 12% and 28% are refused like any other rate.
 func checkGSTRate(rateBps int) error {
@@ -174,6 +172,8 @@ func checkGSTRate(rateBps int) error {
 	return nil
 }
 
+// validateUUID enforces the H6 reviewer rule: every domain ID must parse as a
+// UUID at AGGREGATE-CONSTRUCTION time, not later at the adapter boundary.
 func validateUUID(name, val string) error {
 	val = strings.TrimSpace(val)
 	if val == "" {

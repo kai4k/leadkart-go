@@ -268,28 +268,30 @@ func (q *Queries) InsertBill(ctx context.Context, arg InsertBillParams) error {
 	return err
 }
 
-const insertBillReceipt = `-- name: InsertBillReceipt :exec
+const insertBillReceipts = `-- name: InsertBillReceipts :exec
 INSERT INTO purchase.bill_receipts (tenant_id, goods_receipt_id, bill_id, created_at, created_by_membership_id)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, grn, $2, $3, $4
+FROM   unnest($5::uuid[]) AS grn
 ON CONFLICT DO NOTHING
 `
 
-type InsertBillReceiptParams struct {
+type InsertBillReceiptsParams struct {
 	TenantID              pgtype.UUID
-	GoodsReceiptID        pgtype.UUID
 	BillID                pgtype.UUID
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	GrnIds                []pgtype.UUID
 }
 
-// One receipt a bill covers, written in the bill's transaction (migration 20261130080004).
-func (q *Queries) InsertBillReceipt(ctx context.Context, arg InsertBillReceiptParams) error {
-	_, err := q.db.Exec(ctx, insertBillReceipt,
+// The receipts a bill covers, written in the bill's transaction in one statement (migration
+// 20261130080004; GOR-M10): one row per distinct receipt id.
+func (q *Queries) InsertBillReceipts(ctx context.Context, arg InsertBillReceiptsParams) error {
+	_, err := q.db.Exec(ctx, insertBillReceipts,
 		arg.TenantID,
-		arg.GoodsReceiptID,
 		arg.BillID,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
+		arg.GrnIds,
 	)
 	return err
 }

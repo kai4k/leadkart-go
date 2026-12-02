@@ -98,10 +98,12 @@ FROM   purchase.bills b
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
 AND    b.outstanding_paise > 0;
 
--- name: InsertBillReceipt :exec
--- One receipt a bill covers, written in the bill's transaction (migration 20261130080004).
+-- name: InsertBillReceipts :exec
+-- The receipts a bill covers, written in the bill's transaction in one statement (migration
+-- 20261130080004; GOR-M10): one row per distinct receipt id.
 INSERT INTO purchase.bill_receipts (tenant_id, goods_receipt_id, bill_id, created_at, created_by_membership_id)
-VALUES ($1, $2, $3, $4, $5)
+SELECT sqlc.arg('tenant_id'), grn, sqlc.arg('bill_id'), sqlc.arg('created_at'), sqlc.arg('created_by_membership_id')
+FROM   unnest(sqlc.arg('grn_ids')::uuid[]) AS grn
 ON CONFLICT DO NOTHING;
 
 -- name: BillsOfReceipt :many

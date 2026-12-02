@@ -20,12 +20,9 @@ const HandlerMemberHandover = "notifications.subscribers.MemberHandover"
 // The source-entity types of the digests: one per kind of recipient, so the dedup window that keeps a
 // redelivery to one notice never merges two different digests to the same person (the team lead is both
 // "the work went elsewhere" and "the new approver", and may receive the work too).
+// The types themselves are in sources.go with every other source type.
 const (
-	sourceHandoverAdmin     = "member_handover_admin"
-	sourceHandoverLead      = "member_handover_lead"
-	sourceHandoverApprover  = "member_handover_approver"
-	sourceHandoverReport    = "member_handover_report"
-	sourceHandoverReceiver  = "member_handover_receiver_" // + the kind: leads, tasks
+	sourceHandoverReceiver  = "member_handover_receiver_" // + the kind: leads, tasks (SourceHandoverReceiverLeads, ...Tasks)
 	handoverDeepLinkTeam    = "/settings/users"
 	handoverDeepLinkLeads   = "/leads"
 	handoverDeepLinkTasks   = "/tasks"
@@ -91,7 +88,7 @@ func handoverNotices(evt *identityevents.MemberHandoverCompletedV1) []handoverNo
 			out = append(out, handoverNotice{to.String(), source, title, body, link})
 		}
 	}
-	add(evt.RequestedBy, sourceHandoverAdmin, who+"'s work is handed over", handoverAdminBody(evt), handoverDeepLinkTeam)
+	add(evt.RequestedBy, SourceHandoverAdmin, who+"'s work is handed over", handoverAdminBody(evt), handoverDeepLinkTeam)
 	for _, w := range evt.Work {
 		if w.Assigned > 0 {
 			were := "were"
@@ -104,7 +101,7 @@ func handoverNotices(evt *identityevents.MemberHandoverCompletedV1) []handoverNo
 	}
 	left, away := handoverWork(evt)
 	if away != "" || left != "" {
-		add(evt.LeadMembershipID, sourceHandoverLead, who+"'s work", joinWords(away, left)+".", handoverDeepLinkLeads)
+		add(evt.LeadMembershipID, SourceHandoverLead, who+"'s work", joinWords(away, left)+".", handoverDeepLinkLeads)
 	}
 	moved := min(evt.RequestsToNewManager, evt.RequestsWaiting)
 	kept := evt.RequestsWaiting - moved
@@ -113,14 +110,14 @@ func handoverNotices(evt *identityevents.MemberHandoverCompletedV1) []handoverNo
 	}
 	approve := func(to uuid.UUID, n int) {
 		if n > 0 {
-			add(to, sourceHandoverApprover, "You approve what waited on "+who,
+			add(to, SourceHandoverApprover, "You approve what waited on "+who,
 				fmt.Sprintf("%s that waited on %s now wait for you.", count(n, "permission requests"), who), handoverDeepLinkRequest)
 		}
 	}
 	approve(evt.ReportsTo, moved)
 	approve(evt.LeadMembershipID, kept)
 	for _, report := range evt.MovedReports {
-		add(report, sourceHandoverReport, "You have a new manager", who+" left the company. Your reporting line moved.", handoverDeepLinkTeam)
+		add(report, SourceHandoverReport, "You have a new manager", who+" left the company. Your reporting line moved.", handoverDeepLinkTeam)
 	}
 	return out
 }

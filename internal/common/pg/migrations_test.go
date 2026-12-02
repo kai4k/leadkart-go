@@ -567,6 +567,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"orders.target_plan_history": {"SELECT", "INSERT"},
 		// the packing-material ledger is append-only: a correction is a new row (purchase)
 		"purchase.material_movements": {"SELECT", "INSERT"},
+		"purchase.bill_receipts":      {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
@@ -948,7 +949,8 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	for _, name := range []string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
 		"20261130060002_purchase_grants.sql",
 		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
-		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql"} {
+		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
+		"20261203010005_purchase_bill_receipts_write_once.sql"} {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)
