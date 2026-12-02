@@ -117,7 +117,7 @@ func TestCreatePurchaseOrderHandler_StampsLinesFromTheMasters(t *testing.T) {
 	require.Equal(t, "3004", l1.HSN)
 	l2, _ := po.Line(2)
 	require.Equal(t, "Carton 10x10", l2.Description)
-	require.Equal(t, 1200, l2.GSTRateBps)
+	require.Equal(t, 1800, l2.GSTRateBps)
 
 	// the numbers run on
 	out2, err := create.Handle(t.Context(), command.CreatePurchaseOrderCommand{TenantID: w.tenantID, Actor: w.actor, POHeader: command.POHeader{

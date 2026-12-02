@@ -38,7 +38,7 @@ func TestE2E_DrugSchedule_TheCompanyOwnsTheClassListAndTheModeRules(t *testing.T
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "drugsched")
 	tok := reg.AccessToken
-	rate := e2eRate(t, f, tok, 1200)
+	rate := e2eRate(t, f, tok, 500)
 	defaults := commercepolicy.Default().DrugSchedule.Classes
 
 	list := csClassList(t, f, tok)

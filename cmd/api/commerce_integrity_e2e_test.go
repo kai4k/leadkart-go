@@ -198,7 +198,7 @@ func invProductWithBatch(t *testing.T, f e2eFixture, tok, sku string) (productID
 	t.Helper()
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/inventory/products", tok, invports.CreateProductRequest{
 		SKU: sku, Name: "Product " + sku, DosageForm: "tablet", PackSize: "10x10", HSNCode: "30049099",
-		GSTRateID: e2eRate(t, f, tok, 1200),
+		GSTRateID: e2eRate(t, f, tok, 500),
 	})
 	if resp.status != http.StatusCreated {
 		t.Fatalf("create product: status %d body %s", resp.status, resp.body)

@@ -62,8 +62,8 @@ func (r purchaseRig) heldBill(t *testing.T, enteredBy string) (grn, bill string)
 	}
 	grn, _ = out["id"].(string)
 	rate := int64(5400)
-	// 10 x 54.00 = 540.00, IGST 12% = 64.80 (supplier 27, company 29)
-	total := int64(54000 + 6480)
+	// 10 x 54.00 = 540.00, IGST 5% = 27.00 (supplier 27, company 29)
+	total := int64(54000 + 2700)
 	b := r.as(t, enteredBy, http.MethodPost, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "HELD-1",
 		BillDate: time.Now().UTC().Format(time.DateOnly), InvoiceTotalPaise: &total,
 		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 10, RatePaise: &rate}}})
@@ -142,7 +142,7 @@ func TestE2E_Purchase_WriterWithoutReadAnswers204(t *testing.T) {
 func TestE2E_Purchase_CrossTenantIsNotFound(t *testing.T) {
 	a := newPurchaseRig(t)
 	grn, bill := a.heldBill(t, a.tok)
-	st, out := a.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton X"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1200)})
+	st, out := a.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton X"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1800)})
 	if st != http.StatusCreated {
 		t.Fatalf("material: %d %v", st, out)
 	}

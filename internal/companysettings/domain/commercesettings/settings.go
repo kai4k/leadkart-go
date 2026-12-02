@@ -237,6 +237,13 @@ type AddGSTRateInput struct {
 	Now         time.Time
 }
 
+// mergeSlabErr adds the GST 2.0 slab refusal of rateBps to errs (a product's rate comes only from this list).
+func mergeSlabErr(errs commercepolicy.FieldErrors, rateBps int) {
+	for field, codes := range commercepolicy.CheckGSTSlab(rateBps) {
+		errs[field] = append(errs[field], codes...)
+	}
+}
+
 // AddGSTRate adds a confirmed, active rate. The same rate under the same label
 // (case-insensitive) is refused as a duplicate; reactivate instead.
 func (s *Settings) AddGSTRate(in AddGSTRateInput) error {
@@ -244,6 +251,7 @@ func (s *Settings) AddGSTRate(in AddGSTRateInput) error {
 		return fmt.Errorf("%w: gst rate id not a valid uuid", ErrInvalid)
 	}
 	errs := commercepolicy.CheckGSTRate(in.RateBps, in.Label, in.ConfirmedBy)
+	mergeSlabErr(errs, in.RateBps)
 	if code := confirmedOnCode(in.ConfirmedOn, in.Now); code != "" {
 		errs["confirmed_on"] = []string{code}
 	}
@@ -307,6 +315,10 @@ func (s *Settings) UpdateGSTRate(in UpdateGSTRateInput) error {
 		return nil
 	}
 	errs := commercepolicy.CheckGSTRate(rate.RateBps, rate.Label, rate.ConfirmedBy)
+	if rate.Active && !s.policy.Tax.GSTRates[idx].Active {
+		// a rate a product may take is a GST 2.0 slab: an old rate can be edited or switched off, not switched back on
+		mergeSlabErr(errs, rate.RateBps)
+	}
 	if code := confirmedOnCode(rate.ConfirmedOn, in.Now); code != "" {
 		errs["confirmed_on"] = []string{code}
 	}

@@ -99,7 +99,7 @@ func TestGSTRateHandlers_AddThenDeactivate(t *testing.T) {
 	upd := command.NewUpdateGSTRateHandler(repo, now)
 
 	added, err := add.Handle(t.Context(), command.AddGSTRateCommand{
-		TenantID: tenantID, RateBps: 1200, Label: "GST 12%", ConfirmedBy: "A. Mehta (CA)", ConfirmedOn: "2026-10-30",
+		TenantID: tenantID, RateBps: 1800, Label: "GST 18%", ConfirmedBy: "A. Mehta (CA)", ConfirmedOn: "2026-10-30",
 		Reason: "per CA", ActorMembershipID: member,
 	})
 	if err != nil {

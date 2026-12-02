@@ -321,7 +321,7 @@ func TestReceiveJobWorkHandler_ITC04FactsAndTheReceiptLink(t *testing.T) {
 		ChallanDate: fixedNow, Lines: []command.JobWorkLine{{MaterialID: carton.String(), QtySent: 400, ValuePaise: 80000}}})
 	require.NoError(t, err)
 	c := w.challans.Challans[sent.ChallanID]
-	require.Equal(t, 1200, c.Lines()[0].GSTRateBps, "the GST rate is stamped for ITC-04")
+	require.Equal(t, 1800, c.Lines()[0].GSTRateBps, "the GST rate is stamped for ITC-04")
 	require.Equal(t, jobwork.GoodsInputs, c.Lines()[0].GoodsType)
 
 	h := w.receiveBackHandler()

@@ -127,11 +127,11 @@ func TestApplyReceipt_PaidAndFreeCappedApart(t *testing.T) {
 }
 
 // PUR-M7: a line's quantity and rate are bounded so quantity × rate × GST never overflows; its tax (worked
-// out by common/gsttax in the app layer) is at most 28% of the line.
+// out by common/gsttax in the app layer) is at most 40% of the line (GST 2.0's highest slab).
 func TestNew_BoundsQuantityAndRate(t *testing.T) {
 	t.Parallel()
 	for name, l := range map[string]purchaseorder.LineInput{
-		"tax over 28%":            {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, TaxPaise: 29},
+		"tax over 40%":            {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, TaxPaise: 41},
 		"negative tax":            {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, TaxPaise: -1},
 		"quantity over the bound": {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 10_000_001, RatePaise: 1},
 		"free over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, FreeQty: 10_000_001, RatePaise: 1},

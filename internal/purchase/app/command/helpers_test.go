@@ -172,7 +172,7 @@ func (w *world) carton(onHand int64) material.ID {
 	w.t.Helper()
 	h := command.NewCreateMaterialHandler(w.materials, clock, func() material.ID { return material.ID(newID()) })
 	out, err := h.Handle(w.t.Context(), command.CreateMaterialCommand{TenantID: w.tenantID, Actor: w.actor,
-		Details: material.Details{Name: "Carton 10x10", Unit: "nos", HSN: "4819", GSTRateBps: 1200}})
+		Details: material.Details{Name: "Carton 10x10", Unit: "nos", HSN: "4819", GSTRateBps: 1800}})
 	require.NoError(w.t, err)
 	if onHand > 0 {
 		adj := command.NewChangeMaterialHandler(w.materials, clock, newID)

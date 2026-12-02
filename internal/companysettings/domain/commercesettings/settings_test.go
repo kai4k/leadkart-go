@@ -3,6 +3,8 @@ package commercesettings_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -200,13 +202,13 @@ func TestAddGSTRate_ListStartsEmptyAndGrows(t *testing.T) {
 	}
 	id := uuid.NewString()
 	if err := s.AddGSTRate(commercesettings.AddGSTRateInput{
-		ID: id, RateBps: 1200, Label: " GST 12% ", ConfirmedBy: "A. Mehta (CA)", ConfirmedOn: "2026-10-30",
+		ID: id, RateBps: 1800, Label: " GST 18% ", ConfirmedBy: "A. Mehta (CA)", ConfirmedOn: "2026-10-30",
 		Reason: "per CA", Actor: actor, Now: t0,
 	}); err != nil {
 		t.Fatalf("AddGSTRate: %v", err)
 	}
 	rates := s.Policy().Tax.GSTRates
-	if len(rates) != 1 || rates[0].ID != id || rates[0].Label != "GST 12%" || !rates[0].Active {
+	if len(rates) != 1 || rates[0].ID != id || rates[0].Label != "GST 18%" || !rates[0].Active {
 		t.Fatalf("rates = %+v", rates)
 	}
 	if s.Version() != 1 {
@@ -215,6 +217,26 @@ func TestAddGSTRate_ListStartsEmptyAndGrows(t *testing.T) {
 	ev := s.PullEvents()[0].(commercesettings.PolicyChangedEvent)
 	if diff := cmp.Diff([]string{"tax.gst_rates"}, ev.ChangedKeys); diff != "" || len(ev.Policy.Tax.GSTRates) != 1 {
 		t.Fatalf("event must carry the whole policy with the rate: %+v %s", ev, diff)
+	}
+}
+
+// GST 2.0 (from 22 September 2025): the list takes only the slabs 0, 5, 18 and 40%; the old 12% and 28%
+// are refused with not_a_gst_slab.
+func TestAddGSTRate_OnlyGST20Slabs(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	for _, bps := range []int{0, 500, 1800, 4000} {
+		if err := s.AddGSTRate(commercesettings.AddGSTRateInput{ID: uuid.NewString(), RateBps: bps, Label: fmt.Sprintf("GST %d", bps),
+			ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Actor: actor, Now: t0}); err != nil {
+			t.Fatalf("slab %d refused: %v", bps, err)
+		}
+	}
+	for _, bps := range []int{1200, 2800, 300} {
+		err := s.AddGSTRate(commercesettings.AddGSTRateInput{ID: uuid.NewString(), RateBps: bps, Label: fmt.Sprintf("Old %d", bps),
+			ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Actor: actor, Now: t0})
+		if fe := commercepolicy.Fields(err); !slices.Contains(fe["rate_bps"], commercepolicy.CodeNotAGSTSlab) {
+			t.Errorf("rate %d: err = %v, want not_a_gst_slab", bps, err)
+		}
 	}
 }
 
@@ -339,14 +361,15 @@ func TestAddGSTRate_ListIsCapped(t *testing.T) {
 	s := fresh(t)
 	for i := range commercesettings.MaxGSTRates {
 		err := s.AddGSTRate(commercesettings.AddGSTRateInput{
-			ID: uuid.NewString(), RateBps: i, Label: "GST", ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Actor: actor, Now: t0,
+			ID: uuid.NewString(), RateBps: commercepolicy.GSTSlabsBps()[i%4], Label: fmt.Sprintf("GST %d", i), ConfirmedBy: "A",
+			ConfirmedOn: "2026-10-30", Reason: "r", Actor: actor, Now: t0,
 		})
 		if err != nil {
 			t.Fatalf("rate %d: %v", i, err)
 		}
 	}
 	err := s.AddGSTRate(commercesettings.AddGSTRateInput{
-		ID: uuid.NewString(), RateBps: 9999, Label: "GST", ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Actor: actor, Now: t0,
+		ID: uuid.NewString(), RateBps: 500, Label: "GST one more", ConfirmedBy: "A", ConfirmedOn: "2026-10-30", Reason: "r", Actor: actor, Now: t0,
 	})
 	if fe := commercepolicy.Fields(err); fe["rate_bps"][0] != commercepolicy.CodeTooMany {
 		t.Fatalf("the %dst rate: %v", commercesettings.MaxGSTRates+1, err)

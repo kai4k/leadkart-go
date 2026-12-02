@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -114,8 +115,8 @@ func normalise(d Details) (Details, error) {
 	if d.HSN, err = validate.Text(ErrInvalid, "hsn", d.HSN, MaxHSNChars, true); err != nil {
 		return d, err
 	}
-	if d.GSTRateBps < 0 || d.GSTRateBps > 2800 {
-		return d, fmt.Errorf("%w: gst_rate_bps must be 0..2800", ErrInvalid)
+	if !commercepolicy.IsGSTSlab(d.GSTRateBps) {
+		return d, fmt.Errorf("%w: gst_rate_bps must be a GST slab %v", ErrInvalid, commercepolicy.GSTSlabsBps())
 	}
 	if err := validate.NonNegative(ErrInvalid, "reorder_level", d.ReorderLevel); err != nil {
 		return d, err
