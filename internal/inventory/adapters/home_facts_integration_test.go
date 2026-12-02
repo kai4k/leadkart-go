@@ -47,7 +47,7 @@ func seedProductWithBatches(t *testing.T, tid tenant.ID, sku string, reorder, th
 	tx := pg.NewTransactor(p)
 	actor := membership.ID(ids.NewV7().String())
 	prod, err := product.New(product.ID(ids.NewV7().String()), tid, actor, product.Spec{
-		SKU: sku, Name: "Product " + sku, DosageForm: "Tablet", PackSize: "10", HSNCode: "3004", GSTRateBps: 1200,
+		SKU: sku, Name: "Product " + sku, DosageForm: "Tablet", PackSize: "10", HSNCode: "3004", GSTRateBps: 500,
 		ReorderLevel: reorder, ExpiryAlertThresholdDays: threshold,
 	}, fixedNow)
 	require.NoError(t, err)
@@ -132,7 +132,7 @@ func seedRealisticStock(t *testing.T, tid string) []string {
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at)
-		 SELECT md5('ip' || c.id || g)::uuid, c.id, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 1200,
+		 SELECT md5('ip' || c.id || g)::uuid, c.id, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 500,
 		        CASE WHEN g % 10 = 0 THEN 500 ELSE 0 END, timestamptz '2024-01-01', timestamptz '2024-01-01'
 		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.n) g`,
 		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,

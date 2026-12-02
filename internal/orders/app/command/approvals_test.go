@@ -144,7 +144,7 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	pid := uuid.NewString()
-	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1200}
+	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1800, HSN: "30049099"}
 	id, err := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID).Handle(t.Context(), command.CreateQuotationCommand{
 		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
 		Items: []command.QuotationLine{{ProductID: pid, Quantity: 4, DiscountBps: 400}},
@@ -154,7 +154,7 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	li := q.CurrentRevision().Items[0]
 	require.Equal(t, quotation.LineItem{
 		ProductID: pid, SKU: "PCM-650", Description: "Paracetamol 650", Quantity: 4,
-		UnitMrpPaise: 3000, ListRatePaise: 2500, DiscountBps: 400, UnitSalePaise: 2400, GstRateBps: 1200,
+		UnitMrpPaise: 3000, ListRatePaise: 2500, DiscountBps: 400, UnitSalePaise: 2400, GstRateBps: 1800, HSN: "30049099",
 	}, li)
 	require.Equal(t, 1, w.catalog.Calls, "one catalogue read per command")
 }

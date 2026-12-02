@@ -44,6 +44,9 @@ const (
 	errCodeProductNotFound = "product_not_found"
 	errCodeProductInactive = "product_inactive"
 	errCodeProductUnpriced = "product_unpriced"
+	// errCodeProductHSNMissing: a quotation line's product has no HSN code (GSTR-1 needs one on every
+	// taxable sale); the errors extension names the line's product_id.
+	errCodeProductHSNMissing = "product_hsn_missing"
 	// The company's discount rules, binding everyone (422).
 	errCodeDiscountDisabled       = "discount_disabled"
 	errCodeDiscountOverCompanyCap = "discount_over_company_cap"

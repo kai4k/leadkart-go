@@ -25,7 +25,8 @@ func sampleItem() quotation.LineItem {
 		Quantity:      100,
 		UnitMrpPaise:  9500,
 		UnitSalePaise: 6500,
-		GstRateBps:    1200,
+		GstRateBps:    500,
+		HSN:           "30049099",
 	}
 }
 
@@ -42,7 +43,7 @@ func sampleNewInput(t *testing.T) invoice.NewInput {
 		Number:               sampleNumber(),
 		LineItems:            []quotation.LineItem{sampleItem()},
 		TaxBasis:             quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"},
-		Totals:               quotation.Totals{SubtotalPaise: 650000, Tax: quotation.Tax{CGST: 39000, SGST: 39000}, GrandTotalPaise: 728000},
+		Totals:               quotation.Totals{SubtotalPaise: 650000, Tax: quotation.Tax{CGST: 16250, SGST: 16250}, GrandTotalPaise: 682500},
 		TaxRule:              gsttax.Sales{},
 		IssuedAt:             fixedNow(),
 		IssuedByMembershipID: membership.ID(ids.NewV7().String()),
@@ -61,7 +62,7 @@ func TestInvoice_New_HappyPath(t *testing.T) {
 	if inv.Number().String() != "INV/2026-27/00047" {
 		t.Errorf("Number=%s", inv.Number())
 	}
-	if inv.GrandTotalPaise() != 728000 {
+	if inv.GrandTotalPaise() != 682500 {
 		t.Errorf("GrandTotalPaise=%d", inv.GrandTotalPaise())
 	}
 	if got := len(inv.LineItems()); got != 1 {
@@ -92,15 +93,22 @@ func TestInvoice_New_RejectsInvalid(t *testing.T) {
 		}},
 		// PUR-I26: the heads follow the place of supply, the round-off stays within half a rupee
 		{"IGST within the state", func(in *invoice.NewInput) {
-			in.Totals.Tax = quotation.Tax{IGST: 78000}
+			in.Totals.Tax = quotation.Tax{IGST: 32500}
 		}},
 		{"totals the lines do not come to", func(in *invoice.NewInput) {
-			in.Totals.Tax, in.Totals.GrandTotalPaise = quotation.Tax{CGST: 39001, SGST: 39000}, 728001
+			in.Totals.Tax, in.Totals.GrandTotalPaise = quotation.Tax{CGST: 16251, SGST: 16250}, 682501
+		}},
+		// GSTR-1 needs an HSN on every taxable sale: no line without one is invoiced (pricing refuses such a
+		// product first), so the summary never has an empty-HSN row
+		{"a line without an HSN", func(in *invoice.NewInput) {
+			li := sampleItem()
+			li.HSN = " "
+			in.LineItems = []quotation.LineItem{li}
 		}},
 		{"no tax rule", func(in *invoice.NewInput) { in.TaxRule = nil }},
 		{"CGST between states", func(in *invoice.NewInput) { in.TaxBasis.PlaceOfSupply = "27" }},
 		{"round-off over half a rupee", func(in *invoice.NewInput) {
-			in.Totals.RoundOffPaise, in.Totals.GrandTotalPaise = 51, 728051
+			in.Totals.RoundOffPaise, in.Totals.GrandTotalPaise = 51, 682551
 		}},
 		{"grand without the round-off", func(in *invoice.NewInput) { in.Totals.RoundOffPaise = 20 }},
 		{"bad place of supply", func(in *invoice.NewInput) { in.TaxBasis.PlaceOfSupply = "K" }},
@@ -158,14 +166,15 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 func TestInvoice_New_RoundOffInTheGrandTotal(t *testing.T) {
 	t.Parallel()
 	in := sampleNewInput(t)
-	in.LineItems = []quotation.LineItem{{ProductID: ids.NewV7().String(), SKU: "S", Quantity: 1, UnitSalePaise: 3510, GstRateBps: 100, HSN: "3004"}}
+	// 35.30 at 5% between states: IGST 1.77 (1.765 up), 37.07 rounded to 37 (-0.07)
+	in.LineItems = []quotation.LineItem{{ProductID: ids.NewV7().String(), SKU: "S", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500, HSN: "3004"}}
 	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}
-	in.Totals = quotation.Totals{SubtotalPaise: 3510, Tax: quotation.Tax{IGST: 35}, RoundOffPaise: -45, GrandTotalPaise: 3500}
+	in.Totals = quotation.Totals{SubtotalPaise: 3530, Tax: quotation.Tax{IGST: 177}, RoundOffPaise: -7, GrandTotalPaise: 3700}
 	inv, err := invoice.New(in)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if inv.GrandTotalPaise() != 3500 || inv.TaxPaise() != 35 || inv.TaxBasis().PlaceOfSupply != "27" {
+	if inv.GrandTotalPaise() != 3700 || inv.TaxPaise() != 177 || inv.TaxBasis().PlaceOfSupply != "27" {
 		t.Errorf("got grand %d tax %d basis %+v", inv.GrandTotalPaise(), inv.TaxPaise(), inv.TaxBasis())
 	}
 }
@@ -177,10 +186,10 @@ func TestInvoice_New_BuildsThePerHSNSummary(t *testing.T) {
 	t.Parallel()
 	in := sampleNewInput(t)
 	in.LineItems = []quotation.LineItem{
-		// 35.10 at 1%: 0.18 + 0.18 a line; two such lines are 0.36 + 0.36 (never 0.35 + 0.35 of 70.20)
-		{ProductID: ids.NewV7().String(), SKU: "A", Quantity: 1, UnitSalePaise: 3510, GstRateBps: 100, HSN: "30049099"},
-		{ProductID: ids.NewV7().String(), SKU: "B", Quantity: 1, UnitSalePaise: 3510, GstRateBps: 100, HSN: "30049099"},
-		{ProductID: ids.NewV7().String(), SKU: "C", Quantity: 2, UnitSalePaise: 10000, GstRateBps: 500, HSN: "30049099"},
+		// 35.30 at 5%: 0.88 + 0.88 a line; two such lines are 1.76 + 1.76 (never 1.77 + 1.77 of 70.60)
+		{ProductID: ids.NewV7().String(), SKU: "A", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500, HSN: "30049099"},
+		{ProductID: ids.NewV7().String(), SKU: "B", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500, HSN: "30049099"},
+		{ProductID: ids.NewV7().String(), SKU: "C", Quantity: 2, UnitSalePaise: 10000, GstRateBps: 1800, HSN: "30049099"},
 		{ProductID: ids.NewV7().String(), SKU: "D", Quantity: 1, UnitSalePaise: 5000, GstRateBps: 1800, HSN: "4819"},
 	}
 	totals, err := quotation.ComputeTotals(in.LineItems, in.TaxBasis, gsttax.Sales{})
@@ -193,8 +202,8 @@ func TestInvoice_New_BuildsThePerHSNSummary(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	want := []invoice.TaxLine{
-		{HSNCode: "30049099", GSTRateBps: 100, TaxableValuePaise: 7020, CGSTPaise: 36, SGSTPaise: 36, TaxAmountPaise: 72},
-		{HSNCode: "30049099", GSTRateBps: 500, TaxableValuePaise: 20000, CGSTPaise: 500, SGSTPaise: 500, TaxAmountPaise: 1000},
+		{HSNCode: "30049099", GSTRateBps: 500, TaxableValuePaise: 7060, CGSTPaise: 176, SGSTPaise: 176, TaxAmountPaise: 352},
+		{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 20000, CGSTPaise: 1800, SGSTPaise: 1800, TaxAmountPaise: 3600},
 		{HSNCode: "4819", GSTRateBps: 1800, TaxableValuePaise: 5000, CGSTPaise: 450, SGSTPaise: 450, TaxAmountPaise: 900},
 	}
 	got := inv.TaxLines()

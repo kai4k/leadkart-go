@@ -55,7 +55,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: invID(), TenantID: tid, OrderID: seedOrderRow(t, orders, tid), Number: num,
 		LineItems: []quotation.LineItem{{
-			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0,
+			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0, HSN: "3004",
 		}},
 		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{},
 		IssuedAt: now(), IssuedByMembershipID: membership.ID(uuid.NewString()),

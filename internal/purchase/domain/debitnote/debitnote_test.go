@@ -20,32 +20,37 @@ func input(reason debitnote.Reason, lines ...debitnote.LineInput) debitnote.NewI
 }
 
 func goods() debitnote.LineInput {
-	return debitnote.LineInput{ProductID: ids.NewV7().String(), BatchID: ids.NewV7().String(), Qty: 20, RatePaise: 4000, GSTRateBps: 1200,
-		CGSTPaise: 4800, SGSTPaise: 4800}
+	return debitnote.LineInput{ProductID: ids.NewV7().String(), BatchID: ids.NewV7().String(), Qty: 20, RatePaise: 4000, GSTRateBps: 500,
+		CGSTPaise: 2000, SGSTPaise: 2000}
 }
 
-// PUR-I6: the note keeps its tax by head (the ITC reversal and GSTR need it); heads beyond 28% are refused.
+// PUR-I6: the note keeps its tax by head (the ITC reversal and GSTR need it); heads beyond 40% are refused,
+// and so is a rate that is not a GST 2.0 slab.
 func TestNoteKeepsItsTaxByHead(t *testing.T) {
 	t.Parallel()
 	d, err := debitnote.New(input(debitnote.ReasonExpired, goods()))
 	require.NoError(t, err)
 	cgst, sgst, igst := d.Heads()
-	require.EqualValues(t, 4800, cgst)
-	require.EqualValues(t, 4800, sgst)
+	require.EqualValues(t, 2000, cgst)
+	require.EqualValues(t, 2000, sgst)
 	require.Zero(t, igst)
 	require.EqualValues(t, 80000, d.Taxable())
 	l := goods()
 	l.IGSTPaise = 30000
 	_, err = debitnote.New(input(debitnote.ReasonExpired, l))
 	require.ErrorIs(t, err, debitnote.ErrInvalid)
+	retired := goods()
+	retired.GSTRateBps = 1200
+	_, err = debitnote.New(input(debitnote.ReasonExpired, retired))
+	require.ErrorIs(t, err, debitnote.ErrInvalid, "the retired 12%")
 }
 
 func TestExpiredNoteReturnsGoods(t *testing.T) {
 	t.Parallel()
 	d, err := debitnote.New(input(debitnote.ReasonExpired, goods()))
 	require.NoError(t, err)
-	// 20 x 40.00 = 800.00 + 12%
-	require.EqualValues(t, 89600, d.Amount())
+	// 20 x 40.00 = 800.00 + 5%
+	require.EqualValues(t, 84000, d.Amount())
 	require.True(t, d.Reason().ReturnsGoods())
 
 	l := goods()
@@ -56,11 +61,11 @@ func TestExpiredNoteReturnsGoods(t *testing.T) {
 
 func TestRateDifferenceAndShortHaveNoStockLines(t *testing.T) {
 	t.Parallel()
-	diff := debitnote.LineInput{Description: "rate above the PO", Qty: 100, RatePaise: 50, GSTRateBps: 1200, CGSTPaise: 300, SGSTPaise: 300}
+	diff := debitnote.LineInput{Description: "rate above the PO", Qty: 100, RatePaise: 50, GSTRateBps: 500, CGSTPaise: 125, SGSTPaise: 125}
 	d, err := debitnote.New(input(debitnote.ReasonRateDifference, diff))
 	require.NoError(t, err)
 	require.False(t, d.Reason().ReturnsGoods())
-	require.EqualValues(t, 5600, d.Amount())
+	require.EqualValues(t, 5250, d.Amount())
 
 	_, err = debitnote.New(input(debitnote.ReasonRateDifference, goods()))
 	require.ErrorIs(t, err, debitnote.ErrInvalid)

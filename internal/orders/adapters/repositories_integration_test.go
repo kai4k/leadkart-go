@@ -35,7 +35,8 @@ func sampleLineItem() quotation.LineItem {
 		Quantity:      10,
 		UnitMrpPaise:  10000,
 		UnitSalePaise: 9000,
-		GstRateBps:    1200,
+		GstRateBps:    500,
+		HSN:           "30049099",
 	}
 }
 
@@ -210,12 +211,12 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 			TenantID: tid,
 			OrderID:  orderID,
 			Number:   num,
-			// 10 x 90.01 = 900.10 between states at 12%: IGST 108.01, 1008.11 rounded to 1008 (-0.11);
+			// 10 x 90.01 = 900.10 between states at 18%: IGST 162.02 (162.018), 1062.12 rounded to 1062 (-0.12);
 			// every head, the round-off, the place of supply and the per-HSN summary round-trip
-			LineItems: []quotation.LineItem{gstLine(9001, 1200, "30049099")},
+			LineItems: []quotation.LineItem{gstLine(9001, 1800, "30049099")},
 			TaxBasis:  quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
-			Totals: quotation.Totals{SubtotalPaise: 90010, Tax: quotation.Tax{IGST: 10801}, RoundOffPaise: -11,
-				GrandTotalPaise: 100800},
+			Totals: quotation.Totals{SubtotalPaise: 90010, Tax: quotation.Tax{IGST: 16202}, RoundOffPaise: -12,
+				GrandTotalPaise: 106200},
 			TaxRule:              gsttax.Sales{},
 			IssuedAt:             nowUTC(),
 			IssuedByMembershipID: actor,
@@ -235,7 +236,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	require.Equal(t, invoicenumber.KindInvoice, got.Number().Kind())
 	require.Equal(t, inv.Totals(), got.Totals(), "PUR-I26: the heads and the round-off are stored")
 	require.Equal(t, inv.TaxBasis(), got.TaxBasis(), "PUR-I26: the place of supply is stored")
-	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", GSTRateBps: 1200, TaxableValuePaise: 90010, IGSTPaise: 10801, TaxAmountPaise: 10801}},
+	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 90010, IGSTPaise: 16202, TaxAmountPaise: 16202}},
 		got.TaxLines(), "the per-HSN summary is stored with its heads")
 
 	// Second invoice for the same order is rejected.

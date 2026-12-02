@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -342,6 +343,13 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 // mapPricing answers a pricing refusal of a quotation line (the product master and the company's
 // discount rules) and reports whether err was one.
 func mapPricing(w http.ResponseWriter, err error) bool {
+	var missing *quotation.HSNMissingError
+	if errors.As(err, &missing) {
+		field := fmt.Sprintf("items[%d].product_id", missing.Line)
+		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeProductHSNMissing, err.Error(),
+			map[string][]string{field: {errCodeProductHSNMissing}})
+		return true
+	}
 	code := ""
 	switch {
 	case errors.Is(err, quotation.ErrProductNotFound):

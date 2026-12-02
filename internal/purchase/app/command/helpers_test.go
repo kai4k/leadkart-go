@@ -139,7 +139,7 @@ func newWorld(t *testing.T) *world {
 		notes: debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID(),
 		limits: defaultTolerances}
 	w.products = fakeCatalogue{products: map[string]command.ItemFacts{
-		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 1200, Active: true},
+		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true},
 	}}
 	return w
 }

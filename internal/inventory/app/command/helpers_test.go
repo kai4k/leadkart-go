@@ -43,7 +43,7 @@ func seedProduct(t *testing.T, repo *producttest.FakeRepository, tid tenant.ID, 
 		product.Spec{
 			SKU: sku, Name: "Test Drug",
 			DosageForm: "Tablet", PackSize: "10",
-			HSNCode: "3004", GSTRateBps: 1200,
+			HSNCode: "3004", GSTRateBps: 500,
 		},
 		fixedNow,
 	)

@@ -15,16 +15,16 @@ package gsttax
 import (
 	"errors"
 	"fmt"
+
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 )
 
-// ErrInvalid is returned for a negative or out-of-range amount, or an out-of-range rate.
+// ErrInvalid is returned for a negative or out-of-range amount, or a rate that is not a GST slab.
 var ErrInvalid = errors.New("gsttax: invalid")
 
-// MaxRateBps bounds a rate given in basis points: 40% is the highest GST slab (GST 2.0, from 22
-// September 2025: slabs 0, 5, 18 and 40%, commercepolicy.GSTSlabsBps). The arithmetic takes any rate up to
-// it, so a document dated before GST 2.0 (12%, 28%) still computes; which rates a product may carry is the
-// company rate list's rule.
-const MaxRateBps = 4000
+// A rate is one of the GST 2.0 slabs (in force from 22 September 2025: 0, 5, 18 and 40%,
+// commercepolicy.GSTSlabsBps) and nothing else: pre-launch no document dated before GST 2.0 exists, so
+// the retired 12% and 28% are refused like any other rate.
 
 // MaxTaxablePaise bounds the taxable value of one line (₹1 lakh crore) so taxable × rate never
 // overflows int64.
@@ -150,8 +150,8 @@ func checkAmount(taxablePaise int64) error {
 }
 
 func checkRate(rateBps int) error {
-	if rateBps < 0 || rateBps > MaxRateBps {
-		return fmt.Errorf("%w: rate %d bps out of range", ErrInvalid, rateBps)
+	if !commercepolicy.IsGSTSlab(rateBps) {
+		return fmt.Errorf("%w: rate %d bps is not a GST slab %v", ErrInvalid, rateBps, commercepolicy.GSTSlabsBps())
 	}
 	return nil
 }

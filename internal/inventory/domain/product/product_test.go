@@ -31,7 +31,7 @@ func validSpec() product.Spec {
 		DosageForm:   "Capsule",
 		PackSize:     "10x10",
 		HSNCode:      "30049099",
-		GSTRateBps:   1200, // 12%
+		GSTRateBps:   500, // 5%
 		Manufacturer: "Acme Pharma",
 	}
 }
@@ -61,7 +61,7 @@ func TestNew_HappyPath_SetsFieldsAndEmitsCreated(t *testing.T) {
 	if p.SKU() != "AMOX-500" || p.Name() != "Amoxicillin 500 mg" {
 		t.Fatalf("sku/name: %q %q", p.SKU(), p.Name())
 	}
-	if p.GSTRateBps() != 1200 || p.HSNCode() != "30049099" {
+	if p.GSTRateBps() != 500 || p.HSNCode() != "30049099" {
 		t.Fatalf("hsn/gst: %q %d", p.HSNCode(), p.GSTRateBps())
 	}
 	if !p.IsActive() {
@@ -129,6 +129,10 @@ func TestNew_InvalidInputs(t *testing.T) {
 		{name: "hsn non-numeric", mut: func(s *product.Spec) { s.HSNCode = "3004XYZX" }},
 		{name: "gst negative", mut: func(s *product.Spec) { s.GSTRateBps = -1 }},
 		{name: "gst too high", mut: func(s *product.Spec) { s.GSTRateBps = 10001 }},
+		// GST 2.0 is the only rule: 0, 5, 18 or 40%; the retired 12% and 28% are refused like any other rate
+		{name: "gst retired 12%", mut: func(s *product.Spec) { s.GSTRateBps = 1200 }},
+		{name: "gst retired 28%", mut: func(s *product.Spec) { s.GSTRateBps = 2800 }},
+		{name: "gst over 40%", mut: func(s *product.Spec) { s.GSTRateBps = 4001 }},
 		{name: "manufacturer too long", mut: func(s *product.Spec) { s.Manufacturer = strings.Repeat("a", 201) }},
 	}
 	for _, tc := range cases {
@@ -233,6 +237,14 @@ func TestUpdate_RejectsInvalidField(t *testing.T) {
 	bad := ""
 	if err := p.Update(actor, product.UpdateSpec{Name: &bad}, fixedNow); !errors.Is(err, product.ErrInvalid) {
 		t.Fatalf("want ErrInvalid, got %v", err)
+	}
+	for _, rate := range []int{1200, 2800, 4001} {
+		if err := p.Update(actor, product.UpdateSpec{GSTRateBps: intPtr(rate)}, fixedNow); !errors.Is(err, product.ErrInvalid) {
+			t.Fatalf("rate %d: want ErrInvalid, got %v", rate, err)
+		}
+	}
+	if p.GSTRateBps() != 500 {
+		t.Fatalf("a refused rate changed the product to %d", p.GSTRateBps())
 	}
 }
 

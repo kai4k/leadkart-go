@@ -245,7 +245,7 @@ func TestE2E_Inventory_PublicMovementRouteRefusesReservationAndRelease(t *testin
 }
 
 // ordersInvoicedOrder returns the path of an order in invoiced (grand total
-// 100800: ordersSampleItems).
+// 106200: ordersSampleItems).
 func ordersInvoicedOrder(t *testing.T, f e2eFixture, tok string) string {
 	t.Helper()
 	orderPath := ordersConfirmedOrder(t, f, tok)
@@ -314,7 +314,7 @@ func TestE2E_Orders_PaymentsRouteRefusesToken(t *testing.T) {
 }
 
 // TestE2E_Orders_CreditNotesCappedAtInvoice is C12 (part): the notes on one
-// invoice never exceed its total (100800), sequentially and under concurrency.
+// invoice never exceed its total (106200), sequentially and under concurrency.
 func TestE2E_Orders_CreditNotesCappedAtInvoice(t *testing.T) {
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "cnnotecap").AccessToken
@@ -325,17 +325,17 @@ func TestE2E_Orders_CreditNotesCappedAtInvoice(t *testing.T) {
 		return resp.status, resp.body
 	}
 
-	if st, body := mint(100801); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
+	if st, body := mint(106201); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
 		t.Fatalf("over total: status %d body %s; want 422 credit_note_exceeds_invoice", st, body)
 	}
 	if st, body := mint(100000); st != http.StatusCreated {
 		t.Fatalf("100000: status %d body %s", st, body)
 	}
-	if st, body := mint(801); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
-		t.Fatalf("801 after 100000: status %d body %s; want 422", st, body)
+	if st, body := mint(6201); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
+		t.Fatalf("6201 after 100000: status %d body %s; want 422", st, body)
 	}
-	if st, body := mint(800); st != http.StatusCreated {
-		t.Fatalf("800 (the exact remainder): status %d body %s", st, body)
+	if st, body := mint(6200); st != http.StatusCreated {
+		t.Fatalf("6200 (the exact remainder): status %d body %s", st, body)
 	}
 	if st, body := mint(1); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
 		t.Fatalf("1 after the invoice is fully credited: status %d body %s; want 422", st, body)
@@ -344,7 +344,7 @@ func TestE2E_Orders_CreditNotesCappedAtInvoice(t *testing.T) {
 
 // TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice fires many notes at
 // once on a fresh invoice: the invoice row lock must let exactly the notes
-// that fit through (5 x 20000 <= 100800 < 6 x 20000).
+// that fit through (5 x 20000 <= 106200 < 6 x 20000).
 func TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice(t *testing.T) {
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "cnnoterace").AccessToken
@@ -370,7 +370,7 @@ func TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice(t *testing.T) {
 		}
 	}
 	if created != 5 {
-		t.Fatalf("created %d notes of 20000 on a 100800 invoice, want exactly 5", created)
+		t.Fatalf("created %d notes of 20000 on a 106200 invoice, want exactly 5", created)
 	}
 }
 

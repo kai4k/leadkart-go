@@ -101,7 +101,7 @@ func newFixture(t *testing.T) *fixture {
 		CustomerLeadID:      quotation.CustomerLeadID(uuid.NewString()),
 		ConfirmedItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "SKU-1", Quantity: 10,
-			UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 1200,
+			UnitMrpPaise: 10000, UnitSalePaise: 9000, GstRateBps: 500, HSN: "30049099",
 		}},
 		CreatedByMembershipID: f.actor,
 		Now:                   now(),

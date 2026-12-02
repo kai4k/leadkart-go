@@ -81,7 +81,7 @@ func (r reservationRig) seedStockedBatch(t *testing.T, onHand int64) (*product.P
 	batches := adapters.NewBatchRepository(repoFixture(t), tx)
 	p, err := product.New(product.ID(ids.NewV7().String()), r.tid, r.actor,
 		product.Spec{SKU: "RES-" + ids.NewV7().String()[28:], Name: "Res Drug", DosageForm: "Tablet",
-			PackSize: "10", HSNCode: "3004", GSTRateBps: 1200}, fixedNow)
+			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, products.Add(r.ctx, p))
 

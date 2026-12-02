@@ -174,8 +174,8 @@ func buildLines(in []LineInput) ([]Line, error) {
 		if err := validate.Rate(ErrInvalid, fmt.Sprintf("line %d rate_paise", i+1), l.RatePaise); err != nil {
 			return nil, err
 		}
-		if l.GSTRateBps < 0 || l.GSTRateBps > commercepolicy.MaxGSTRateBps {
-			return nil, fmt.Errorf("%w: line %d: gst_rate_bps must be 0..%d", ErrInvalid, i+1, commercepolicy.MaxGSTRateBps)
+		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
+			return nil, fmt.Errorf("%w: line %d: gst_rate_bps must be a GST slab %v", ErrInvalid, i+1, commercepolicy.GSTSlabsBps())
 		}
 		desc, err := validate.Text(ErrInvalid, "description", l.Description, 200, true)
 		if err != nil {

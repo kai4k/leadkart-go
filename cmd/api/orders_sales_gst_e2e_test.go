@@ -51,13 +51,13 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 		return q
 	}
 
-	// a Pune chemist: Maharashtra (27) from Karnataka (29) is IGST; 10 x ₹90 at 12%
+	// a Pune chemist: Maharashtra (27) from Karnataka (29) is IGST; 10 x ₹90 at 18%
 	pune := quote(newLead("Pune Medicos", "+919800000021", "Maharashtra"))
 	if pune.PlaceOfSupply != "27" || pune.CompanyStateCode != "29" {
 		t.Fatalf("place of supply %q from %q, want 27 from 29", pune.PlaceOfSupply, pune.CompanyStateCode)
 	}
-	if pune.IGSTPaise != 10800 || pune.CGSTPaise != 0 || pune.SGSTPaise != 0 || pune.TaxPaise != 10800 || pune.GrandTotalPaise != 100800 {
-		t.Errorf("between states: igst %d cgst %d sgst %d tax %d grand %d, want IGST 10800 only, grand 100800",
+	if pune.IGSTPaise != 16200 || pune.CGSTPaise != 0 || pune.SGSTPaise != 0 || pune.TaxPaise != 16200 || pune.GrandTotalPaise != 106200 {
+		t.Errorf("between states: igst %d cgst %d sgst %d tax %d grand %d, want IGST 16200 only, grand 106200",
 			pune.IGSTPaise, pune.CGSTPaise, pune.SGSTPaise, pune.TaxPaise, pune.GrandTotalPaise)
 	}
 	if len(pune.Items) != 1 || pune.Items[0].HSN != "30049099" {
@@ -67,8 +67,8 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 	// a Bengaluru chemist typed as "KA", and one with no state: both within Karnataka
 	for _, lead := range []string{newLead("Blr Pharma", "+919800000022", "KA"), newLead("No State Stores", "+919800000023", "")} {
 		q := quote(lead)
-		if q.PlaceOfSupply != "29" || q.CGSTPaise != 5400 || q.SGSTPaise != 5400 || q.IGSTPaise != 0 {
-			t.Errorf("within the state: pos %q cgst %d sgst %d igst %d, want 29 and 5400 + 5400", q.PlaceOfSupply, q.CGSTPaise, q.SGSTPaise, q.IGSTPaise)
+		if q.PlaceOfSupply != "29" || q.CGSTPaise != 8100 || q.SGSTPaise != 8100 || q.IGSTPaise != 0 {
+			t.Errorf("within the state: pos %q cgst %d sgst %d igst %d, want 29 and 8100 + 8100", q.PlaceOfSupply, q.CGSTPaise, q.SGSTPaise, q.IGSTPaise)
 		}
 	}
 

@@ -16,7 +16,7 @@ var now = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 
 func lines() []purchaseorder.LineInput {
 	return []purchaseorder.LineInput{
-		{Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 100, FreeQty: 10, RatePaise: 5000, GSTRateBps: 1200, TaxPaise: 60000},
+		{Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 100, FreeQty: 10, RatePaise: 5000, GSTRateBps: 500, TaxPaise: 25000},
 		{Kind: purchaseorder.LineMaterial, ItemID: ids.NewV7().String(), OrderedQty: 500, RatePaise: 200, GSTRateBps: 1800, TaxPaise: 18000},
 	}
 }
@@ -36,8 +36,8 @@ func TestNew_TotalsAndNumbering(t *testing.T) {
 	require.Equal(t, purchaseorder.StateDraft, po.State())
 	require.Len(t, po.Lines(), 2)
 	require.Equal(t, 2, po.Lines()[1].LineNo)
-	// 100 x 50.00 = 5000.00 + 12% = 5600.00; 500 x 2.00 = 1000.00 + 18% = 1180.00 (the free units cost nothing)
-	require.EqualValues(t, 560000+118000, po.Total())
+	// 100 x 50.00 = 5000.00 + 5% = 5250.00; 500 x 2.00 = 1000.00 + 18% = 1180.00 (the free units cost nothing)
+	require.EqualValues(t, 525000+118000, po.Total())
 }
 
 func TestNew_Refusals(t *testing.T) {
@@ -133,6 +133,7 @@ func TestNew_BoundsQuantityAndRate(t *testing.T) {
 	for name, l := range map[string]purchaseorder.LineInput{
 		"tax over 40%":            {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, TaxPaise: 41},
 		"negative tax":            {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, TaxPaise: -1},
+		"a retired slab (12%)":    {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, GSTRateBps: 1200, TaxPaise: 12},
 		"quantity over the bound": {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 10_000_001, RatePaise: 1},
 		"free over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, FreeQty: 10_000_001, RatePaise: 1},
 		"rate over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100_000_001},

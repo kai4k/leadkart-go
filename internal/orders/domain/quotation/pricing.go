@@ -3,6 +3,7 @@ package quotation
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Price integrity: every money figure on a quotation line comes from the company's product master,
@@ -17,6 +18,23 @@ var ErrProductInactive = errors.New("quotation: product inactive")
 
 // ErrProductUnpriced is a line whose product has neither a sale rate nor an MRP to price it from.
 var ErrProductUnpriced = errors.New("quotation: product has no rate to quote")
+
+// ErrProductHSNMissing is a line whose product has no HSN code: GSTR-1 needs one on every taxable sale,
+// so it cannot be priced. Map to 422 product_hsn_missing on the line's product_id ([HSNMissingError]).
+var ErrProductHSNMissing = errors.New("quotation: product has no HSN code")
+
+// HSNMissingError is [ErrProductHSNMissing] on line Line (0-based) of a priced revision.
+type HSNMissingError struct {
+	Line      int
+	ProductID string
+}
+
+func (e *HSNMissingError) Error() string {
+	return fmt.Sprintf("item[%d]: %v: %s", e.Line, ErrProductHSNMissing, e.ProductID)
+}
+
+// Unwrap makes errors.Is(err, ErrProductHSNMissing) hold.
+func (e *HSNMissingError) Unwrap() error { return ErrProductHSNMissing }
 
 // ErrDiscountDisabled is a line below the list rate while the company has discounts off.
 var ErrDiscountDisabled = errors.New("quotation: discounts are off for this company")
@@ -89,6 +107,9 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 	if list <= 0 {
 		return LineItem{}, fmt.Errorf("%w: %s", ErrProductUnpriced, req.ProductID)
 	}
+	if strings.TrimSpace(price.HSN) == "" {
+		return LineItem{}, fmt.Errorf("%w: %s", ErrProductHSNMissing, req.ProductID)
+	}
 	if req.DiscountBps < 0 || req.DiscountBps >= FullDiscountBps {
 		return LineItem{}, fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, req.DiscountBps)
 	}
@@ -144,6 +165,9 @@ func PriceLines(reqs []LineRequest, prices map[string]CatalogPrice) ([]LineItem,
 			return nil, fmt.Errorf("%w: item[%d]: %s", ErrProductNotFound, i, req.ProductID)
 		}
 		li, err := PriceLine(req, price)
+		if errors.Is(err, ErrProductHSNMissing) {
+			return nil, &HSNMissingError{Line: i, ProductID: req.ProductID}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("item[%d]: %w", i, err)
 		}

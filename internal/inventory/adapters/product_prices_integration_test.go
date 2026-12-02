@@ -61,7 +61,7 @@ func TestProductPrices_TheLowestMRPOfWhatCanShip(t *testing.T) {
 	require.Equal(t, int64(9000), p.MrpPaise, "the lowest MRP among the batches that can ship: B1's ₹90, not the newer B2's ₹100")
 	require.Equal(t, int64(9500), p.DefaultSaleRatePaise)
 	require.True(t, p.Active)
-	require.Equal(t, int32(1200), p.GstRateBps)
+	require.Equal(t, int32(500), p.GstRateBps)
 	require.Equal(t, "3004", p.HSN, "PUR-I26: the sales line carries the product's HSN")
 	require.Zero(t, got[byID[bare.String()]].MrpPaise, "no batch that can ship: no MRP")
 	require.False(t, got[byID[inactive.String()]].Active)
@@ -76,7 +76,7 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 	owner := seedOwner(t, "pp", "inventory.batches", "inventory.products")
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
 			default_sale_rate_paise, created_at, updated_at)
-		SELECT md5('ppp' || g)::uuid, md5('pp' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 1200,
+		SELECT md5('ppp' || g)::uuid, md5('pp' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
 		       900, now() - (g || ' minutes')::interval, now()
 		FROM generate_series(1, 12000) g`)
 	require.NoError(t, err)

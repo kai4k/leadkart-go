@@ -318,8 +318,26 @@ func TestCheckGSTRate(t *testing.T) {
 			t.Errorf("%s: %v want %s", field, errs[field], code)
 		}
 	}
-	if len(commercepolicy.CheckGSTRate(10001, "x", "y")["rate_bps"]) == 0 {
-		t.Error("over 100% must be refused")
+	if got := commercepolicy.CheckGSTRate(4001, "x", "y")["rate_bps"]; !slices.Equal(got, []string{commercepolicy.CodeOutOfRange}) {
+		t.Errorf("over 40%%: %v, want out_of_range", got)
+	}
+	// GST 2.0 is the only rule (pre-launch, no rate from before it is kept): a rate inside the range that is
+	// not a slab is not_a_gst_slab, the retired 12% and 28% included
+	for _, bps := range []int{1200, 2800, 300, 3999} {
+		if got := commercepolicy.CheckGSTRate(bps, "x", "y")["rate_bps"]; !slices.Equal(got, []string{commercepolicy.CodeNotAGSTSlab}) {
+			t.Errorf("rate %d: %v, want not_a_gst_slab", bps, got)
+		}
+	}
+	for _, bps := range commercepolicy.GSTSlabsBps() {
+		if errs := commercepolicy.CheckGSTRate(bps, "x", "y"); len(errs) != 0 {
+			t.Errorf("slab %d refused: %v", bps, errs)
+		}
+	}
+	// a stored list holding a non-slab rate is not a valid policy
+	p := commercepolicy.Default()
+	p.Tax.GSTRates = []commercepolicy.GSTRate{{ID: "a", RateBps: 1200, Label: "GST 12%", ConfirmedBy: "A", ConfirmedOn: "2026-01-01", Active: false}}
+	if len(commercepolicy.Validate(p)) == 0 {
+		t.Error("a policy holding the retired 12% must be refused")
 	}
 	if commercepolicy.CheckDate("2026-02-30") == "" {
 		t.Error("an impossible date must be refused")

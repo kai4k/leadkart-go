@@ -46,7 +46,7 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 		product.Spec{
 			SKU: "FWD-1", Name: "Forwarder Drug",
 			DosageForm: "Tablet", PackSize: "10",
-			HSNCode: "3004", GSTRateBps: 1200,
+			HSNCode: "3004", GSTRateBps: 500,
 		},
 		fixedNow,
 	)
@@ -107,7 +107,7 @@ func TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce(t *testing.T) {
 	actor := membership.ID(ids.NewV7().String())
 	p, _ := product.New(product.ID(ids.NewV7().String()), tid, actor,
 		product.Spec{SKU: "IDEM-1", Name: "Idem", DosageForm: "Tablet",
-			PackSize: "10", HSNCode: "3004", GSTRateBps: 1200}, fixedNow)
+			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)
 	if err := products.Add(ctx, p); err != nil {
 		t.Fatalf("Add: %v", err)
 	}

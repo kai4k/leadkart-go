@@ -51,7 +51,7 @@ func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
 
 	p, _ := product.New(product.ID(ids.NewV7().String()), tid, actor,
 		product.Spec{SKU: "EXPL-1", Name: "Expl", DosageForm: "Tablet",
-			PackSize: "10", HSNCode: "3004", GSTRateBps: 1200}, fixedNow)
+			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)
 	if err := products.Add(ctx, p); err != nil {
 		t.Fatalf("Add product: %v", err)
 	}

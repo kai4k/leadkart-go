@@ -42,7 +42,7 @@ func TestE2E_Receivables_DueDateStatusExtendRemind(t *testing.T) {
 	}
 	rec := l.Items[0]
 	// the default terms are 30 days: due a month after issue, so not yet due and in no ageing bucket past zero
-	if rec.Status != "not_due" || rec.Bucket != "not_due" || rec.DaysPastDue != 0 || rec.OutstandingPaise != 75800 { // 100800 billed less the 25000 token the order was confirmed on
+	if rec.Status != "not_due" || rec.Bucket != "not_due" || rec.DaysPastDue != 0 || rec.OutstandingPaise != 81200 { // 106200 billed less the 25000 token the order was confirmed on
 		t.Fatalf("receivable = %+v", rec)
 	}
 	due, err := time.Parse(time.DateOnly, rec.DueOn)

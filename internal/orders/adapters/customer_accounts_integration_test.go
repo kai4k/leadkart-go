@@ -317,7 +317,7 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 	require.ErrorAs(t, err, &hold, "unpaid, the order is over the limit")
 
 	p, err := payment.New(payment.NewInput{
-		ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: id, Kind: payment.KindFull, Method: payment.MethodUPI, AmountPaise: 100_800,
+		ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: id, Kind: payment.KindFull, Method: payment.MethodUPI, AmountPaise: 94_500,
 		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: actor,
 	})
 	require.NoError(t, err)

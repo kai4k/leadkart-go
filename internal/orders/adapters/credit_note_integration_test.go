@@ -112,16 +112,16 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 
 	// (a)+(b) cancellation note round trip.
-	require.NoError(t, mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 100800))
+	require.NoError(t, mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 94500))
 	notes, err := repo.ListByInvoice(t.Context(), tid, invID)
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
 	require.Equal(t, invoicenumber.KindCancellationNote, notes[0].Kind())
 	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
-	require.Equal(t, int64(100800), notes[0].AmountPaise())
+	require.Equal(t, int64(94500), notes[0].AmountPaise())
 
 	// (c) duplicate cancellation rejected with the domain sentinel.
-	err = mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 100800)
+	err = mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 94500)
 	require.ErrorIs(t, err, creditnote.ErrCancellationAlreadyExists)
 
 	// (d) credit notes stack; gapless CN sequence reused the rolled-back 2.

@@ -100,8 +100,8 @@ func TestE2E_Approvals_AClientPriceIsRefused_TheMasterPricesTheLine(t *testing.T
 	}
 	q := w.getQuote(t, w.repTok, w.quote(t, 400))
 	li := q.Items[0]
-	if li.UnitMrpPaise != 10000 || li.ListRatePaise != 9000 || li.DiscountBps != 400 || li.UnitSalePaise != 8640 || li.GstRateBps != 1200 {
-		t.Fatalf("line %+v, want MRP 10000, list 9000, 4%% off = 8640, GST 1200 from the product master", li)
+	if li.UnitMrpPaise != 10000 || li.ListRatePaise != 9000 || li.DiscountBps != 400 || li.UnitSalePaise != 8640 || li.GstRateBps != 1800 {
+		t.Fatalf("line %+v, want MRP 10000, list 9000, 4%% off = 8640, GST 1800 from the product master", li)
 	}
 	if q.Discount == nil || q.Discount.Bps != 400 || q.Discount.LimitBps != 500 || q.Discount.Approval != nil {
 		t.Fatalf("discount %+v, want 400 against the rep's 500, no approval", q.Discount)
@@ -351,11 +351,11 @@ func TestE2E_Approvals_WriteOffWalk(t *testing.T) {
 	f.setManager(t, owner.AccessToken, exec.membershipID, mgr.membershipID)
 	execTok, mgrTok := f.loginToken(t, exec.email, exec.password), f.loginToken(t, mgr.email, mgr.password)
 
-	orderPath := ordersInvoicedOrder(t, f, owner.AccessToken) // 100800 billed, 25000 token paid: 75800 owed
+	orderPath := ordersInvoicedOrder(t, f, owner.AccessToken) // 106200 billed, 25000 token paid: 81200 owed
 	wo := func(tok string, amount int64, reason string) httpResp {
 		return f.authedJSON(t, http.MethodPost, orderPath+"/write-offs", tok, ordersports.PostWriteOffRequest{AmountPaise: amount, Reason: reason})
 	}
-	wantCode(t, "above the outstanding", wo(owner.AccessToken, 75801, "the customer stopped paying"), http.StatusUnprocessableEntity, "exceeds_outstanding")
+	wantCode(t, "above the outstanding", wo(owner.AccessToken, 81201, "the customer stopped paying"), http.StatusUnprocessableEntity, "exceeds_outstanding")
 
 	r := wo(execTok, 4500, "short payment on delivery")
 	var res ordersports.PostWriteOffResponse
@@ -388,20 +388,20 @@ func TestE2E_Approvals_WriteOffWalk(t *testing.T) {
 		second.Items[0].NumberDisplay != "WO-0002" {
 		t.Fatalf("second page of one: %d %s", p2.status, p2.body)
 	}
-	// 75800 - 4500 - 50000 = 21300 still owed: the projection follows.
+	// 81200 - 4500 - 50000 = 26700 still owed: the projection follows.
 	var owed int64
 	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT outstanding_paise FROM orders.receivables WHERE tenant_id = $1 AND order_id = $2`,
 			owner.TenantID, orderPath[len("/api/v1/orders/orders/"):]).Scan(&owed)
 	})
-	if err != nil || owed != 21300 {
-		t.Fatalf("outstanding %d (%v), want 21300", owed, err)
+	if err != nil || owed != 26700 {
+		t.Fatalf("outstanding %d (%v), want 26700", owed, err)
 	}
 	// The order read answers Go's receivable (APR-I9): the web shows it, never re-computes it.
 	var got ordersports.OrderDto
 	if g := f.authedJSON(t, http.MethodGet, orderPath, owner.AccessToken, nil); g.status != http.StatusOK || json.Unmarshal(g.body, &got) != nil ||
-		got.Receivable == nil || got.Receivable.OutstandingPaise != 21300 || got.Receivable.WrittenOffPaise != 54500 || got.Receivable.BilledPaise != 100800 {
-		t.Fatalf("the order's receivable: %d %s, want outstanding 21300, written off 54500 of 100800", g.status, g.body)
+		got.Receivable == nil || got.Receivable.OutstandingPaise != 26700 || got.Receivable.WrittenOffPaise != 54500 || got.Receivable.BilledPaise != 106200 {
+		t.Fatalf("the order's receivable: %d %s, want outstanding 26700, written off 54500 of 106200", g.status, g.body)
 	}
 	rep := f.createMember(t, owner, "rep")
 	f.assignRole(t, owner.AccessToken, rep.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))

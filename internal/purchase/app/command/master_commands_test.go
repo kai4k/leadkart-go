@@ -113,7 +113,7 @@ func TestCreatePurchaseOrderHandler_StampsLinesFromTheMasters(t *testing.T) {
 	require.Equal(t, purchaseorder.StateDraft, po.State())
 	l1, _ := po.Line(1)
 	require.Equal(t, "Paracetamol 500", l1.Description)
-	require.Equal(t, 1200, l1.GSTRateBps)
+	require.Equal(t, 500, l1.GSTRateBps)
 	require.Equal(t, "3004", l1.HSN)
 	l2, _ := po.Line(2)
 	require.Equal(t, "Carton 10x10", l2.Description)
@@ -146,7 +146,7 @@ func TestCreatePurchaseOrderHandler_Refusals(t *testing.T) {
 	w.products.products[w.productID] = command.ItemFacts{Name: "Old", Active: false}
 	_, err = create.Handle(t.Context(), cmd(sup.String(), line))
 	require.ErrorIs(t, err, command.ErrProductInactive)
-	w.products.products[w.productID] = command.ItemFacts{Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 1200, Active: true}
+	w.products.products[w.productID] = command.ItemFacts{Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true}
 
 	ok, err := create.Handle(t.Context(), cmd(sup.String(), line))
 	require.NoError(t, err)

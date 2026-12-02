@@ -40,7 +40,7 @@ func (id ID) String() string { return string(id) }
 // TaxLine is the per-HSN summary of a tax invoice: one row per distinct (HSNCode, GSTRateBps), required
 // on a B2B GST invoice and the source of the GSTR-1 HSN table. The heads are the sums of the lines' own
 // heads (each line rounded per head, as the invoice's totals are), so the rows add up to the invoice's
-// taxable value and tax exactly. HSNCode is empty only for lines priced before the HSN was kept.
+// taxable value and tax exactly. HSNCode is never empty: [BuildTaxLines] refuses a line without one.
 type TaxLine struct {
 	HSNCode           string
 	GSTRateBps        int32 // basis points (18% = 1800)
@@ -53,6 +53,7 @@ type TaxLine struct {
 }
 
 // BuildTaxLines summarises items by (HSN, rate) on basis by rule, in the order each pair first appears.
+// A line without an HSN is [ErrInvalid]: GSTR-1 needs one on every taxable sale.
 func BuildTaxLines(items []quotation.LineItem, basis quotation.TaxBasis, rule quotation.TaxRule) ([]TaxLine, error) {
 	type key struct {
 		hsn  string
@@ -66,6 +67,10 @@ func BuildTaxLines(items []quotation.LineItem, basis quotation.TaxBasis, rule qu
 			return nil, fmt.Errorf("item[%d]: %w", i, err)
 		}
 		k := key{hsn: strings.TrimSpace(it.HSN), rate: it.GstRateBps}
+		if k.hsn == "" {
+			// GSTR-1 needs an HSN on every taxable sale; pricing refuses a product without one
+			return nil, fmt.Errorf("%w: item[%d] has no HSN code", ErrInvalid, i)
+		}
 		j, seen := idx[k]
 		if !seen {
 			j = len(out)

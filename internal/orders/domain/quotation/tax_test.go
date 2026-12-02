@@ -18,10 +18,10 @@ var rule = gsttax.Sales{}
 func TestComputeTotals(t *testing.T) {
 	t.Parallel()
 	items := []quotation.LineItem{
-		// 1 x 35.10 at 1%: within the state 0.18 + 0.18, between states 0.35
-		{ProductID: "p1", SKU: "A", Quantity: 1, UnitSalePaise: 3510, GstRateBps: 100},
-		// 3 x 3.33 = 9.99 at 12%: within 0.60 + 0.60 (59.94 per head), between 1.20 (119.88)
-		{ProductID: "p2", SKU: "B", Quantity: 3, UnitSalePaise: 333, GstRateBps: 1200},
+		// 1 x 35.30 at 5%: within the state 0.88 + 0.88 (88.25 per head), between states 1.77 (176.5)
+		{ProductID: "p1", SKU: "A", Quantity: 1, UnitSalePaise: 3530, GstRateBps: 500},
+		// 3 x 3.33 = 9.99 at 18%: within 0.90 + 0.90 (89.91 per head), between 1.80 (179.82)
+		{ProductID: "p2", SKU: "B", Quantity: 3, UnitSalePaise: 333, GstRateBps: 1800},
 	}
 	for name, tc := range map[string]struct {
 		basis quotation.TaxBasis
@@ -29,27 +29,27 @@ func TestComputeTotals(t *testing.T) {
 	}{
 		"within the state": {
 			quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"},
-			quotation.Totals{SubtotalPaise: 4509, Tax: quotation.Tax{CGST: 78, SGST: 78}, GrandTotalPaise: 4665},
+			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{CGST: 178, SGST: 178}, GrandTotalPaise: 4885},
 		},
 		"between states": {
 			quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27"},
-			quotation.Totals{SubtotalPaise: 4509, Tax: quotation.Tax{IGST: 155}, GrandTotalPaise: 4664},
+			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{IGST: 357}, GrandTotalPaise: 4886},
 		},
 		"unknown company state is a supply within the state": {
 			quotation.TaxBasis{PlaceOfSupply: "27"},
-			quotation.Totals{SubtotalPaise: 4509, Tax: quotation.Tax{CGST: 78, SGST: 78}, GrandTotalPaise: 4665},
+			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{CGST: 178, SGST: 178}, GrandTotalPaise: 4885},
 		},
 		"nothing known: within the state": {
 			quotation.TaxBasis{},
-			quotation.Totals{SubtotalPaise: 4509, Tax: quotation.Tax{CGST: 78, SGST: 78}, GrandTotalPaise: 4665},
+			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{CGST: 178, SGST: 178}, GrandTotalPaise: 4885},
 		},
 		"rounded to the rupee": {
 			quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
-			quotation.Totals{SubtotalPaise: 4509, Tax: quotation.Tax{IGST: 155}, RoundOffPaise: 36, GrandTotalPaise: 4700},
+			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{IGST: 357}, RoundOffPaise: 14, GrandTotalPaise: 4900},
 		},
-		"rounded down to the rupee": {
+		"rounded up to the rupee within the state": {
 			quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29", RoundOff: true},
-			quotation.Totals{SubtotalPaise: 4509, Tax: quotation.Tax{CGST: 78, SGST: 78}, RoundOffPaise: 35, GrandTotalPaise: 4700},
+			quotation.Totals{SubtotalPaise: 4529, Tax: quotation.Tax{CGST: 178, SGST: 178}, RoundOffPaise: 15, GrandTotalPaise: 4900},
 		},
 	} {
 		got, err := quotation.ComputeTotals(items, tc.basis, rule)
@@ -61,9 +61,11 @@ func TestComputeTotals(t *testing.T) {
 
 func TestComputeTotals_RefusesARateTheTaxRuleDoesNotKnowAndNeedsTheRule(t *testing.T) {
 	t.Parallel()
-	_, err := quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: 4001}}, quotation.TaxBasis{}, rule)
-	require.ErrorIs(t, err, quotation.ErrInvalid)
-	_, err = quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: 4000}}, quotation.TaxBasis{}, rule)
+	for _, rate := range []int32{4001, 1200, 2800} {
+		_, err := quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: rate}}, quotation.TaxBasis{}, rule)
+		require.ErrorIs(t, err, quotation.ErrInvalid, "rate %d", rate)
+	}
+	_, err := quotation.ComputeTotals([]quotation.LineItem{{ProductID: "p", SKU: "A", Quantity: 1, UnitSalePaise: 100, GstRateBps: 4000}}, quotation.TaxBasis{}, rule)
 	require.NoError(t, err, "GST 2.0's 40% slab")
 	_, err = quotation.ComputeTotals(nil, quotation.TaxBasis{}, nil)
 	require.ErrorIs(t, err, quotation.ErrNoTaxRule)

@@ -54,7 +54,7 @@ func cnID() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 func payID() payment.ID   { return payment.ID(uuid.NewString()) }
 
 // sampleItem is a line the fake catalogue prices at quotationtest.DefaultPrice (MRP ₹100, list ₹90,
-// GST 12%): ten units, no discount.
+// GST 5%, HSN 30049099): ten units, no discount.
 func sampleItem() command.QuotationLine {
 	return command.QuotationLine{ProductID: uuid.NewString(), Quantity: 10}
 }
@@ -234,9 +234,9 @@ func TestCompensateOrderCancellation(t *testing.T) {
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: invID(), TenantID: tid, OrderID: orderID, Number: num,
 		LineItems: []quotation.LineItem{{
-			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1200,
+			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1800, HSN: "3004",
 		}},
-		Totals:   quotation.Totals{SubtotalPaise: 90000, Tax: quotation.Tax{CGST: 5400, SGST: 5400}, GrandTotalPaise: 100800},
+		Totals:   quotation.Totals{SubtotalPaise: 90000, Tax: quotation.Tax{CGST: 8100, SGST: 8100}, GrandTotalPaise: 106200},
 		TaxRule:  gsttax.Sales{},
 		IssuedAt: now(), IssuedByMembershipID: actor,
 	})
@@ -257,7 +257,7 @@ func TestCompensateOrderCancellation(t *testing.T) {
 	notes, err := creditNotes.ListByInvoice(ctx, tid, inv.ID())
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
-	require.Equal(t, int64(100800), notes[0].AmountPaise())
+	require.Equal(t, int64(106200), notes[0].AmountPaise())
 
 	// Replay → no error, nothing new.
 	res, err = h.Handle(ctx, cmd)

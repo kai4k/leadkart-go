@@ -17,7 +17,7 @@ var now = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 
 func line(rate, refRate int64) bill.LineInput {
 	return bill.LineInput{GRNID: ids.NewV7().String(), GRNLineNo: 1, Kind: "product", ItemID: ids.NewV7().String(),
-		Qty: 100, RatePaise: rate, ReferenceRatePaise: refRate, GSTRateBps: 1200}
+		Qty: 100, RatePaise: rate, ReferenceRatePaise: refRate, GSTRateBps: 500}
 }
 
 func input(terms bill.Terms, total int64, lines ...bill.LineInput) bill.NewInput {
@@ -43,12 +43,12 @@ func taxOf(supplierState, companyState string) func(int64, int) (bill.Tax, error
 
 func TestNew_IntraStateSplitsCGSTAndSGST(t *testing.T) {
 	t.Parallel()
-	b, err := bill.New(input(inState, 560000, line(5000, 5000)))
+	b, err := bill.New(input(inState, 525000, line(5000, 5000)))
 	require.NoError(t, err)
 	require.EqualValues(t, 500000, b.Taxable())
-	require.Equal(t, bill.Tax{CGST: 30000, SGST: 30000}, b.Tax())
-	require.EqualValues(t, 560000, b.Total())
-	require.EqualValues(t, 560000, b.Outstanding())
+	require.Equal(t, bill.Tax{CGST: 12500, SGST: 12500}, b.Tax())
+	require.EqualValues(t, 525000, b.Total())
+	require.EqualValues(t, 525000, b.Outstanding())
 	require.Zero(t, b.RoundOff())
 	require.True(t, b.ITCEligible())
 	require.Equal(t, bill.ReviewOK, b.Review())
@@ -57,9 +57,20 @@ func TestNew_IntraStateSplitsCGSTAndSGST(t *testing.T) {
 
 func TestNew_InterStateIsIGST(t *testing.T) {
 	t.Parallel()
-	b, err := bill.New(input(otherState, 560000, line(5000, 5000)))
+	b, err := bill.New(input(otherState, 525000, line(5000, 5000)))
 	require.NoError(t, err)
-	require.Equal(t, bill.Tax{IGST: 60000}, b.Tax())
+	require.Equal(t, bill.Tax{IGST: 25000}, b.Tax())
+}
+
+// GST 2.0 is the only rule: a line at a retired slab (12%, 28%) is refused, whatever its supplier.
+func TestNew_ARetiredSlabIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, rate := range []int{1200, 2800} {
+		l := line(5000, 5000)
+		l.GSTRateBps = rate
+		_, err := bill.New(input(inState, int64(500000+500000*rate/10000), l))
+		require.ErrorIs(t, err, bill.ErrInvalid, "rate %d", rate)
+	}
 }
 
 // PUR-I1: a supplier without a GSTIN charges no GST, so the bill carries no tax heads and no input
@@ -72,7 +83,7 @@ func TestNew_UnregisteredSupplierCarriesNoTax(t *testing.T) {
 	require.False(t, b.ITCEligible(), "no input credit on a bill that charged no GST")
 	require.EqualValues(t, 500000, b.Total())
 	require.EqualValues(t, 500000, b.Outstanding())
-	_, err = bill.New(input(unregistered, 560000, line(5000, 5000)))
+	_, err = bill.New(input(unregistered, 525000, line(5000, 5000)))
 	require.ErrorIs(t, err, bill.ErrTotalMismatch, "an invoice total with GST added is not this bill")
 }
 
@@ -80,26 +91,26 @@ func TestNew_UnregisteredSupplierCarriesNoTax(t *testing.T) {
 // bill owes exactly that total; beyond a rupee the bill is refused with both numbers.
 func TestNew_InvoiceTotalAndRoundOff(t *testing.T) {
 	t.Parallel()
-	// 3 x 7.46 = 22.38 + 12% intra (1.34 + 1.34) = 25.06; the invoice prints 25.00
+	// 3 x 7.46 = 22.38 + 5% intra (0.56 + 0.56, 55.95 paise a head) = 23.50; the invoice prints 23.00
 	l := bill.LineInput{GRNID: ids.NewV7().String(), GRNLineNo: 1, Kind: "product", ItemID: ids.NewV7().String(),
-		Qty: 3, RatePaise: 746, ReferenceRatePaise: 746, GSTRateBps: 1200}
-	b, err := bill.New(input(inState, 2500, l))
+		Qty: 3, RatePaise: 746, ReferenceRatePaise: 746, GSTRateBps: 500}
+	b, err := bill.New(input(inState, 2300, l))
 	require.NoError(t, err)
-	require.Equal(t, bill.Tax{CGST: 134, SGST: 134}, b.Tax())
-	require.EqualValues(t, -6, b.RoundOff())
-	require.EqualValues(t, 2500, b.Total())
-	require.EqualValues(t, 2500, b.Outstanding(), "the payable is the supplier's figure")
+	require.Equal(t, bill.Tax{CGST: 56, SGST: 56}, b.Tax())
+	require.EqualValues(t, -50, b.RoundOff())
+	require.EqualValues(t, 2300, b.Total())
+	require.EqualValues(t, 2300, b.Outstanding(), "the payable is the supplier's figure")
 
 	for name, tc := range map[string]struct {
 		total int64
 		ok    bool
 	}{
-		"a rupee up":           {2606, true},
-		"a rupee down":         {2406, true},
-		"a rupee and a paisa":  {2607, false},
+		"a rupee up":           {2450, true},
+		"a rupee down":         {2250, true},
+		"a rupee and a paisa":  {2451, false},
 		"the tax left out":     {2238, false},
 		"a negative total":     {-1, false},
-		"exactly the computed": {2506, true},
+		"exactly the computed": {2350, true},
 	} {
 		_, err := bill.New(input(inState, tc.total, l))
 		if tc.ok {
@@ -112,34 +123,34 @@ func TestNew_InvoiceTotalAndRoundOff(t *testing.T) {
 	var mm *bill.TotalMismatchError
 	require.ErrorAs(t, err, &mm)
 	require.EqualValues(t, 2700, mm.InvoiceTotalPaise)
-	require.EqualValues(t, 2506, mm.ComputedTotalPaise)
+	require.EqualValues(t, 2350, mm.ComputedTotalPaise)
 	require.EqualValues(t, 100, mm.TolerancePaise)
 
-	// PUR-M4: the tolerance is the company's: ₹2 lets 2700 through, 0 asks for the exact figure
+	// PUR-M4: the tolerance is the company's: ₹2 lets 2500 through, 0 asks for the exact figure
 	wide := inState
 	wide.InvoiceTotalTolerancePaise = 200
-	b, err = bill.New(input(wide, 2700, l))
+	b, err = bill.New(input(wide, 2500, l))
 	require.NoError(t, err)
-	require.EqualValues(t, 194, b.RoundOff())
+	require.EqualValues(t, 150, b.RoundOff())
 	exact := inState
 	exact.InvoiceTotalTolerancePaise = 0
-	_, err = bill.New(input(exact, 2500, l))
+	_, err = bill.New(input(exact, 2300, l))
 	require.ErrorIs(t, err, bill.ErrTotalMismatch)
-	_, err = bill.New(input(exact, 2506, l))
+	_, err = bill.New(input(exact, 2350, l))
 	require.NoError(t, err)
 	tooWide := inState
 	tooWide.InvoiceTotalTolerancePaise = bill.MaxRoundOffPaise + 1
-	_, err = bill.New(input(tooWide, 2506, l))
+	_, err = bill.New(input(tooWide, 2350, l))
 	require.ErrorIs(t, err, bill.ErrInvalid)
 }
 
 func TestNew_RateVarianceHoldsTheBill(t *testing.T) {
 	t.Parallel()
 	// 2% tolerance: 5090 against 5000 is 1.8%, 5200 is 4%
-	ok, err := bill.New(input(inState, 570080, line(5090, 5000)))
+	ok, err := bill.New(input(inState, 534450, line(5090, 5000)))
 	require.NoError(t, err)
 	require.Equal(t, bill.ReviewOK, ok.Review())
-	in := input(inState, 582400, line(5200, 5000))
+	in := input(inState, 546000, line(5200, 5000))
 	held, err := bill.New(in)
 	require.NoError(t, err)
 	require.Equal(t, bill.ReviewNeedsReview, held.Review())
@@ -168,7 +179,7 @@ func TestNew_ReferenceRateEitherWay(t *testing.T) {
 		"received free, billed free":    {0, 0, false},
 	} {
 		l := line(tc.rate, tc.ref)
-		total := l.Qty*tc.rate + 2*((l.Qty*tc.rate*1200*2+20000)/40000)
+		total := l.Qty*tc.rate + 2*((l.Qty*tc.rate*500*2+20000)/40000)
 		b, err := bill.New(input(inState, total, l))
 		require.NoError(t, err, name)
 		require.Equal(t, tc.held, b.Review() == bill.ReviewNeedsReview, name)
@@ -193,13 +204,13 @@ func TestInvoiceKeyAndFiscalYear(t *testing.T) {
 
 func TestPaymentAndDebitLowerOutstanding(t *testing.T) {
 	t.Parallel()
-	b, err := bill.New(input(inState, 560000, line(5000, 5000)))
+	b, err := bill.New(input(inState, 525000, line(5000, 5000)))
 	require.NoError(t, err)
 	require.NoError(t, b.ApplyPayment(100000, now))
-	require.NoError(t, b.ApplyDebit(60000, now))
+	require.NoError(t, b.ApplyDebit(25000, now))
 	require.EqualValues(t, 400000, b.Outstanding())
 	require.EqualValues(t, 100000, b.Paid())
-	require.EqualValues(t, 60000, b.Debited())
+	require.EqualValues(t, 25000, b.Debited())
 	require.Equal(t, b.Total(), b.Paid()+b.Debited()+b.Outstanding())
 	require.ErrorIs(t, b.ApplyPayment(400001, now), bill.ErrExceedsOutstanding)
 	require.ErrorIs(t, b.ApplyPayment(0, now), bill.ErrInvalid)
@@ -210,7 +221,7 @@ func TestPaymentAndDebitLowerOutstanding(t *testing.T) {
 
 func TestNew_Refusals(t *testing.T) {
 	t.Parallel()
-	in := input(inState, 560000, line(5000, 5000))
+	in := input(inState, 525000, line(5000, 5000))
 	in.InvoiceNo = "///"
 	_, err := bill.New(in)
 	require.ErrorIs(t, err, bill.ErrInvalid, "an invoice number with no letter or digit has no key")

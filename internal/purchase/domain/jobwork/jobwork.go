@@ -230,8 +230,8 @@ func buildLines(in []LineInput) ([]Line, int64, error) {
 		if goods != GoodsInputs && goods != GoodsCapitalGoods {
 			return nil, 0, fmt.Errorf("%w: %s: goods_type %q unknown", ErrInvalid, pre, goods)
 		}
-		if l.GSTRateBps < 0 || l.GSTRateBps > commercepolicy.MaxGSTRateBps {
-			return nil, 0, fmt.Errorf("%w: %s: gst_rate_bps must be 0..%d", ErrInvalid, pre, commercepolicy.MaxGSTRateBps)
+		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
+			return nil, 0, fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
 		}
 		desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, true)
 		if err != nil {

@@ -50,7 +50,7 @@ func TestMigration_InactiveNotDeletedKeepsDeletedDuplicates(t *testing.T) {
 	product := func(sku string, deleted bool) string {
 		id := uuid.NewString()
 		exec(ctx, t, db, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, is_deleted, deleted_at)
-			VALUES ($1, $2, $3, 'Product', 'Tablet', '10', '3004', 1200, $4, $4, $5, CASE WHEN $5 THEN $4::timestamptz END)`, id, tenantID, sku, at, deleted)
+			VALUES ($1, $2, $3, 'Product', 'Tablet', '10', '3004', 500, $4, $4, $5, CASE WHEN $5 THEN $4::timestamptz END)`, id, tenantID, sku, at, deleted)
 		return id
 	}
 	batch := func(productID, number string, deleted bool) string {

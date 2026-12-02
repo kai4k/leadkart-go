@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -109,8 +110,8 @@ func (li LineItem) Validate() error {
 		return fmt.Errorf("%w: line.unit_sale_paise (%d) exceeds line.unit_mrp_paise (%d)",
 			ErrInvalid, li.UnitSalePaise, li.UnitMrpPaise)
 	}
-	if li.GstRateBps < 0 || li.GstRateBps > 10000 {
-		return fmt.Errorf("%w: line.gst_rate_bps must be 0..10000 (got %d)", ErrInvalid, li.GstRateBps)
+	if !commercepolicy.IsGSTSlab(int(li.GstRateBps)) {
+		return fmt.Errorf("%w: line.gst_rate_bps must be a GST slab %v (got %d)", ErrInvalid, commercepolicy.GSTSlabsBps(), li.GstRateBps)
 	}
 	if li.DiscountBps < 0 || li.DiscountBps >= FullDiscountBps {
 		return fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, li.DiscountBps)
