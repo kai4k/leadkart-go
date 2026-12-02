@@ -103,8 +103,8 @@ func TestToday_EachKindTheCallerMaySee_WithItsFirstRecord_AndNoKindWithNothingTo
 	t.Parallel()
 	s := askAs(t, ownerScenario(), query.KindOwner, everything...)
 	require.Equal(t, &query.Today{Count: 5, Items: []query.Row{
-		{ID: "o1", Kind: "orders_wait_for_invoice", Flag: new("over_24h"), Subject: query.Subject{Name: "Sai Medicals", Ref: "SO-0412", Minutes: new(int64(1800)), Items: new(int64(4))}},
 		{ID: "i1", Kind: "overdue_to_collect", Flag: new("overdue"), Subject: query.Subject{Name: "Samarth Agencies", Ref: "INV-1", Days: new(int64(38)), Items: new(int64(3))}, AmountPaise: new(int64(18000000))},
+		{ID: "o1", Kind: "orders_wait_for_invoice", Flag: new("over_24h"), Subject: query.Subject{Name: "Sai Medicals", Ref: "SO-0412", Minutes: new(int64(1800)), Items: new(int64(4))}},
 		{ID: "c1", Kind: "late_deliveries", Flag: new("late"), Subject: query.Subject{Name: "Sanjivani Medicals", Place: "Latur", Days: new(int64(2)), Items: new(int64(2))}},
 		{ID: "b1", Kind: "batch_expiring", Flag: new("expiring"), Subject: query.Subject{Product: "Azee 250", Batch: "B7", Days: new(int64(37)), Items: new(int64(2))}},
 		{ID: "q1", Kind: "permission_requests", Subject: query.Subject{Name: "Amit Deshmukh", Items: new(int64(2))}},
@@ -119,9 +119,9 @@ func TestToday_EachKindTheCallerMaySee_WithItsFirstRecord_AndNoKindWithNothingTo
 	rep := askAs(t, ownerScenario(), query.KindRep, "crm.leads.read")
 	require.Equal(t, []string{"follow_ups_to_call"}, kindsOf(rep.Widgets.Today))
 	office := askAs(t, ownerScenario(), query.KindOffice, everything...)
-	require.Equal(t, []string{"orders_to_pack", "parcels_need_note", "late_deliveries", "batch_expiring", "batches_held", "orders_wait_for_invoice"}, kindsOf(office.Widgets.Today))
+	require.Equal(t, []string{"late_deliveries", "batch_expiring", "orders_wait_for_invoice", "orders_to_pack", "parcels_need_note", "batches_held"}, kindsOf(office.Widgets.Today))
 	accounts := askAs(t, ownerScenario(), query.KindAccounts, everything...)
-	require.Equal(t, []string{"invoices_to_raise", "reminders_to_send"}, kindsOf(accounts.Widgets.Today))
+	require.Equal(t, []string{"reminders_to_send", "invoices_to_raise"}, kindsOf(accounts.Widgets.Today))
 }
 
 // The approver's "today" lists one row per kind of request, each counting only its own kind (a
