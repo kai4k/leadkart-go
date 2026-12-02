@@ -7088,7 +7088,9 @@ paths:
         company confirms each rate by name (`confirmed_by`, `confirmed_on`);
         LeadKart does not check a rate against the law. `reason` is required. The same
         `rate_bps` under the same `label` (any case) is `422` with
-        `errors.label: [duplicate]`. Adding a rate moves the policy to a new version.
+        `errors.label: [duplicate]`. GST 2.0: a rate that is not one of the slabs 0, 5, 18
+        and 40% is `422` with `errors.rate_bps: [not_a_gst_slab]` (see
+        CreateCompanyGstRateRequest). Adding a rate moves the policy to a new version.
         Returns `201` with the rate and the new `policy_version`.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -7117,7 +7119,9 @@ paths:
         Requires `company_settings.tax.manage` (Administrator tier or above). A rate is
         deactivated (`active: false`), never deleted, because products and documents
         refer to it; the rate itself (`rate_bps`) never changes: add a new rate
-        instead. Supplied-key partial update; `reason` is required. An edit that
+        instead. Reactivating (`active: true`) a rate that is not a GST 2.0 slab is `422`
+        with `errors.rate_bps: [not_a_gst_slab]`; deactivating it, or editing its label or
+        confirmation, is allowed. Supplied-key partial update; `reason` is required. An edit that
         changes nothing leaves the policy version where it is. Returns `200` with the
         rate and the `policy_version`.
       parameters:
@@ -9292,7 +9296,12 @@ components:
       type: object
       required: [rate_bps, label, confirmed_by, confirmed_on, reason]
       description: |
-        Refusals: `errors.rate_bps` (`required`, `out_of_range`), `errors.label` /
+        GST 2.0 (in force since 22 Sept 2025): `rate_bps` is one of the slabs 0, 500,
+        1800 and 4000 (0, 5, 18 and 40%); any other rate, the retired 12% and 28%
+        included, is refused with `not_a_gst_slab`. A product takes its rate only from
+        this list. Rates already on the list are kept and read as they are; one that is
+        not a slab cannot be switched back to active.
+        Refusals: `errors.rate_bps` (`required`, `out_of_range`, `not_a_gst_slab`), `errors.label` /
         `errors.confirmed_by` (`required`, `too_long`, `invalid_characters`; `label` also
         `duplicate`), `errors.confirmed_on` (`invalid_format`, `in_future`),
         `errors.reason` (`required`, `too_long`, `invalid_characters`).
@@ -11286,7 +11295,7 @@ components:
         list_rate_paise: { type: integer, format: int64, minimum: 0 }
         discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999 }
         unit_sale_paise: { type: integer, format: int64, minimum: 1 }
-        gst_rate_bps:    { type: integer, format: int32, minimum: 0, maximum: 2800, description: 'From the product master. PUR-I26: a rate above 28% (the highest slab the tax rule knows) is refused when the quotation is priced (422 invalid).' }
+        gst_rate_bps:    { type: integer, format: int32, minimum: 0, maximum: 4000, description: 'From the product master. PUR-I26: a rate above 40% (GST 2.0''s highest slab, the bound of the one tax rule) is refused when the quotation is priced (422 invalid).' }
         hsn:             { type: string, example: '30049099', description: 'PUR-I26: the product''s HSN code from the product master, stamped when the line is priced. Absent on a line priced before it was kept.' }
         rate_overridden: { type: boolean, description: 'A quotation line whose sale rate a permitted member typed (`unit_rate_paise`); its `discount_bps` is measured from it. Absent otherwise.' }
 
@@ -12571,7 +12580,7 @@ components:
 
     InvoiceDto:
       type: object
-      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, issued_at]
+      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at]
       properties:
         id:                { type: string, format: uuid }
         order_id:          { type: string, format: uuid }
@@ -12586,7 +12595,29 @@ components:
         sgst_paise:         { type: integer, format: int64, minimum: 0 }
         igst_paise:         { type: integer, format: int64, minimum: 0 }
         round_off_paise:    { type: integer, format: int64, minimum: -50, maximum: 50 }
+        tax_lines:
+          type: array
+          description: |
+            The per-HSN summary of the tax invoice (GSTR-1's HSN table), built from the lines
+            when the invoice is issued: one row per HSN and rate, in the order each first appears
+            on the lines. Each head is the sum of the lines' heads (each line rounded half up to
+            the paisa), so the rows add up to `subtotal_paise`, `cgst_paise`, `sgst_paise`,
+            `igst_paise` and `tax_paise`. A line without an HSN (a product that has none) is
+            summarised under an empty `hsn_code`.
+          items: { $ref: '#/components/schemas/InvoiceTaxLineDto' }
         issued_at:         { type: string, format: date-time }
+
+    InvoiceTaxLineDto:
+      type: object
+      required: [hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, tax_amount_paise]
+      properties:
+        hsn_code:            { type: string, example: '30049099' }
+        gst_rate_bps:        { type: integer, format: int32, minimum: 0, maximum: 4000 }
+        taxable_value_paise: { type: integer, format: int64, minimum: 0 }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        tax_amount_paise:    { type: integer, format: int64, minimum: 0, description: 'cgst_paise + sgst_paise + igst_paise' }
 
     # ===== Notifications ===================================================
     NotificationDto:
@@ -12769,7 +12800,7 @@ components:
         name: { type: string, maxLength: 200 }
         unit: { type: string, maxLength: 20 }
         hsn: { type: string, maxLength: 8 }
-        gst_rate_bps: { type: integer, minimum: 0, maximum: 2800 }
+        gst_rate_bps: { type: integer, enum: [0, 500, 1800, 4000], description: 'GST 2.0 (in force since 22 Sept 2025): one of the slabs 0, 5, 18 and 40%. Any other rate (the retired 12% and 28% included) is 422 invalid.' }
         reorder_level: { type: integer, format: int64, minimum: 0 }
 
     PurchaseMaterialAdjustRequest:
@@ -13244,7 +13275,7 @@ components:
         bill_line_no: { type: integer }
         description: { type: string, maxLength: 200 }
         hsn: { type: string }
-        gst_rate_bps: { type: integer, minimum: 0, maximum: 2800 }
+        gst_rate_bps: { type: integer, minimum: 0, maximum: 4000 }
         qty: { type: integer, format: int64, minimum: 1 }
         rate_paise: { type: integer, format: int64, minimum: 1 }
         cgst_paise: { type: integer, format: int64 }
