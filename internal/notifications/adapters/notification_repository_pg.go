@@ -201,18 +201,29 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 	}
 
 	var out []*notification.Notification
+	//nolint:gosec // pageSize clamped to MaxPageSize by the caller
+	limit := int32(pageSize + 1)
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListNotificationsForRecipientPage(ctx, db.ListNotificationsForRecipientPageParams{
-			TenantID:              pgconv.PgUUID(tid),
-			RecipientMembershipID: pgconv.PgUUID(rid),
-			StateFilter:           filter.State.String(),
-			CategoryFilter:        filter.Category.String(),
-			IncludeDismissed:      filter.ShowsDismissed(),
-			CursorCreatedAt:       cursorCreatedAt,
-			CursorID:              cursorID,
-			//nolint:gosec // pageSize clamped to MaxPageSize by the caller
-			Limit: int32(pageSize + 1),
-		})
+		q := r.q.WithTx(tx)
+		var (
+			rows []db.NotificationsNotification
+			qerr error
+		)
+		if filter.ShowsDismissed() {
+			// the history view: every notification, dismissed ones included
+			rows, qerr = q.ListNotificationsForRecipientPage(ctx, db.ListNotificationsForRecipientPageParams{
+				TenantID: pgconv.PgUUID(tid), RecipientMembershipID: pgconv.PgUUID(rid),
+				StateFilter: filter.State.String(), CategoryFilter: filter.Category.String(),
+				CursorCreatedAt: cursorCreatedAt, CursorID: cursorID, Limit: limit,
+			})
+		} else {
+			// the default inbox: the live ones, off the partial index that holds no dismissed row (GOR-I5)
+			rows, qerr = q.ListLiveNotificationsForRecipientPage(ctx, db.ListLiveNotificationsForRecipientPageParams{
+				TenantID: pgconv.PgUUID(tid), RecipientMembershipID: pgconv.PgUUID(rid),
+				StateFilter: filter.State.String(), CategoryFilter: filter.Category.String(),
+				CursorCreatedAt: cursorCreatedAt, CursorID: cursorID, Limit: limit,
+			})
+		}
 		if qerr != nil {
 			return fmt.Errorf("notification repo: list page: %w", qerr)
 		}

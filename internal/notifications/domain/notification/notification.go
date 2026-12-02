@@ -9,8 +9,10 @@
 //	                    without acting on it)
 //
 // Append-mostly: rows are written once + transition state at most
-// twice (unread → read, optionally → dismissed). Soft-delete via
-// purge cron (read after 7 days, unread after 30 days) per BRD.
+// twice (unread → read, optionally → dismissed). Nothing is purged: a
+// notification is kept (owner rule: never delete records). The default
+// inbox reads the live ones off a partial index that holds no dismissed
+// row, so dismissed history does not slow the inbox (review GOR-I5).
 package notification
 
 import (

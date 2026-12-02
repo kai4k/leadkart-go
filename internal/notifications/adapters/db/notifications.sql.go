@@ -179,6 +179,81 @@ func (q *Queries) InsertNotificationDeduped(ctx context.Context, arg InsertNotif
 	return result.RowsAffected(), nil
 }
 
+const listLiveNotificationsForRecipientPage = `-- name: ListLiveNotificationsForRecipientPage :many
+SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
+       source_module, source_entity_type, source_entity_id, deep_link,
+       created_by_membership_id, created_at, read_at, dismissed_at
+FROM   notifications.notifications
+WHERE  tenant_id = $1
+AND    recipient_membership_id = $2
+AND    state <> 'dismissed'
+AND    ($3::text = '' OR state = $3)
+AND    ($4::text = '' OR category = $4)
+AND    (created_at, id) < ($5::timestamptz, $6::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $7
+`
+
+type ListLiveNotificationsForRecipientPageParams struct {
+	TenantID              pgtype.UUID
+	RecipientMembershipID pgtype.UUID
+	StateFilter           string
+	CategoryFilter        string
+	CursorCreatedAt       pgtype.Timestamptz
+	CursorID              pgtype.UUID
+	Limit                 int32
+}
+
+// The default inbox (INB-C1, GOR-I5): the recipient's notifications that are not dismissed,
+// newest-first, keyset (created_at, id) DESC (ADR 0038). `state <> 'dismissed'` is a literal, so a
+// generic plan as well as a custom one walks the partial index
+// idx_notifications_recipient_live_keyset, which holds no dismissed row: the cost of a page does not
+// grow with what the recipient has dismissed. state_filter (” | unread | read) and category_filter
+// (” = none) narrow the walk.
+func (q *Queries) ListLiveNotificationsForRecipientPage(ctx context.Context, arg ListLiveNotificationsForRecipientPageParams) ([]NotificationsNotification, error) {
+	rows, err := q.db.Query(ctx, listLiveNotificationsForRecipientPage,
+		arg.TenantID,
+		arg.RecipientMembershipID,
+		arg.StateFilter,
+		arg.CategoryFilter,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotificationsNotification
+	for rows.Next() {
+		var i NotificationsNotification
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RecipientMembershipID,
+			&i.Category,
+			&i.Title,
+			&i.Body,
+			&i.State,
+			&i.SourceModule,
+			&i.SourceEntityType,
+			&i.SourceEntityID,
+			&i.DeepLink,
+			&i.CreatedByMembershipID,
+			&i.CreatedAt,
+			&i.ReadAt,
+			&i.DismissedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNotificationsForRecipientPage = `-- name: ListNotificationsForRecipientPage :many
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
@@ -187,33 +262,30 @@ FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    ($3::text = '' OR state = $3)
-AND    ($4::boolean OR state <> 'dismissed')
-AND    ($5::text = '' OR category = $5)
-AND    (created_at, id) < ($6::timestamptz, $7::uuid)
+AND    ($4::text = '' OR category = $4)
+AND    (created_at, id) < ($5::timestamptz, $6::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $8
+LIMIT  $7
 `
 
 type ListNotificationsForRecipientPageParams struct {
 	TenantID              pgtype.UUID
 	RecipientMembershipID pgtype.UUID
 	StateFilter           string
-	IncludeDismissed      bool
 	CategoryFilter        string
 	CursorCreatedAt       pgtype.Timestamptz
 	CursorID              pgtype.UUID
 	Limit                 int32
 }
 
-// Inbox keyset pagination (ADR 0038): newest-first, (created_at, id) DESC.
-// $4 = state filter (” = no filter), $5 = category filter (” = no filter). include_dismissed false
-// leaves the dismissed notifications out (INB-C1: the inbox lists the live ones).
+// The inbox history (include=dismissed, or state=dismissed): every notification of the recipient,
+// dismissed ones included, newest-first over idx_notifications_recipient_keyset. Asked only for a
+// history view; the topbar's hot path is ListLiveNotificationsForRecipientPage.
 func (q *Queries) ListNotificationsForRecipientPage(ctx context.Context, arg ListNotificationsForRecipientPageParams) ([]NotificationsNotification, error) {
 	rows, err := q.db.Query(ctx, listNotificationsForRecipientPage,
 		arg.TenantID,
 		arg.RecipientMembershipID,
 		arg.StateFilter,
-		arg.IncludeDismissed,
 		arg.CategoryFilter,
 		arg.CursorCreatedAt,
 		arg.CursorID,

@@ -633,7 +633,7 @@ type InventoryStockMovement struct {
 	OccurredAt          pgtype.Timestamptz
 }
 
-// Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle; purge cron (read 7d, unread 30d).
+// Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle. Kept, never purged; the default inbox reads the live rows off idx_notifications_recipient_live_keyset.
 type NotificationsNotification struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
