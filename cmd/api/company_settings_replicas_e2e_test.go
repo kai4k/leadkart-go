@@ -250,7 +250,7 @@ func TestE2E_CompanySettings_AChangeReachesBothReplicasAndReplayIsHarmless(t *te
 	// 3. A change reaches EVERY replica, with the whole policy; Purchase answers its
 	//    tolerances from its own replica (GOR-I4).
 	patched := csDecode[csports.SettingsDto](t, f.authedJSON(t, http.MethodPatch, csSettings, tok,
-		csPatch(2, "", map[string]map[string]any{"expiry": {"stop_months_before": 3}, "credit": {"enabled": true}, "purchase": {"rate_tolerance_bps": 300}})), http.StatusOK)
+		csPatch(2, "purchase tolerances per the accounts head", map[string]map[string]any{"expiry": {"stop_months_before": 3}, "credit": {"enabled": true}, "purchase": {"rate_tolerance_bps": 300}})), http.StatusOK)
 	if patched.Version != 3 {
 		t.Fatalf("patched version = %d", patched.Version)
 	}
