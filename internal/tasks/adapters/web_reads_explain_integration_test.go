@@ -51,8 +51,11 @@ func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T
 		{"a lead's tasks", "ListLeadWorkItemsPage", func(st pgtest.Statement) []any {
 			return st.Args([]any{tenantID}, map[string]any{"lead_id": leadID, "open_only": false, "page_size": 51})
 		}, "idx_tasks_work_items_tenant_lead"},
+		// without_lead is a NOT NULL argument the web list always sends as false (only the hand-over
+		// and the bulk reassign set it); left out it would be NULL, a "lead_id IS NULL" filter the web never asks
+		// for, whose estimate rests on whatever lead-less rows other tests left in the table
 		{"the open tasks of the company", "ListWorkItemsPage", func(st pgtest.Statement) []any {
-			return st.Args([]any{tenantID}, map[string]any{"open_only": true, "page_size": 51})
+			return st.Args([]any{tenantID}, map[string]any{"open_only": true, "without_lead": false, "page_size": 51})
 		}, "idx_tasks_tenant_open_due_id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
