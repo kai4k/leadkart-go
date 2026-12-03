@@ -281,6 +281,89 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 	return items, nil
 }
 
+const listReceivablesPageUnfiltered = `-- name: ListReceivablesPageUnfiltered :many
+SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
+       last_reminded_at
+FROM   orders.receivables
+WHERE  tenant_id         = $1
+AND    outstanding_paise >= 1
+AND    (NOT $2::boolean
+        OR (due_on, invoice_id) > ($3::date, $4::uuid))
+ORDER  BY due_on, invoice_id
+LIMIT  $5
+`
+
+type ListReceivablesPageUnfilteredParams struct {
+	TenantID    pgtype.UUID
+	HasCursor   bool
+	CursorDueOn pgtype.Date
+	CursorID    pgtype.UUID
+	RowLimit    int32
+}
+
+type ListReceivablesPageUnfilteredRow struct {
+	InvoiceID        pgtype.UUID
+	OrderID          pgtype.UUID
+	CustomerLeadID   pgtype.UUID
+	InvoiceNumber    string
+	IssuedAt         pgtype.Timestamptz
+	DueOn            pgtype.Date
+	BilledPaise      int64
+	ReceivedPaise    int64
+	CreditedPaise    int64
+	WrittenOffPaise  int64
+	ChargesPaise     int64
+	OutstandingPaise int64
+	InChequesPaise   int64
+	LastRemindedAt   pgtype.Timestamptz
+}
+
+// The receivables list as it opens (the whole company, no filter): ListReceivablesPage without its
+// catch-all filters. Under a generic plan those arms collapse the page's estimate to one row, and
+// reading and sorting the company's open receivables then prices under the ordered walk of
+// idx_orders_receivables_tenant_open_due; this one walks it under either plan (EXPLAIN-gated).
+func (q *Queries) ListReceivablesPageUnfiltered(ctx context.Context, arg ListReceivablesPageUnfilteredParams) ([]ListReceivablesPageUnfilteredRow, error) {
+	rows, err := q.db.Query(ctx, listReceivablesPageUnfiltered,
+		arg.TenantID,
+		arg.HasCursor,
+		arg.CursorDueOn,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceivablesPageUnfilteredRow
+	for rows.Next() {
+		var i ListReceivablesPageUnfilteredRow
+		if err := rows.Scan(
+			&i.InvoiceID,
+			&i.OrderID,
+			&i.CustomerLeadID,
+			&i.InvoiceNumber,
+			&i.IssuedAt,
+			&i.DueOn,
+			&i.BilledPaise,
+			&i.ReceivedPaise,
+			&i.CreditedPaise,
+			&i.WrittenOffPaise,
+			&i.ChargesPaise,
+			&i.OutstandingPaise,
+			&i.InChequesPaise,
+			&i.LastRemindedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReceivablesToAlert = `-- name: ListReceivablesToAlert :many
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, in_cheques_paise, alert_tier, alert_on
 FROM   orders.receivables

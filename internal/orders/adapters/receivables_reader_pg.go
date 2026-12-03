@@ -101,7 +101,20 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 	}
 	out := []query.ReceivableView{}
 	err = s.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := s.q.WithTx(tx).ListReceivablesPage(ctx, params)
+		var rows []db.ListReceivablesPageRow
+		var qerr error
+		if !f.RestrictToLeads && !lead.Valid && f.DueFrom == nil && f.DueTo == nil {
+			// the list as it opens has a statement of its own (see ListReceivablesPageUnfiltered)
+			var opening []db.ListReceivablesPageUnfilteredRow
+			opening, qerr = s.q.WithTx(tx).ListReceivablesPageUnfiltered(ctx, db.ListReceivablesPageUnfilteredParams{
+				TenantID: params.TenantID, HasCursor: params.HasCursor, CursorDueOn: params.CursorDueOn, CursorID: params.CursorID, RowLimit: params.RowLimit,
+			})
+			for _, r := range opening {
+				rows = append(rows, db.ListReceivablesPageRow(r))
+			}
+		} else {
+			rows, qerr = s.q.WithTx(tx).ListReceivablesPage(ctx, params)
+		}
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: list: %w", qerr)
 		}

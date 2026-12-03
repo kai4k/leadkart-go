@@ -22,6 +22,22 @@ AND    (NOT sqlc.arg('has_cursor')::boolean
 ORDER  BY due_on, invoice_id
 LIMIT  sqlc.arg('row_limit');
 
+-- name: ListReceivablesPageUnfiltered :many
+-- The receivables list as it opens (the whole company, no filter): ListReceivablesPage without its
+-- catch-all filters. Under a generic plan those arms collapse the page's estimate to one row, and
+-- reading and sorting the company's open receivables then prices under the ordered walk of
+-- idx_orders_receivables_tenant_open_due; this one walks it under either plan (EXPLAIN-gated).
+SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
+       last_reminded_at
+FROM   orders.receivables
+WHERE  tenant_id         = sqlc.arg('tenant_id')
+AND    outstanding_paise >= 1
+AND    (NOT sqlc.arg('has_cursor')::boolean
+        OR (due_on, invoice_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid))
+ORDER  BY due_on, invoice_id
+LIMIT  sqlc.arg('row_limit');
+
 -- name: GetReceivable :one
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
        billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,

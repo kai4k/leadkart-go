@@ -434,6 +434,95 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 	return items, nil
 }
 
+const listOrdersPageUnfiltered = `-- name: ListOrdersPageUnfiltered :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    (created_at, id) < ($2::timestamptz, $3::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $4
+`
+
+type ListOrdersPageUnfilteredParams struct {
+	TenantID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+// The order list as it opens (no filter, the whole company): ListOrdersPage without its catch-all
+// filters. Under a generic plan (pgx prepares, and plancache may switch after five executions) each
+// `$n IS NULL OR ...` arm is estimated at 0.5% of the rows, so the filtered statement's page is
+// estimated at one row and reading the company's orders through the tenant index and sorting them
+// prices under the ordered walk: every page would sort the company's history. This one walks
+// idx_orders_orders_tenant_created in order under either plan (EXPLAIN-gated).
+func (q *Queries) ListOrdersPageUnfiltered(ctx context.Context, arg ListOrdersPageUnfilteredParams) ([]OrdersOrder, error) {
+	rows, err := q.db.Query(ctx, listOrdersPageUnfiltered,
+		arg.TenantID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersOrder
+	for rows.Next() {
+		var i OrdersOrder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ApprovedQuotationID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.ConfirmedItems,
+			&i.SubtotalPaise,
+			&i.TaxPaise,
+			&i.GrandTotalPaise,
+			&i.InvoiceID,
+			&i.ConsignmentNoteID,
+			&i.ConfirmedAt,
+			&i.PackedAt,
+			&i.InvoicedAt,
+			&i.DispatchedAt,
+			&i.DeliveredAt,
+			&i.CompletedAt,
+			&i.CancelledAt,
+			&i.CancellationReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.SellerMembershipID,
+			&i.CreditTermsDays,
+			&i.CreditOverrideByMembershipID,
+			&i.CreditOverrideReason,
+			&i.CreditOverrideAt,
+			&i.CompanyStateCode,
+			&i.PlaceOfSupply,
+			&i.RoundOffRule,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateOrder = `-- name: UpdateOrder :exec
 UPDATE orders.orders SET
     state               = $2,

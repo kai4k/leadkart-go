@@ -1,12 +1,14 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:no-timeout-needed — shared pgtest container; the two companies are seeded by a bounded loop of
+// short txs and the 58 others by two bulk statements as the schema owner, all on t.Context().
+// arch-test:raw-sql-justified — seeds 34,800 orders and quotations in two statements as the schema owner (FK
+// triggers off: the plan, not the quotation graph, is under test) for realistic statistics.
 
 package adapters_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
@@ -62,21 +65,22 @@ func TestListPages_UseTenantCreatedIndex(t *testing.T) {
 	// Realistic statistics: the two companies beside 58 others of 300 orders and 300 quotations each, so
 	// one company is a small part of each table, as in production (in a table of two companies a scan
 	// and a sort cost about what the ordered walk does), written as the schema owner with the foreign
-	// keys off and given back after. The statistics are gathered as the owner too: the application role
-	// does not own the tables, and PostgreSQL skips its ANALYZE with only a warning, which left the
-	// plan to whatever statistics an earlier test had left behind.
+	// keys off. The statistics are gathered as the owner too: the application role does not own the
+	// tables, and PostgreSQL skips its ANALYZE with only a warning, which left the plan to whatever
+	// statistics an earlier test had left behind. Every company's rows go back after, the two this test
+	// seeded through the repositories included, and so do their pages: the Home's plan gates share the tables.
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}
-	t.Cleanup(func() {
-		done := context.WithoutCancel(t.Context())
-		for _, table := range []string{"orders.orders", "orders.quotations"} {
-			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id IN (SELECT md5('lp' || g)::uuid FROM generate_series(0, 57) g)`)
-			_, _ = owner.Exec(done, `VACUUM FULL ANALYZE `+table) // give the seeded pages back: the Home's plan gates share the table
-		}
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	seeded := pgtest.Rows{
+		Where: "tenant_id IN (SELECT md5('lp' || g)::uuid FROM generate_series(0, 57) g) OR tenant_id IN ($1::uuid, $2::uuid)",
+		Args:  []any{tid.String(), other.String()},
+	}
+	ordersRows, quotationRows := seeded, seeded
+	ordersRows.Table, quotationRows.Table = "orders.orders", "orders.quotations"
+	sharedPG.GiveBack(t, ordersRows, quotationRows)
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at, created_by_membership_id,
@@ -95,54 +99,48 @@ func TestListPages_UseTenantCreatedIndex(t *testing.T) {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	// Each plan is taken in a transaction of its own, with the tenant and the planner switches set for
-	// that transaction only (SET LOCAL): a session-level SET stays on the pooled connection after it is
-	// released, and a later test that is handed it plans without bitmap scans and with forced generic plans.
-	//
-	// At a few hundred rows the planner may price a bitmap scan + a small sort below an ordered
-	// index walk; production tables are far larger. Turning the bitmap scan off asks the real
-	// question: can the ordered walk serve the page at all.
-	//
 	// The statements that ship, as the application runs them: pgx prepares them and, after five
-	// executions, uses a GENERIC plan, where the `($n = '' OR ...)` filters cannot fold away. The
-	// plan is therefore taken from the generated statement text itself, prepared and executed under
-	// plan_cache_mode = force_generic_plan, with every filter at its neutral value.
-	cases := []struct{ name, file, constName, index string }{
-		{"orders", "db/orders.sql.go", "listOrdersPage", "idx_orders_orders_tenant_created"},
-		{"quotations", "db/quotations.sql.go", "listQuotationsPage", "idx_orders_quotations_tenant_created"},
+	// executions, may use a GENERIC plan. The plan is therefore the generic plan of the generated
+	// statement text itself, taken in a transaction of its own with the tenant set for that transaction
+	// only. No planner switch is set: on realistic statistics the planner must choose the ordered walk itself.
+	//
+	// The list as it opens (no filter) has a statement of its own. Under a generic plan each catch-all
+	// `($n IS NULL OR ...)` arm of the filtered statement is estimated at 0.5% of the rows, so its page
+	// is estimated at one row, and reading the company's rows through the tenant index and sorting them
+	// costs less than the ordered walk (measured: 271 against 326 for orders, 233 against 287 for
+	// quotations): plancache would switch every list read to it and sort the company's whole history.
+	// The filtered statement only narrows the company's rows: it keeps the tenant index, never a scan.
+	cases := []struct{ name, file, unfiltered, filtered, index string }{
+		{"orders", "db/orders.sql.go", "listOrdersPageUnfiltered", "listOrdersPage", "idx_orders_orders_tenant_created"},
+		{"quotations", "db/quotations.sql.go", "listQuotationsPageUnfiltered", "listQuotationsPage", "idx_orders_quotations_tenant_created"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { // arch-test:serial — shares one seeded tenant
-			dbtx, err := pool.Begin(t.Context())
-			if err != nil {
-				t.Fatalf("begin: %v", err)
-			}
-			defer func() { _ = dbtx.Rollback(context.WithoutCancel(t.Context())) }()
-			rlstest.SetSessionTenant(t, t.Context(), dbtx, tid.String())
-			for _, set := range []string{"SET LOCAL enable_bitmapscan = off", "SET LOCAL plan_cache_mode = force_generic_plan"} {
-				if _, err := dbtx.Exec(t.Context(), set); err != nil {
-					t.Fatalf("%s: %v", set, err)
+			plan := func(constName string, args ...any) string {
+				t.Helper()
+				dbtx, err := pool.Begin(t.Context())
+				if err != nil {
+					t.Fatalf("begin: %v", err)
 				}
+				defer func() { _ = dbtx.Rollback(context.WithoutCancel(t.Context())) }()
+				rlstest.SetSessionTenant(t, t.Context(), dbtx, tid.String())
+				got, err := pgtest.Statement{SQL: generatedStatement(t, c.file, constName)}.GenericPlan(t.Context(), dbtx, args...)
+				if err != nil {
+					t.Fatalf("the generic plan of the shipped %s: %v", constName, err)
+				}
+				return got
 			}
-			stmt := generatedStatement(t, c.file, c.constName)
-			if _, err := dbtx.Exec(t.Context(), "PREPARE list_page AS "+stmt); err != nil {
-				t.Fatalf("prepare the shipped %s: %v", c.constName, err)
+			opening := plan(c.unfiltered, tid.String(), "9999-12-31T23:59:59Z", "ffffffff-ffff-ffff-ffff-ffffffffffff", 51)
+			if !strings.Contains(opening, c.index) {
+				t.Errorf("the opening page's plan does not use %s:\n%s", c.index, opening)
 			}
-			// a prepared statement outlives the transaction on the pooled connection
-			defer func() { _, _ = dbtx.Exec(t.Context(), "DEALLOCATE list_page") }()
-			var raw []byte
-			// tid is a uuid this test just generated; EXPLAIN EXECUTE cannot take bind parameters
-			explain := fmt.Sprintf(`EXPLAIN (FORMAT JSON) EXECUTE list_page('%s'::uuid, '', NULL::uuid, false, '{}'::uuid[], NULL::timestamptz, NULL::timestamptz,
-				'9999-12-31T23:59:59Z'::timestamptz, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid, 51)`, tid.String())
-			if err := dbtx.QueryRow(t.Context(), explain).Scan(&raw); err != nil {
-				t.Fatalf("explain: %v", err)
+			if strings.Contains(opening, `"Node Type": "Sort"`) || strings.Contains(opening, `"Node Type": "Seq Scan"`) {
+				t.Errorf("the opening page's plan sorts or seq-scans:\n%s", opening)
 			}
-			plan := string(raw)
-			if !strings.Contains(plan, c.index) {
-				t.Errorf("plan does not use %s:\n%s", c.index, plan)
-			}
-			if strings.Contains(plan, `"Node Type": "Sort"`) || strings.Contains(plan, `"Node Type": "Seq Scan"`) {
-				t.Errorf("plan sorts or seq-scans:\n%s", plan)
+			filtered := plan(c.filtered, tid.String(), "confirmed", nil, false, []string{}, nil, nil,
+				"9999-12-31T23:59:59Z", "ffffffff-ffff-ffff-ffff-ffffffffffff", 51)
+			if !strings.Contains(filtered, c.index) || strings.Contains(filtered, `"Node Type": "Seq Scan"`) {
+				t.Errorf("the filtered page's plan leaves the company's index %s:\n%s", c.index, filtered)
 			}
 		})
 	}

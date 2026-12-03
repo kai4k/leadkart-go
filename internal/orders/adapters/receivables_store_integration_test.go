@@ -9,7 +9,6 @@ package adapters_test
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -105,12 +105,8 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	// one-row estimate priced a scan of the whole table under a walk of the company's open receivables.
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(t.Context())
-		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)`)
-		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: "tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)"})
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -125,28 +121,29 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	require.NoError(t, err)
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5('rl1')::uuid`).Scan(&tid))
-	// The tenant and the planner switches are set for this transaction only (SET LOCAL): a session-level
-	// SET stays on the pooled connection after it is released, and a later test that is handed it plans
-	// without bitmap scans and with forced generic plans.
-	tx, err := pool.Begin(t.Context())
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
-	rlstest.SetSessionTenant(t, t.Context(), tx, tid.String())
-	for _, stmt := range []string{"SET LOCAL enable_bitmapscan = off", "SET LOCAL plan_cache_mode = force_generic_plan"} {
-		_, err = tx.Exec(t.Context(), stmt)
-		require.NoError(t, err, stmt)
+	// The generic plan (what pgx may reach after five executions) of the shipped statement, with the
+	// tenant set for its transaction only; no planner switch is set: on realistic statistics the planner
+	// must choose the ordered walk of the open-due index itself. The list as it opens has a statement of
+	// its own: under a generic plan the filtered one's catch-all arms collapse its estimate to one row,
+	// and reading and sorting the company's open receivables then cost less than the walk (1295 measured).
+	// The filtered one only narrows the company's open receivables: it keeps the index, never a scan.
+	plan := func(name string, named map[string]any) string {
+		t.Helper()
+		tx, err := pool.Begin(t.Context())
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+		rlstest.SetSessionTenant(t, t.Context(), tx, tid.String())
+		st := pgtest.ShippedStatement(t, "sql/receivables_list.sql", name)
+		got, err := st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...)
+		require.NoError(t, err)
+		return got
 	}
-	stmt := generatedStatement(t, "db/receivables_list.sql.go", "listReceivablesPage")
-	_, err = tx.Exec(t.Context(), "PREPARE rec_page AS "+stmt)
-	require.NoError(t, err)
-	// a prepared statement outlives the transaction on the pooled connection
-	defer func() { _, _ = tx.Exec(t.Context(), "DEALLOCATE rec_page") }()
-	var raw []byte
-	// tid is a uuid this test just generated; EXPLAIN EXECUTE cannot take bind parameters
-	explain := fmt.Sprintf(`EXPLAIN (FORMAT JSON) EXECUTE rec_page('%s'::uuid, false, '{}'::uuid[], NULL::uuid, NULL::date, NULL::date,
-		false, '1970-01-01'::date, '00000000-0000-0000-0000-000000000000'::uuid, 51)`, tid.String())
-	require.NoError(t, tx.QueryRow(t.Context(), explain).Scan(&raw))
-	plan := string(raw)
-	require.True(t, strings.Contains(plan, "idx_orders_receivables_tenant_open_due"), "plan does not use the open-due index:\n%s", plan)
-	require.False(t, strings.Contains(plan, `"Node Type": "Sort"`) || strings.Contains(plan, `"Node Type": "Seq Scan"`), "plan sorts or seq-scans:\n%s", plan)
+	keyset := map[string]any{"tenant_id": tid.String(), "has_cursor": false, "cursor_due_on": "1970-01-01", "cursor_id": uuid.Nil.String(), "row_limit": 51}
+	opening := plan("ListReceivablesPageUnfiltered", keyset)
+	require.True(t, strings.Contains(opening, "idx_orders_receivables_tenant_open_due"), "the opening page's plan does not use the open-due index:\n%s", opening)
+	require.False(t, strings.Contains(opening, `"Node Type": "Sort"`) || strings.Contains(opening, `"Node Type": "Seq Scan"`), "the opening page's plan sorts or seq-scans:\n%s", opening)
+	keyset["restrict_leads"], keyset["lead_ids"], keyset["due_to"] = false, []string{}, "2026-12-31"
+	filtered := plan("ListReceivablesPage", keyset)
+	require.True(t, strings.Contains(filtered, "idx_orders_receivables_tenant_open_due"), "the filtered page's plan leaves the open-due index:\n%s", filtered)
+	require.NotContains(t, filtered, `"Node Type": "Seq Scan"`, "the filtered page's plan scans the table")
 }

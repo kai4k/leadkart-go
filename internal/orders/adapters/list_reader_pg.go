@@ -43,6 +43,13 @@ func listLead(lead string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(id), nil
 }
 
+// unfilteredList reports whether a list read is the list as it opens (no filter, the whole company),
+// which has a statement of its own: the catch-all filters' generic plan would sort the company's rows
+// (see ListOrdersPageUnfiltered).
+func unfilteredList(state string, lead pgtype.UUID, restrict bool, from, to *time.Time) bool {
+	return state == "" && !lead.Valid && !restrict && from == nil && to == nil
+}
+
 // OrderReader is the pgx/sqlc-backed [query.OrderReader]. Tenant-scoped twice:
 // the statement filters tenant_id and the tx binds the tenant GUC so RLS holds.
 type OrderReader struct {
@@ -77,20 +84,29 @@ func (r *OrderReader) ListOrders(ctx context.Context, tenantID tenant.ID, f quer
 		return nil, err
 	}
 	out := []query.OrderView{}
+	//nolint:gosec // limit is a clamped page size + 1 (at most 201)
+	rowLimit := int32(limit)
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListOrdersPage(ctx, db.ListOrdersPageParams{
-			TenantID:        pgconv.PgUUID(tid),
-			State:           f.State,
-			CustomerLeadID:  lead,
-			RestrictLeads:   f.RestrictToLeads,
-			LeadIds:         leadIDs,
-			PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
-			PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
-			CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
-			CursorID:        pgconv.PgUUID(curID),
-			//nolint:gosec // limit is a clamped page size + 1 (at most 201)
-			RowLimit: int32(limit),
-		})
+		var rows []db.OrdersOrder
+		var qerr error
+		if unfilteredList(f.State, lead, f.RestrictToLeads, f.PlacedFrom, f.PlacedTo) {
+			rows, qerr = r.q.WithTx(tx).ListOrdersPageUnfiltered(ctx, db.ListOrdersPageUnfilteredParams{
+				TenantID: pgconv.PgUUID(tid), CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt), CursorID: pgconv.PgUUID(curID), RowLimit: rowLimit,
+			})
+		} else {
+			rows, qerr = r.q.WithTx(tx).ListOrdersPage(ctx, db.ListOrdersPageParams{
+				TenantID:        pgconv.PgUUID(tid),
+				State:           f.State,
+				CustomerLeadID:  lead,
+				RestrictLeads:   f.RestrictToLeads,
+				LeadIds:         leadIDs,
+				PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
+				PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
+				CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
+				CursorID:        pgconv.PgUUID(curID),
+				RowLimit:        rowLimit,
+			})
+		}
 		if qerr != nil {
 			return fmt.Errorf("orders list: query orders: %w", qerr)
 		}
@@ -141,20 +157,33 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 		return nil, err
 	}
 	out := []query.QuotationView{}
+	//nolint:gosec // limit is a clamped page size + 1 (at most 201)
+	rowLimit := int32(limit)
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListQuotationsPage(ctx, db.ListQuotationsPageParams{
-			TenantID:        pgconv.PgUUID(tid),
-			State:           f.State,
-			CustomerLeadID:  lead,
-			RestrictLeads:   f.RestrictToLeads,
-			LeadIds:         leadIDs,
-			PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
-			PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
-			CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
-			CursorID:        pgconv.PgUUID(curID),
-			//nolint:gosec // limit is a clamped page size + 1 (at most 201)
-			RowLimit: int32(limit),
-		})
+		var rows []db.ListQuotationsPageRow
+		var qerr error
+		if unfilteredList(f.State, lead, f.RestrictToLeads, f.PlacedFrom, f.PlacedTo) {
+			var opening []db.ListQuotationsPageUnfilteredRow
+			opening, qerr = r.q.WithTx(tx).ListQuotationsPageUnfiltered(ctx, db.ListQuotationsPageUnfilteredParams{
+				TenantID: pgconv.PgUUID(tid), CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt), CursorID: pgconv.PgUUID(curID), RowLimit: rowLimit,
+			})
+			for _, row := range opening {
+				rows = append(rows, db.ListQuotationsPageRow(row))
+			}
+		} else {
+			rows, qerr = r.q.WithTx(tx).ListQuotationsPage(ctx, db.ListQuotationsPageParams{
+				TenantID:        pgconv.PgUUID(tid),
+				State:           f.State,
+				CustomerLeadID:  lead,
+				RestrictLeads:   f.RestrictToLeads,
+				LeadIds:         leadIDs,
+				PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
+				PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
+				CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
+				CursorID:        pgconv.PgUUID(curID),
+				RowLimit:        rowLimit,
+			})
+		}
 		if qerr != nil {
 			return fmt.Errorf("orders list: query quotations: %w", qerr)
 		}
