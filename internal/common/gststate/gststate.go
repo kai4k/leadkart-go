@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // ErrInvalid is the sentinel returned by [ByCode] / [ByAlpha] when the
@@ -193,19 +194,51 @@ func IsCurrentCode(code string) bool {
 	return err == nil
 }
 
-// Resolve reads a state as text names it (its GST code "29", its alpha code "KA" or its name
-// "Karnataka", trimmed, letters in any case) as a current state. Only an exact match counts: a
-// misspelt or unknown name, or a retired code, resolves to nothing (no guess).
+// otherNames are the former and alternate names people still type for a current state, keyed as
+// [textKey] reads them. Names only: no misspelling is guessed.
+var otherNames = map[string]string{ //nolint:gochecknoglobals // a read-only table, like the catalogue
+	textKey("Orissa"):                              "21",
+	textKey("Pondicherry"):                         "34",
+	textKey("Uttaranchal"):                         "05",
+	textKey("Dadra and Nagar Haveli"):              "26",
+	textKey("Daman and Diu"):                       "26",
+	textKey("J&K"):                                 "01",
+	textKey("NCT of Delhi"):                        "07",
+	textKey("National Capital Territory of Delhi"): "07",
+	textKey("New Delhi"):                           "07",
+}
+
+// textKey is the form a state's text is compared in: letters and digits only, lower case, '&' read as
+// "and"; spacing and punctuation do not count ("Jammu & Kashmir", "jammu  and kashmir" and
+// "Jammu-and-Kashmir" are one key).
+func textKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.ReplaceAll(s, "&", " and ")) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// Resolve reads a state as a person typed it (the Platform lead form: its GST code "29", its alpha
+// code "KA", its name "Karnataka" or a common former or alternate name such as "Orissa" or "New
+// Delhi") as a current state. Spacing, case, '&' and punctuation do not matter ([textKey]); a
+// misspelt or unknown name, a bare digit or a retired code resolves to nothing (no guess).
 func Resolve(typed string) (State, bool) {
-	t := strings.TrimSpace(typed)
-	if t == "" {
+	key := textKey(typed)
+	if key == "" {
 		return State{}, false
+	}
+	if code, ok := otherNames[key]; ok {
+		s, err := CurrentByCode(code)
+		return s, err == nil
 	}
 	for _, s := range catalogue {
 		if s.Retired {
 			continue
 		}
-		if t == s.GSTCode || strings.EqualFold(t, s.Alpha) || strings.EqualFold(t, s.Name) {
+		if key == s.GSTCode || key == strings.ToLower(s.Alpha) || key == textKey(s.Name) {
 			return s, true
 		}
 	}
