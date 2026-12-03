@@ -73,6 +73,9 @@ func Validate(cfg AppConfig) error {
 	if err := validateLockoutKey(cfg); err != nil {
 		return err
 	}
+	if ttl := cfg.Identity.TemporaryPasswordTTL; ttl <= 0 || ttl > MaxTemporaryPasswordTTL {
+		return fmt.Errorf("config: Identity.TemporaryPasswordTTL must be > 0 and at most %v (got %v)", MaxTemporaryPasswordTTL, ttl)
+	}
 	return validateArgon2(cfg.Argon2)
 }
 
@@ -272,6 +275,7 @@ func validateHTTP(cfg AppConfig) error {
 		{"tenant_registration", cfg.RateLimit.TenantRegistration},
 		{"change_password", cfg.RateLimit.ChangePassword},
 		{"admin_password_reset", cfg.RateLimit.AdminPasswordReset},
+		{"email_change", cfg.RateLimit.EmailChange},
 	} {
 		// !(>0) also rejects NaN; IsInf rejects +Inf (a limit that never limits).
 		if !(r.limit.PerMinute > 0) || math.IsInf(r.limit.PerMinute, 0) || r.limit.Burst < 1 || r.limit.Burst > maxRouteBurst {

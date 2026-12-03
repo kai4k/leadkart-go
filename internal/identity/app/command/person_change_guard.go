@@ -63,12 +63,12 @@ func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.
 }
 
 // guardPlan is what one guarded change decides with: the actor (zero for a change no
-// member decides), admit (refuses the person's memberships, the active ones and all of
-// them, before any lock; nil admits any) and check (runs under each active tenant's lock,
-// with the fresh actor and the member as it is committed now).
+// member decides), admit (refuses the person's active memberships before any lock; nil
+// admits any) and check (runs under each active tenant's lock, with the fresh actor and
+// the member as it is committed now).
 type guardPlan struct {
 	actor authority.Actor
-	admit func(active, all []*membership.Membership) error
+	admit func(active []*membership.Membership) error
 	check func(ctx context.Context, tenantID tenant.ID, actor authority.Actor, member authority.Member) error
 }
 
@@ -91,42 +91,72 @@ func (g PersonChangeGuard) lastOwner(ctx context.Context, tenantID tenant.ID, _ 
 	return authority.GuardLastOwner(member, owners)
 }
 
+// PrecheckCredentialChange is the decision of [PersonChangeGuard.RunCredentialChange] on
+// the token's actor, before any lock (review ACR-M1, ACR-M3): the target-free half of the
+// policy first ([authority.Actor.MayManageCredentialsIn]: nothing about the target is
+// read for a caller who may change no sign-in), then the target member is read and the
+// whole policy asked, and only then is the member's status checked: a caller learns that
+// the member is inactive only once they could act on them. Answers the target's person. A
+// command that spends an attempt or hashes calls it first; RunCredentialChange calls it
+// again and re-decides under the lock, where the person's companies are read (that read
+// is the guard's runOnce's alone).
+func (g PersonChangeGuard) PrecheckCredentialChange(ctx context.Context, tenantID tenant.ID, target membership.ID, actor authority.Actor) (person.ID, error) {
+	if err := actor.MayManageCredentialsIn(tenantID); err != nil {
+		return "", err
+	}
+	m, member, err := g.w.facts.memberByID(ctx, tenantID, target, g.w.now())
+	if err != nil {
+		return "", translateAuthorityWrite("credential change", err)
+	}
+	if err := actor.MayManageCredentials(member); err != nil {
+		return "", err
+	}
+	if !member.IsActive() {
+		return "", ErrCredentialsMemberInactive
+	}
+	return m.PersonID(), nil
+}
+
 // RunCredentialChange applies change to the sign-in of the person behind member target
-// of tenantID, decided by actor from inside that company (ADR 0078): the person holds no
-// membership of another company, active or not ([ErrNotAllowedCrossCompany]: their
-// sign-in is also another company's history, so LeadKart staff decide), target is active
-// ([ErrCredentialsMemberInactive]), and [authority.Actor.MayManageCredentials] allows it
-// under the tenant's authority lock. change runs in that tenant's transaction, with the
-// person row held and the active set re-read on it, so a reactivation cannot slip in
-// between. (A person is active in one company at most: uq_memberships_person_active.)
+// of tenantID, decided by actor from inside that company (ADR 0078):
+// [PersonChangeGuard.PrecheckCredentialChange] on the token's actor, then, under the
+// tenant's authority lock, [authority.Actor.MayManageCredentials] on the fresh actor and
+// the member as committed. The person is active in no other company
+// ([ErrNotAllowedCrossCompany]: their sign-in is that company's too, so LeadKart staff
+// decide) and target is active ([ErrCredentialsMemberInactive]). change runs in that
+// tenant's transaction, with the person row held and the active set re-read on it, so a
+// reactivation cannot slip in between. (A person is active in one company at most:
+// uq_memberships_person_active.)
 func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID tenant.ID, target membership.ID, actor authority.Actor,
 	change func(ctx context.Context, actor authority.Actor, personID person.ID) error,
 ) error {
 	if g.w.uow == nil {
 		return errors.New("person change guard: not wired")
 	}
-	m, err := g.w.facts.memberships.GetByID(ctx, tenantID, target)
+	personID, err := g.PrecheckCredentialChange(ctx, tenantID, target, actor)
 	if err != nil {
-		return translateAuthorityWrite("credential change", err)
+		return err
 	}
 	var decided authority.Actor
 	plan := guardPlan{
 		actor: actor,
-		admit: func(active, all []*membership.Membership) error {
-			return admitOneCompany(active, all, tenantID, target)
+		admit: func(active []*membership.Membership) error {
+			return admitOneCompany(active, tenantID, target)
 		},
 		check: func(_ context.Context, _ tenant.ID, fresh authority.Actor, member authority.Member) error {
 			decided = fresh
 			return fresh.MayManageCredentials(member)
 		},
 	}
-	return g.run(ctx, m.PersonID(), plan, func(ctx context.Context) error { return change(ctx, decided, m.PersonID()) })
+	return g.run(ctx, personID, plan, func(ctx context.Context) error { return change(ctx, decided, personID) })
 }
 
-// admitOneCompany: every membership of the person is in tenantID, and the active one is
-// target.
-func admitOneCompany(active, all []*membership.Membership, tenantID tenant.ID, target membership.ID) error {
-	for _, m := range all {
+// admitOneCompany: the person's active membership is target (review ACR-I2: only ACTIVE
+// memberships count, as the design says; a past membership elsewhere does not make the
+// person another company's). Active elsewhere is [ErrNotAllowedCrossCompany]; active
+// nowhere (target inactive) is [ErrCredentialsMemberInactive].
+func admitOneCompany(active []*membership.Membership, tenantID tenant.ID, target membership.ID) error {
+	for _, m := range active {
 		if m.TenantID() != tenantID {
 			return ErrNotAllowedCrossCompany
 		}
@@ -150,13 +180,13 @@ func (g PersonChangeGuard) run(ctx context.Context, personID person.ID, plan gua
 	return ErrPersonMembershipsChanging
 }
 
-// activeMemberships lists the person's ACTIVE memberships, ordered by tenant, and every
-// membership they hold (any status) for a plan's admit.
-func (g PersonChangeGuard) activeMemberships(ctx context.Context, personID person.ID) (active, all []*membership.Membership, err error) {
-	all, err = g.w.facts.memberships.ListAllForPerson(ctx, personID)
+// activeMemberships lists the person's ACTIVE memberships, ordered by tenant.
+func (g PersonChangeGuard) activeMemberships(ctx context.Context, personID person.ID) ([]*membership.Membership, error) {
+	all, err := g.w.facts.memberships.ListAllForPerson(ctx, personID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("person change guard: list memberships: %w", err)
+		return nil, fmt.Errorf("person change guard: list memberships: %w", err)
 	}
+	var active []*membership.Membership
 	for _, m := range all {
 		if m.Status() == membership.StatusActive {
 			active = append(active, m)
@@ -165,17 +195,17 @@ func (g PersonChangeGuard) activeMemberships(ctx context.Context, personID perso
 	slices.SortFunc(active, func(a, b *membership.Membership) int {
 		return strings.Compare(a.TenantID().String(), b.TenantID().String())
 	})
-	return active, all, nil
+	return active, nil
 }
 
 func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan guardPlan, change func(ctx context.Context) error) error {
 	now := g.w.now()
-	active, all, err := g.activeMemberships(ctx, personID)
+	active, err := g.activeMemberships(ctx, personID)
 	if err != nil {
 		return err
 	}
 	if plan.admit != nil {
-		if err := plan.admit(active, all); err != nil {
+		if err := plan.admit(active); err != nil {
 			return err
 		}
 	}

@@ -1,6 +1,6 @@
 -- Admin-managed sign-in (ADR 0078): a member asks for their sign-in email to change, with a reason;
--- an admin of their company who outranks them decides, or LeadKart staff do (the requester is a company
--- owner or a super-admin member, or belongs to another company too: approver = 'platform'). Approving
+-- an administrator of their company who outranks them decides, or LeadKart staff do (the requester is a
+-- company owner or a super-admin member: approver = 'platform'; staff may decide any request). Approving
 -- changes identity.persons.email in the same transaction. The row is the request and its audit trail;
 -- nothing is deleted.
 --
@@ -42,18 +42,27 @@ CREATE TABLE identity.email_change_requests (
     CONSTRAINT ck_email_change_requests_decided
         CHECK ((state = 'pending') = (decided_at IS NULL)),
     CONSTRAINT ck_email_change_requests_cancel_cause
-        CHECK ((state = 'cancelled') = (cancel_cause IS NOT NULL))
+        CHECK ((state = 'cancelled') = (cancel_cause IS NOT NULL)),
+    -- An approved or denied request names exactly one decider; a pending or cancelled one none.
+    CONSTRAINT ck_email_change_requests_decider_named
+        CHECK ((state IN ('approved', 'denied'))
+               = ((decided_by_membership_id IS NOT NULL) <> (decided_by_operator_id IS NOT NULL))),
+    -- A deny carries its reason, and only a deny does.
+    CONSTRAINT ck_email_change_requests_decision_reason
+        CHECK ((state = 'denied') = (decision_reason IS NOT NULL))
 );
 
 -- One pending request per person, whatever the company.
 CREATE UNIQUE INDEX uq_email_change_requests_pending
     ON identity.email_change_requests (person_id) WHERE state = 'pending';
 
--- A company's queue and the platform queue (every company's 'platform' requests): oldest first.
+-- A company's queue, oldest first.
 CREATE INDEX idx_email_change_requests_queue
     ON identity.email_change_requests (approver, tenant_id, created_at, id) WHERE state = 'pending';
+-- The staff queue: every company's pending requests, oldest first (staff may decide any; the
+-- approver is a filter on the few pending rows).
 CREATE INDEX idx_email_change_requests_platform_queue
-    ON identity.email_change_requests (approver, created_at, id) WHERE state = 'pending';
+    ON identity.email_change_requests (created_at, id) WHERE state = 'pending';
 
 -- The requester's history, newest first.
 CREATE INDEX idx_email_change_requests_requester
@@ -70,8 +79,10 @@ CREATE POLICY email_change_requests_update ON identity.email_change_requests
     FOR UPDATE USING (tenant_id = app.current_tenant() OR app.is_platform())
     WITH CHECK (tenant_id = app.current_tenant() OR app.is_platform());
 
+-- Never deleted (ADR 0071): 20261203020005 takes DELETE away from the application role.
+
 COMMENT ON TABLE identity.email_change_requests IS
-    'ADR 0078. A member''s request to change their sign-in email, and its decision. Never deleted.';
+    'ADR 0078. A member''s request to change their sign-in email, and its decision. Never deleted: the application role holds no DELETE.';
 
 -- +goose StatementEnd
 

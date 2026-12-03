@@ -554,6 +554,91 @@ func TestLogin_HappyPath_PropagatesMustChangePassword(t *testing.T) {
 	}
 }
 
+// adminResetPerson is a person whose password an admin reset at resetAt to plain, valid
+// until expiresAt (ADR 0078), after `failures` wrong passwords at resetAt.
+func adminResetPerson(t *testing.T, plain string, failures int, resetAt, expiresAt time.Time) *person.Person {
+	t.Helper()
+	hashStr, err := argon2.Hash(plain)
+	if err != nil {
+		t.Fatalf("argon2.Hash: %v", err)
+	}
+	hash, err := person.NewPasswordHash(hashStr)
+	if err != nil {
+		t.Fatalf("NewPasswordHash: %v", err)
+	}
+	addr, _ := email.New("reset@acme.test")
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, "Reset", "Member", hash, resetAt)
+	if err != nil {
+		t.Fatalf("person.New: %v", err)
+	}
+	for range failures {
+		p.RegisterFailedLogin(resetAt)
+	}
+	if err := p.ResetPasswordByAdmin(hash, person.ID(ids.NewV7().String()), expiresAt, resetAt); err != nil {
+		t.Fatalf("ResetPasswordByAdmin: %v", err)
+	}
+	p.PullEvents()
+	return p
+}
+
+// An admin's temporary password signs in only within its lifetime (ADR 0078, review
+// ACR-C2): after it, the right password answers ErrTemporaryPasswordExpired and no
+// session is opened.
+func TestLogin_TemporaryPassword_RefusedAfterItsLifetime(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		expiresAt time.Time
+		want      error
+	}{
+		{"within its lifetime", testNow.Add(time.Hour), nil},
+		{"at its end", testNow, command.ErrTemporaryPasswordExpired},
+		{"after it", testNow.Add(-time.Hour), command.ErrTemporaryPasswordExpired},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newLoginRig(t)
+			const plain = "Temp-Passw0rd-9xQ"
+			p := adminResetPerson(t, plain, 0, testNow.Add(-25*time.Hour), c.expiresAt)
+			tn := newTenantWithSlug(t, "acme")
+			seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+			if err := rig.tenants.Add(t.Context(), tn); err != nil {
+				t.Fatalf("tenants.Add: %v", err)
+			}
+			res, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "web"})
+			if !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+			if c.want != nil && res.AccessToken != "" {
+				t.Fatal("an expired temporary password opened a session")
+			}
+			if c.want == nil && !res.MustChangePassword {
+				t.Fatal("a temporary password signs in only to change it")
+			}
+		})
+	}
+}
+
+// The admin's reset lifts a login lockout (review ACR-I3): the member locked out by
+// wrong passwords signs in at once with the temporary password.
+func TestLogin_LockedPersonSignsInWithTheTemporaryPasswordAfterAReset(t *testing.T) {
+	t.Parallel()
+	rig := newLoginRig(t)
+	const plain = "Temp-Passw0rd-9xQ"
+	p := adminResetPerson(t, plain, person.MaxFailedLogins, testNow, testNow.Add(24*time.Hour))
+	if p.IsLocked(testNow) {
+		t.Fatal("the reset left the lockout in place")
+	}
+	tn := newTenantWithSlug(t, "acme")
+	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatalf("tenants.Add: %v", err)
+	}
+	if _, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "web"}); err != nil {
+		t.Fatalf("locked person after reset: %v", err)
+	}
+}
+
 // TestLogin_HappyPath_PlatformSlug_SetsIsPlatformClaim covers the
 // slug-anchored IsPlatform claim per Phase 1.5 hardening — only
 // tenants whose Slug() == "platform" get is_platform=true on the JWT.

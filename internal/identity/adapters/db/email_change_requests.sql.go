@@ -222,21 +222,22 @@ SELECT id, tenant_id, created_by_membership_id, person_id, current_email, new_em
        decided_by_membership_id, decided_by_operator_id, decided_at, decision_reason, cancel_cause,
        created_at, updated_at
 FROM   identity.email_change_requests
-WHERE  state = 'pending' AND approver = $1
+WHERE  state = 'pending'
+  AND  ($1::text IS NULL OR approver = $1::text)
   AND  (created_at, id) > ($2::timestamptz, $3::uuid)
 ORDER  BY created_at, id
 LIMIT  $4
 `
 
 type ListPendingEmailChangeRequestsAllPageParams struct {
-	Approver string
+	Approver *string
 	AfterAt  pgtype.Timestamptz
 	AfterID  pgtype.UUID
 	RowLimit int32
 }
 
-// Every company's queue of one approver (the platform's), oldest first
-// (idx_email_change_requests_platform_queue). Run under the platform scope.
+// Every company's pending requests, oldest first (idx_email_change_requests_platform_queue),
+// of one approver when sqlc.narg('approver') is set. Run under the platform scope.
 func (q *Queries) ListPendingEmailChangeRequestsAllPage(ctx context.Context, arg ListPendingEmailChangeRequestsAllPageParams) ([]IdentityEmailChangeRequest, error) {
 	rows, err := q.db.Query(ctx, listPendingEmailChangeRequestsAllPage,
 		arg.Approver,

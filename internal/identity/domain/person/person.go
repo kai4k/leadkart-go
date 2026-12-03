@@ -80,7 +80,10 @@ type Person struct {
 	lastFailedLoginAt      time.Time // drives the sliding-window reset
 	currentSession         SessionID // the one signed-in device (zero: never signed in)
 	createdAt              time.Time
-	events                 []Event
+	// temporaryPasswordExpiresAt is the end of an admin-issued temporary password (ADR 0078);
+	// zero for the person's own password.
+	temporaryPasswordExpiresAt time.Time
+	events                     []Event
 }
 
 // New constructs a brand-new Person. Returns [ErrInvalid] (wrapped) on
@@ -179,6 +182,8 @@ type Snapshot struct {
 	LastFailedLoginAt      time.Time
 	CurrentSession         SessionID
 	CreatedAt              time.Time
+	// TemporaryPasswordExpiresAt: zero when the password is the person's own.
+	TemporaryPasswordExpiresAt time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Person from persistence. Used ONLY by
@@ -201,6 +206,8 @@ func UnmarshalFromDB(s Snapshot) *Person {
 		lastFailedLoginAt:      s.LastFailedLoginAt,
 		currentSession:         s.CurrentSession,
 		createdAt:              s.CreatedAt,
+
+		temporaryPasswordExpiresAt: s.TemporaryPasswordExpiresAt,
 	}
 }
 
@@ -305,6 +312,7 @@ func (p *Person) ChangePassword(newHash PasswordHash, now time.Time) error {
 	p.passwordHash = newHash
 	p.securityStamp = NewSecurityStamp()
 	p.mustChangePassword = false
+	p.temporaryPasswordExpiresAt = time.Time{}
 	p.recordEvent(PasswordChangedEvent{
 		PersonID: p.id,
 		At:       now,
@@ -403,11 +411,17 @@ func (p *Person) UpdateProfile(firstName, lastName string, now time.Time) error 
 // reset it (a company admin or LeadKart staff), kept on the audit event; the
 // temporary password itself never reaches the aggregate.
 //
+// The temporary password lives until expiresAt (review ACR-C2): sign-in refuses it from
+// then on ([Person.TemporaryPasswordExpired]) and the admin resets again; changing the
+// password ends the lifetime. The login lockout is cleared (review ACR-I3): it guarded the
+// old password, which is gone, so the member signs in with the new one at once
+// ([AccountUnlockedEvent] when there was a count or a lock to clear).
+//
 // Records [PasswordResetByAdminEvent] (the audit signal) and [PasswordChangedEvent]
 // (the security signal the family-revocation and stamp-cache subscribers react to).
 // Allowed on an inactive or suspended person: it only ever narrows what the old
 // credential can do. NOT idempotent: each call rotates the stamp.
-func (p *Person) ResetPasswordByAdmin(newHash PasswordHash, by ID, now time.Time) error {
+func (p *Person) ResetPasswordByAdmin(newHash PasswordHash, by ID, expiresAt, now time.Time) error {
 	if newHash.IsZero() {
 		return fmt.Errorf("%w: new password hash required", ErrInvalid)
 	}
@@ -417,13 +431,40 @@ func (p *Person) ResetPasswordByAdmin(newHash PasswordHash, by ID, now time.Time
 	if by == p.id {
 		return fmt.Errorf("%w: a person cannot reset their own password; they change it", ErrInvalid)
 	}
+	if !expiresAt.After(now) {
+		return fmt.Errorf("%w: a temporary password needs a lifetime", ErrInvalid)
+	}
 	now = now.UTC()
 	p.passwordHash = newHash
 	p.securityStamp = NewSecurityStamp()
 	p.mustChangePassword = true
+	p.temporaryPasswordExpiresAt = expiresAt.UTC()
 	p.recordEvent(PasswordResetByAdminEvent{PersonID: p.id, By: by, At: now})
 	p.recordEvent(PasswordChangedEvent{PersonID: p.id, At: now})
+	p.RegisterSuccessfulLogin(now) // clears the count and the lock, recording the unlock
 	return nil
+}
+
+// TemporaryPasswordExpiresAt is when the admin-issued temporary password stops signing
+// in; zero when the password is the person's own (ADR 0078, review ACR-C2).
+func (p *Person) TemporaryPasswordExpiresAt() time.Time { return p.temporaryPasswordExpiresAt }
+
+// TemporaryPasswordExpired reports whether the person's password is an admin-issued
+// temporary one whose lifetime is over at now: sign-in refuses it.
+func (p *Person) TemporaryPasswordExpired(now time.Time) bool {
+	return !p.temporaryPasswordExpiresAt.IsZero() && !now.Before(p.temporaryPasswordExpiresAt)
+}
+
+// ExpireTemporaryPassword ends a still-valid temporary password at now (the member left
+// the company whose admin issued it, or joins another company): whoever was told it can
+// no longer sign in with it. Reports whether there was one to end; the caller persists
+// only then.
+func (p *Person) ExpireTemporaryPassword(now time.Time) bool {
+	if p.temporaryPasswordExpiresAt.IsZero() || p.TemporaryPasswordExpired(now) {
+		return false
+	}
+	p.temporaryPasswordExpiresAt = now.UTC()
+	return true
 }
 
 // ErrSameEmail is the refusal of an email change to the address the person
@@ -562,6 +603,7 @@ func (p *Person) MarkPasswordChanged() {
 		return
 	}
 	p.mustChangePassword = false
+	p.temporaryPasswordExpiresAt = time.Time{}
 }
 
 // RegisterFailedLogin records a failed login attempt + applies the

@@ -144,9 +144,9 @@ const (
 	ErrCodePasswordSameAsCurrent = "password_same_as_current"
 
 	// ErrCodeInvalidPassword — generic password-shape rejection
-	// (empty / too short / too long). Used by change-password +
-	// reset-password endpoints when the password is missing or
-	// fails domain-layer validation. 400 surface.
+	// (empty / too short / too long). Used by change-password when the
+	// password is missing or fails domain-layer validation (an admin's
+	// reset takes no password: it issues one). 400 surface.
 	//nolint:gosec // G101: error code, not a credential
 	ErrCodeInvalidPassword = "invalid_password"
 
@@ -193,10 +193,21 @@ const (
 	// denied or cancelled. 409 surface.
 	ErrCodeEmailChangeRequestNotPending = "email_change_request_not_pending"
 
-	// ErrCodeNotAllowedCrossCompany — the person also belongs to another
-	// company, or is the company's owner: their sign-in credentials are global,
-	// so only LeadKart staff may change them (ADR 0078). 403 surface.
+	// ErrCodeNotAllowedCrossCompany — the person is also active in another
+	// company: their sign-in is global, so only LeadKart staff may change it
+	// (ADR 0078). 403 surface.
 	ErrCodeNotAllowedCrossCompany = "not_allowed_cross_company"
+
+	// ErrCodeStaffAuthorityRequired — the target is the company's owner or a
+	// super-admin member: only LeadKart staff change their sign-in (ADR 0078,
+	// review ACR-M9). 403 surface.
+	ErrCodeStaffAuthorityRequired = "staff_authority_required"
+
+	// ErrCodeTemporaryPasswordExpired — sign-in with the right password, but an
+	// admin's temporary one whose lifetime is over; the admin resets it again
+	// (ADR 0078, review ACR-C2). 403 surface, only after the password check.
+	//nolint:gosec // G101: error code, not a credential
+	ErrCodeTemporaryPasswordExpired = "temporary_password_expired"
 
 	// ErrCodeTenantNotFound — tenant ID has no matching row. 404 surface.
 	ErrCodeTenantNotFound = "tenant_not_found"

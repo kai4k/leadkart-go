@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -36,8 +37,11 @@ type ActorInput struct {
 	MayManageRoles bool
 	// OperatorPersonID is the platform person behind the call when platform staff act: the
 	// operator of an impersonation session, or the caller's own person otherwise. authn
-	// supplies it for every caller; it is only ever stored for the platform's own trail
-	// (the reporting-line history), never decided on.
+	// supplies it for every caller. It is stored for the platform's own trail (the
+	// reporting-line history, the author of a credential change) and decided on by the
+	// staff credential rule ([Actor.MayManageCredentialsAsStaff]: never one's own person),
+	// so NewActor keeps it canonical (lower-case UUID); a value that is not one is dropped,
+	// and a rule that needs the person then refuses.
 	OperatorPersonID person.ID
 	// PlatformTenantID is the id of LeadKart's own tenant, read from the database and supplied by
 	// authn.AuthorityFrom for every caller (G2p). "Is this the platform tenant?" is decided on the
@@ -80,6 +84,10 @@ func NewActor(in ActorInput) (Actor, error) {
 	if err != nil {
 		return Actor{}, fmt.Errorf("%w: tenant id is not a canonical uuid", ErrNoAuthority)
 	}
+	var pid person.ID
+	if c, err := ids.Canonical(string(in.OperatorPersonID)); err == nil {
+		pid = person.ID(c) // a value that is no uuid names no person: left empty (fail closed)
+	}
 	if in.IsImpersonation && (in.IsPlatformOperator || in.IsSuperUser) {
 		return Actor{}, fmt.Errorf("%w: an impersonation session carries no platform or super-user authority", ErrNoAuthority)
 	}
@@ -102,7 +110,7 @@ func NewActor(in ActorInput) (Actor, error) {
 		ptid = tid
 	}
 	return Actor{valid: true, membershipID: mid, tenantID: tid, rank: rank, effective: effectiveSet(in.EffectivePermissions, in.MayManageRoles),
-		mayManageRoles: in.MayManageRoles, platformTenantID: ptid, personID: in.OperatorPersonID,
+		mayManageRoles: in.MayManageRoles, platformTenantID: ptid, personID: pid,
 		superUser: in.IsSuperUser, platformOperator: in.IsPlatformOperator, impersonation: in.IsImpersonation}, nil
 }
 

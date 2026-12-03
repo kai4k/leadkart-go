@@ -12,7 +12,9 @@ SELECT
     (SELECT count(*) FROM identity.tenants WHERE status = 'active')                  AS tenants_active,
     (SELECT count(*) FROM identity.tenants WHERE status = 'suspended')               AS tenants_suspended,
     (SELECT count(*) FROM identity.persons)                                          AS persons_total,
-    (SELECT count(*) FROM identity.tenant_memberships WHERE status = 'active')        AS memberships_active;
+    (SELECT count(*) FROM identity.tenant_memberships WHERE status = 'active')        AS memberships_active,
+    (SELECT count(*) FROM identity.email_change_requests
+        WHERE state = 'pending' AND approver = 'platform')                            AS email_change_requests_pending;
 
 -- name: PlatformStatsDeltas :one
 -- "new rows in interval" rollup. window is a Postgres interval string

@@ -277,7 +277,7 @@ type IdentityAuthRouting struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
-// ADR 0078. A member's request to change their sign-in email, and its decision. Never deleted.
+// ADR 0078. A member's request to change their sign-in email, and its decision. Never deleted: the application role holds no DELETE.
 type IdentityEmailChangeRequest struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
@@ -404,7 +404,8 @@ type IdentityPerson struct {
 	// Timestamp of the most recent failed login; drives the sliding-window counter reset. NULL when failed_login_count = 0.
 	LastFailedLoginAt pgtype.Timestamptz
 	// The refresh-token family of the person's one signed-in device (one device at a time); an access token of any other family is refused with session_replaced. NULL until the first sign-in.
-	CurrentSessionID pgtype.UUID
+	CurrentSessionID           pgtype.UUID
+	TemporaryPasswordExpiresAt pgtype.Timestamptz
 }
 
 // A person's saved look (palette, mode, dock, density, transparency). One row per person across all companies; never deleted.

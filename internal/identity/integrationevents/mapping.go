@@ -461,6 +461,7 @@ func FromDomainEvent(d any) (Event, error) {
 			RequesterMembershipID: mustParseUUID(e.RequesterMembershipID.String()),
 			PersonID:              mustParseUUID(e.PersonID.String()),
 			Approver:              string(e.Approver),
+			RequesterRank:         e.RequesterRank,
 			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 

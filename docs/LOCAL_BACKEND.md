@@ -242,11 +242,13 @@ in an older `docker/.env` is ignored, delete it:
 | `LEADKART_ARGON2__QUEUE_TIMEOUT` | 2s | 10s | a waiting sign-in is served instead of `503 service_busy` |
 
 Effect observed with these values: 40 consecutive logins from the host all answered `200`.
-Sign-in, the reset request and reset-password count per person, refresh per session, and no
-per-address limit counts these four routes (owner decision 2026-11-29, ADR 0068 D11
-addendum 2), so the host's single address no longer throttles a test run that signs in many
-personas. A `LEADKART_RATE_LIMIT__LOGIN_CLIENT__*` or `__PASSWORD_RESET_REQUEST_CLIENT__*`
-line left in an older `docker/.env` is ignored; delete it.
+Sign-in counts per person, refresh per session, and no per-address limit counts these
+routes (owner decision 2026-11-29, ADR 0068 D11 addendum 2), so the host's single address
+no longer throttles a test run that signs in many personas. (LeadKart sends no email, ADR
+0078: there is no reset request or reset-password route; an admin resets a forgotten
+password.) A `LEADKART_RATE_LIMIT__LOGIN_CLIENT__*`, `__PASSWORD_RESET_REQUEST*__*`,
+`__PASSWORD_RESET__*` or `__EMAIL_CHANGE_CONFIRM__*` line left in an older `docker/.env` is
+ignored; delete it.
 With the defaults, ten wrong passwords for one persona reach the `423` lock before any `429`.
 The api refuses to boot when the login bucket's burst is under 12 or it cannot refill its
 burst within the 15-minute lock (`PER_MINUTE` × 15 ≥ `BURST`).
@@ -290,10 +292,10 @@ export LEADKART_REDIS__ADDR=localhost:6379
 ./tmp/worker.exe            # Ctrl-C to stop; admin probes on http://localhost:9091 (/ready)
 ```
 
-Observed: it registers 32 subscribers and the River client, `GET :9091/ready` answers
-`{"postgres":"ok","redis":"ok"}`, and a `POST /auth/request-password-reset` for
-`user@acme.local` produced `password reset email sent ... to user@acme.local` in its log.
-It also processed the earlier password-change events (`revoked families on security change`).
+Observed: it registers its subscribers and the River client, and `GET :9091/ready` answers
+`{"postgres":"ok","redis":"ok"}`. A smoke step: change a persona's password through
+`POST /auth/change-password`; the worker processes the event (`revoked families on security
+change` in its log).
 The worker connects as the application role on purpose: the owner role bypasses row-level
 security. `go run ./cmd/worker` with the same environment works too.
 

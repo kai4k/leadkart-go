@@ -90,11 +90,19 @@ type Commands struct {
 	ListDecidablePermissionRequests command.ListDecidablePermissionRequestsHandler
 
 	// Admin-managed sign-in (ADR 0078): an admin's password reset and email edit
-	// (company and staff), and the email-change request workflow (its reads share
-	// the authority facts loader, so they live with the commands).
-	AdminResetPassword  command.AdminResetPasswordHandler
-	ChangeUserEmail     command.ChangeUserEmailHandler
-	EmailChangeRequests command.EmailChangeRequests
+	// (company and staff), and the email-change request workflow. The approver queue
+	// and the single read decided by authority share the authority facts loader, so
+	// they live with the commands.
+	AdminResetPassword               command.AdminResetPasswordHandler
+	PlatformResetPassword            command.PlatformResetPasswordHandler
+	ChangeUserEmail                  command.ChangeUserEmailHandler
+	ChangePersonEmail                command.ChangePersonEmailHandler
+	CreateEmailChangeRequest         command.CreateEmailChangeRequestHandler
+	CancelEmailChangeRequest         command.CancelEmailChangeRequestHandler
+	DecideEmailChangeRequest         command.DecideEmailChangeRequestHandler
+	StaffDecideEmailChangeRequest    command.StaffDecideEmailChangeRequestHandler
+	ListDecidableEmailChangeRequests command.ListDecidableEmailChangeRequestsHandler
+	AuthorizeEmailChangeRequestView  command.AuthorizeEmailChangeRequestViewHandler
 }
 
 // Queries aggregates all Identity query handlers. Read-side only — no
@@ -136,4 +144,10 @@ type Queries struct {
 	// Permission-elevation approval workflow (ADR 0055).
 	GetPermissionRequest     query.GetPermissionRequestHandler
 	ListMyPermissionRequests query.ListMyPermissionRequestsHandler
+
+	// Email-change requests (ADR 0078): one request, the requester's history and the
+	// staff queue.
+	GetEmailChangeRequest        query.GetEmailChangeRequestHandler
+	ListMyEmailChangeRequests    query.ListMyEmailChangeRequestsHandler
+	ListStaffEmailChangeRequests query.ListStaffEmailChangeRequestsHandler
 }

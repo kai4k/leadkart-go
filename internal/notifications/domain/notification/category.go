@@ -57,9 +57,11 @@ const (
 	// (TargetPlanSetV1 subscriber).
 	CategoryTargetSet Category = "target_set"
 
-	// CategoryApprovalRequested — a discount or write-off request waits for
-	// the recipient: the nearest member above the requester whose limit
-	// covers it (ApprovalRequestedV1 subscriber; approvals design 2026-11-29).
+	// CategoryApprovalRequested — a request waits for the recipient's decision:
+	// a discount or write-off request, to the nearest member above the requester
+	// whose limit covers it (ApprovalRequestedV1 subscriber; approvals design
+	// 2026-11-29), or a sign-in email-change request, to everyone who may decide
+	// it (EmailChangeRequestedV1 subscriber; ADR 0078).
 	CategoryApprovalRequested Category = "approval_requested"
 
 	// CategoryApprovalDecided — the recipient's own discount or write-off

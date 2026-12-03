@@ -168,6 +168,18 @@ func TestApprovals_WordTheDiscountAndWriteOffKinds(t *testing.T) {
 	}, s.Widgets.Approvals.Items)
 }
 
+// ADR 0078, review ACR-I4: a sign-in email-change request the caller may decide joins the
+// queue as kind email_change, named by its requester, with nothing else to show.
+func TestApprovals_WordTheEmailChangeKind(t *testing.T) {
+	t.Parallel()
+	asked := time.Date(2026, 12, 3, 12, 35, 0, 0, time.UTC)
+	q := &fakeQueue{decides: true, approvals: homefacts.Approvals{Count: 1, Oldest: []homefacts.PendingRequest{
+		{ID: "e1", Kind: homefacts.ApprovalKindEmailChange, RequesterName: "Ravi", CreatedAt: asked},
+	}}}
+	s := askAs(t, deps{q: q}, query.KindOwner)
+	require.Equal(t, []query.ApprovalItem{{ID: "e1", Kind: "email_change", RequesterName: "Ravi"}}, s.Widgets.Approvals.Items)
+}
+
 func TestTeamPerformance_IsWhatEachMemberSold_NamedInOneCall_WithoutTargets(t *testing.T) {
 	t.Parallel()
 	o := &fakeOrders{offset: 330, sellers: []homefacts.SellerSale{{MembershipID: "m1", SoldPaise: 69000000}, {MembershipID: "m2", SoldPaise: 100}, {MembershipID: "m3", SoldPaise: 5}}}

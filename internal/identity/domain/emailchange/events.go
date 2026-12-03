@@ -19,7 +19,10 @@ type RequestedEvent struct {
 	RequesterMembershipID membership.ID
 	PersonID              person.ID
 	Approver              Approver
-	At                    time.Time
+	// RequesterRank is the requester's rank when they asked (not stored on the request):
+	// the notice goes to a member who outranks it (review ACR-I4).
+	RequesterRank int
+	At            time.Time
 }
 
 // ApprovedEvent records that a request was approved (the person's email changed with it).

@@ -266,6 +266,8 @@ func approvalItem(r homefacts.PendingRequest) ApprovalItem {
 	case homefacts.ApprovalKindWriteOff:
 		item.Kind = r.Kind
 		item.AmountPaise = new(r.AmountPaise)
+	case homefacts.ApprovalKindEmailChange:
+		item.Kind = r.Kind
 	}
 	return item
 }

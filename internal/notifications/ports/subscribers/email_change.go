@@ -15,31 +15,79 @@ import (
 
 // The CI-stable handler names.
 const (
-	HandlerEmailChanged        = "notifications.subscribers.EmailChanged"
-	HandlerEmailChangeDenied   = "notifications.subscribers.EmailChangeDenied"
-	emailChangeDeepLinkAccount = "/account"
+	HandlerEmailChanged          = "notifications.subscribers.EmailChanged"
+	HandlerEmailChangeDenied     = "notifications.subscribers.EmailChangeDenied"
+	HandlerEmailChangeRequested  = "notifications.subscribers.EmailChangeRequested"
+	emailChangeDeepLinkAccount   = "/account"
+	emailChangeDeepLinkCompany   = "/approvals/queue/email-changes/"
+	emailChangeDeepLinkStaff     = "/operator/email-change-requests/"
+	emailChangeApproverPlatform  = "platform"
+	maxEmailChangeApproverNotice = 20
 )
 
-// arch-test:idempotency-via-dedup-window — both handlers route through CreateNotification →
+// arch-test:idempotency-via-dedup-window — every handler routes through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, category, source type and id)
 // suppresses a re-delivered event (ErrDuplicateInDedupWindow → success): the source id is the
-// change (person and instant) or the denied request, so two different changes never merge.
+// change (person and instant) or the request, so two different changes never merge.
 
-// EmailChangeSubscriber tells a member about their sign-in email (ADR 0078). LeadKart sends no
-// email, so the inbox is where the member learns that an admin changed their sign-in email or
-// approved their request (identity.person_email_changed.v1, to the inbox the event names), or that
-// their request was denied, with the reason (identity.email_change_request_denied.v1).
+// EmailChangeSubscriber tells people about sign-in emails (ADR 0078). LeadKart sends no email,
+// so the inbox is where a member learns that an admin changed their sign-in email or approved
+// their request (identity.person_email_changed.v1, to the inbox the event names), or that their
+// request was denied, with the reason (identity.email_change_request_denied.v1); and where the
+// people who may decide a new request learn that it waits (identity.email_change_requested.v1).
 type EmailChangeSubscriber struct {
-	create command.CreateNotificationHandler
-	log    *slog.Logger
+	create    command.CreateNotificationHandler
+	approvers command.EmailChangeApproverResolver
+	log       *slog.Logger
 }
 
-// NewEmailChangeSubscriber wires the subscriber. log is required.
-func NewEmailChangeSubscriber(create command.CreateNotificationHandler, log *slog.Logger) *EmailChangeSubscriber {
-	if log == nil {
-		panic("subscribers: NewEmailChangeSubscriber log required")
+// NewEmailChangeSubscriber wires the subscriber. approvers and log are required.
+func NewEmailChangeSubscriber(create command.CreateNotificationHandler, approvers command.EmailChangeApproverResolver, log *slog.Logger) *EmailChangeSubscriber {
+	if approvers == nil || log == nil {
+		panic("subscribers: NewEmailChangeSubscriber approvers and log required")
 	}
-	return &EmailChangeSubscriber{create: create, log: log}
+	return &EmailChangeSubscriber{create: create, approvers: approvers, log: log}
+}
+
+// HandleRequested is the typed cqrs handler for identity.email_change_requested.v1 (review
+// ACR-I4): everyone who may decide the request is told it waits, the company's administrators
+// who outrank the requester, or LeadKart staff for a request that is theirs (at most
+// [maxEmailChangeApproverNotice]). A request nobody may decide is logged and acknowledged:
+// retrying cannot make an approver appear.
+func (h *EmailChangeSubscriber) HandleRequested(ctx context.Context, evt *identityevents.EmailChangeRequestedV1) error {
+	inbox, link, kind := tenant.ID(evt.TenantIDClaim.String()), emailChangeDeepLinkCompany, SourceEmailChangeRequested
+	var to []membership.ID
+	var err error
+	if evt.Approver == emailChangeApproverPlatform {
+		link, kind = emailChangeDeepLinkStaff, SourceStaffEmailChangeRequested
+		inbox, to, err = h.approvers.StaffEmailChangeApprovers(ctx)
+	} else {
+		to, err = h.approvers.CompanyEmailChangeApprovers(ctx, inbox, membership.ID(evt.RequesterMembershipID.String()), evt.RequesterRank)
+	}
+	if err != nil {
+		return fmt.Errorf("notifications email-change-requested: approvers: %w", err)
+	}
+	if len(to) == 0 {
+		h.log.WarnContext(ctx, "notifications: an email-change request has nobody who may decide it",
+			"tenant_id", evt.TenantIDClaim.String(), "request_id", evt.RequestID.String(), "approver", evt.Approver)
+		return nil
+	}
+	for _, m := range to[:min(len(to), maxEmailChangeApproverNotice)] {
+		_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+			TenantID: inbox, RecipientMembershipID: m,
+			Category:         notification.CategoryApprovalRequested,
+			Title:            "Approval needed: a sign-in email change",
+			Body:             "A member asks to change the email they sign in with. Open it to approve or deny.",
+			SourceModule:     "identity",
+			SourceEntityType: kind,
+			SourceEntityID:   evt.RequestID.String(),
+			DeepLink:         link + evt.RequestID.String(),
+		})
+		if err != nil {
+			return fmt.Errorf("notifications email-change-requested: %w", err)
+		}
+	}
+	return nil
 }
 
 // HandleEmailChanged is the typed cqrs handler for identity.person_email_changed.v1. A change

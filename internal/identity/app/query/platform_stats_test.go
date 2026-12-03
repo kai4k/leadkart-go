@@ -110,15 +110,17 @@ func TestPlatformStats_BaseError(t *testing.T) {
 
 func TestPlatformStats_NoWindow_SkipsDeltas(t *testing.T) {
 	t.Parallel()
-	r := &fakePlatformStatsReader{base: query.PlatformStatsBase{TenantsTotal: 10, TenantsActive: 7, TenantsSuspended: 1, PersonsTotal: 50, MembershipsActive: 40}}
+	r := &fakePlatformStatsReader{base: query.PlatformStatsBase{TenantsTotal: 10, TenantsActive: 7, TenantsSuspended: 1, PersonsTotal: 50, MembershipsActive: 40,
+		EmailChangeRequestsPending: 3}}
 	h := query.NewPlatformStatsHandler(r)
 	got, err := h.Handle(t.Context(), query.PlatformStatsQuery{})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
+	// review ACR-I4: the email-change requests waiting for LeadKart staff are on the dashboard
 	want := query.PlatformStatsView{
 		TenantsTotal: 10, TenantsActive: 7, TenantsSuspended: 1,
-		PersonsTotal: 50, MembershipsActive: 40, Deltas: nil,
+		PersonsTotal: 50, MembershipsActive: 40, EmailChangeRequestsPending: 3, Deltas: nil,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("view (-want +got)\n%s", diff)

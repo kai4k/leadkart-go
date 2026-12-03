@@ -30,6 +30,10 @@ const (
 	SourceHandoverReceiverTasks = sourceHandoverReceiver + "tasks"
 	SourceEmailChanged          = "email_changed"
 	SourceEmailChangeDenied     = "email_change_denied"
+	// SourceEmailChangeRequested is a company's email-change request, told to its approvers;
+	// SourceStaffEmailChangeRequested one LeadKart staff decide, told to staff.
+	SourceEmailChangeRequested      = "email_change_request"
+	SourceStaffEmailChangeRequested = "staff_email_change_request"
 )
 
 // SourceTypes is every source type the subscribers write.
@@ -39,6 +43,6 @@ func SourceTypes() []string {
 		SourceInvoiceDueSoon, SourceInvoiceOverdue, SourceChequeBounced, SourceBatchExpiryTier, SourceBatchExpired,
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
-		SourceEmailChanged, SourceEmailChangeDenied,
+		SourceEmailChanged, SourceEmailChangeDenied, SourceEmailChangeRequested, SourceStaffEmailChangeRequested,
 	}
 }

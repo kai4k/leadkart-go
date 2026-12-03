@@ -180,7 +180,8 @@ type Approvals struct {
 }
 
 // ApprovalItem is one request: a permission request, a discount override (its discount and the
-// requester's limit, in percent) or a write-off (its amount), the last two with their document number.
+// requester's limit, in percent), a write-off (its amount), the two with their document number,
+// or a sign-in email change (ADR 0078).
 type ApprovalItem struct {
 	ID            string   `json:"id"`
 	Kind          string   `json:"kind"`

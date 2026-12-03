@@ -60,13 +60,14 @@ ORDER  BY created_at, id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListPendingEmailChangeRequestsAllPage :many
--- Every company's queue of one approver (the platform's), oldest first
--- (idx_email_change_requests_platform_queue). Run under the platform scope.
+-- Every company's pending requests, oldest first (idx_email_change_requests_platform_queue),
+-- of one approver when sqlc.narg('approver') is set. Run under the platform scope.
 SELECT id, tenant_id, created_by_membership_id, person_id, current_email, new_email, reason, approver, state,
        decided_by_membership_id, decided_by_operator_id, decided_at, decision_reason, cancel_cause,
        created_at, updated_at
 FROM   identity.email_change_requests
-WHERE  state = 'pending' AND approver = sqlc.arg('approver')
+WHERE  state = 'pending'
+  AND  (sqlc.narg('approver')::text IS NULL OR approver = sqlc.narg('approver')::text)
   AND  (created_at, id) > (sqlc.arg('after_at')::timestamptz, sqlc.arg('after_id')::uuid)
 ORDER  BY created_at, id
 LIMIT  sqlc.arg('row_limit');

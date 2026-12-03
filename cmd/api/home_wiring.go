@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
@@ -17,6 +18,7 @@ import (
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -38,11 +40,20 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 	approverQueue := identitycommand.NewOldestDecidablePermissionRequestsHandler(tx,
 		identityadapters.NewPermissionRequestRepository(pool, tx), identityadapters.NewMembershipRepository(pool, tx),
 		identityadapters.NewRoleRepository(pool, tx), identityadapters.NewPersonRepository(pool, tx), now)
+	// The email-change requests the caller may decide (ADR 0078, review ACR-I4), under the rules
+	// of GET /email-change-requests?role=approver: the same handler over the same repositories.
+	memberships, roles, persons := identityadapters.NewMembershipRepository(pool, tx), identityadapters.NewRoleRepository(pool, tx), identityadapters.NewPersonRepository(pool, tx)
+	lock := identityadapters.NewAuthorityLockPG()
+	emailChanges := identitycommand.NewEmailChangeRequestHandlers(
+		identitycommand.NewPersonChangeGuard(tx, lock, memberships, roles, persons, now), tx, lock, memberships, roles, persons,
+		identityadapters.NewRefreshTokenFamilyRepository(pool, tx), identityadapters.NewEmailChangeRequestRepository(pool, tx), now,
+		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
 	return homeWiring{
 		approvals: homeApprovals{
-			queue:  approverQueue,
-			orders: ordersquery.NewOldestDecidableApprovalsHandler(buildOrdersApprovalReads(pool, tx)),
-			names:  identityFacts,
+			queue:        approverQueue,
+			orders:       ordersquery.NewOldestDecidableApprovalsHandler(buildOrdersApprovalReads(pool, tx)),
+			emailChanges: emailChanges.ListDecidable,
+			names:        identityFacts,
 		}.For,
 		handler: homequery.NewSummaryHandler(homequery.Deps{
 			Orders:    ordersadapters.NewHomeFacts(pool, tx),

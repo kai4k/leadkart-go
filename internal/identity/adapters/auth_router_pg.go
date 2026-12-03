@@ -94,6 +94,8 @@ func (r *AuthRouterPG) ResolveByEmail(
 			LockedUntil:            row.LockedUntil,
 			LastFailedLoginAt:      row.LastFailedLoginAt,
 			CurrentSessionID:       row.CurrentSessionID,
+
+			TemporaryPasswordExpiresAt: row.TemporaryPasswordExpiresAt,
 		}
 		hp, err := rowToPerson(personRow)
 		if err != nil {

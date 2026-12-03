@@ -117,7 +117,7 @@ type DeactivateUserCommand struct {
 type DeactivateUserHandler struct {
 	w            authorityWriter
 	handover     *HandoverDeps
-	emailChanges *EmailChangeRequests
+	emailChanges *EmailChangeLeavers
 }
 
 // NewDeactivateUserHandler wires the handler. `now` is the explicit
@@ -158,22 +158,40 @@ func (h DeactivateUserHandler) decide(ctx context.Context, cmd DeactivateUserCom
 	if err := m.DeactivateWithHandover(cmd.Reason, p, now); err != nil {
 		return err
 	}
-	if h.emailChanges != nil && m.HasPendingEvents() {
-		// A leaver's pending email-change request is cancelled with them (ADR 0078).
-		var by membership.ID
-		if actor.TenantID() == cmd.TenantID {
-			by = actor.MembershipID()
-		}
-		if err := h.emailChanges.CancelForLeaver(ctx, cmd.TenantID, m.PersonID(), by, now); err != nil {
+	if m.HasPendingEvents() {
+		if err := h.leaveCredentials(ctx, cmd.TenantID, actor, m.PersonID(), now); err != nil {
 			return err
 		}
 	}
 	return h.w.rotateStampIfChanged(ctx, m, "deactivated", now)
 }
 
+// leaveCredentials is what a leaver's sign-in loses with them (ADR 0078), in the
+// deactivation's transaction: a still-valid temporary password an admin issued ends
+// (review ACR-C2: whoever was told it cannot sign in as them at their next company), and
+// their pending email-change request is cancelled (requester_left), attributed to the
+// acting member only when the actor acts as a member of the company (an impersonation
+// session's membership is synthetic, review ACR-M12).
+func (h DeactivateUserHandler) leaveCredentials(ctx context.Context, tenantID tenant.ID, actor authority.Actor, personID person.ID, now time.Time) error {
+	err := h.w.facts.persons.UpdateByID(ctx, personID, func(p *person.Person) (bool, error) {
+		return p.ExpireTemporaryPassword(now), nil
+	})
+	if err != nil {
+		return fmt.Errorf("deactivate_user: end the temporary password: %w", err)
+	}
+	if h.emailChanges == nil {
+		return nil
+	}
+	var by membership.ID
+	if actor.ActsAsMemberOf(tenantID) {
+		by = actor.MembershipID()
+	}
+	return h.emailChanges.CancelForLeaver(ctx, tenantID, personID, by, now)
+}
+
 // WithEmailChangeRequests returns the handler cancelling a leaver's pending email-change
 // request in the deactivation's transaction (ADR 0078). The composition root always wires it.
-func (h DeactivateUserHandler) WithEmailChangeRequests(r EmailChangeRequests) DeactivateUserHandler {
+func (h DeactivateUserHandler) WithEmailChangeRequests(r EmailChangeLeavers) DeactivateUserHandler {
 	h.emailChanges = &r
 	return h
 }

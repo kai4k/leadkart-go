@@ -60,6 +60,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"purchase.material_movements": {"SELECT", "INSERT"},
 		// The bill <-> receipt links are written once with the bill and never changed (GOR-M17).
 		"purchase.bill_receipts": {"SELECT", "INSERT"},
+		// An email-change request is decided and cancelled, never deleted (ADR 0078, review ACR-M13).
+		"identity.email_change_requests": {"SELECT", "INSERT", "UPDATE"},
 	}
 }
 
@@ -256,7 +258,7 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql) "+
 			"and of the later migrations that take privileges away again (20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
 			"20261126100013_history_tables_append_only.sql, 20261130070002_backlog_history_tables_append_only.sql, "+
-			"20261203010005_purchase_bill_receipts_write_once.sql) by hand "+
+			"20261203010005_purchase_bill_receipts_write_once.sql, 20261203020005_identity_email_change_requests_kept.sql) by hand "+
 			"(docs/deploy/production-checklist.md, \"The application role\"), then `migrate up`. "+
 			"To avoid it: create the role BEFORE the first migration and run every migration as the same owner role", role, missing)
 	}

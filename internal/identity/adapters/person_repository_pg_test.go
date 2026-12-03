@@ -35,6 +35,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -249,6 +250,50 @@ func TestPersonRepository_UpdateByID_CurrentSessionRoundTrip(t *testing.T) {
 		if byID.CurrentSession() != s || byEmail.CurrentSession() != s {
 			t.Fatalf("read back %q / %q, want %q", byID.CurrentSession(), byEmail.CurrentSession(), s)
 		}
+	}
+}
+
+// ADR 0078, review ACR-C2: an admin's temporary password carries its expiry through the
+// row, and ending it early persists too.
+func TestPersonRepository_UpdateByID_TemporaryPasswordExpiryRoundTrip(t *testing.T) {
+	pool := repoFixture(t)
+	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
+	ctx := t.Context()
+	p := newPerson(t, "temp-expiry@example.test")
+	if err := repo.Add(ctx, p); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if got, err := repo.GetByID(ctx, p.ID()); err != nil || !got.TemporaryPasswordExpiresAt().IsZero() {
+		t.Fatalf("a new person: expiry %v, err %v; want none", got.TemporaryPasswordExpiresAt(), err)
+	}
+
+	tempHash, _ := person.NewPasswordHash(strings.Replace(strongHash, "abcdef", "abcabc", 1))
+	expires := testNow.Add(24 * time.Hour)
+	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+		return true, p2.ResetPasswordByAdmin(tempHash, person.ID(ids.NewV7().String()), expires, testNow)
+	}); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	got, err := repo.GetByID(ctx, p.ID())
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if !got.TemporaryPasswordExpiresAt().Equal(expires) || !got.MustChangePassword() {
+		t.Fatalf("after the reset: expiry %v must-change %v, want %v and true", got.TemporaryPasswordExpiresAt(), got.MustChangePassword(), expires)
+	}
+
+	ended := testNow.Add(time.Hour)
+	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+		return p2.ExpireTemporaryPassword(ended), nil
+	}); err != nil {
+		t.Fatalf("expire: %v", err)
+	}
+	got, err = repo.GetByID(ctx, p.ID())
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if !got.TemporaryPasswordExpired(ended) {
+		t.Fatalf("after ending it: expiry %v, want expired at %v", got.TemporaryPasswordExpiresAt(), ended)
 	}
 }
 

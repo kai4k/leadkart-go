@@ -182,9 +182,13 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 		TenantRegistration: config.RouteLimit{PerMinute: 10, Burst: 5},
 		ChangePassword:     config.RouteLimit{PerMinute: 5, Burst: 5},
 		AdminPasswordReset: config.RouteLimit{PerMinute: 0.2, Burst: 5},
+		EmailChange:        config.RouteLimit{PerMinute: 1, Burst: 5},
 	}
 	if cfg.RateLimit != want {
 		t.Fatalf("RateLimit defaults = %+v, want %+v", cfg.RateLimit, want)
+	}
+	if cfg.Identity.TemporaryPasswordTTL != 24*time.Hour {
+		t.Fatalf("Identity.TemporaryPasswordTTL default = %v, want 24h (ADR 0069 item 64)", cfg.Identity.TemporaryPasswordTTL)
 	}
 	if cfg.Argon2 != (config.Argon2Config{MaxConcurrent: 16, QueueTimeout: 2 * time.Second, MaxPerPerson: 1, ReservedAuthenticated: 4}) {
 		t.Fatalf("Argon2 defaults = %+v", cfg.Argon2)

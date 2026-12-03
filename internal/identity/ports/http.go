@@ -580,6 +580,12 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			// The password was verified: naming the state tells a stranger nothing.
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
 			return
+		case errors.Is(err, command.ErrTemporaryPasswordExpired):
+			// The password was verified: an admin's temporary password whose lifetime is
+			// over (ADR 0078); the admin resets it again.
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTemporaryPasswordExpired,
+				"this temporary password has expired; ask your administrator to reset it again")
+			return
 		case errors.Is(err, command.ErrTenantSuspended):
 			// The password was verified: naming the suspension tells a stranger nothing.
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantSuspended, "")

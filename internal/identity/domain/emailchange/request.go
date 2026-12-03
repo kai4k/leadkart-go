@@ -143,8 +143,9 @@ type Request struct {
 }
 
 // New makes a Pending request. current is the person's email now; newEmail must differ.
+// requesterRank rides only the [RequestedEvent] (who is told about the request).
 func New(id ID, tenantID tenant.ID, requester membership.ID, personID person.ID, current, newEmail email.Address,
-	reason string, approver Approver, now time.Time,
+	reason string, approver Approver, requesterRank int, now time.Time,
 ) (*Request, error) {
 	switch {
 	case id.IsZero(), tenantID.IsZero(), requester.IsZero(), personID.IsZero():
@@ -168,7 +169,7 @@ func New(id ID, tenantID tenant.ID, requester membership.ID, personID person.ID,
 	}
 	r.events = append(r.events, RequestedEvent{
 		RequestID: id, TenantID: tenantID, RequesterMembershipID: requester, PersonID: personID,
-		Approver: approver, At: now,
+		Approver: approver, RequesterRank: requesterRank, At: now,
 	})
 	return r, nil
 }

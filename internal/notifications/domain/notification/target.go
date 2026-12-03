@@ -39,6 +39,10 @@ const (
 	// TargetAccount is the member's own account page: their sign-in email and their
 	// email-change requests (ADR 0078).
 	TargetAccount = "account"
+	// TargetEmailChangeRequest is an email-change request in the company's approvals; the
+	// staff one is the same request in the operator's queue (ADR 0078).
+	TargetEmailChangeRequest      = "email_change_request"
+	TargetStaffEmailChangeRequest = "staff_email_change_request"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -46,7 +50,8 @@ func TargetKinds() []string {
 	return []string{
 		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
-		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount,
+		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
+		TargetStaffEmailChangeRequest,
 	}
 }
 
@@ -69,6 +74,8 @@ var recordKinds = map[string]string{
 	"purchase_order_overdue":         TargetPurchaseOrder,
 	"purchase_bill_due":              TargetPurchaseBill,
 	"member_handover_receiver_leads": TargetLeadHandover,
+	"email_change_request":           TargetEmailChangeRequest,
+	"staff_email_change_request":     TargetStaffEmailChangeRequest,
 }
 
 // pageKinds maps a source type that points at a page, not a record, to its kind.

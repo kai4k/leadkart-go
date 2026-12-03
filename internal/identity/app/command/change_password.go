@@ -282,7 +282,8 @@ type AttemptLimiter interface {
 }
 
 // TooManyAttemptsError is returned when a per-person (or per-session) attempt budget
-// is spent: change-password, refresh, reset-password. The HTTP layer answers 429 with
+// is spent: change-password, refresh, and per acting person an admin's password reset or
+// email change, and an email-change request (ADR 0078). The HTTP layer answers 429 with
 // Retry-After (rounded up to whole seconds).
 type TooManyAttemptsError struct {
 	RetryAfter time.Duration
@@ -328,7 +329,8 @@ func refuseBreached(ctx context.Context, checker passwordpolicy.Checker, plainte
 
 // spendAttempt takes one attempt of key's budget in l (nil = unlimited), or refuses
 // with [TooManyAttemptsError] carrying the wait. The one spend of every per-person or
-// per-session budget (change-password, refresh, reset-password).
+// per-session budget (change-password, refresh) and of every per-acting-person budget
+// (an admin's password reset or email change, an email-change request).
 func spendAttempt(l AttemptLimiter, key string) error {
 	if l == nil {
 		return nil

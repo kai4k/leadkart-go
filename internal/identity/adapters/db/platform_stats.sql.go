@@ -18,15 +18,18 @@ SELECT
     (SELECT count(*) FROM identity.tenants WHERE status = 'active')                  AS tenants_active,
     (SELECT count(*) FROM identity.tenants WHERE status = 'suspended')               AS tenants_suspended,
     (SELECT count(*) FROM identity.persons)                                          AS persons_total,
-    (SELECT count(*) FROM identity.tenant_memberships WHERE status = 'active')        AS memberships_active
+    (SELECT count(*) FROM identity.tenant_memberships WHERE status = 'active')        AS memberships_active,
+    (SELECT count(*) FROM identity.email_change_requests
+        WHERE state = 'pending' AND approver = 'platform')                            AS email_change_requests_pending
 `
 
 type PlatformStatsBaseRow struct {
-	TenantsTotal      int64
-	TenantsActive     int64
-	TenantsSuspended  int64
-	PersonsTotal      int64
-	MembershipsActive int64
+	TenantsTotal               int64
+	TenantsActive              int64
+	TenantsSuspended           int64
+	PersonsTotal               int64
+	MembershipsActive          int64
+	EmailChangeRequestsPending int64
 }
 
 // Platform operator-dashboard COUNT(*) rollups. Run under TxScopePlatform
@@ -45,6 +48,7 @@ func (q *Queries) PlatformStatsBase(ctx context.Context) (PlatformStatsBaseRow, 
 		&i.TenantsSuspended,
 		&i.PersonsTotal,
 		&i.MembershipsActive,
+		&i.EmailChangeRequestsPending,
 	)
 	return i, err
 }

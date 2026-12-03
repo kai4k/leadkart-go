@@ -35,7 +35,7 @@ func addr(t *testing.T, s string) email.Address {
 func pending(t *testing.T) *emailchange.Request {
 	t.Helper()
 	r, err := emailchange.New("0190a000-0000-7000-8000-000000000001", tA, requester, who,
-		addr(t, "old@example.com"), addr(t, "new@example.com"), "  I married and changed my name  ", emailchange.ApproverCompany, t0)
+		addr(t, "old@example.com"), addr(t, "new@example.com"), "  I married and changed my name  ", emailchange.ApproverCompany, 50, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,8 @@ func TestNew_RecordsAPendingRequest(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("events %d, want 1", len(evs))
 	}
-	if ev, ok := evs[0].(emailchange.RequestedEvent); !ok || ev.Approver != emailchange.ApproverCompany || ev.PersonID != who {
+	// The requester's rank rides the event: the approvers are told who may decide it (ACR-I4).
+	if ev, ok := evs[0].(emailchange.RequestedEvent); !ok || ev.Approver != emailchange.ApproverCompany || ev.PersonID != who || ev.RequesterRank != 50 {
 		t.Fatalf("event %#v", evs[0])
 	}
 }
@@ -74,7 +75,7 @@ func TestNew_Refusals(t *testing.T) {
 		{"no new email", old, email.Address{}, "reason", emailchange.ApproverCompany, emailchange.ErrInvalid},
 	}
 	for _, c := range cases {
-		_, err := emailchange.New("0190a000-0000-7000-8000-000000000001", tA, requester, who, c.cur, c.new, c.reason, c.approver, t0)
+		_, err := emailchange.New("0190a000-0000-7000-8000-000000000001", tA, requester, who, c.cur, c.new, c.reason, c.approver, 50, t0)
 		if !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v, want %v", c.name, err, c.want)
 		}

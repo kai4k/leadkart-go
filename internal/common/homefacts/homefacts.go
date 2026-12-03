@@ -337,10 +337,11 @@ type ReminderReader interface {
 
 // The kinds of request the Home's approvals widget lists besides permission requests ("" is a
 // permission request): a discount above the requester's limit, and a write-off of an unpaid
-// balance (Orders' approval requests).
+// balance (Orders' approval requests); a member's sign-in email change (Identity, ADR 0078).
 const (
 	ApprovalKindDiscountOverride = "discount_override"
 	ApprovalKindWriteOff         = "write_off"
+	ApprovalKindEmailChange      = "email_change"
 )
 
 // PendingRequest is a request waiting for a decision: a permission request (Kind ""), or one of

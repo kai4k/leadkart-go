@@ -115,6 +115,12 @@ var ErrTenantSuspended = errors.New("tenant suspended")
 // the password check. Refresh wraps it together with [ErrRefreshRejected].
 var ErrTenantNotActive = errors.New("tenant not active")
 
+// ErrTemporaryPasswordExpired is the answer to the right password when it is an
+// admin-issued temporary one whose lifetime is over (ADR 0078): 403
+// temporary_password_expired, like the other refusals after a verified password; the
+// admin resets it again.
+var ErrTemporaryPasswordExpired = errors.New("login: the temporary password has expired")
+
 // ErrAccountLocked surfaces when the calling Person hit the
 // [person.MaxFailedLogins] threshold within [person.LockoutWindow] and
 // is currently inside the [person.LockoutDuration] cool-off. HTTP layer
@@ -837,6 +843,13 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		// Cheat Sheet enumeration-safety). Only an attempt that opens a session clears
 		// its count, inside the session transaction ([LoginHandler.openSession]).
 		return verifiedLogin{}, refusedAttempt(out)
+	}
+	if p.TemporaryPasswordExpired(now) {
+		// The right password, but an admin's temporary one whose lifetime is over (ADR 0078,
+		// review ACR-C2): no session; the member asks their admin to reset it again. Only a
+		// caller who knows the password learns this, so it is no account oracle; the
+		// attempt's registration stands, as for any refused attempt.
+		return verifiedLogin{}, ErrTemporaryPasswordExpired
 	}
 	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash, attempt: out}, nil
 }

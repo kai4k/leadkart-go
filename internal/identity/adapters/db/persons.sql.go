@@ -29,7 +29,8 @@ SELECT p.id                              AS person_id,
        p.locked_until,
        p.last_failed_login_at,
        p.current_session_id,
-       m.id                             AS membership_id,
+       p.temporary_password_expires_at,
+       m.id                            AS membership_id,
        m.tenant_id,
        m.status                          AS membership_status,
        m.joined_at,
@@ -46,33 +47,34 @@ WHERE  p.email = $1
 `
 
 type GetPersonAndActiveMembershipByEmailRow struct {
-	PersonID               pgtype.UUID
-	Email                  string
-	FirstName              string
-	LastName               string
-	PasswordHash           string
-	SecurityStamp          pgtype.UUID
-	IsActive               bool
-	PersonCreatedAt        pgtype.Timestamptz
-	IsGloballySuspended    bool
-	GlobalSuspensionReason string
-	GloballySuspendedAt    pgtype.Timestamptz
-	CreatedByPersonID      pgtype.UUID
-	MustChangePassword     bool
-	FailedLoginCount       int32
-	LockedUntil            pgtype.Timestamptz
-	LastFailedLoginAt      pgtype.Timestamptz
-	CurrentSessionID       pgtype.UUID
-	MembershipID           pgtype.UUID
-	TenantID               pgtype.UUID
-	MembershipStatus       *string
-	JoinedAt               pgtype.Timestamptz
-	LeftAt                 pgtype.Timestamptz
-	Designation            *string
-	Department             *string
-	StatusMessage          *string
-	ReportsTo              pgtype.UUID
-	CreatedByMembershipID  pgtype.UUID
+	PersonID                   pgtype.UUID
+	Email                      string
+	FirstName                  string
+	LastName                   string
+	PasswordHash               string
+	SecurityStamp              pgtype.UUID
+	IsActive                   bool
+	PersonCreatedAt            pgtype.Timestamptz
+	IsGloballySuspended        bool
+	GlobalSuspensionReason     string
+	GloballySuspendedAt        pgtype.Timestamptz
+	CreatedByPersonID          pgtype.UUID
+	MustChangePassword         bool
+	FailedLoginCount           int32
+	LockedUntil                pgtype.Timestamptz
+	LastFailedLoginAt          pgtype.Timestamptz
+	CurrentSessionID           pgtype.UUID
+	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	MembershipID               pgtype.UUID
+	TenantID                   pgtype.UUID
+	MembershipStatus           *string
+	JoinedAt                   pgtype.Timestamptz
+	LeftAt                     pgtype.Timestamptz
+	Designation                *string
+	Department                 *string
+	StatusMessage              *string
+	ReportsTo                  pgtype.UUID
+	CreatedByMembershipID      pgtype.UUID
 }
 
 // Single-roundtrip auth-routing lookup for the login flow. Joins
@@ -113,6 +115,7 @@ func (q *Queries) GetPersonAndActiveMembershipByEmail(ctx context.Context, email
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.CurrentSessionID,
+		&i.TemporaryPasswordExpiresAt,
 		&i.MembershipID,
 		&i.TenantID,
 		&i.MembershipStatus,
@@ -133,7 +136,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  email = $1
 `
@@ -159,6 +162,7 @@ func (q *Queries) GetPersonByEmail(ctx context.Context, email string) (IdentityP
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.CurrentSessionID,
+		&i.TemporaryPasswordExpiresAt,
 	)
 	return i, err
 }
@@ -169,7 +173,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = $1
 `
@@ -195,6 +199,7 @@ func (q *Queries) GetPersonByID(ctx context.Context, id pgtype.UUID) (IdentityPe
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.CurrentSessionID,
+		&i.TemporaryPasswordExpiresAt,
 	)
 	return i, err
 }
@@ -205,7 +210,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE
@@ -242,6 +247,7 @@ func (q *Queries) GetPersonByIDForShare(ctx context.Context, id pgtype.UUID) (Id
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.CurrentSessionID,
+		&i.TemporaryPasswordExpiresAt,
 	)
 	return i, err
 }
@@ -252,7 +258,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -285,6 +291,7 @@ func (q *Queries) GetPersonByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
 		&i.CurrentSessionID,
+		&i.TemporaryPasswordExpiresAt,
 	)
 	return i, err
 }
@@ -295,7 +302,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = ANY($1::uuid[])
 `
@@ -330,6 +337,7 @@ func (q *Queries) GetPersonsByIDs(ctx context.Context, ids []pgtype.UUID) ([]Ide
 			&i.LockedUntil,
 			&i.LastFailedLoginAt,
 			&i.CurrentSessionID,
+			&i.TemporaryPasswordExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -349,34 +357,35 @@ INSERT INTO identity.persons (
     is_globally_suspended, global_suspension_reason, globally_suspended_at,
     created_by_person_id,
     must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    current_session_id
+    current_session_id, temporary_password_expires_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11,
     $12,
     $13, $14, $15, $16,
-    $17
+    $17, $18
 )
 `
 
 type InsertPersonParams struct {
-	ID                     pgtype.UUID
-	Email                  string
-	FirstName              string
-	LastName               string
-	PasswordHash           string
-	SecurityStamp          pgtype.UUID
-	IsActive               bool
-	CreatedAt              pgtype.Timestamptz
-	IsGloballySuspended    bool
-	GlobalSuspensionReason string
-	GloballySuspendedAt    pgtype.Timestamptz
-	CreatedByPersonID      pgtype.UUID
-	MustChangePassword     bool
-	FailedLoginCount       int32
-	LockedUntil            pgtype.Timestamptz
-	LastFailedLoginAt      pgtype.Timestamptz
-	CurrentSessionID       pgtype.UUID
+	ID                         pgtype.UUID
+	Email                      string
+	FirstName                  string
+	LastName                   string
+	PasswordHash               string
+	SecurityStamp              pgtype.UUID
+	IsActive                   bool
+	CreatedAt                  pgtype.Timestamptz
+	IsGloballySuspended        bool
+	GlobalSuspensionReason     string
+	GloballySuspendedAt        pgtype.Timestamptz
+	CreatedByPersonID          pgtype.UUID
+	MustChangePassword         bool
+	FailedLoginCount           int32
+	LockedUntil                pgtype.Timestamptz
+	LastFailedLoginAt          pgtype.Timestamptz
+	CurrentSessionID           pgtype.UUID
+	TemporaryPasswordExpiresAt pgtype.Timestamptz
 }
 
 // Person queries — identity.persons is non-RLS (global identity).
@@ -401,6 +410,7 @@ func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) erro
 		arg.LockedUntil,
 		arg.LastFailedLoginAt,
 		arg.CurrentSessionID,
+		arg.TemporaryPasswordExpiresAt,
 	)
 	return err
 }
@@ -649,26 +659,28 @@ SET    email                            = $2,
        failed_login_count               = $12,
        locked_until                     = $13,
        last_failed_login_at             = $14,
-       current_session_id               = $15
+       current_session_id               = $15,
+       temporary_password_expires_at    = $16
 WHERE  id = $1
 `
 
 type UpdatePersonParams struct {
-	ID                     pgtype.UUID
-	Email                  string
-	FirstName              string
-	LastName               string
-	PasswordHash           string
-	SecurityStamp          pgtype.UUID
-	IsActive               bool
-	IsGloballySuspended    bool
-	GlobalSuspensionReason string
-	GloballySuspendedAt    pgtype.Timestamptz
-	MustChangePassword     bool
-	FailedLoginCount       int32
-	LockedUntil            pgtype.Timestamptz
-	LastFailedLoginAt      pgtype.Timestamptz
-	CurrentSessionID       pgtype.UUID
+	ID                         pgtype.UUID
+	Email                      string
+	FirstName                  string
+	LastName                   string
+	PasswordHash               string
+	SecurityStamp              pgtype.UUID
+	IsActive                   bool
+	IsGloballySuspended        bool
+	GlobalSuspensionReason     string
+	GloballySuspendedAt        pgtype.Timestamptz
+	MustChangePassword         bool
+	FailedLoginCount           int32
+	LockedUntil                pgtype.Timestamptz
+	LastFailedLoginAt          pgtype.Timestamptz
+	CurrentSessionID           pgtype.UUID
+	TemporaryPasswordExpiresAt pgtype.Timestamptz
 }
 
 // General-purpose update covering ChangePassword, the admin reset, an email
@@ -692,6 +704,7 @@ func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) erro
 		arg.LockedUntil,
 		arg.LastFailedLoginAt,
 		arg.CurrentSessionID,
+		arg.TemporaryPasswordExpiresAt,
 	)
 	return err
 }

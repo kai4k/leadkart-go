@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -21,11 +22,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
-// Admin-managed sign-in (ADR 0078). LeadKart sends no email: an admin resets a forgotten
-// password (a temporary password shown once) or changes a member's email; a member asks
-// for an email change and an admin who outranks them decides. A person whose sign-in is
-// also another company's, a company owner and a super-admin member are LeadKart staff's,
-// on the platform surface. Every route refuses an impersonation session.
+// Admin-managed sign-in (ADR 0078). LeadKart sends no email: an administrator (the
+// Administrator tier, holding identity.users.update, strictly outranking the member)
+// resets a forgotten password (a temporary password shown once, valid for a configured
+// lifetime) or changes a member's email; a member asks for an email change and such an
+// administrator decides. A person also active in another company, a company owner and a
+// super-admin member are LeadKart staff's, on the platform surface. Every route refuses
+// an impersonation session.
 
 // ----- Tenant: the member's sign-in ---------------------------------------------------
 
@@ -95,7 +98,7 @@ func handleCreateEmailChangeRequest(log *slog.Logger, a app.Application) http.Ha
 			return
 		}
 		actor := authn.AuthorityFrom(r.Context())
-		id, err := a.Commands.EmailChangeRequests.Create(r.Context(), command.CreateEmailChangeRequestCommand{
+		id, err := a.Commands.CreateEmailChangeRequest.Handle(r.Context(), command.CreateEmailChangeRequestCommand{
 			TenantID: tid, MembershipID: mid, NewEmail: addr, Reason: req.Reason, Actor: actor,
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[EmailChangeRequestDto]{
@@ -126,12 +129,18 @@ func handleListEmailChangeRequests(log *slog.Logger, a app.Application) http.Han
 		if !ok {
 			return
 		}
-		var page pagination.Page[*emailchange.Request]
+		var page pagination.Page[query.EmailChangeRequestView]
 		var err error
 		if role == "approver" {
-			page, err = a.Commands.EmailChangeRequests.ListDecidable(r.Context(), tid, authn.AuthorityFrom(r.Context()), pageSize, cursor)
+			var decidable command.ListDecidableEmailChangeRequestsResult
+			decidable, err = a.Commands.ListDecidableEmailChangeRequests.Handle(r.Context(), command.ListDecidableEmailChangeRequestsQuery{
+				TenantID: tid, Actor: authn.AuthorityFrom(r.Context()), PageSize: pageSize, Cursor: cursor,
+			})
+			page = query.EmailChangeRequestPage(decidable.Page)
 		} else {
-			page, err = a.Commands.EmailChangeRequests.ListMine(r.Context(), tid, mid, pageSize, cursor)
+			page, err = a.Queries.ListMyEmailChangeRequests.Handle(r.Context(), query.ListMyEmailChangeRequestsQuery{
+				TenantID: tid, RequesterMembershipID: mid, Cursor: cursor, PageSize: pageSize,
+			})
 		}
 		writeEmailChangeRequestPage(w, log, r, page, err)
 	})
@@ -174,7 +183,7 @@ func handleDecideEmailChangeRequest(log *slog.Logger, a app.Application, approve
 			return
 		}
 		actor := authn.AuthorityFrom(r.Context())
-		err := a.Commands.EmailChangeRequests.Decide(r.Context(), command.DecideEmailChangeRequestCommand{
+		err := a.Commands.DecideEmailChangeRequest.Handle(r.Context(), command.DecideEmailChangeRequestCommand{
 			TenantID: tid, RequestID: id, Approve: approve, DecisionReason: reason, Actor: actor,
 		})
 		writeEmailChangeRequestResult(w, log, r, err, func(ctx context.Context) (EmailChangeRequestDto, error) {
@@ -195,7 +204,7 @@ func handleCancelEmailChangeRequest(log *slog.Logger, a app.Application) http.Ha
 			return
 		}
 		actor := authn.AuthorityFrom(r.Context())
-		err := a.Commands.EmailChangeRequests.Cancel(r.Context(), tid, id, mid)
+		err := a.Commands.CancelEmailChangeRequest.Handle(r.Context(), command.CancelEmailChangeRequestCommand{TenantID: tid, RequestID: id, Caller: mid})
 		writeEmailChangeRequestResult(w, log, r, err, func(ctx context.Context) (EmailChangeRequestDto, error) {
 			return readEmailChangeRequest(ctx, a, tid, id, actor)
 		})
@@ -204,14 +213,22 @@ func handleCancelEmailChangeRequest(log *slog.Logger, a app.Application) http.Ha
 
 // ----- Platform: LeadKart staff -------------------------------------------------------
 
-// GET /api/v1/platform/email-change-requests — every company's requests staff decide.
+// GET /api/v1/platform/email-change-requests?approver=platform|company — every company's
+// pending requests, oldest first (staff may decide any); ?approver keeps one approver.
 func handlePlatformListEmailChangeRequests(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		approver := emailchange.Approver(r.URL.Query().Get("approver"))
+		if approver != "" && !approver.Valid() {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "approver must be one of: platform, company")
+			return
+		}
 		cursor, pageSize, ok := parsePaginationParams(w, r)
 		if !ok {
 			return
 		}
-		page, err := a.Commands.EmailChangeRequests.ListForStaff(r.Context(), pageSize, cursor)
+		page, err := a.Queries.ListStaffEmailChangeRequests.Handle(r.Context(), query.ListStaffEmailChangeRequestsQuery{
+			Approver: approver, Cursor: cursor, PageSize: pageSize,
+		})
 		writeEmailChangeRequestPage(w, log, r, page, err)
 	})
 }
@@ -227,15 +244,15 @@ func handlePlatformDecideEmailChangeRequest(log *slog.Logger, a app.Application,
 		if !ok {
 			return
 		}
-		err := a.Commands.EmailChangeRequests.DecideAsStaff(r.Context(), command.DecideAsStaffCommand{
+		err := a.Commands.StaffDecideEmailChangeRequest.Handle(r.Context(), command.DecideAsStaffCommand{
 			RequestID: id, Approve: approve, DecisionReason: reason, Actor: authn.AuthorityFrom(r.Context()),
 		})
 		writeEmailChangeRequestResult(w, log, r, err, func(ctx context.Context) (EmailChangeRequestDto, error) {
-			req, err := a.Commands.EmailChangeRequests.GetForStaff(ctx, id)
+			v, err := a.Queries.GetEmailChangeRequest.Handle(ctx, query.GetEmailChangeRequestQuery{RequestID: id})
 			if err != nil {
 				return EmailChangeRequestDto{}, err
 			}
-			return emailChangeRequestDto(req), nil
+			return emailChangeRequestDto(v), nil
 		})
 	})
 }
@@ -251,7 +268,7 @@ func handlePlatformChangePersonEmail(log *slog.Logger, a app.Application) http.H
 		if !ok {
 			return
 		}
-		err := a.Commands.ChangeUserEmail.HandlePlatform(r.Context(), command.ChangePersonEmailCommand{
+		err := a.Commands.ChangePersonEmail.Handle(r.Context(), command.ChangePersonEmailCommand{
 			PersonID: pid, Email: addr, Actor: authn.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
@@ -269,7 +286,7 @@ func handlePlatformResetPersonPassword(log *slog.Logger, a app.Application) http
 		if !ok {
 			return
 		}
-		temp, err := a.Commands.AdminResetPassword.HandlePlatform(r.Context(), command.PlatformResetPasswordCommand{
+		temp, err := a.Commands.PlatformResetPassword.Handle(r.Context(), command.PlatformResetPasswordCommand{
 			PersonID: pid, Actor: authn.AuthorityFrom(r.Context()),
 		})
 		writeTemporaryPassword(w, log, r, temp, err)
@@ -296,42 +313,52 @@ func writeEmailChangeRequestResult(w http.ResponseWriter, log *slog.Logger, r *h
 ) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[EmailChangeRequestDto]{
 		Log: log, What: "read email change request after write", Status: http.StatusOK, Err: err,
-		MapErr:    func(w http.ResponseWriter, err error) { writeCredentialError(w, log, r, err) },
-		Read:      read,
-		Hidden:    func(err error) bool { return errors.Is(err, command.ErrEmailChangeRequestNotFound) },
+		MapErr: func(w http.ResponseWriter, err error) { writeCredentialError(w, log, r, err) },
+		Read:   read,
+		Hidden: func(err error) bool {
+			return errors.Is(err, command.ErrEmailChangeRequestNotFound) || errors.Is(err, emailchange.ErrNotFound)
+		},
 		WriteJSON: httpanswer.WriteJSON,
 	})
 }
 
-func writeEmailChangeRequestPage(w http.ResponseWriter, log *slog.Logger, r *http.Request, page pagination.Page[*emailchange.Request], err error) {
+func writeEmailChangeRequestPage(w http.ResponseWriter, log *slog.Logger, r *http.Request, page pagination.Page[query.EmailChangeRequestView], err error) {
 	if err != nil {
 		writeCredentialError(w, log, r, err)
 		return
 	}
 	out := ListEmailChangeRequestsResponse{Requests: make([]EmailChangeRequestDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
-	for _, req := range page.Items {
-		out.Requests = append(out.Requests, emailChangeRequestDto(req))
+	for _, v := range page.Items {
+		out.Requests = append(out.Requests, emailChangeRequestDto(v))
 	}
 	httpanswer.WriteJSON(w, http.StatusOK, out)
 }
 
+// readEmailChangeRequest is the company surface's single read, shared by GET and the
+// decision and cancel answers (ADR 0074): the command decides who may see it, the query
+// reads it.
 func readEmailChangeRequest(ctx context.Context, a app.Application, tid tenant.ID, id emailchange.ID, actor authority.Actor) (EmailChangeRequestDto, error) {
-	req, err := a.Commands.EmailChangeRequests.Get(ctx, tid, id, actor)
+	if err := a.Commands.AuthorizeEmailChangeRequestView.Handle(ctx, command.AuthorizeEmailChangeRequestViewCommand{
+		TenantID: tid, RequestID: id, Actor: actor,
+	}); err != nil {
+		return EmailChangeRequestDto{}, err
+	}
+	v, err := a.Queries.GetEmailChangeRequest.Handle(ctx, query.GetEmailChangeRequestQuery{TenantID: tid, RequestID: id})
 	if err != nil {
 		return EmailChangeRequestDto{}, err
 	}
-	return emailChangeRequestDto(req), nil
+	return emailChangeRequestDto(v), nil
 }
 
-// emailChangeRequestDto maps the aggregate onto the wire. Pure shape translation.
-func emailChangeRequestDto(r *emailchange.Request) EmailChangeRequestDto {
+// emailChangeRequestDto maps the read shape onto the wire. Pure shape translation.
+func emailChangeRequestDto(v query.EmailChangeRequestView) EmailChangeRequestDto {
 	return EmailChangeRequestDto{
-		ID: r.ID().String(), TenantID: r.TenantID().String(), RequesterMembershipID: r.RequesterMembershipID().String(),
-		PersonID: r.PersonID().String(), CurrentEmail: r.CurrentEmail().String(), NewEmail: r.NewEmail().String(),
-		Reason: r.Reason(), Approver: string(r.Approver()), State: string(r.State()),
-		DecidedByMembershipID: r.DecidedBy().Membership.String(), DecidedByStaff: !r.DecidedBy().Person.IsZero(),
-		DecidedAt: r.DecidedAt(), DecisionReason: r.DecisionReason(), CancelCause: string(r.CancelCause()),
-		CreatedAt: r.CreatedAt(), UpdatedAt: r.UpdatedAt(),
+		ID: v.ID, TenantID: v.TenantID, RequesterMembershipID: v.RequesterMembershipID,
+		PersonID: v.PersonID, CurrentEmail: v.CurrentEmail, NewEmail: v.NewEmail,
+		Reason: v.Reason, Approver: v.Approver, State: v.State,
+		DecidedByMembershipID: v.DecidedByMembershipID, DecidedByStaff: v.DecidedByStaff,
+		DecidedAt: v.DecidedAt, DecisionReason: v.DecisionReason, CancelCause: v.CancelCause,
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
@@ -388,11 +415,17 @@ func decodeDecisionReason(w http.ResponseWriter, r *http.Request, approve bool) 
 func writeCredentialError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	switch {
 	case writePasswordWorkRefusal(w, err):
-	case errors.Is(err, authority.ErrCredentialsStaffOnly), errors.Is(err, command.ErrNotAllowedCrossCompany):
+	case errors.Is(err, authority.ErrCredentialsStaffOnly):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeStaffAuthorityRequired,
+			"only LeadKart staff may change the sign-in of a company owner or a super-admin member")
+	case errors.Is(err, command.ErrNotAllowedCrossCompany):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeNotAllowedCrossCompany,
-			"only LeadKart staff may change this person's sign-in")
+			"the person is also active in another company; only LeadKart staff may change their sign-in")
 	case errors.Is(err, emailchange.ErrSelfDecision):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSelfModificationForbidden, "nobody decides their own request")
+	case errors.Is(err, authority.ErrAdminTierOnly):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAdminTierRequired,
+			"only the Company Owner and the Administrator tier may change a member's sign-in")
 	case writeAuthorityError(w, err):
 	case errors.Is(err, command.ErrCredentialsMemberInactive):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserInactive, "the member is not active in this company")
@@ -403,7 +436,7 @@ func writeCredentialError(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeEmailSame, "the new email is the current email")
 	case errors.Is(err, command.ErrEmailChangePending):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailChangePending, "a pending email change request exists")
-	case errors.Is(err, command.ErrEmailChangeRequestNotFound):
+	case errors.Is(err, command.ErrEmailChangeRequestNotFound), errors.Is(err, emailchange.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeEmailChangeRequestNotFound, "")
 	case errors.Is(err, emailchange.ErrNotPending):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailChangeRequestNotPending, "")

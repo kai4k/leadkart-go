@@ -601,12 +601,13 @@ type ListImpersonationSessionsResponse struct {
 // set per ADR 0040) and counts "new rows since now() - window" per base
 // metric. Cached 5min keyed by delta_window.
 type PlatformStatsResponse struct {
-	TenantsTotal      int                  `json:"tenants_total"`
-	TenantsActive     int                  `json:"tenants_active"`
-	TenantsSuspended  int                  `json:"tenants_suspended"`
-	PersonsTotal      int                  `json:"persons_total"`
-	MembershipsActive int                  `json:"memberships_active"`
-	Deltas            *PlatformStatsDeltas `json:"deltas,omitzero"`
+	TenantsTotal               int                  `json:"tenants_total"`
+	TenantsActive              int                  `json:"tenants_active"`
+	TenantsSuspended           int                  `json:"tenants_suspended"`
+	PersonsTotal               int                  `json:"persons_total"`
+	MembershipsActive          int                  `json:"memberships_active"`
+	EmailChangeRequestsPending int                  `json:"email_change_requests_pending"` // waiting for LeadKart staff (ADR 0078)
+	Deltas                     *PlatformStatsDeltas `json:"deltas,omitzero"`
 }
 
 // PlatformStatsDeltas carries "Δ in the last <window>". Same metric

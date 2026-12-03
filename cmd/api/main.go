@@ -22,8 +22,9 @@
 //	LEADKART_REFRESH__ABSOLUTE_TTL  default 336h (14d)
 //	LEADKART_HTTP__TRUSTED_PROXIES  CIDRs/IPs whose X-Forwarded-For is believed (default empty = none)
 //	LEADKART_RATE_LIMIT__<ROUTE>__PER_MINUTE / __BURST  per-route limits (LOGIN, REFRESH,
-//	                              PASSWORD_RESET_REQUEST, PASSWORD_RESET, EMAIL_CHANGE_CONFIRM,
-//	                              TENANT_REGISTRATION)
+//	                              TENANT_REGISTRATION, CHANGE_PASSWORD, ADMIN_PASSWORD_RESET,
+//	                              EMAIL_CHANGE)
+//	LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL  an admin's temporary password lifetime (default 24h)
 //	LEADKART_CONFIG_FILE          optional YAML overlay before env
 package main
 
@@ -69,6 +70,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -583,9 +585,10 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 }
 
 // tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
-// per-acting-person admin password-reset budget (ADR 0078) the handlers spend.
+// per-acting-person admin password-reset and email-change budgets (ADR 0078) the
+// handlers spend.
 type tokenAttemptLimiters struct {
-	refresh, adminPasswordReset *httpmw.KeyedLimiter
+	refresh, adminPasswordReset, emailChange *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -599,6 +602,7 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 	return tokenAttemptLimiters{
 		refresh:            httpmw.NewKeyedLimiter(perSecond(orDefault(rl.Refresh, defaults.Refresh))),
 		adminPasswordReset: httpmw.NewKeyedLimiter(perSecond(orDefault(rl.AdminPasswordReset, defaults.AdminPasswordReset))),
+		emailChange:        httpmw.NewKeyedLimiter(perSecond(orDefault(rl.EmailChange, defaults.EmailChange))),
 	}
 }
 
@@ -785,8 +789,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	// Admin-managed sign-in (ADR 0078): the email-change request workflow; a leaver's pending
 	// request is cancelled in the deactivation's transaction.
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
-	emailChanges := command.NewEmailChangeRequests(personChangeGuard, tx, authorityLock, memberships, roles, persons, families, emailChangeRequests, now)
-	deactivateUser = deactivateUser.WithEmailChangeRequests(emailChanges)
+	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, families, emailChangeRequests, now,
+		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
+	deactivateUser = deactivateUser.WithEmailChangeRequests(emailChanges.Leavers)
 	retryHandover := command.NewRetryHandoverHandler(tx, authorityLock, memberships, roles, persons, memberHandovers, memberHandovers,
 		adapters.NewOutboxEnqueuer(), now, func() string { return ids.NewV7().String() })
 
@@ -962,10 +967,24 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				ListDecidablePermissionRequests: command.NewListDecidablePermissionRequestsHandler(tx, permissionRequests, memberships, roles, persons, now),
 
 				// Admin-managed sign-in (ADR 0078).
-				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, memberships, persons, families, tenants, tx, now).
-					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset),
-				ChangeUserEmail:     command.NewChangeUserEmailHandler(personChangeGuard, memberships, persons, families, emailChangeRequests, tx, now),
-				EmailChangeRequests: emailChanges,
+				// The reset and email-change budgets are per acting person; the temporary
+				// password lives cfg.Identity.TemporaryPasswordTTL.
+				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, persons, families, tenants, now).
+					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).
+					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+				PlatformResetPassword: command.NewPlatformResetPasswordHandler(memberships, persons, families, tenants, tx, now).
+					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).
+					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+				ChangeUserEmail: command.NewChangeUserEmailHandler(personChangeGuard, persons, families, emailChangeRequests, now).
+					WithAttemptLimiter(tokenAttempts.emailChange),
+				ChangePersonEmail: command.NewChangePersonEmailHandler(memberships, persons, families, emailChangeRequests, tx, now).
+					WithAttemptLimiter(tokenAttempts.emailChange),
+				CreateEmailChangeRequest:         emailChanges.Create.WithAttemptLimiter(tokenAttempts.emailChange),
+				CancelEmailChangeRequest:         emailChanges.Cancel,
+				DecideEmailChangeRequest:         emailChanges.Decide,
+				StaffDecideEmailChangeRequest:    emailChanges.DecideAsStaff,
+				ListDecidableEmailChangeRequests: emailChanges.ListDecidable,
+				AuthorizeEmailChangeRequestView:  emailChanges.Authorize,
 			},
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
@@ -1012,6 +1031,11 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				// Permission-elevation approval workflow (ADR 0055).
 				GetPermissionRequest:     query.NewGetPermissionRequestHandler(permissionRequests),
 				ListMyPermissionRequests: query.NewListMyPermissionRequestsHandler(permissionRequests),
+
+				// Email-change requests (ADR 0078).
+				GetEmailChangeRequest:        query.NewGetEmailChangeRequestHandler(emailChangeRequests),
+				ListMyEmailChangeRequests:    query.NewListMyEmailChangeRequestsHandler(emailChangeRequests),
+				ListStaffEmailChangeRequests: query.NewListStaffEmailChangeRequestsHandler(emailChangeRequests),
 			},
 		},
 	}, nil

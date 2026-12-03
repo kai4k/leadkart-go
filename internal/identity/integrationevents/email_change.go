@@ -11,13 +11,16 @@ import (
 // approval applies the change. A company decider is DecidedByMembership; LeadKart staff
 // are DecidedByPerson.
 
-// EmailChangeRequestedV1 — a member asked for their sign-in email to change.
+// EmailChangeRequestedV1 — a member asked for their sign-in email to change. Approver is
+// company or platform (who is told: a company administrator who outranks RequesterRank,
+// or LeadKart staff).
 type EmailChangeRequestedV1 struct {
 	RequestID             uuid.UUID `json:"request_id"`
 	TenantIDClaim         uuid.UUID `json:"tenant_id"`
 	RequesterMembershipID uuid.UUID `json:"requester_membership_id"`
 	PersonID              uuid.UUID `json:"person_id"`
 	Approver              string    `json:"approver"`
+	RequesterRank         int       `json:"requester_rank"`
 	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
 }
 

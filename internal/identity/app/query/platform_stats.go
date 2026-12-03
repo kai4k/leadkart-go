@@ -17,6 +17,9 @@ type PlatformStatsView struct {
 	TenantsSuspended  int
 	PersonsTotal      int
 	MembershipsActive int
+	// EmailChangeRequestsPending counts the pending email-change requests whose approver is
+	// LeadKart staff (ADR 0078, review ACR-I4).
+	EmailChangeRequestsPending int
 	// Deltas is non-nil only when PlatformStatsQuery.Window > 0.
 	Deltas *PlatformStatsDeltas
 }
@@ -60,13 +63,14 @@ func ParseDeltaWindow(s string) (time.Duration, string, error) {
 	}
 }
 
-// PlatformStatsBase is the 5-count base shape from [PlatformStatsReader.Base].
+// PlatformStatsBase is the 6-count base shape from [PlatformStatsReader.Base].
 type PlatformStatsBase struct {
-	TenantsTotal      int
-	TenantsActive     int
-	TenantsSuspended  int
-	PersonsTotal      int
-	MembershipsActive int
+	TenantsTotal               int
+	TenantsActive              int
+	TenantsSuspended           int
+	PersonsTotal               int
+	MembershipsActive          int
+	EmailChangeRequestsPending int
 }
 
 // PlatformStatsDeltaCounts is the 4-count delta shape from [PlatformStatsReader.Deltas].
@@ -144,6 +148,8 @@ func (h PlatformStatsHandler) Handle(ctx context.Context, q PlatformStatsQuery) 
 		TenantsSuspended:  base.TenantsSuspended,
 		PersonsTotal:      base.PersonsTotal,
 		MembershipsActive: base.MembershipsActive,
+
+		EmailChangeRequestsPending: base.EmailChangeRequestsPending,
 	}
 	if q.Window <= 0 {
 		return view, nil

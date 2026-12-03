@@ -60,10 +60,11 @@ needs: 40 reps behind one address signing in in the same minute must pass untouc
 
 LeadKart sends no email: there is no mail provider to configure and no outbound mail to
 allow. A member who forgot their password asks their company admin, who resets it in the
-app (`POST /users/{userId}/password-resets`: a temporary password shown once, a forced
-change at the next sign-in, every session ended); a company owner, a super-admin member or
-a person in more than one company asks LeadKart staff (`platform.users.manage`). A sign-in
-email changes by an admin's edit or an approved request; the member is told in their inbox.
+app (`POST /users/{userId}/password-resets`, Administrator tier only: a temporary password
+shown once, valid for 24 hours, a forced change at the next sign-in, every session ended);
+a company owner or a super-admin member asks LeadKart staff (`platform.users.manage`). A
+sign-in email changes by an admin's edit or an approved request; the member is told in
+their inbox, and the deciders of a request in theirs.
 
 - [ ] **Support knows the path.** LeadKart staff who hold `platform.users.manage` know how to
   reset an owner's password and decide the email-change requests in the platform queue
@@ -71,7 +72,14 @@ email changes by an admin's edit or an approved request; the member is told in t
   temporary password is read out of band; never send it by email or chat in clear).
 - [ ] **The admin reset limit** (`LEADKART_RATE_LIMIT__ADMIN_PASSWORD_RESET__PER_MINUTE`,
   default 0.2, and `__BURST`, default 5) is per ACTING person; raise it only for a company
-  that onboards many members at once.
+  that onboards many members at once. Pending the owner's confirmation (ADR 0069 item 64).
+- [ ] **The temporary password's lifetime** (`LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL`,
+  default `24h`, at most `168h`): after it the sign-in answers `temporary_password_expired`
+  and the admin resets again. Pending the owner's confirmation (ADR 0069 item 64).
+- [ ] **The email-change limit** (`LEADKART_RATE_LIMIT__EMAIL_CHANGE__PER_MINUTE`, default 1,
+  and `__BURST`, default 5) is per ACTING person, on a member's own requests and on an admin's
+  or staff's email edits; it keeps `email_taken` from being an unlimited address oracle.
+  Pending the owner's confirmation (ADR 0069 item 64).
 
 ## Before the deploy
 
@@ -188,7 +196,8 @@ audit trail; `20261125000004_dead_letter_replay`: no UPDATE or DELETE on the dea
 and their replays; `20261126100013_history_tables_append_only`: no UPDATE or DELETE on the
 reporting-line, task and reminder assignment histories; `20261130070002_backlog_history_tables_append_only`:
 no UPDATE or DELETE on the sales-target history; `20261203010005_purchase_bill_receipts_write_once`: no UPDATE or
-DELETE on the bill-to-receipt links), then run `migrate up` once more for River's grants. The base grants hand the
+DELETE on the bill-to-receipt links; `20261203020005_identity_email_change_requests_kept`: no DELETE on
+the email-change requests), then run `migrate up` once more for River's grants. The base grants hand the
 role DELETE on every table; skipping the later two leaves it on the audit trail, and the
 api and the worker refuse to boot (`holds DELETE on table common.audit_log_entry, which
 is append-only`). Each block is idempotent:
@@ -199,7 +208,8 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261125000003_audit_log_is_kept_forever.sql migrations/20261125000004_dead_letter_replay.sql \
          migrations/20261126100013_history_tables_append_only.sql \
          migrations/20261130070002_backlog_history_tables_append_only.sql \
-         migrations/20261203010005_purchase_bill_receipts_write_once.sql; do
+         migrations/20261203010005_purchase_bill_receipts_write_once.sql \
+         migrations/20261203020005_identity_email_change_requests_kept.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
 ```

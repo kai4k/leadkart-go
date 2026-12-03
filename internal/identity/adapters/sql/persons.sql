@@ -9,13 +9,13 @@ INSERT INTO identity.persons (
     is_globally_suspended, global_suspension_reason, globally_suspended_at,
     created_by_person_id,
     must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    current_session_id
+    current_session_id, temporary_password_expires_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11,
     $12,
     $13, $14, $15, $16,
-    $17
+    $17, $18
 );
 
 -- name: GetPersonByID :one
@@ -24,7 +24,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = $1;
 
@@ -40,7 +40,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -61,7 +61,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE;
@@ -75,7 +75,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
@@ -85,7 +85,7 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  email = $1;
 
@@ -124,7 +124,8 @@ SELECT p.id                              AS person_id,
        p.locked_until,
        p.last_failed_login_at,
        p.current_session_id,
-       m.id                             AS membership_id,
+       p.temporary_password_expires_at,
+       m.id                            AS membership_id,
        m.tenant_id,
        m.status                          AS membership_status,
        m.joined_at,
@@ -158,7 +159,8 @@ SET    email                            = $2,
        failed_login_count               = $12,
        locked_until                     = $13,
        last_failed_login_at             = $14,
-       current_session_id               = $15
+       current_session_id               = $15,
+       temporary_password_expires_at    = $16
 WHERE  id = $1;
 
 -- name: RegisterPersonSuccessfulLogin :one

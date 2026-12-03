@@ -1,0 +1,635 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally; every request carries t.Context(), the two races join
+// their goroutines before the test reads anything, and the polls are bounded by waitFor (15s).
+//
+// arch-test:no-synctest — HTTP round trips and Postgres; the races are real concurrency, and
+// the notices travel command -> outbox -> forwarder -> router -> subscriber.
+//
+// arch-test:raw-sql-justified — reads a request's stored state where no route shows it (a
+// cancelled or a non-decider's request), seeds a pending request in a company the person left
+// (a state no route can leave behind any more), and counts the holders of an address after a
+// race; all in a platform-scope transaction.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ThreeDotsLabs/watermill"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
+	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	notificationssubscribers "github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
+)
+
+// The authorization matrix of the account-recovery security review (ACR-I5) over the real
+// wiring: who may reset, re-address and decide; what a non-decider, another company, a
+// foreign X-Tenant-Id and a company token on the platform routes learn; and the races.
+
+// recoveryWorld is one company with the personas of the matrix.
+type recoveryWorld struct {
+	f                 e2eFixture
+	owner             registeredTenant
+	admin, admin2, hr createdMember
+	adminTok, hrTok   string
+	exec, exec2       createdMember
+	execTok, exec2Tok string
+}
+
+func newRecoveryWorld(t *testing.T, f e2eFixture, prefix string) recoveryWorld {
+	t.Helper()
+	w := recoveryWorld{f: f, owner: f.registerAndLogin(t, prefix)}
+	tok := w.owner.AccessToken
+	roleID := func(name string) string { return f.roleIDByName(t, tok, name) }
+	member := func(name, roleID string) createdMember {
+		m := f.createMember(t, w.owner, name)
+		f.assignRole(t, tok, m.membershipID, roleID)
+		return m
+	}
+	w.admin = member("admin", roleID(role.SystemRoles.Tenant.Administrator))
+	w.admin2 = member("admin2", roleID(role.SystemRoles.Tenant.Administrator))
+	// A Manager-tier HR role holding identity.users.update: edits profiles, never a sign-in (ACR-C1).
+	hrRole := f.customRole(t, tok, "People Desk", role.HierarchyLevelManager)
+	for _, perm := range []string{permission.IdentityPermissions.Users.View, permission.IdentityPermissions.Users.Update, "notifications.inbox.read"} {
+		if r := f.grantRolePerm(t, tok, hrRole, perm); r.status != http.StatusOK {
+			t.Fatalf("grant %s to the HR role: %d %s", perm, r.status, r.body)
+		}
+	}
+	w.hr = member("hr", hrRole)
+	w.exec = member("exec", roleID(role.SystemRoles.Tenant.SalesExecutive))
+	w.exec2 = member("exec2", roleID(role.SystemRoles.Tenant.SalesExecutive))
+	w.adminTok = f.loginToken(t, w.admin.email, w.admin.password)
+	w.hrTok = f.loginToken(t, w.hr.email, w.hr.password)
+	w.execTok = f.loginToken(t, w.exec.email, w.exec.password)
+	w.exec2Tok = f.loginToken(t, w.exec2.email, w.exec2.password)
+	return w
+}
+
+func freshAddress(prefix string) string {
+	id := ids.NewV7().String()
+	return prefix + "-" + id[len(id)-12:] + "@e2e.test"
+}
+
+// askEmailChange creates the caller's request and answers it.
+func (f e2eFixture) askEmailChange(t *testing.T, tok, newEmail string) ports.EmailChangeRequestDto {
+	t.Helper()
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/email-change-requests", tok,
+		ports.CreateEmailChangeRequestRequest{NewEmail: newEmail, Reason: "My work address changed"})
+	f.wantStatus(t, "create a request", r, http.StatusCreated)
+	return decodeInto[ports.EmailChangeRequestDto](t, r.body)
+}
+
+// asPlatform runs fn in a platform-scope transaction of the test's pool (RLS binds it too)
+// and commits.
+func (f e2eFixture) asPlatform(t *testing.T, fn func(tx pgx.Tx) error) {
+	t.Helper()
+	tx, err := f.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`); err != nil {
+		t.Fatalf("platform scope: %v", err)
+	}
+	if err := fn(tx); err != nil {
+		t.Fatalf("platform transaction: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+}
+
+// storedRequest reads a request's state and cancel cause from the table, so a test reads a
+// row no route would show it.
+func (f e2eFixture) storedRequest(t *testing.T, id string) (state, cancelCause string) {
+	t.Helper()
+	var cause *string
+	f.asPlatform(t, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT state, cancel_cause FROM identity.email_change_requests WHERE id = $1`, id).Scan(&state, &cause)
+	})
+	if cause != nil {
+		cancelCause = *cause
+	}
+	return state, cancelCause
+}
+
+// staffTokenOf mints a platform-operator token for an existing person (their stored stamp
+// and session), so a test can make a company member act as LeadKart staff too.
+func (f e2eFixture) staffTokenOf(t *testing.T, personID string) string {
+	t.Helper()
+	p := permission.IdentityPermissions
+	tok, err := f.Issuer.Issue(jwt.IssueArgs{
+		PersonID: personID, TenantID: ids.NewV7().String(), TenantSlug: "platform", MembershipID: ids.NewV7().String(),
+		SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, personID), FamilyID: identitytest.CurrentSession(t, f.Pool, personID),
+		IsPlatform: true, Permissions: []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage},
+	})
+	if err != nil {
+		t.Fatalf("mint staff token: %v", err)
+	}
+	return tok
+}
+
+// identityStream is every Identity event the production forwarder relayed, as its body.
+type identityStream struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (s *identityStream) bodies() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.seen)
+}
+
+// runEmailChangeNotices starts the forwarder, a router hosting the email-change notices bound
+// as cmd/worker binds them, and an in-process subscriber that keeps every Identity event.
+func runEmailChangeNotices(t *testing.T, f e2eFixture) *identityStream {
+	t.Helper()
+	tx := pg.NewTransactor(f.Pool)
+	log := silentLogger()
+	create := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(f.Pool, tx), time.Now,
+		func() notification.ID { return notification.ID(uuid.NewString()) })
+	sub := notificationssubscribers.NewEmailChangeSubscriber(create, bridges.EmailChangeApprovers{
+		Holders: identityadapters.NewPermissionHolderReader(f.Pool, tx),
+		Tenants: identityadapters.NewTenantRepository(f.Pool, tx),
+	}, log)
+	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
+	t.Cleanup(func() { _ = stack.pubsub.Close() })
+	stream := &identityStream{}
+	msgs, err := stack.pubsub.Subscribe(t.Context(), "identity.events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for m := range msgs {
+			stream.mu.Lock()
+			stream.seen = append(stream.seen, string(m.Payload))
+			stream.mu.Unlock()
+			m.Ack()
+		}
+	}()
+	stack.runRouter(t, notificationssubscribers.Handlers(nil, nil, nil, nil, nil, nil, nil, nil, sub))
+	forwarder, err := messaging.NewOutboxForwarder(f.Pool, stack.pubsub, watermill.NewSlogLogger(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	go func() {
+		if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			t.Logf("forwarder: %v", err)
+		}
+	}()
+	t.Cleanup(func() { _ = forwarder.Close() })
+	return stream
+}
+
+// raceTwo fires both requests at the same instant and answers both responses.
+func (f e2eFixture) raceTwo(t *testing.T, a, b func(ctx context.Context) (httpResp, error)) (httpResp, httpResp) {
+	t.Helper()
+	var ra, rb httpResp
+	var ea, eb error
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); <-start; ra, ea = a(t.Context()) }()
+	go func() { defer wg.Done(); <-start; rb, eb = b(t.Context()) }()
+	close(start)
+	wg.Wait()
+	if ea != nil || eb != nil {
+		t.Fatalf("race: %v / %v", ea, eb)
+	}
+	return ra, rb
+}
+
+func TestE2E_AccountRecovery_WhoMayChangeAMembersSignIn(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrwho")
+	reset := func(id string) string { return "/api/v1/users/" + id + "/password-resets" }
+	edit := func(id string) string { return "/api/v1/users/" + id + "/email" }
+	body := ports.ChangeUserEmailRequest{Email: freshAddress("never")}
+
+	for _, c := range []struct {
+		what, tok, method, path string
+		body                    any
+		status                  int
+		code                    string
+	}{
+		{"a Manager-tier holder of users.update resets", w.hrTok, http.MethodPost, reset(w.exec.membershipID), nil, http.StatusForbidden, ports.ErrCodeAdminTierRequired},
+		{"a Manager-tier holder of users.update re-addresses", w.hrTok, http.MethodPut, edit(w.exec.membershipID), body, http.StatusForbidden, ports.ErrCodeAdminTierRequired},
+		{"an Administrator resets a peer Administrator", w.adminTok, http.MethodPost, reset(w.admin2.membershipID), nil, http.StatusForbidden, ports.ErrCodeInsufficientRank},
+		{"an Administrator re-addresses a peer Administrator", w.adminTok, http.MethodPut, edit(w.admin2.membershipID), body, http.StatusForbidden, ports.ErrCodeInsufficientRank},
+		{"an executive resets upward", w.execTok, http.MethodPost, reset(w.admin.membershipID), nil, http.StatusForbidden, ports.ErrCodeForbidden},
+		{"an executive re-addresses upward", w.execTok, http.MethodPut, edit(w.admin.membershipID), body, http.StatusForbidden, ports.ErrCodeForbidden},
+		{"an Administrator resets the owner", w.adminTok, http.MethodPost, reset(w.owner.MembershipID), nil, http.StatusForbidden, ports.ErrCodeStaffAuthorityRequired},
+		{"an Administrator re-addresses the owner", w.adminTok, http.MethodPut, edit(w.owner.MembershipID), body, http.StatusForbidden, ports.ErrCodeStaffAuthorityRequired},
+		{"the owner re-addresses themself", w.owner.AccessToken, http.MethodPut, edit(w.owner.MembershipID), body, http.StatusForbidden, ports.ErrCodeSelfModificationForbidden},
+	} {
+		f.wantForbidden(t, c.what, f.authedJSON(t, c.method, c.path, c.tok, c.body), c.status, c.code)
+	}
+
+	// The Administrator tier does reset and re-address a member below it.
+	f.wantStatus(t, "an Administrator resets an executive", f.authedJSON(t, http.MethodPost, reset(w.exec.membershipID), w.adminTok, nil), http.StatusCreated)
+	f.wantStatus(t, "an Administrator re-addresses an executive",
+		f.authedJSON(t, http.MethodPut, edit(w.exec2.membershipID), w.adminTok, ports.ChangeUserEmailRequest{Email: freshAddress("moved")}), http.StatusOK)
+
+	// A leaver's sign-in is nobody's in the company: 409 user_inactive on both.
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.hr.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+		t.Fatalf("deactivate: %d %s", r.status, r.body)
+	}
+	f.wantForbidden(t, "a reset of a leaver", f.authedJSON(t, http.MethodPost, reset(w.hr.membershipID), w.adminTok, nil), http.StatusConflict, ports.ErrCodeUserInactive)
+	f.wantForbidden(t, "an edit of a leaver", f.authedJSON(t, http.MethodPut, edit(w.hr.membershipID), w.adminTok, body), http.StatusConflict, ports.ErrCodeUserInactive)
+}
+
+func TestE2E_AccountRecovery_ForeignScopeAndPlatformRoutesAreRefused(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrscope")
+	req := f.askEmailChange(t, w.execTok, freshAddress("scoped"))
+	op := f.mintPlatformToken(t, "")
+	for _, rt := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/api/v1/users/" + w.exec.membershipID + "/password-resets", nil},
+		{http.MethodPut, "/api/v1/users/" + w.exec.membershipID + "/email", ports.ChangeUserEmailRequest{Email: freshAddress("scoped")}},
+		{http.MethodPost, "/api/v1/email-change-requests", ports.CreateEmailChangeRequestRequest{NewEmail: freshAddress("scoped"), Reason: "scoped"}},
+		{http.MethodGet, "/api/v1/email-change-requests", nil},
+		{http.MethodGet, "/api/v1/email-change-requests/" + req.ID, nil},
+		{http.MethodPost, "/api/v1/email-change-requests/" + req.ID + "/approve", nil},
+		{http.MethodPost, "/api/v1/email-change-requests/" + req.ID + "/deny", ports.DenyEmailChangeRequestRequest{DecisionReason: "no"}},
+		{http.MethodPost, "/api/v1/email-change-requests/" + req.ID + "/cancel", nil},
+	} {
+		r := f.doWithHeaders(t, rt.method, rt.path, op, rt.body, scopeHdr(w.owner.TenantID))
+		if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_not_supported" {
+			t.Errorf("%s %s under a foreign X-Tenant-Id: %d %s, want 403 tenant_scope_not_supported", rt.method, rt.path, r.status, r.body)
+		}
+	}
+
+	p := permission.IdentityPermissions
+	noManage := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
+	for _, rt := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, "/api/v1/platform/email-change-requests", nil},
+		{http.MethodPost, "/api/v1/platform/email-change-requests/" + req.ID + "/approve", nil},
+		{http.MethodPost, "/api/v1/platform/email-change-requests/" + req.ID + "/deny", ports.DenyEmailChangeRequestRequest{DecisionReason: "no"}},
+		{http.MethodPost, "/api/v1/platform/persons/" + w.exec.personID + "/password-resets", nil},
+		{http.MethodPut, "/api/v1/platform/persons/" + w.exec.personID + "/email", ports.ChangeUserEmailRequest{Email: freshAddress("plat")}},
+	} {
+		for who, tok := range map[string]string{"the company owner": w.owner.AccessToken, "an operator without platform.users.manage": noManage} {
+			if r := f.authedJSON(t, rt.method, rt.path, tok, rt.body); r.status != http.StatusForbidden {
+				t.Errorf("%s on %s %s: %d %s, want 403", who, rt.method, rt.path, r.status, r.body)
+			}
+		}
+	}
+	if state, _ := f.storedRequest(t, req.ID); state != "pending" {
+		t.Fatalf("the refused calls changed the request: %s", state)
+	}
+}
+
+func TestE2E_AccountRecovery_ANonDeciderLearnsNothingAboutARequest(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrhide")
+	other := f.registerAndLogin(t, "acrother")
+	req := f.askEmailChange(t, w.execTok, freshAddress("hidden"))
+	base := "/api/v1/email-change-requests/" + req.ID
+
+	notFound := func(what, method, path, tok string, body any) {
+		t.Helper()
+		f.wantForbidden(t, what, f.authedJSON(t, method, path, tok, body), http.StatusNotFound, ports.ErrCodeEmailChangeRequestNotFound)
+	}
+	deny := ports.DenyEmailChangeRequestRequest{DecisionReason: "no"}
+	for _, verb := range []struct {
+		method, suffix string
+		body           any
+	}{{http.MethodGet, "", nil}, {http.MethodPost, "/approve", nil}, {http.MethodPost, "/deny", deny}, {http.MethodPost, "/cancel", nil}} {
+		notFound("another company's owner "+verb.method+verb.suffix, verb.method, base+verb.suffix, other.AccessToken, verb.body)
+	}
+	notFound("a peer reads it", http.MethodGet, base, w.exec2Tok, nil)
+	notFound("a peer withdraws it", http.MethodPost, base+"/cancel", w.exec2Tok, nil)
+	notFound("a Manager-tier holder of users.update reads it", http.MethodGet, base, w.hrTok, nil)
+	notFound("a Manager-tier holder of users.update approves it", http.MethodPost, base+"/approve", w.hrTok, nil)
+	f.wantForbidden(t, "the requester approves their own", f.authedJSON(t, http.MethodPost, base+"/approve", w.execTok, nil),
+		http.StatusForbidden, ports.ErrCodeSelfModificationForbidden)
+
+	// The Administrator reads and denies it; the company decided.
+	f.wantStatus(t, "the Administrator reads it", f.authedJSON(t, http.MethodGet, base, w.adminTok, nil), http.StatusOK)
+	r := f.authedJSON(t, http.MethodPost, base+"/deny", w.adminTok, ports.DenyEmailChangeRequestRequest{DecisionReason: "Use the company domain"})
+	f.wantStatus(t, "the Administrator denies", r, http.StatusOK)
+	if got := decodeInto[ports.EmailChangeRequestDto](t, r.body); got.State != "denied" || got.DecidedByMembershipID != w.admin.membershipID || got.DecidedByStaff {
+		t.Fatalf("denied %+v", got)
+	}
+	// A decided request: still 404 to a non-decider, 409 to a decider.
+	notFound("a Manager-tier holder on a decided request", http.MethodPost, base+"/approve", w.hrTok, nil)
+	f.wantForbidden(t, "a second decision", f.authedJSON(t, http.MethodPost, base+"/approve", w.adminTok, nil),
+		http.StatusConflict, ports.ErrCodeEmailChangeRequestNotPending)
+}
+
+func TestE2E_AccountRecovery_SupersedeLeaverAndPendingElsewhere(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrlife")
+
+	// A second request of the caller in the company supersedes the first.
+	first := f.askEmailChange(t, w.execTok, freshAddress("first"))
+	second := f.askEmailChange(t, w.execTok, freshAddress("second"))
+	if state, cause := f.storedRequest(t, first.ID); state != "cancelled" || cause != "superseded" {
+		t.Fatalf("the first request: %s %s, want cancelled superseded", state, cause)
+	}
+	if state, _ := f.storedRequest(t, second.ID); state != "pending" {
+		t.Fatalf("the second request: %s, want pending", state)
+	}
+
+	// A leaver's pending request is cancelled with the deactivation.
+	leaving := f.askEmailChange(t, w.exec2Tok, freshAddress("leaving"))
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+		t.Fatalf("deactivate: %d %s", r.status, r.body)
+	}
+	if state, cause := f.storedRequest(t, leaving.ID); state != "cancelled" || cause != "requester_left" {
+		t.Fatalf("the leaver's request: %s %s, want cancelled requester_left", state, cause)
+	}
+
+	// A person with a pending request in a company they left (a row no route can leave behind
+	// now: seeded) cannot open a second one where they are active: 409 email_change_pending.
+	other := f.registerAndLogin(t, "acrprev")
+	mover := f.createMember(t, other, "mover")
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+mover.membershipID+"/deactivate", other.AccessToken, ports.DeactivateUserRequest{Reason: "moved"}); r.status != http.StatusOK {
+		t.Fatalf("deactivate the mover: %d %s", r.status, r.body)
+	}
+	f.asPlatform(t, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), `INSERT INTO identity.email_change_requests
+			(id, tenant_id, created_by_membership_id, person_id, current_email, new_email, reason, approver, state, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, 'seeded', 'company', 'pending', now(), now())`,
+			ids.NewV7().String(), other.TenantID, mover.membershipID, mover.personID, mover.email, freshAddress("stale"))
+		return err
+	})
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.owner.AccessToken,
+		ports.CreateUserRequest{Email: mover.email, Password: mover.password, FirstName: "mover", LastName: "Member"}); r.status != http.StatusCreated {
+		t.Fatalf("the mover joins: %d %s", r.status, r.body)
+	}
+	moverTok := f.loginToken(t, mover.email, mover.password)
+	f.wantForbidden(t, "a request while one is pending elsewhere", f.authedJSON(t, http.MethodPost, "/api/v1/email-change-requests", moverTok,
+		ports.CreateEmailChangeRequestRequest{NewEmail: freshAddress("mover"), Reason: "New address"}), http.StatusConflict, ports.ErrCodeEmailChangePending)
+}
+
+func TestE2E_AccountRecovery_StaffDecisions(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrstaff")
+	runEmailChangeNotices(t, f)
+	op := f.mintPlatformToken(t, "")
+
+	// A new request tells its deciders (the Administrator tier above the requester), and only them.
+	before := f.loginPair(t, w.exec.email, w.exec.password)
+	addr := freshAddress("staffed")
+	req := f.askEmailChange(t, before.AccessToken, addr)
+	asked := func(tok string) int { return len(noticesOf(t, f, tok, "approval_requested")) }
+	waitFor(t, "the Administrator is asked", func() bool { return asked(w.adminTok) == 1 })
+	waitFor(t, "the owner is asked", func() bool { return asked(w.owner.AccessToken) == 1 })
+	if n := noticesOf(t, f, w.adminTok, "approval_requested")[0]; n.DeepLink != "/approvals/queue/email-changes/"+req.ID {
+		t.Fatalf("the Administrator's notice %+v", n)
+	}
+	if n := asked(w.hrTok) + asked(w.exec2Tok); n != 0 {
+		t.Fatalf("%d notices to members who may not decide the request", n)
+	}
+
+	// Staff approve it: the email changes, every session ends, the requester is told.
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/email-change-requests/"+req.ID+"/approve", op, nil)
+	f.wantStatus(t, "staff approve", r, http.StatusOK)
+	if got := decodeInto[ports.EmailChangeRequestDto](t, r.body); got.State != "approved" || !got.DecidedByStaff || got.DecidedByMembershipID != "" {
+		t.Fatalf("approved %+v", got)
+	}
+	if s := f.refreshStatus(t, before.RefreshToken); s != http.StatusUnauthorized {
+		t.Fatalf("refresh after the staff approval: %d, want 401", s)
+	}
+	f.evictStamp(t, w.exec.personID)
+	execTok := f.loginToken(t, addr, w.exec.password)
+	waitFor(t, "the requester is told", func() bool { return len(noticesOf(t, f, execTok, "email_change")) == 1 })
+
+	// A staff edit cancels the person's pending request, whatever the company.
+	pending := f.askEmailChange(t, w.exec2Tok, freshAddress("pending"))
+	f.wantStatus(t, "staff edit", f.authedJSON(t, http.MethodPut, "/api/v1/platform/persons/"+w.exec2.personID+"/email", op,
+		ports.ChangeUserEmailRequest{Email: freshAddress("edited")}), http.StatusOK)
+	if state, cause := f.storedRequest(t, pending.ID); state != "cancelled" || cause != "email_changed" {
+		t.Fatalf("the pending request after a staff edit: %s %s, want cancelled email_changed", state, cause)
+	}
+
+	// Staff never decide their own request.
+	own := f.askEmailChange(t, w.owner.AccessToken, freshAddress("own"))
+	f.wantForbidden(t, "staff decide their own request", f.authedJSON(t, http.MethodPost, "/api/v1/platform/email-change-requests/"+own.ID+"/approve",
+		f.staffTokenOf(t, w.owner.PersonID), nil), http.StatusForbidden, ports.ErrCodeSelfModificationForbidden)
+
+	// Another staff member's request is a super user's only.
+	plat := f.registerPlatformTenant(t)
+	staffer := f.createMember(t, plat, "staffer")
+	stafferTok := f.loginToken(t, staffer.email, staffer.password)
+	staffReq := f.askEmailChange(t, stafferTok, freshAddress("staffer"))
+	colleague := f.createMember(t, plat, "colleague")
+	f.loginToken(t, colleague.email, colleague.password) // a session for the minted token
+	p := permission.IdentityPermissions
+	colleagueTok := f.mintMemberToken(t, plat, colleague, p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage)
+	f.wantForbidden(t, "an operator decides a staff member's request", f.authedJSON(t, http.MethodPost,
+		"/api/v1/platform/email-change-requests/"+staffReq.ID+"/approve", colleagueTok, nil), http.StatusForbidden, ports.ErrCodeInsufficientRank)
+	if state, _ := f.storedRequest(t, staffReq.ID); state != "pending" {
+		t.Fatalf("the staff member's request after the refusal: %s, want pending", state)
+	}
+}
+
+func TestE2E_AccountRecovery_AnAddressTakenBeforeTheApprovalKeepsTheRequestPending(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrtaken")
+	addr := freshAddress("contested")
+	req := f.askEmailChange(t, w.execTok, addr)
+	f.wantStatus(t, "another member takes the address", f.authedJSON(t, http.MethodPut, "/api/v1/users/"+w.exec2.membershipID+"/email", w.adminTok,
+		ports.ChangeUserEmailRequest{Email: addr}), http.StatusOK)
+	f.wantForbidden(t, "approve a taken address", f.authedJSON(t, http.MethodPost, "/api/v1/email-change-requests/"+req.ID+"/approve", w.adminTok, nil),
+		http.StatusConflict, ports.ErrCodeEmailTaken)
+	if state, _ := f.storedRequest(t, req.ID); state != "pending" {
+		t.Fatalf("the request after the refused approval: %s, want pending", state)
+	}
+	// An invalid request never answers email_taken (validated before the lookup, ACR-I1).
+	f.wantForbidden(t, "an empty reason with a taken address", f.authedJSON(t, http.MethodPost, "/api/v1/email-change-requests", w.hrTok,
+		ports.CreateEmailChangeRequestRequest{NewEmail: addr, Reason: ""}), http.StatusUnprocessableEntity, ports.ErrCodeEmailChangeRequestInvalid)
+}
+
+func TestE2E_AccountRecovery_ApproveRacingCancelDecidesOnce(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrrace")
+	for round := range 3 {
+		tok := w.execTok
+		if round > 0 {
+			f.evictStamp(t, w.exec.personID) // an approval ended the requester's sessions
+			tok = f.loginToken(t, w.exec.email, w.exec.password)
+			w.execTok = tok
+		}
+		req := f.askEmailChange(t, tok, freshAddress("race"))
+		approve, cancel := f.raceTwo(t,
+			func(ctx context.Context) (httpResp, error) {
+				return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+req.ID+"/approve", w.adminTok, nil, nil)
+			},
+			func(ctx context.Context) (httpResp, error) {
+				return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+req.ID+"/cancel", tok, nil, nil)
+			})
+		state, _ := f.storedRequest(t, req.ID)
+		switch {
+		case approve.status == http.StatusOK && cancel.status == http.StatusConflict:
+			if state != "approved" {
+				t.Fatalf("round %d: approval won but the row is %s", round, state)
+			}
+			w.exec.email = req.NewEmail
+		case cancel.status == http.StatusOK && approve.status == http.StatusConflict:
+			if state != "cancelled" {
+				t.Fatalf("round %d: the withdrawal won but the row is %s", round, state)
+			}
+		default:
+			t.Fatalf("round %d: approve %d %s, cancel %d %s: want exactly one 200 and one 409", round, approve.status, approve.body, cancel.status, cancel.body)
+		}
+	}
+}
+
+func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddressChangeOneEmail(t *testing.T) {
+	f := newE2EFixture(t)
+	a := newRecoveryWorld(t, f, "acruqa")
+	b := newRecoveryWorld(t, f, "acruqb")
+	addr := freshAddress("unique")
+	reqA := f.askEmailChange(t, a.execTok, addr)
+	reqB := f.askEmailChange(t, b.execTok, addr)
+	ra, rb := f.raceTwo(t,
+		func(ctx context.Context) (httpResp, error) {
+			return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+reqA.ID+"/approve", a.owner.AccessToken, nil, nil)
+		},
+		func(ctx context.Context) (httpResp, error) {
+			return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+reqB.ID+"/approve", b.owner.AccessToken, nil, nil)
+		})
+	winner, loser, loserID := ra, rb, reqB.ID
+	if rb.status == http.StatusOK {
+		winner, loser, loserID = rb, ra, reqA.ID
+	}
+	if winner.status != http.StatusOK || loser.status != http.StatusConflict || decodeErrorCode(t, loser.body) != ports.ErrCodeEmailTaken {
+		t.Fatalf("approvals: %d %s / %d %s, want one 200 and one 409 email_taken", ra.status, ra.body, rb.status, rb.body)
+	}
+	if state, _ := f.storedRequest(t, loserID); state != "pending" {
+		t.Fatalf("the losing request: %s, want pending", state)
+	}
+	var holders int
+	f.asPlatform(t, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.persons WHERE email = $1`, addr).Scan(&holders)
+	})
+	if holders != 1 {
+		t.Fatalf("persons signing in with the address: %d, want 1", holders)
+	}
+}
+
+func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrbudget")
+	stream := runEmailChangeNotices(t, f)
+
+	// A locked-out member signs in with the temporary password: the reset clears the lockout.
+	f.failedLogins(t, w.exec.email, 10)
+	if s := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: w.exec.email, Password: w.exec.password, DeviceLabel: "e2e"}).status; s != http.StatusLocked {
+		t.Fatalf("after ten wrong passwords: %d, want 423", s)
+	}
+	path := "/api/v1/users/" + w.exec.membershipID + "/password-resets"
+	r := f.authedJSON(t, http.MethodPost, path, w.adminTok, nil)
+	f.wantStatus(t, "reset a locked member", r, http.StatusCreated)
+	temps := []string{decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword}
+	if lr := f.rawLogin(t, w.exec.email, temps[0]); !lr.MustChangePassword {
+		t.Fatal("the temporary password must be changed at the next sign-in")
+	}
+
+	// The budget per acting admin (burst 5 by default): the sixth reset is 429 with Retry-After.
+	for range 4 {
+		r := f.authedJSON(t, http.MethodPost, path, w.adminTok, nil)
+		f.wantStatus(t, "a reset within the budget", r, http.StatusCreated)
+		temps = append(temps, decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword)
+	}
+	over := f.authedJSON(t, http.MethodPost, path, w.adminTok, nil)
+	f.wantForbidden(t, "a reset over the budget", over, http.StatusTooManyRequests, ports.ErrCodeRateLimited)
+	if over.header.Get("Retry-After") == "" {
+		t.Fatal("a 429 without Retry-After")
+	}
+
+	// Nothing the resets wrote to the outbox (the audit) carries a temporary password: every
+	// Identity event the forwarder relays is read once all five reset events have arrived.
+	resetsOf := func() int {
+		n := 0
+		for _, e := range stream.bodies() {
+			if strings.Contains(e, `"person_id":"`+w.exec.personID+`"`) && strings.Contains(e, `"reset_by"`) {
+				n++
+			}
+		}
+		return n
+	}
+	waitFor(t, "the five reset events are relayed", func() bool { return resetsOf() == len(temps) })
+	for _, e := range stream.bodies() {
+		for _, temp := range temps {
+			if strings.Contains(e, temp) {
+				t.Fatalf("an Identity event carries a temporary password: %s", e)
+			}
+		}
+	}
+}
+
+func TestE2E_AccountRecovery_HomeCountsTheDecidableRequests(t *testing.T) {
+	f := newE2EFixture(t)
+	w := newRecoveryWorld(t, f, "acrhome")
+	req := f.askEmailChange(t, w.execTok, freshAddress("home"))
+	type summary struct {
+		Widgets struct {
+			Approvals *struct {
+				Count int64 `json:"count"`
+				Items []struct {
+					ID   string `json:"id"`
+					Kind string `json:"kind"`
+				} `json:"items"`
+			} `json:"approvals"`
+		} `json:"widgets"`
+	}
+	read := func(tok string) summary {
+		t.Helper()
+		st, body := f.homeSummary(t, tok, "owner")
+		if st != http.StatusOK {
+			t.Fatalf("home: %d %s", st, body)
+		}
+		return decodeInto[summary](t, body)
+	}
+	s := read(w.adminTok)
+	if s.Widgets.Approvals == nil || s.Widgets.Approvals.Count != 1 || len(s.Widgets.Approvals.Items) != 1 ||
+		s.Widgets.Approvals.Items[0].ID != req.ID || s.Widgets.Approvals.Items[0].Kind != "email_change" {
+		t.Fatalf("the Administrator's approvals: %+v", s.Widgets.Approvals)
+	}
+	if a := read(w.hrTok).Widgets.Approvals; a != nil && a.Count != 0 {
+		t.Fatalf("a Manager-tier holder of users.update counts %d email changes, want none", a.Count)
+	}
+
+	// The operator's platform stats count the requests only staff decide (the owner's), not the
+	// company's.
+	f.askEmailChange(t, w.owner.AccessToken, freshAddress("ownerstat"))
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/stats", f.mintPlatformToken(t, ""), nil)
+	f.wantStatus(t, "platform stats", r, http.StatusOK)
+	if got := decodeInto[ports.PlatformStatsResponse](t, r.body).EmailChangeRequestsPending; got != 1 {
+		t.Fatalf("email_change_requests_pending = %d, want 1", got)
+	}
+}

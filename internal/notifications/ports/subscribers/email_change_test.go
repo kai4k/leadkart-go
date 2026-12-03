@@ -1,6 +1,7 @@
 package subscribers_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -20,11 +22,76 @@ import (
 
 var emailChangeAt = time.Date(2026, 12, 3, 9, 30, 0, 0, time.UTC)
 
-func newEmailChangeSub(t *testing.T) (*subscribers.EmailChangeSubscriber, *notificationtest.FakeRepository) {
+// fakeEmailChangeApprovers answers fixed approvers and records what it was asked.
+type fakeEmailChangeApprovers struct {
+	company       []membership.ID
+	staffTenant   tenant.ID
+	staff         []membership.ID
+	askedRank     int
+	askedExcludes membership.ID
+}
+
+func (f *fakeEmailChangeApprovers) CompanyEmailChangeApprovers(_ context.Context, _ tenant.ID, requester membership.ID, rank int) ([]membership.ID, error) {
+	f.askedRank, f.askedExcludes = rank, requester
+	return f.company, nil
+}
+
+func (f *fakeEmailChangeApprovers) StaffEmailChangeApprovers(context.Context) (tenant.ID, []membership.ID, error) {
+	return f.staffTenant, f.staff, nil
+}
+
+func newEmailChangeSubWith(t *testing.T, approvers command.EmailChangeApproverResolver) (*subscribers.EmailChangeSubscriber, *notificationtest.FakeRepository) {
 	t.Helper()
 	repo := notificationtest.NewFakeRepository()
 	create := command.NewCreateNotificationHandler(repo, func() time.Time { return emailChangeAt }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
-	return subscribers.NewEmailChangeSubscriber(create, slog.New(slog.NewTextHandler(io.Discard, nil))), repo
+	return subscribers.NewEmailChangeSubscriber(create, approvers, slog.New(slog.NewTextHandler(io.Discard, nil))), repo
+}
+
+func newEmailChangeSub(t *testing.T) (*subscribers.EmailChangeSubscriber, *notificationtest.FakeRepository) {
+	t.Helper()
+	return newEmailChangeSubWith(t, &fakeEmailChangeApprovers{})
+}
+
+// A new request is announced to everyone who may decide it (review ACR-I4): the company's
+// administrators who outrank the requester, or LeadKart staff for a request that is theirs;
+// once each (a redelivery is the same notice), opening the request.
+func TestEmailChange_NewRequestTellsTheApprovers(t *testing.T) {
+	t.Parallel()
+	tid, requester, reqID := uuid.New(), uuid.New(), uuid.New()
+	a1, a2 := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	approvers := &fakeEmailChangeApprovers{company: []membership.ID{a1, a2}}
+	sub, repo := newEmailChangeSubWith(t, approvers)
+	evt := &identityevents.EmailChangeRequestedV1{RequestID: reqID, TenantIDClaim: tid, RequesterMembershipID: requester,
+		PersonID: uuid.New(), Approver: "company", RequesterRank: 50, OccurredAtUTC: emailChangeAt}
+	require.NoError(t, sub.HandleRequested(t.Context(), evt))
+	require.NoError(t, sub.HandleRequested(t.Context(), evt)) // redelivered
+	require.Equal(t, 50, approvers.askedRank)
+	require.Equal(t, membership.ID(requester.String()), approvers.askedExcludes)
+	for _, to := range []membership.ID{a1, a2} {
+		got := inbox(t, repo, tid, to)
+		require.Len(t, got, 1)
+		require.Equal(t, notification.CategoryApprovalRequested, got[0].Category())
+		target, ok := got[0].Target()
+		require.True(t, ok)
+		require.Equal(t, notification.Target{Kind: notification.TargetEmailChangeRequest, ID: reqID.String()}, target)
+	}
+
+	staffTenant := uuid.New()
+	s1 := membership.ID(uuid.NewString())
+	staffSub, staffRepo := newEmailChangeSubWith(t, &fakeEmailChangeApprovers{staffTenant: tenant.ID(staffTenant.String()), staff: []membership.ID{s1}})
+	require.NoError(t, staffSub.HandleRequested(t.Context(), &identityevents.EmailChangeRequestedV1{RequestID: reqID, TenantIDClaim: tid,
+		RequesterMembershipID: requester, PersonID: uuid.New(), Approver: "platform", RequesterRank: 0, OccurredAtUTC: emailChangeAt}))
+	got := inbox(t, staffRepo, staffTenant, s1)
+	require.Len(t, got, 1)
+	target, ok := got[0].Target()
+	require.True(t, ok)
+	require.Equal(t, notification.Target{Kind: notification.TargetStaffEmailChangeRequest, ID: reqID.String()}, target)
+	require.Empty(t, inbox(t, staffRepo, tid, membership.ID(requester.String())))
+
+	// nobody to tell: acknowledged, nothing written
+	none, noneRepo := newEmailChangeSubWith(t, &fakeEmailChangeApprovers{})
+	require.NoError(t, none.HandleRequested(t.Context(), evt))
+	require.Empty(t, noneRepo.Store)
 }
 
 // ADR 0078: the member whose sign-in email changed is told in their inbox, once per change

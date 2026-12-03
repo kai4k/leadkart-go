@@ -149,8 +149,12 @@ func (r *EmailChangeRequestRepository) ListPending(ctx context.Context, tenantID
 	err := r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries, _ pgx.Tx) error {
 		var err error
 		if tenantID.IsZero() {
+			var only *string // every approver's
+			if approver != "" {
+				only = new(string(approver))
+			}
 			rows, err = q.ListPendingEmailChangeRequestsAllPage(ctx, db.ListPendingEmailChangeRequestsAllPageParams{
-				Approver: string(approver), AfterAt: afterAt, AfterID: afterID, RowLimit: limit,
+				Approver: only, AfterAt: afterAt, AfterID: afterID, RowLimit: limit,
 			})
 		} else {
 			var tid pgtype.UUID

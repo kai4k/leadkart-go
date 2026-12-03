@@ -269,6 +269,7 @@ func TestValidate_RateLimitRoutesNeedPositiveRateAndBurst(t *testing.T) {
 		"tenant_registration":  func(r *config.RateLimitConfig, l config.RouteLimit) { r.TenantRegistration = l },
 		"change_password":      func(r *config.RateLimitConfig, l config.RouteLimit) { r.ChangePassword = l },
 		"admin_password_reset": func(r *config.RateLimitConfig, l config.RouteLimit) { r.AdminPasswordReset = l },
+		"email_change":         func(r *config.RateLimitConfig, l config.RouteLimit) { r.EmailChange = l },
 	}
 	for name, apply := range set {
 		for _, bad := range []config.RouteLimit{{PerMinute: 0, Burst: 5}, {PerMinute: 5, Burst: 0}, {PerMinute: -1, Burst: 5}} {
@@ -278,6 +279,27 @@ func TestValidate_RateLimitRoutesNeedPositiveRateAndBurst(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "RateLimit."+name) {
 				t.Errorf("%s %+v: err = %v, want a RateLimit.%s error", name, bad, err, name)
 			}
+		}
+	}
+}
+
+// The admin's temporary password lives for a bounded time (ADR 0078, review ACR-C2): a
+// non-positive lifetime would never let one sign in, and one over a week is a standing
+// credential.
+func TestValidate_TemporaryPasswordTTLIsBounded(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []time.Duration{0, -time.Hour, 8 * 24 * time.Hour} {
+		c := validBaseConfig()
+		c.Identity.TemporaryPasswordTTL = bad
+		if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "Identity.TemporaryPasswordTTL") {
+			t.Errorf("TemporaryPasswordTTL=%v: err = %v, want an Identity.TemporaryPasswordTTL error", bad, err)
+		}
+	}
+	for _, ok := range []time.Duration{time.Hour, 24 * time.Hour, 7 * 24 * time.Hour} {
+		c := validBaseConfig()
+		c.Identity.TemporaryPasswordTTL = ok
+		if err := config.Validate(c); err != nil {
+			t.Errorf("TemporaryPasswordTTL=%v: %v", ok, err)
 		}
 	}
 }

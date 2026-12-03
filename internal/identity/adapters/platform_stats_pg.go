@@ -54,6 +54,8 @@ func (r *PlatformStatsReaderPG) Base(ctx context.Context) (query.PlatformStatsBa
 			TenantsSuspended:  int(row.TenantsSuspended),
 			PersonsTotal:      int(row.PersonsTotal),
 			MembershipsActive: int(row.MembershipsActive),
+
+			EmailChangeRequestsPending: int(row.EmailChangeRequestsPending),
 		}
 		return nil
 	})

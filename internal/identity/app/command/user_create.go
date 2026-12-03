@@ -253,6 +253,17 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err := h.addMembership(ctx, m); err != nil {
 		return CreateUserResult{}, err
 	}
+	if existing != nil {
+		// A person joining this company keeps their own password, never another company's
+		// temporary one (ADR 0078, review ACR-C2): a still-valid one ends here, and this
+		// company's admin resets it if the person needs one.
+		err := h.persons.UpdateByID(ctx, p.ID(), func(p *person.Person) (bool, error) {
+			return p.ExpireTemporaryPassword(now), nil
+		})
+		if err != nil {
+			return CreateUserResult{}, fmt.Errorf("create user: end another company's temporary password: %w", err)
+		}
+	}
 	if placed {
 		if err := newReportingLog("CreateUserHandler", h.history).record(ctx, change); err != nil {
 			return CreateUserResult{}, err

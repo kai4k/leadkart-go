@@ -496,6 +496,8 @@ func handlePlatformStats(log *slog.Logger, a app.Application) http.Handler {
 			TenantsSuspended:  view.TenantsSuspended,
 			PersonsTotal:      view.PersonsTotal,
 			MembershipsActive: view.MembershipsActive,
+
+			EmailChangeRequestsPending: view.EmailChangeRequestsPending,
 		}
 		if view.Deltas != nil {
 			resp.Deltas = &PlatformStatsDeltas{

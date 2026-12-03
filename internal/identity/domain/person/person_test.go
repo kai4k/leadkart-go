@@ -262,8 +262,11 @@ func TestResetPasswordByAdmin_ReplacesTheHashRotatesTheStampAndForcesAChange(t *
 	stamp, admin := p.SecurityStamp(), newID(t)
 
 	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	if err := p.ResetPasswordByAdmin(newHash, admin, testNow); err != nil {
+	if err := p.ResetPasswordByAdmin(newHash, admin, testNow.Add(24*time.Hour), testNow); err != nil {
 		t.Fatalf("ResetPasswordByAdmin: %v", err)
+	}
+	if !p.TemporaryPasswordExpiresAt().Equal(testNow.Add(24 * time.Hour)) {
+		t.Errorf("TemporaryPasswordExpiresAt = %v, want the given expiry", p.TemporaryPasswordExpiresAt())
 	}
 	if p.PasswordHash() != newHash {
 		t.Error("the temporary password's hash is not stored")
@@ -292,9 +295,12 @@ func TestResetPasswordByAdmin_Refusals(t *testing.T) {
 	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
 	p := newPerson(t)
 	for name, try := range map[string]func() error{
-		"zero hash":   func() error { return p.ResetPasswordByAdmin(person.PasswordHash{}, newID(t), testNow) },
-		"no author":   func() error { return p.ResetPasswordByAdmin(newHash, "", testNow) },
-		"on yourself": func() error { return p.ResetPasswordByAdmin(newHash, p.ID(), testNow) },
+		"zero hash": func() error {
+			return p.ResetPasswordByAdmin(person.PasswordHash{}, newID(t), testNow.Add(time.Hour), testNow)
+		},
+		"no author":   func() error { return p.ResetPasswordByAdmin(newHash, "", testNow.Add(time.Hour), testNow) },
+		"on yourself": func() error { return p.ResetPasswordByAdmin(newHash, p.ID(), testNow.Add(time.Hour), testNow) },
+		"no lifetime": func() error { return p.ResetPasswordByAdmin(newHash, newID(t), testNow, testNow) },
 	} {
 		if err := try(); !errors.Is(err, person.ErrInvalid) {
 			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
@@ -302,6 +308,83 @@ func TestResetPasswordByAdmin_Refusals(t *testing.T) {
 	}
 	if evs := p.PullEvents(); len(evs) != 1 { // the CreatedEvent only
 		t.Errorf("a refused reset recorded events: %d", len(evs))
+	}
+}
+
+// ACR-I3: the lock guarded the old password, which is gone: a reset clears it, so the member
+// signs in with the temporary password at once.
+func TestResetPasswordByAdmin_ClearsTheLoginLockout(t *testing.T) {
+	t.Parallel()
+	p := newPerson(t)
+	for range person.MaxFailedLogins {
+		p.RegisterFailedLogin(testNow)
+	}
+	if !p.IsLocked(testNow) {
+		t.Fatal("precondition: the person is locked")
+	}
+	_ = p.PullEvents()
+	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
+	if err := p.ResetPasswordByAdmin(newHash, newID(t), testNow.Add(time.Hour), testNow); err != nil {
+		t.Fatalf("ResetPasswordByAdmin: %v", err)
+	}
+	if p.IsLocked(testNow) || p.FailedLoginCount() != 0 || !p.LastFailedLoginAt().IsZero() {
+		t.Errorf("lockout not cleared: locked=%v count=%d last=%v", p.IsLocked(testNow), p.FailedLoginCount(), p.LastFailedLoginAt())
+	}
+	var unlocked bool
+	for _, e := range p.PullEvents() {
+		_, ok := e.(person.AccountUnlockedEvent)
+		unlocked = unlocked || ok
+	}
+	if !unlocked {
+		t.Error("AccountUnlockedEvent not recorded")
+	}
+}
+
+// ACR-C2: the temporary password lives until its expiry, a change of password ends it, and a
+// leaver's (or a person joining another company) is ended at once.
+func TestTemporaryPassword_Lifetime(t *testing.T) {
+	t.Parallel()
+	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
+	expires := testNow.Add(24 * time.Hour)
+
+	p := newPerson(t)
+	if p.TemporaryPasswordExpired(testNow) || p.ExpireTemporaryPassword(testNow) {
+		t.Error("a person with their own password has no temporary one to expire")
+	}
+	if err := p.ResetPasswordByAdmin(newHash, newID(t), expires, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if p.TemporaryPasswordExpired(expires.Add(-time.Second)) {
+		t.Error("expired before its time")
+	}
+	if !p.TemporaryPasswordExpired(expires) {
+		t.Error("not expired at its expiry")
+	}
+
+	changed := newPerson(t)
+	if err := changed.ResetPasswordByAdmin(newHash, newID(t), expires, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := changed.ChangePassword(newHash, testNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !changed.TemporaryPasswordExpiresAt().IsZero() || changed.TemporaryPasswordExpired(expires.Add(time.Hour)) {
+		t.Error("a changed password still carries the temporary expiry")
+	}
+
+	leaver := newPerson(t)
+	if err := leaver.ResetPasswordByAdmin(newHash, newID(t), expires, testNow); err != nil {
+		t.Fatal(err)
+	}
+	at := testNow.Add(time.Hour)
+	if !leaver.ExpireTemporaryPassword(at) {
+		t.Error("ExpireTemporaryPassword: a pending temporary password was not ended")
+	}
+	if !leaver.TemporaryPasswordExpired(at) {
+		t.Error("an ended temporary password still signs in")
+	}
+	if leaver.ExpireTemporaryPassword(at.Add(time.Minute)) {
+		t.Error("ExpireTemporaryPassword twice: the second must change nothing")
 	}
 }
 

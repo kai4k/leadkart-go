@@ -75,7 +75,16 @@ type IdentityConfig struct {
 	// counters (they live 15 minutes) and has the same short oracle window, so rotate
 	// it deliberately, not routinely. Generate with `openssl rand -base64 32`.
 	LockoutKey string `koanf:"lockout_key" secret:"strong"`
+
+	// TemporaryPasswordTTL is how long an admin's temporary password signs in (ADR 0078,
+	// review ACR-C2): after it, sign-in answers temporary_password_expired and the admin
+	// resets again. Default 24h, at most 7 days (pending owner sign-off, ADR 0069 item 64).
+	TemporaryPasswordTTL time.Duration `koanf:"temporary_password_ttl"`
 }
+
+// MaxTemporaryPasswordTTL bounds [IdentityConfig.TemporaryPasswordTTL]: longer is a
+// standing credential, not a recovery.
+const MaxTemporaryPasswordTTL = 7 * 24 * time.Hour
 
 // LockoutKeyBytes decodes LockoutKey (standard or URL base64, padded or not; a hex
 // string decodes as base64 too). Empty returns nil, nil: the caller falls back.
@@ -226,6 +235,12 @@ type RateLimitConfig struct {
 	// every reset hands out a working credential, so one admin cannot sweep a company.
 	AdminPasswordReset RouteLimit `koanf:"admin_password_reset"`
 
+	// EmailChange is the per-ACTING-person budget of the email changes (a member's
+	// POST /api/v1/email-change-requests, an admin's PUT /api/v1/users/{userId}/email and
+	// the platform twin, ADR 0078): their 409 email_taken says an address is someone's
+	// sign-in, so it is never an unlimited oracle (review ACR-I1).
+	EmailChange RouteLimit `koanf:"email_change"`
+
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
 	// person, not the client address).
@@ -283,14 +298,18 @@ func Defaults() AppConfig {
 		// once per 10-minute access token; 20 at once covers a browser waking every open
 		// tab (each a grace replay of the same token) with room for retries. An admin
 		// resets at most 5 passwords in a row, then one every 5 minutes (ADR 0078: a
-		// helpdesk morning, never a sweep; pending owner sign-off, ADR 0069).
+		// helpdesk morning, never a sweep; pending owner sign-off, ADR 0069). A person
+		// changes an email (their request, or an admin's edit) 5 times in a row, then once
+		// a minute (pending owner sign-off, ADR 0069 item 64).
 		RateLimit: RateLimitConfig{
 			Login:              RouteLimit{PerMinute: 6, Burst: MinLoginBurst},
 			Refresh:            RouteLimit{PerMinute: 30, Burst: 20},
 			TenantRegistration: RouteLimit{PerMinute: 10, Burst: 5},
 			ChangePassword:     RouteLimit{PerMinute: 5, Burst: 5},
 			AdminPasswordReset: RouteLimit{PerMinute: 0.2, Burst: 5},
+			EmailChange:        RouteLimit{PerMinute: 1, Burst: 5},
 		},
+		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
 		// headroom on top of it, which is why production sets GOMEMLIMIT, see
 		// docker/compose.prod.yml); at ~30-50 ms an operation that is ~300-500
@@ -395,13 +414,16 @@ func structToMap(cfg AppConfig) map[string]any {
 			"tenant_registration":  rl(cfg.RateLimit.TenantRegistration),
 			"change_password":      rl(cfg.RateLimit.ChangePassword),
 			"admin_password_reset": rl(cfg.RateLimit.AdminPasswordReset),
+			"email_change":         rl(cfg.RateLimit.EmailChange),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,
 			"queue_timeout":  cfg.Argon2.QueueTimeout.String(),
 			"max_per_person": cfg.Argon2.MaxPerPerson, "reserved_authenticated": cfg.Argon2.ReservedAuthenticated,
 		},
-		"identity": map[string]any{"lockout_key": cfg.Identity.LockoutKey},
+		"identity": map[string]any{
+			"lockout_key": cfg.Identity.LockoutKey, "temporary_password_ttl": cfg.Identity.TemporaryPasswordTTL.String(),
+		},
 		"listen": map[string]any{
 			"api":          cfg.Listen.API,
 			"admin":        cfg.Listen.Admin,

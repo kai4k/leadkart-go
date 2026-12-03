@@ -402,6 +402,8 @@ func insertPersonRow(ctx context.Context, q *db.Queries, p *person.Person) error
 		FailedLoginCount:       int32(p.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
 		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
 		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
+
+		TemporaryPasswordExpiresAt: pgconv.PgTimestamp(p.TemporaryPasswordExpiresAt()),
 	}
 	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
 		return err
@@ -439,6 +441,8 @@ func persistPerson(ctx context.Context, q *db.Queries, p *person.Person) error {
 		FailedLoginCount:       int32(p.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
 		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
 		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
+
+		TemporaryPasswordExpiresAt: pgconv.PgTimestamp(p.TemporaryPasswordExpiresAt()),
 	}
 	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
 		return err
@@ -505,6 +509,8 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 		LastFailedLoginAt:      pgconv.TimeFromPg(row.LastFailedLoginAt),
 		CurrentSession:         sessionFromPg(row.CurrentSessionID),
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
+
+		TemporaryPasswordExpiresAt: pgconv.TimeFromPg(row.TemporaryPasswordExpiresAt),
 	}
 	return person.UnmarshalFromDB(snap), nil
 }

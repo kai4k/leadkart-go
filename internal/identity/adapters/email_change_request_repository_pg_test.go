@@ -6,6 +6,10 @@
 //
 // arch-test:no-synctest — real Postgres transactions; no time-dependent logic.
 //
+// arch-test:raw-sql-justified — the table's own CHECKs are proved by writing what the
+// aggregate never would (a decided row with no decider, a deny without its reason), and
+// the application role's privilege by the catalog (has_table_privilege).
+//
 // SQL-CONTRACT COVERAGE (ADR 0078): the email-change request repository round-trips every
 // column, keeps one pending request per person (ErrPendingExists), isolates companies by
 // row-level security (another company's id is ErrNotFound), lists a company's and the
@@ -16,6 +20,7 @@ package adapters_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +69,7 @@ func (w ecrWorld) file(t *testing.T, tid tenant.ID, who membership.ID, p *person
 	t.Helper()
 	to, err := email.New(newAddr)
 	require.NoError(t, err)
-	r, err := emailchange.New(emailchange.ID(ids.NewV7().String()), tid, who, p.ID(), p.Email(), to, "my address changed", approver, at)
+	r, err := emailchange.New(emailchange.ID(ids.NewV7().String()), tid, who, p.ID(), p.Email(), to, "my address changed", approver, 50, at)
 	require.NoError(t, err)
 	require.NoError(t, w.requests.Add(t.Context(), r))
 	return r
@@ -101,7 +106,7 @@ func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t
 
 	// One pending request per person, whatever the company.
 	to, _ := email.New("ecr-rt-other@example.test")
-	dup, err := emailchange.New(emailchange.ID(ids.NewV7().String()), tn.ID(), requester, p.ID(), p.Email(), to, "again", emailchange.ApproverCompany, testNow)
+	dup, err := emailchange.New(emailchange.ID(ids.NewV7().String()), tn.ID(), requester, p.ID(), p.Email(), to, "again", emailchange.ApproverCompany, 50, testNow)
 	require.NoError(t, err)
 	require.ErrorIs(t, w.requests.Add(t.Context(), dup), emailchange.ErrPendingExists)
 
@@ -135,6 +140,48 @@ func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t
 	// UpdateByID of another company's id is not found, and changes nothing.
 	err = w.requests.UpdateByID(t.Context(), other.ID(), again.ID(), func(*emailchange.Request) (bool, error) { return true, nil })
 	require.True(t, errors.Is(err, emailchange.ErrNotFound), "got %v", err)
+}
+
+// Review ACR-M13: the table itself refuses a decided row with no decider or two, a deny
+// without its reason and a reason on anything else, and the application role may not
+// delete a request (ADR 0071).
+func TestEmailChangeRequestTable_ChecksTheDecisionAndKeepsEveryRow(t *testing.T) {
+	w := newECRWorld(t)
+	pool := repoFixture(t)
+	tn := seedTenant(t, w.tenants)
+	p, requester := w.member(t, tn.ID(), "ecr-check@example.test")
+	adminP, admin := w.member(t, tn.ID(), "ecr-check-admin@example.test")
+	r := w.file(t, tn.ID(), requester, p, "ecr-check-new@example.test", emailchange.ApproverCompany, testNow)
+
+	for _, c := range []struct{ name, set, constraint string }{
+		{"approved with no decider", `state = 'approved', decided_at = now()`, "ck_email_change_requests_decider_named"},
+		{"approved by both", `state = 'approved', decided_at = now(), decided_by_membership_id = $2, decided_by_operator_id = $3`, "ck_email_change_requests_one_decider|ck_email_change_requests_decider_named"},
+		{"denied without its reason", `state = 'denied', decided_at = now(), decided_by_membership_id = $2`, "ck_email_change_requests_decision_reason"},
+		{"approved with a reason", `state = 'approved', decided_at = now(), decided_by_membership_id = $2, decision_reason = 'no'`, "ck_email_change_requests_decision_reason"},
+		{"cancelled naming a decider", `state = 'cancelled', cancel_cause = 'withdrawn', decided_at = now(), decided_by_membership_id = $2`, "ck_email_change_requests_decider_named"},
+	} {
+		t.Run(c.name, func(t *testing.T) { // arch-test:serial — every case writes the one row, then rolls back
+			tx, err := pool.Begin(t.Context())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, tx.Rollback(t.Context())) }()
+			_, err = tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`)
+			require.NoError(t, err)
+			_, err = tx.Exec(t.Context(), `UPDATE identity.email_change_requests SET `+c.set+` WHERE id = $1 AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
+				r.ID().String(), admin.String(), adminP.ID().String())
+			require.Error(t, err)
+			named := false
+			for _, want := range strings.Split(c.constraint, "|") {
+				named = named || strings.Contains(err.Error(), want)
+			}
+			require.True(t, named, "%s: %v, want a violation of %s", c.name, err, c.constraint)
+		})
+	}
+
+	// The application role holds no DELETE on the table.
+	var mayDelete bool
+	require.NoError(t, pool.QueryRow(t.Context(),
+		`SELECT has_table_privilege('leadkart_app', 'identity.email_change_requests', 'DELETE')`).Scan(&mayDelete))
+	require.False(t, mayDelete, "the application role may delete an email-change request")
 }
 
 func TestEmailChangeRequestRepository_QueuesOldestFirstHistoryNewestFirstKeyset(t *testing.T) {

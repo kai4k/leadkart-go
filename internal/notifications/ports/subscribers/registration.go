@@ -35,7 +35,10 @@ func Handlers(
 		// window keeps a double delivery to one row.
 		handlers = append(handlers,
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChanged, emailChange.HandleEmailChanged)),
-			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChangeDenied, emailChange.HandleDenied)))
+			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChangeDenied, emailChange.HandleDenied)),
+			// Not replay-safe: "a request waits for you" is a claim about now. A late one for a
+			// request decided since would send an approver to nothing to do.
+			cqrs.NewEventHandler(HandlerEmailChangeRequested, emailChange.HandleRequested))
 	}
 	if memberHandover != nil {
 		// Replay-safe like the others: a digest says a handover finished, which does not un-happen.

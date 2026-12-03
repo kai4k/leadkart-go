@@ -17,8 +17,9 @@ import (
 // row lock inside UpdateByID, so a rotation that was in flight finishes first and is
 // then revoked; a revoked family stays revoked.
 //
-// Used by the two credential-replacing commands (change-password, confirm password
-// reset), which keep none (the caller signs in again with the new credential), and by
+// Used by the credential-replacing commands (change-password; an admin's password reset
+// and email change, and an approved email-change request, ADR 0078), which keep none (the
+// person signs in again with the new credential), and by
 // the sign-in, which keeps the family it just opened and ends the person's other
 // device (one device at a time, reason [refreshtoken.RevokeReasonSessionReplaced]).
 func revokeFamilies(ctx context.Context, families refreshtoken.Repository, personID person.ID, except refreshtoken.FamilyID, reason string, now time.Time) error {

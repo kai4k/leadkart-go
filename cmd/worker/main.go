@@ -451,6 +451,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	notificationsApprovalSub := notificationssubscribers.NewApprovalSubscriber(notificationsCreate, bridges.Approvers{
 		Tree: reminderTree, Holders: adapters.NewPermissionHolderReader(pool, tx), Policy: ordersPolicyReplica,
 	}, logger)
+	// Sign-in email notices (ADR 0078): the member whose email changed or whose request was denied;
+	// a new request to everyone who may decide it (the company's administrators above the
+	// requester, or LeadKart staff), resolved through Identity reads bound here.
+	notificationsEmailChangeSub := notificationssubscribers.NewEmailChangeSubscriber(notificationsCreate, bridges.EmailChangeApprovers{
+		Holders: adapters.NewPermissionHolderReader(pool, tx), Tenants: adapters.NewTenantRepository(pool, tx),
+	}, logger)
 	// Receivable alerts (invoice due soon, overdue, a bounced cheque) go to accounts and to the
 	// member who owns the customer lead: an Identity read and a CRM read, both bound here.
 	notificationsReceivableAlertSub := notificationssubscribers.NewReceivableAlertSubscriber(notificationsCreate,
@@ -499,7 +505,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, purchasesubscribers.Handlers(purchasePolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
-		notificationssubscribers.NewEmailChangeSubscriber(notificationsCreate, logger))...)
+		notificationsEmailChangeSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
 	for _, h := range cqrsHandlers {

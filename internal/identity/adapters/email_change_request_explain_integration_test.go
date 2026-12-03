@@ -75,8 +75,13 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 	}{
 		{"ListPendingEmailChangeRequestsInTenantPage", "idx_email_change_requests_queue", false, false,
 			map[string]any{"approver": "company", "tenant_id": tid, "after_at": time.Time{}, "after_id": uuid.Nil, "row_limit": 51}},
-		{"ListPendingEmailChangeRequestsAllPage", "idx_email_change_requests_platform_queue", true, false,
+		// Filtered to one approver, the company queue's index (approver leading) serves it as well:
+		// both are partial indexes over the pending rows.
+		{"ListPendingEmailChangeRequestsAllPage", "idx_email_change_requests_platform_queue|idx_email_change_requests_queue", true, false,
 			map[string]any{"approver": "platform", "after_at": time.Time{}, "after_id": uuid.Nil, "row_limit": 51}},
+		// The staff queue unfiltered (the default since review ACR-M4): every approver.
+		{"ListPendingEmailChangeRequestsAllPage", "idx_email_change_requests_platform_queue", true, false,
+			map[string]any{"approver": nil, "after_at": time.Time{}, "after_id": uuid.Nil, "row_limit": 51}},
 		{"ListEmailChangeRequestsByRequesterPage", "idx_email_change_requests_requester", false, true,
 			map[string]any{"tenant_id": tid, "requester": uuid.MustParse("0190f1e2-0000-7000-8000-000000000001"), "before_at": far, "before_id": uuid.Max, "row_limit": 51}},
 	}
@@ -97,7 +102,11 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			require.Contains(t, got, tc.index, "%s %s plan does not use %s:\n%s", tc.name, mode, tc.index, got)
+			usesOne := false
+			for _, index := range strings.Split(tc.index, "|") {
+				usesOne = usesOne || strings.Contains(got, `"Index Name": "`+index+`"`)
+			}
+			require.True(t, usesOne, "%s %s plan does not use %s:\n%s", tc.name, mode, tc.index, got)
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s %s plan scans the table:\n%s", tc.name, mode, got)
 			if tc.ordered {
 				require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index:\n%s", tc.name, mode, got)

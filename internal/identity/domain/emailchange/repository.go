@@ -31,7 +31,7 @@ type Repository interface {
 
 	// ListPending is the keyset-paginated queue of pending requests that approver decides,
 	// oldest first (created_at ASC, id ASC): one company's queue, or with the zero tenant
-	// every company's (the platform queue).
+	// every company's (the staff queue; there the zero approver lists every pending request).
 	ListPending(ctx context.Context, tenantID tenant.ID, approver Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*Request], error)
 
 	// ListByRequester is the requester's history, every state, newest first

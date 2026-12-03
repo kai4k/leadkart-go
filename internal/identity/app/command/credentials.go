@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -21,15 +24,15 @@ import (
 
 // Admin-managed sign-in (ADR 0078): LeadKart sends no email, so an admin changes a
 // member's email or resets their password, and approves a member's own email-change
-// request. A person's sign-in is global (one person, possibly a member of several
-// companies over time): a company admin acts only on a person whose every membership,
-// active or not, is in the admin's company; anyone else is LeadKart staff's, through the
-// platform surface.
+// request. A person's sign-in is global (one person, a member of several companies over
+// time): a company admin acts only on a person whose ACTIVE membership is in the admin's
+// company (review ACR-I2); a person active elsewhere is that company's, and owners and
+// super-admin members are LeadKart staff's, through the platform surface.
 
-// ErrNotAllowedCrossCompany means the person holds a membership of another company too (active
-// or not), so only LeadKart staff may change their sign-in or decide their request. Wire:
-// 403 not_allowed_cross_company.
-var ErrNotAllowedCrossCompany = errors.New("credentials: the person also belongs to another company; only LeadKart staff may change their sign-in")
+// ErrNotAllowedCrossCompany means the person is active in another company, so this
+// company does not change their sign-in or decide their request. Wire: 403
+// not_allowed_cross_company.
+var ErrNotAllowedCrossCompany = errors.New("credentials: the person is active in another company")
 
 // ErrCredentialsMemberInactive means the member is not active in the company, so the company
 // does not change their sign-in. Wire: 409 user_inactive.
@@ -50,6 +53,18 @@ type credentialStore struct {
 	persons  person.Repository
 	families refreshtoken.Repository
 	requests emailchange.Repository
+	taken    metric.Int64Counter // nil when the meter refused it
+}
+
+// newCredentialStore builds the store and its email_taken counter (review ACR-I1: a
+// rising count is someone probing which addresses sign in).
+func newCredentialStore(persons person.Repository, families refreshtoken.Repository, requests emailchange.Repository) credentialStore {
+	taken, err := otel.Meter("leadkart/identity").Int64Counter("leadkart.identity.email_taken_refusals",
+		metric.WithDescription("Email changes and email-change requests refused because another person signs in with the address."))
+	if err != nil {
+		taken = nil
+	}
+	return credentialStore{persons: persons, families: families, requests: requests, taken: taken}
 }
 
 // applyEmail replaces the person's email (rotating the stamp), ends every refresh family
@@ -82,6 +97,9 @@ func (s credentialStore) refuseTaken(ctx context.Context, id person.ID, addr ema
 	case err != nil:
 		return fmt.Errorf("credentials: look up email: %w", err)
 	case holder.ID() != id:
+		if s.taken != nil {
+			s.taken.Add(ctx, 1)
+		}
 		return ErrEmailTaken
 	}
 	return nil
@@ -103,10 +121,11 @@ func (s credentialStore) cancelPending(ctx context.Context, tenantID tenant.ID, 
 }
 
 // applyPassword replaces the person's password with the temporary one's hash (rotating the
-// stamp, forcing a change at the next sign-in) and ends every refresh family.
-func (s credentialStore) applyPassword(ctx context.Context, id person.ID, hash person.PasswordHash, by person.ID, now time.Time) error {
+// stamp, forcing a change at the next sign-in, living until expiresAt, clearing the login
+// lockout) and ends every refresh family.
+func (s credentialStore) applyPassword(ctx context.Context, id person.ID, hash person.PasswordHash, by person.ID, expiresAt, now time.Time) error {
 	err := s.persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
-		return true, p.ResetPasswordByAdmin(hash, by, now)
+		return true, p.ResetPasswordByAdmin(hash, by, expiresAt, now)
 	})
 	if errors.Is(err, person.ErrNotFound) {
 		return ErrPersonNotFound
@@ -162,15 +181,18 @@ func (s staffScope) decide(ctx context.Context, actor authority.Actor, id person
 // ----- Temporary password ------------------------------------------------------
 
 // temporaryPasswordAlphabets are the four classes a temporary password always carries,
-// without the characters people misread when it is read out on a call (0 O o 1 l I | `).
+// without the characters people misread when it is read out on a call (0 O o 1 l I | `)
+// and without the chat markup characters (* _ ~ `): pasted into WhatsApp, a pair of them
+// turns text bold, italic or struck through and the characters vanish (review ACR-M6).
 var temporaryPasswordAlphabets = [...]string{
 	"ABCDEFGHJKLMNPQRSTUVWXYZ",
 	"abcdefghijkmnpqrstuvwxyz",
 	"23456789",
-	"!@#$%&*?=+-",
+	"!@#$%&?=+-",
 }
 
-// minTemporaryPasswordLength is the shortest temporary password (about 95 bits).
+// minTemporaryPasswordLength is the shortest temporary password: twelve characters drawn
+// from all 66 and one from each class, about 88 bits.
 const minTemporaryPasswordLength = 16
 
 // newTemporaryPassword returns a crypto/rand password of max(16, minLength) characters with

@@ -82,7 +82,8 @@ func (f *FakeRepository) GetPendingForPerson(_ context.Context, tenantID tenant.
 // ListPending satisfies [emailchange.Repository]: oldest first.
 func (f *FakeRepository) ListPending(_ context.Context, tenantID tenant.ID, approver emailchange.Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	return f.page(func(r *emailchange.Request) bool {
-		return visible(tenantID, r) && r.State() == emailchange.StatePending && r.Approver() == approver
+		anyApprover := approver == "" && tenantID.IsZero()
+		return visible(tenantID, r) && r.State() == emailchange.StatePending && (anyApprover || r.Approver() == approver)
 	}, false, pageSize, cursor), nil
 }
 
