@@ -119,10 +119,10 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
 // realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
-// is set, and a sequential scan fails. The names are primary-key probes of the asked members and
-// their persons (uq_memberships_id_tenant, persons_pkey); the active count reads the company's
-// own members through idx_memberships_tenant (bounded by the company, never another company's)
-// and leaves the leavers out.
+// is set, and a sequential scan fails. The names are key probes of the asked members (a unique key
+// on the membership id: requireMemberIDProbes) and primary-key probes of their persons
+// (persons_pkey); the active count reads the company's own members through idx_memberships_tenant
+// (bounded by the company, never another company's) and leaves the leavers out.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := repoFixture(t)
 	tid := ids.NewV7().String()
@@ -131,11 +131,15 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Release()
 	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
+	idKeys := uniqueKeysLeadingWithID(t, conn.Conn(), "identity.tenant_memberships")
 
 	named := map[string]any{"tenant_id": tid, "ids": members}
-	for name, indexes := range map[string][]string{
-		"HomeMemberNames":   {"uq_memberships_id_tenant", "persons_pkey"},
-		"HomeActiveMembers": {"idx_memberships_tenant"},
+	for name, want := range map[string]struct {
+		indexes      []string
+		memberProbes bool
+	}{
+		"HomeMemberNames":   {indexes: []string{"persons_pkey"}, memberProbes: true},
+		"HomeActiveMembers": {indexes: []string{"idx_memberships_tenant"}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -147,8 +151,11 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 			got, perr := plan(tx)
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)
-			for _, index := range indexes {
+			for _, index := range want.indexes {
 				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+			}
+			if want.memberProbes {
+				requireMemberIDProbes(t, got, idKeys, name+" ("+mode+")")
 			}
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}

@@ -12,6 +12,8 @@ package adapters_test
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -108,6 +110,7 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 	require.Equal(t, 10, held[member(60)], "an administrator holds it through tenant.admin, whatever the revoke of the permission itself")
 	require.Equal(t, 30, held[member(960)], "a plain role holder holds it")
 
+	idKeys := uniqueKeysLeadingWithID(t, owner, "identity.tenant_memberships")
 	st := pgtest.ShippedStatement(t, "sql/permission_holders.sql", "ListActiveHoldersWithRank")
 	args := st.Args(nil, map[string]any{"tenant_id": tenantID, "permissions": []string{"orders.discounts.approve", "tenant.admin"}, "now": time.Now().UTC()})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -121,19 +124,85 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
 		require.NotContains(t, out, "Seq Scan", "%s plan scans a whole table:\n%s", mode, out)
-		require.Equal(t, rankedHoldersIndexes, pgtest.IndexNames(out), "%s plan reads other indexes:\n%s", mode, out)
+		others := slices.DeleteFunc(pgtest.IndexNames(out), func(name string) bool { return idKeys[name] })
+		require.Equal(t, rankedHoldersIndexes, others, "%s plan reads other indexes:\n%s", mode, out)
+		requireMemberIDProbes(t, out, idKeys, mode+" plan")
 	}
 }
 
-// rankedHoldersIndexes are the indexes the ranked-holders read uses, exactly: the company's roles
-// (idx_roles_tenant), the holding roles' assignments inside the company (idx_role_assignments_role
-// and idx_role_assignments_tenant), the company's grants of the permissions (idx_perm_overrides_granted),
-// each revoke probe (membership_permission_overrides_pkey), each candidate's own row
-// (uq_memberships_id_tenant), and for the rank the holder's assignments (role_assignments_pkey) and
-// each of their roles (uq_roles_tenant_id).
+// rankedHoldersIndexes are the indexes the ranked-holders read uses besides the candidates' own rows,
+// exactly: the company's roles (idx_roles_tenant), the holding roles' assignments inside the company
+// (idx_role_assignments_role and idx_role_assignments_tenant), the company's grants of the permissions
+// (idx_perm_overrides_granted), each revoke probe (membership_permission_overrides_pkey), and for the
+// rank the holder's assignments (role_assignments_pkey) and each of their roles (uq_roles_tenant_id).
+// Each candidate's own row is one probe of a unique key on the membership id (requireMemberIDProbes).
 var rankedHoldersIndexes = []string{
 	"idx_perm_overrides_granted", "idx_role_assignments_role", "idx_role_assignments_tenant", "idx_roles_tenant",
-	"membership_permission_overrides_pkey", "role_assignments_pkey", "uq_memberships_id_tenant", "uq_roles_tenant_id",
+	"membership_permission_overrides_pkey", "role_assignments_pkey", "uq_roles_tenant_id",
+}
+
+// uniqueKeysLeadingWithID reads from the catalogue the unique indexes of table whose first column is
+// id: the keys a probe that fixes the id may use.
+func uniqueKeysLeadingWithID(t *testing.T, conn *pgx.Conn, table string) map[string]bool {
+	t.Helper()
+	rows, err := conn.Query(t.Context(), `
+		SELECT c.relname
+		FROM   pg_index i
+		JOIN   pg_class c ON c.oid = i.indexrelid
+		JOIN   pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+		WHERE  i.indrelid = $1::regclass AND i.indisunique AND a.attname = 'id'`, table)
+	require.NoError(t, err)
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	require.NotEmpty(t, names)
+	keys := make(map[string]bool, len(names))
+	for _, name := range names {
+		keys[name] = true
+	}
+	return keys
+}
+
+// requireMemberIDProbes requires every read of identity.tenant_memberships in an EXPLAIN (FORMAT JSON)
+// plan to be an Index Scan of one of idKeys (uniqueKeysLeadingWithID) whose condition fixes the id, and
+// at least one such read: a probe of the member's own row, whichever unique key on id serves it. The
+// statements fix the id (and maybe the tenant too), which tenant_memberships_pkey and
+// uq_memberships_id_tenant serve equally well; the planner's pick falls to the height of their B-trees,
+// which the rows earlier tests wrote into the shared table decide, so a gate never pins it by name
+// (APR-M7).
+func requireMemberIDProbes(t *testing.T, plan string, idKeys map[string]bool, what string) {
+	t.Helper()
+	var plans []struct {
+		Plan planNode `json:"Plan"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(plan), &plans))
+	require.NotEmpty(t, plans)
+	probes := 0
+	plans[0].Plan.walk(func(n planNode) {
+		if n.Relation != "tenant_memberships" {
+			return
+		}
+		probes++
+		require.Equal(t, "Index Scan", n.NodeType, "%s reads tenant_memberships other than by a key probe:\n%s", what, plan)
+		require.True(t, idKeys[n.IndexName], "%s reads tenant_memberships through %q, not a unique key on id %v:\n%s", what, n.IndexName, idKeys, plan)
+		require.Regexp(t, `\bid = `, n.IndexCond, "%s probes tenant_memberships without fixing the id:\n%s", what, plan)
+	})
+	require.Positive(t, probes, "%s never reads a member's own row:\n%s", what, plan)
+}
+
+// planNode is the part of an EXPLAIN (FORMAT JSON) node the gate reads.
+type planNode struct {
+	NodeType  string     `json:"Node Type"`
+	Relation  string     `json:"Relation Name"`
+	IndexName string     `json:"Index Name"`
+	IndexCond string     `json:"Index Cond"`
+	Plans     []planNode `json:"Plans"`
+}
+
+func (n planNode) walk(visit func(planNode)) {
+	visit(n)
+	for _, c := range n.Plans {
+		c.walk(visit)
+	}
 }
 
 // C4-1: the holder count is one grouped read inside the company: it counts active members only, and

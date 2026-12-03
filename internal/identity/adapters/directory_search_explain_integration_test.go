@@ -38,6 +38,7 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 	// away with the test.
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
+		_, _ = owner.Exec(done, `DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)`)
 	})
@@ -51,7 +52,14 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 		SELECT md5('dm' || g)::uuid, md5('dp' || g)::uuid, md5('dt' || (g % 6))::uuid, 'active', now() - (g || ' minutes')::interval
 		FROM generate_series(1, 3600) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE identity.persons; ANALYZE identity.tenant_memberships`)
+	// every member holds one of the company's eight roles: the role filter's EXISTS probes the member's
+	// assignments, and the statistics of that table are this test's own, not an earlier test's (an
+	// assignments table last analysed empty makes a scan of it the cheapest plan)
+	_, err = owner.Exec(ctx, `INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)
+		SELECT md5('dm' || g)::uuid, md5('dr' || (g % 6) || '-' || (g % 8))::uuid, md5('dt' || (g % 6))::uuid, now()
+		FROM generate_series(1, 3600) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE identity.persons; ANALYZE identity.tenant_memberships; ANALYZE identity.role_assignments`)
 	require.NoError(t, err)
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dt0')::uuid`).Scan(&tenantID))
