@@ -233,6 +233,23 @@ func handlePlatformListEmailChangeRequests(log *slog.Logger, a app.Application) 
 	})
 }
 
+// GET /api/v1/platform/email-change-requests/{requestId} — any company's request, as the
+// staff queue lists it (re-review RR-M2): 404 email_change_request_not_found when none.
+func handlePlatformGetEmailChangeRequest(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseEmailChangeRequestIDPath(w, r)
+		if !ok {
+			return
+		}
+		v, err := a.Queries.GetEmailChangeRequest.Handle(r.Context(), query.GetEmailChangeRequestQuery{RequestID: id})
+		if err != nil {
+			writeCredentialError(w, log, r, err)
+			return
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, emailChangeRequestDto(v))
+	})
+}
+
 // POST /api/v1/platform/email-change-requests/{requestId}/approve|deny — any company's.
 func handlePlatformDecideEmailChangeRequest(log *slog.Logger, a app.Application, approve bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

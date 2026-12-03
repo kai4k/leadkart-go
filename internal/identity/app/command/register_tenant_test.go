@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -282,7 +283,7 @@ func TestRegisterTenant_HappyPath_ReusesExistingPersonWithoutActiveMembership(t 
 	if err := deps.persons.Add(t.Context(), existing); err != nil {
 		t.Fatalf("seed existing: %v", err)
 	}
-	h := b2NewRegisterHandler(deps)
+	h := b2NewRegisterHandler(deps).WithJoiningCredentials(refreshtokentest.NewFakeRepository(), 0)
 
 	out, err := h.Handle(t.Context(), cmd)
 	if err != nil {

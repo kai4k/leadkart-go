@@ -89,3 +89,66 @@ func TestInactiveRole_ConfersNothingInTheHolderAndSuperAdminReads(t *testing.T) 
 		t.Fatalf("inactive role: %d holders, super-admin %v; want 0 and false (it confers nothing)", n, sa)
 	}
 }
+
+// Re-review RR-M3: the super users of a tenant (the platform tenant's are the only staff who
+// decide a staff member's sign-in) are the active members holding a LIVE super-admin role: not
+// a holder of an ordinary role, not a leaver, not the holder of a deactivated super-admin role.
+func TestActiveSuperUsers_OnlyActiveMembersWithALiveSuperAdminRole(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	tx := pg.NewTransactor(pool)
+	tenants := adapters.NewTenantRepository(pool, tx)
+	persons := adapters.NewPersonRepository(pool, tx)
+	roles := adapters.NewRoleRepository(pool, tx)
+	memberships := adapters.NewMembershipRepository(pool, tx)
+	holders := adapters.NewPermissionHolderReader(pool, tx)
+	tn := seedTenant(t, tenants)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
+	perm := permission.IdentityPermissions.Users.Update
+
+	newRole := func(name string, super bool) *role.Role {
+		r, err := role.NewWithPermissions(role.ID(ids.NewV7().String()), tn.ID(), name, false, 10, super,
+			[]*permission.Permission{permission.FromConstant(perm)}, testNow)
+		if err != nil {
+			t.Fatalf("role %s: %v", name, err)
+		}
+		if err := roles.Add(ctx, r); err != nil {
+			t.Fatalf("Add role %s: %v", name, err)
+		}
+		return r
+	}
+	superRole, plainRole, retiredRole := newRole("Super", true), newRole("Plain", false), newRole("Retired Super", true)
+	member := func(addr string, r *role.Role) *membership.Membership {
+		p := seedPerson(t, persons, addr)
+		m, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		if err := m.AssignRole(r.ID(), testNow); err != nil {
+			t.Fatalf("assign: %v", err)
+		}
+		if err := memberships.Add(ctx, m); err != nil {
+			t.Fatalf("Add member: %v", err)
+		}
+		return m
+	}
+	super := member("super-user@example.test", superRole)
+	member("plain-holder@example.test", plainRole)
+	leaver := member("super-leaver@example.test", superRole)
+	member("retired-super@example.test", retiredRole)
+	if err := memberships.UpdateByID(ctx, tn.ID(), leaver.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.Deactivate("left", testNow)
+	}); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	if err := roles.UpdateByID(ctx, tn.ID(), retiredRole.ID(), func(loaded *role.Role) (bool, error) {
+		return true, loaded.Deactivate("admin", time.Now().UTC())
+	}); err != nil {
+		t.Fatalf("deactivate role: %v", err)
+	}
+
+	got, err := holders.ActiveSuperUsers(t.Context(), tn.ID())
+	if err != nil {
+		t.Fatalf("ActiveSuperUsers: %v", err)
+	}
+	if len(got) != 1 || got[0] != super.ID() {
+		t.Fatalf("super users %v, want only %s", got, super.ID())
+	}
+}

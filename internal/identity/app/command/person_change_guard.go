@@ -64,12 +64,14 @@ func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.
 
 // guardPlan is what one guarded change decides with: the actor (zero for a change no
 // member decides), admit (refuses the person's active memberships before any lock; nil
-// admits any) and check (runs under each active tenant's lock, with the fresh actor and
-// the member as it is committed now).
+// admits any), check (runs under each active tenant's lock, with the fresh actor and
+// the member as it is committed now) and platform (no tenant lock at all: the change runs
+// in one platform-scope transaction, decided by admit alone).
 type guardPlan struct {
-	actor authority.Actor
-	admit func(active []*membership.Membership) error
-	check func(ctx context.Context, tenantID tenant.ID, actor authority.Actor, member authority.Member) error
+	actor    authority.Actor
+	admit    func(active []*membership.Membership) error
+	check    func(ctx context.Context, tenantID tenant.ID, actor authority.Actor, member authority.Member) error
+	platform bool
 }
 
 // Run applies change after guarding every tenant the person actively belongs
@@ -151,6 +153,19 @@ func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID ten
 	return g.run(ctx, personID, plan, func(ctx context.Context) error { return change(ctx, decided, personID) })
 }
 
+// RunStaffCredentialChange applies change to the sign-in of person personID, decided by
+// LeadKart staff through the platform surface (ADR 0078): admit decides on the person's
+// active memberships (whether the target is staff themself, a super user's only), and
+// change runs in ONE platform-scope transaction once the person row is held and the active
+// set re-read on it is the one admit decided on; otherwise the guard starts over and admit
+// decides again (re-review OOS-2: a target made staff since the read is never changed by a
+// non-super operator). No tenant authority lock: no company's member decides.
+func (g PersonChangeGuard) RunStaffCredentialChange(ctx context.Context, personID person.ID, admit func(active []*membership.Membership) error,
+	change func(ctx context.Context) error,
+) error {
+	return g.run(ctx, personID, guardPlan{admit: admit, platform: true}, change)
+}
+
 // admitOneCompany: the person's active membership is target (review ACR-I2: only ACTIVE
 // memberships count, as the design says; a past membership elsewhere does not make the
 // person another company's). Active elsewhere is [ErrNotAllowedCrossCompany]; active
@@ -209,7 +224,7 @@ func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan
 			return err
 		}
 	}
-	if len(active) == 0 {
+	if len(active) == 0 || plan.platform {
 		return g.w.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 			return g.lockVerifyAndChange(ctx, personID, active, change)
 		})

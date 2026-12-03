@@ -57,6 +57,35 @@ func TestFromDomainEvent_TenantRegistered_RoundTrip(t *testing.T) {
 	}
 }
 
+// Re-review RR-C1: the audit of a returning person's initial password names the company, the
+// membership and who issued it (no one: empty), never a password.
+func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
+	t.Parallel()
+	pid, tid, mid, by := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
+	got, err := integrationevents.FromDomainEvent(person.InitialPasswordIssuedEvent{
+		PersonID: person.ID(pid), TenantID: tid, MembershipID: mid, By: person.ID(by), At: fixedTime(),
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	v1, ok := got.(integrationevents.PersonInitialPasswordIssuedV1)
+	if !ok {
+		t.Fatalf("type: got %T", got)
+	}
+	if v1.PersonID.String() != pid || v1.TenantID != tid || v1.MembershipID != mid || v1.IssuedBy != by || !v1.OccurredAtUTC.Equal(fixedTime()) {
+		t.Fatalf("mapped %+v", v1)
+	}
+	if v1.Topic() != "identity.person_initial_password_issued.v1" {
+		t.Fatalf("topic: %q", v1.Topic())
+	}
+	anon, err := integrationevents.FromDomainEvent(person.InitialPasswordIssuedEvent{
+		PersonID: person.ID(pid), TenantID: tid, MembershipID: mid, At: fixedTime(),
+	})
+	if err != nil || anon.(integrationevents.PersonInitialPasswordIssuedV1).IssuedBy != "" {
+		t.Fatalf("without an issuer: %+v %v", anon, err)
+	}
+}
+
 func TestFromDomainEvent_MembershipCreated_TenantScoped(t *testing.T) {
 	t.Parallel()
 	mid := membership.ID(ids.NewV7().String())

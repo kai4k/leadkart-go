@@ -188,6 +188,15 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
+	case person.InitialPasswordIssuedEvent:
+		return PersonInitialPasswordIssuedV1{
+			PersonID:      mustParseUUID(e.PersonID.String()),
+			TenantID:      e.TenantID,
+			MembershipID:  e.MembershipID,
+			IssuedBy:      e.By.String(),
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
 	case person.EmailChangedEvent:
 		return PersonEmailChangedV1{
 			PersonID:           mustParseUUID(e.PersonID.String()),

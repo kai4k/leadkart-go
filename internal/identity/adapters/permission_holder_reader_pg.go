@@ -66,6 +66,30 @@ func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tena
 	return out, nil
 }
 
+// ActiveSuperUsers returns the active memberships of the tenant holding a live super-admin
+// role (the token's is_super_user), ordered by id. One read.
+func (r *PermissionHolderReader) ActiveSuperUsers(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("super users: tenant id: %w", err)
+	}
+	var out []membership.ID
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListActiveSuperUsers(ctx, pgconv.PgUUID(tid))
+		if qerr != nil {
+			return qerr
+		}
+		for _, id := range rows {
+			out = append(out, membership.ID(pgconv.UUIDFromPg(id).String()))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("super users: %w", err)
+	}
+	return out, nil
+}
+
 // ActiveMembershipsHoldingAny returns the active memberships of the tenant whose
 // roles grant at least one of permissions (or are super-admin roles).
 func (r *PermissionHolderReader) ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenant.ID, permissions []string) ([]membership.ID, error) {

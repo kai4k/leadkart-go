@@ -66,7 +66,7 @@ func NewEmailChangeRequestHandlers(guard PersonChangeGuard, uow pg.UnitOfWork, l
 	}
 	c := emailChangeCore{
 		w:     newAuthorityWriter("NewEmailChangeRequestHandlers", uow, lock, memberships, roles, persons, now),
-		guard: guard, staff: staffScope{memberships: memberships, uow: uow},
+		guard: guard, staff: staffScope{memberships: memberships, guard: guard},
 		store:    newCredentialStore(persons, families, requests),
 		requests: requests,
 	}
@@ -321,7 +321,7 @@ type StaffDecideEmailChangeRequestHandler struct{ c emailChangeCore }
 // Handle decides the request. The person row is locked before the request row, the one
 // lock order of every credential change (the company path and the edits take the person
 // first too), so a staff and a company action on one person cannot deadlock (review
-// ACR-M5).
+// ACR-M5); under that lock the staff rule is decided again (re-review OOS-2).
 func (h StaffDecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd DecideAsStaffCommand) error {
 	c := h.c
 	req, err := c.requests.GetByID(ctx, "", cmd.RequestID)
@@ -333,10 +333,7 @@ func (h StaffDecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd De
 	}
 	now := c.w.now()
 	by := emailchange.Decider{Person: cmd.Actor.OperatorPersonID()}
-	err = c.staff.tx(ctx, func(ctx context.Context) error {
-		if err := c.w.lockPerson(ctx, req.PersonID()); err != nil {
-			return err
-		}
+	err = c.staff.run(ctx, cmd.Actor, req.PersonID(), func(ctx context.Context) error {
 		return c.apply(ctx, "", cmd.RequestID, cmd.Approve, cmd.DecisionReason, by, cmd.Actor.OperatorPersonID(), now)
 	})
 	return translateRequestWrite("decide_email_change_request", err)

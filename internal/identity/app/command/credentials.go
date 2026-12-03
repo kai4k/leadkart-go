@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -139,16 +139,16 @@ func (s credentialStore) applyPassword(ctx context.Context, id person.ID, hash p
 // staffScope is a staff credential change (ADR 0078, the platform surface): decide lets
 // the policy decide on the operator and on whether the target is LeadKart staff themself
 // (an active member of the platform tenant), and answers the person's active memberships
-// (read with a connection of their own, never inside the transaction); tx then runs the
-// change in ONE platform-scope transaction (the person row, their families and any
-// company's request row).
+// (read with a connection of their own, before any transaction, so a refused operator spends
+// nothing); run then applies the change through the person change guard
+// ([PersonChangeGuard.RunStaffCredentialChange]): in ONE platform-scope transaction (the
+// person row, their families and any company's request row), once the person row is held
+// and the active memberships read through that transaction are the ones the staff rule
+// decided on; otherwise the rule decides again (re-review OOS-2), so a target made staff
+// since the first read is never changed by a non-super operator.
 type staffScope struct {
 	memberships membership.Repository
-	uow         pg.UnitOfWork
-}
-
-func (s staffScope) tx(ctx context.Context, fn func(ctx context.Context) error) error {
-	return s.uow.WithinTx(ctx, pg.TxScopePlatform, fn)
+	guard       PersonChangeGuard
 }
 
 func (s staffScope) decide(ctx context.Context, actor authority.Actor, id person.ID) ([]*membership.Membership, error) {
@@ -159,23 +159,44 @@ func (s staffScope) decide(ctx context.Context, actor authority.Actor, id person
 	if err != nil {
 		return nil, fmt.Errorf("credentials: list memberships: %w", err)
 	}
-	platform := actor.PlatformTenantID()
-	if platform.IsZero() {
-		platform = actor.TenantID()
-	}
 	var active []*membership.Membership
-	isStaff := false
 	for _, m := range all {
-		if m.Status() != membership.StatusActive {
-			continue
+		if m.Status() == membership.StatusActive {
+			active = append(active, m)
 		}
-		active = append(active, m)
-		isStaff = isStaff || m.TenantID() == platform
 	}
-	if err := actor.MayManageCredentialsAsStaff(id, isStaff); err != nil {
+	if err := staffRule(actor, id)(active); err != nil {
 		return nil, err
 	}
 	return active, nil
+}
+
+// run applies change to person id under the guard, the staff rule deciding again on the
+// active memberships the guard holds.
+func (s staffScope) run(ctx context.Context, actor authority.Actor, id person.ID, change func(ctx context.Context) error) error {
+	err := s.guard.RunStaffCredentialChange(ctx, id, staffRule(actor, id), change)
+	if errors.Is(err, person.ErrNotFound) {
+		return ErrPersonNotFound
+	}
+	return err
+}
+
+// staffRule is [authority.Actor.MayManageCredentialsAsStaff] on person id's active
+// memberships: one in the platform tenant makes the target LeadKart staff.
+func staffRule(actor authority.Actor, id person.ID) func(active []*membership.Membership) error {
+	platform := staffTenantOf(actor)
+	return func(active []*membership.Membership) error {
+		isStaff := slices.ContainsFunc(active, func(m *membership.Membership) bool { return m.TenantID() == platform })
+		return actor.MayManageCredentialsAsStaff(id, isStaff)
+	}
+}
+
+// staffTenantOf is LeadKart's own tenant as the actor knows it.
+func staffTenantOf(actor authority.Actor) tenant.ID {
+	if platform := actor.PlatformTenantID(); !platform.IsZero() {
+		return platform
+	}
+	return actor.TenantID()
 }
 
 // ----- Temporary password ------------------------------------------------------

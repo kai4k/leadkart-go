@@ -29,10 +29,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/slug"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -171,9 +174,9 @@ func runEmailChangeNotices(t *testing.T, f e2eFixture) *identityStream {
 	log := silentLogger()
 	create := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(f.Pool, tx), time.Now,
 		func() notification.ID { return notification.ID(uuid.NewString()) })
+	holders := identityadapters.NewPermissionHolderReader(f.Pool, tx)
 	sub := notificationssubscribers.NewEmailChangeSubscriber(create, bridges.EmailChangeApprovers{
-		Holders: identityadapters.NewPermissionHolderReader(f.Pool, tx),
-		Tenants: identityadapters.NewTenantRepository(f.Pool, tx),
+		Holders: holders, Tenants: identityadapters.NewTenantRepository(f.Pool, tx), SuperUsers: holders,
 	}, log)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
@@ -294,6 +297,7 @@ func TestE2E_AccountRecovery_ForeignScopeAndPlatformRoutesAreRefused(t *testing.
 		body         any
 	}{
 		{http.MethodGet, "/api/v1/platform/email-change-requests", nil},
+		{http.MethodGet, "/api/v1/platform/email-change-requests/" + req.ID, nil},
 		{http.MethodPost, "/api/v1/platform/email-change-requests/" + req.ID + "/approve", nil},
 		{http.MethodPost, "/api/v1/platform/email-change-requests/" + req.ID + "/deny", ports.DenyEmailChangeRequestRequest{DecisionReason: "no"}},
 		{http.MethodPost, "/api/v1/platform/persons/" + w.exec.personID + "/password-resets", nil},
@@ -454,6 +458,70 @@ func TestE2E_AccountRecovery_StaffDecisions(t *testing.T) {
 	if state, _ := f.storedRequest(t, staffReq.ID); state != "pending" {
 		t.Fatalf("the staff member's request after the refusal: %s, want pending", state)
 	}
+}
+
+// Re-review RR-M3, RR-M2 and RR-M5: a request staff decide travels command -> outbox ->
+// forwarder -> router -> subscriber to the platform tenant's holders of platform.users.manage;
+// in the platform tenant only a super user decides, so only super users are told. A staff
+// member reads one request the way the queue lists it.
+func TestE2E_AccountRecovery_StaffAreToldOnlyOfTheRequestsTheyMayDecide(t *testing.T) {
+	f := newE2EFixture(t)
+	runEmailChangeNotices(t, f)
+	p := permission.IdentityPermissions
+	plat := f.registerPlatformTenant(t)
+	super := f.addSeededRoleMember(t, plat, "super", seededRole{name: "Support Super", level: 1, superAdmin: true,
+		perms: []string{p.Notifications.Inbox.Read}})
+	desk := f.addSeededRoleMember(t, plat, "desk", seededRole{name: "Support Desk", level: role.HierarchyLevelAdmin,
+		perms: []string{p.Platform.UsersView, p.Platform.UsersManage, p.Notifications.Inbox.Read}})
+	staffer := f.addSeededRoleMember(t, plat, "staffer", seededRole{name: "Support Agent", level: role.HierarchyLevelDefault,
+		perms: []string{p.Notifications.Inbox.Read}})
+	superTok := f.loginToken(t, super.email, super.password)
+	deskTok := f.loginToken(t, desk.email, desk.password)
+	stafferTok := f.loginToken(t, staffer.email, staffer.password)
+	company := f.registerAndLogin(t, "acrnotice")
+
+	// A company owner's request (staff decide it): every holder of platform.users.manage.
+	ownerReq := f.askEmailChange(t, company.AccessToken, freshAddress("owner"))
+	// A staff member's request (their company's: the platform tenant's) and the platform
+	// owner's (staff's): in the platform tenant, only the super users.
+	stafferReq := f.askEmailChange(t, stafferTok, freshAddress("staffer"))
+	platOwnerReq := f.askEmailChange(t, plat.AccessToken, freshAddress("platowner"))
+	if ownerReq.Approver != "platform" || stafferReq.Approver != "company" || platOwnerReq.Approver != "platform" {
+		t.Fatalf("approvers %s, %s, %s; want platform, company, platform", ownerReq.Approver, stafferReq.Approver, platOwnerReq.Approver)
+	}
+	asked := func(tok string) []string {
+		links := []string{}
+		for _, n := range noticesOf(t, f, tok, "approval_requested") {
+			links = append(links, n.DeepLink)
+		}
+		slices.Sort(links)
+		return links
+	}
+	staffLink := func(id string) string { return "/operator/email-change-requests/" + id }
+	want := []string{staffLink(ownerReq.ID), "/approvals/queue/email-changes/" + stafferReq.ID, staffLink(platOwnerReq.ID)}
+	slices.Sort(want)
+	waitFor(t, "the super user is asked of all three", func() bool { return len(asked(superTok)) == len(want) })
+	if got := asked(superTok); !slices.Equal(got, want) {
+		t.Fatalf("the super user's notices %v, want %v", got, want)
+	}
+	if got := asked(deskTok); !slices.Equal(got, []string{staffLink(ownerReq.ID)}) {
+		t.Fatalf("the support desk's notices %v, want only the company owner's request", got)
+	}
+	if n := len(asked(plat.AccessToken)) + len(asked(stafferTok)); n != 0 {
+		t.Fatalf("%d notices to platform members who may not decide", n)
+	}
+
+	// The staff single read: the desk reads the request the notice links to.
+	one := "/api/v1/platform/email-change-requests/"
+	r := f.authedJSON(t, http.MethodGet, one+ownerReq.ID, deskTok, nil)
+	f.wantStatus(t, "the staff read one request", r, http.StatusOK)
+	if got := decodeInto[ports.EmailChangeRequestDto](t, r.body); got.ID != ownerReq.ID || got.State != "pending" || got.NewEmail != ownerReq.NewEmail {
+		t.Fatalf("the staff read %+v, want %+v", got, ownerReq)
+	}
+	f.wantForbidden(t, "an unknown request", f.authedJSON(t, http.MethodGet, one+ids.NewV7().String(), deskTok, nil),
+		http.StatusNotFound, ports.ErrCodeEmailChangeRequestNotFound)
+	f.wantForbidden(t, "a malformed id", f.authedJSON(t, http.MethodGet, one+"not-a-uuid", deskTok, nil),
+		http.StatusBadRequest, ports.ErrCodeInvalidEmailChangeRequestID)
 }
 
 func TestE2E_AccountRecovery_AnAddressTakenBeforeTheApprovalKeepsTheRequestPending(t *testing.T) {
@@ -624,12 +692,133 @@ func TestE2E_AccountRecovery_HomeCountsTheDecidableRequests(t *testing.T) {
 		t.Fatalf("a Manager-tier holder of users.update counts %d email changes, want none", a.Count)
 	}
 
-	// The operator's platform stats count the requests only staff decide (the owner's), not the
-	// company's.
-	f.askEmailChange(t, w.owner.AccessToken, freshAddress("ownerstat"))
-	r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/stats", f.mintPlatformToken(t, ""), nil)
-	f.wantStatus(t, "platform stats", r, http.StatusOK)
-	if got := decodeInto[ports.PlatformStatsResponse](t, r.body).EmailChangeRequestsPending; got != 1 {
-		t.Fatalf("email_change_requests_pending = %d, want 1", got)
+	// The operator's platform stats count exactly what the staff queue shows by default, every
+	// pending request a staff member may decide (re-review RR-M1): the owner's (approver
+	// platform), the executive's (the company's), and a company request whose requester has
+	// since become an owner (only staff decide it now).
+	promoted := f.askEmailChange(t, w.exec2Tok, freshAddress("promoted"))
+	f.assignRole(t, w.owner.AccessToken, w.exec2.membershipID, f.roleIDByName(t, w.owner.AccessToken, role.SystemRoles.Tenant.CompanyOwner))
+	own := f.askEmailChange(t, w.owner.AccessToken, freshAddress("ownerstat"))
+	op := f.mintPlatformToken(t, "")
+	queue := f.authedJSON(t, http.MethodGet, "/api/v1/platform/email-change-requests", op, nil)
+	f.wantStatus(t, "the staff queue", queue, http.StatusOK)
+	listed := []string{}
+	for _, q := range decodeInto[ports.ListEmailChangeRequestsResponse](t, queue.body).Requests {
+		listed = append(listed, q.ID)
 	}
+	for _, id := range []string{req.ID, promoted.ID, own.ID} {
+		if !slices.Contains(listed, id) {
+			t.Fatalf("the staff queue %v lacks pending request %s", listed, id)
+		}
+	}
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/stats", op, nil)
+	f.wantStatus(t, "platform stats", r, http.StatusOK)
+	if got := decodeInto[ports.PlatformStatsResponse](t, r.body).EmailChangeRequestsPending; got != len(listed) || got != 3 {
+		t.Fatalf("email_change_requests_pending = %d, want the staff queue's %d (3)", got, len(listed))
+	}
+}
+
+// wantSignInRefused asserts the generic 401 for a sign-in with password.
+func (f e2eFixture) wantSignInRefused(t *testing.T, what, addr, password string) {
+	t.Helper()
+	f.wantForbidden(t, what, f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: addr, Password: password, DeviceLabel: "e2e"}),
+		http.StatusUnauthorized, ports.ErrCodeInvalidCredentials)
+}
+
+// wantMustChange asserts that password signs in and must be changed.
+func (f e2eFixture) wantMustChange(t *testing.T, what, addr, password string) {
+	t.Helper()
+	if !f.rawLogin(t, addr, password).MustChangePassword {
+		t.Fatalf("%s signs in without must_change_password", what)
+	}
+}
+
+// Re-review RR-C1 (ACR-C2's cause), OOS-1 and RR-M4: a returning person's credential is the
+// joining company's, whatever they held before. Company B's admin resets P, signs in as P
+// with the temporary password and sets a password of their own choosing, then deactivates P;
+// company C adds P with an initial password. B's password and the voided temporary one are
+// refused alike (the generic 401, never the 403 temporary_password_expired that told the
+// ex-admin the person was back); C's initial password signs in and must be changed. The same
+// for an initial password never used, and for a company registered with P as its owner.
+func TestE2E_AccountRecovery_AReturningPersonSignsInOnlyWithTheJoiningCompanysPassword(t *testing.T) {
+	f := newE2EFixture(t)
+	b := f.registerAndLogin(t, "acrleave")
+	c := f.registerAndLogin(t, "acrjoin")
+	deactivate := func(m createdMember) {
+		t.Helper()
+		f.wantStatus(t, "B deactivates the member", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", b.AccessToken,
+			ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	}
+	join := func(m createdMember, initial string) {
+		t.Helper()
+		f.wantStatus(t, "C adds the person", f.authedJSON(t, http.MethodPost, "/api/v1/users", c.AccessToken,
+			ports.CreateUserRequest{Email: m.email, Password: initial, FirstName: "Returning", LastName: "Member"}), http.StatusCreated)
+	}
+	passwordOf := func(kind string) string { return kind + "-Pass-2026!" + ids.NewV7().String()[24:] }
+
+	// The full ACR-C2 scenario: a reset redeemed by the admin, then a password the admin chose.
+	p := f.createMember(t, b, "redeemed")
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/password-resets", b.AccessToken, nil)
+	f.wantStatus(t, "B resets P", r, http.StatusCreated)
+	temp := decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword
+	f.wantMustChange(t, "the temporary password", p.email, temp)
+	adminChosen := passwordOf("Admin-Chosen")
+	f.wantStatus(t, "B's admin completes the forced change", f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password",
+		f.rawLogin(t, p.email, temp).AccessToken, ports.ChangePasswordRequest{CurrentPassword: temp, NewPassword: adminChosen}), http.StatusNoContent)
+	if f.rawLogin(t, p.email, adminChosen).MustChangePassword {
+		t.Fatal("the admin-chosen password is an ordinary one before the person leaves")
+	}
+	deactivate(p)
+	initial := passwordOf("Joining")
+	join(p, initial)
+	f.wantSignInRefused(t, "B's admin-chosen password at C", p.email, adminChosen)
+	f.wantSignInRefused(t, "the voided temporary password at C", p.email, temp)
+	f.wantMustChange(t, "C's initial password", p.email, initial)
+
+	// An initial password B's admin typed and the member never used.
+	q := f.createMember(t, b, "unused")
+	deactivate(q)
+	unusedInitial := passwordOf("Joining")
+	join(q, unusedInitial)
+	f.wantSignInRefused(t, "B's never-used initial password at C", q.email, q.password)
+	f.wantMustChange(t, "C's initial password", q.email, unusedInitial)
+
+	// A company registered with a returning person as its owner (OOS-1).
+	o := f.createMember(t, b, "founder")
+	deactivate(o)
+	slugVO, err := slug.New("acrfounded-" + ids.NewV7().String()[28:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := email.New(o.email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onboarding := passwordOf("Onboarding")
+	if _, err := f.app.Commands.RegisterTenant.Handle(t.Context(), command.RegisterTenantCommand{
+		Slug: slugVO, LegalName: "Founded Pharma Pvt Ltd", DisplayName: "Founded",
+		AdminEmail: addr, AdminPassword: onboarding, AdminFirstName: "Founding", AdminLastName: "Owner",
+	}); err != nil {
+		t.Fatalf("register a company owned by a returning person: %v", err)
+	}
+	f.wantSignInRefused(t, "B's initial password at the new company", o.email, o.password)
+	f.wantMustChange(t, "the onboarding password", o.email, onboarding)
+}
+
+// Re-review RR-M5: a temporary password past its lifetime (24 h by default) answers 403
+// temporary_password_expired over HTTP, so the mapping cannot regress to 401 or 500 unnoticed.
+func TestE2E_AccountRecovery_AnExpiredTemporaryPasswordIsRefusedWith403(t *testing.T) {
+	clock := newGraceClock()
+	f := newE2EFixtureAt(t, clock.now)
+	owner := f.registerAndLogin(t, "acrexpiry")
+	m := f.createMember(t, owner, "expiring")
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/password-resets", owner.AccessToken, nil)
+	f.wantStatus(t, "reset", r, http.StatusCreated)
+	temp := decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword
+	clock.advance(25 * time.Hour)
+	expired := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: temp, DeviceLabel: "e2e"})
+	if expired.status != http.StatusForbidden || decodeErrorCode(t, expired.body) != ports.ErrCodeTemporaryPasswordExpired {
+		t.Fatalf("an expired temporary password: %d %s, want 403 temporary_password_expired", expired.status, expired.body)
+	}
+	f.wantSignInRefused(t, "a wrong password past the lifetime", m.email, "Wrong-Pass-2026!not-it")
 }

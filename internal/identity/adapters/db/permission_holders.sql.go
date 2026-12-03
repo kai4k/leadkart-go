@@ -152,3 +152,42 @@ func (q *Queries) ListActiveMembershipsHoldingAnyPermission(ctx context.Context,
 	}
 	return items, nil
 }
+
+const listActiveSuperUsers = `-- name: ListActiveSuperUsers :many
+SELECT DISTINCT m.id
+FROM   identity.tenant_memberships m
+JOIN   identity.role_assignments ra
+    ON ra.membership_id = m.id
+   AND ra.tenant_id     = m.tenant_id
+JOIN   identity.roles r
+    ON r.id        = ra.role_id
+   AND r.tenant_id = ra.tenant_id
+   AND r.is_active
+   AND r.is_super_admin
+WHERE  m.tenant_id = $1
+AND    m.status    = 'active'
+ORDER  BY m.id
+`
+
+// The active members of the tenant who hold a live super-admin role: the token's is_super_user
+// (permissions.Resolver.ResolveAuth). In LeadKart's own tenant only they decide a staff member's
+// sign-in, so the email-change notices go to them (ADR 0078, re-review RR-M3).
+func (q *Queries) ListActiveSuperUsers(ctx context.Context, tenantID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listActiveSuperUsers, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

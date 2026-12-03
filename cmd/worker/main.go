@@ -453,9 +453,11 @@ func run(ctx context.Context, stdout *os.File) error {
 	}, logger)
 	// Sign-in email notices (ADR 0078): the member whose email changed or whose request was denied;
 	// a new request to everyone who may decide it (the company's administrators above the
-	// requester, or LeadKart staff), resolved through Identity reads bound here.
+	// requester, or LeadKart staff; in LeadKart's own tenant only its super users), resolved
+	// through Identity reads bound here.
+	emailChangeHolders := adapters.NewPermissionHolderReader(pool, tx)
 	notificationsEmailChangeSub := notificationssubscribers.NewEmailChangeSubscriber(notificationsCreate, bridges.EmailChangeApprovers{
-		Holders: adapters.NewPermissionHolderReader(pool, tx), Tenants: adapters.NewTenantRepository(pool, tx),
+		Holders: emailChangeHolders, Tenants: adapters.NewTenantRepository(pool, tx), SuperUsers: emailChangeHolders,
 	}, logger)
 	// Receivable alerts (invoice due soon, overdue, a bounced cheque) go to accounts and to the
 	// member who owns the customer lead: an Identity read and a CRM read, both bound here.

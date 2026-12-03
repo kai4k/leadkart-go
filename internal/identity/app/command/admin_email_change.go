@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -106,16 +105,16 @@ type ChangePersonEmailHandler struct {
 }
 
 // NewChangePersonEmailHandler wires the handler. `now` nil → time.Now.
-func NewChangePersonEmailHandler(memberships membership.Repository, persons person.Repository, families refreshtoken.Repository,
-	requests emailchange.Repository, uow pg.UnitOfWork, now func() time.Time,
+func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, families refreshtoken.Repository,
+	requests emailchange.Repository, now func() time.Time,
 ) ChangePersonEmailHandler {
-	if memberships == nil || persons == nil || families == nil || requests == nil || uow == nil {
-		panic("command: NewChangePersonEmailHandler memberships, persons, families, requests and uow required")
+	if memberships == nil || persons == nil || families == nil || requests == nil {
+		panic("command: NewChangePersonEmailHandler memberships, persons, families and requests required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ChangePersonEmailHandler{staff: staffScope{memberships: memberships, uow: uow},
+	return ChangePersonEmailHandler{staff: staffScope{memberships: memberships, guard: guard},
 		store: newCredentialStore(persons, families, requests), now: now}
 }
 
@@ -147,7 +146,7 @@ func (h ChangePersonEmailHandler) Handle(ctx context.Context, cmd ChangePersonEm
 		how.NotifyTenantID, how.NotifyMembershipID = first.TenantID().String(), first.ID().String()
 	}
 	now := h.now()
-	err = h.staff.tx(ctx, func(ctx context.Context) error {
+	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
 		if err := h.store.applyEmail(ctx, cmd.PersonID, cmd.Email, how, now); err != nil {
 			return err
 		}

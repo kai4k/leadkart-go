@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -50,10 +49,7 @@ func (t temporaryPasswords) spend(actor authority.Actor) error {
 
 // expiresAt is the end of a temporary password issued at now.
 func (t temporaryPasswords) expiresAt(now time.Time) time.Time {
-	if t.ttl <= 0 {
-		return now.Add(DefaultTemporaryPasswordTTL)
-	}
-	return now.Add(t.ttl)
+	return temporaryPasswordExpiry(t.ttl, now)
 }
 
 // policy is the tenant's effective password policy (the default when the row is gone).
@@ -179,16 +175,16 @@ type PlatformResetPasswordHandler struct {
 }
 
 // NewPlatformResetPasswordHandler wires the handler. `now` nil → time.Now.
-func NewPlatformResetPasswordHandler(memberships membership.Repository, persons person.Repository, families refreshtoken.Repository,
-	tenants tenant.Repository, uow pg.UnitOfWork, now func() time.Time,
+func NewPlatformResetPasswordHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, families refreshtoken.Repository,
+	tenants tenant.Repository, now func() time.Time,
 ) PlatformResetPasswordHandler {
-	if memberships == nil || persons == nil || families == nil || tenants == nil || uow == nil {
-		panic("command: NewPlatformResetPasswordHandler memberships, persons, families, tenants and uow required")
+	if memberships == nil || persons == nil || families == nil || tenants == nil {
+		panic("command: NewPlatformResetPasswordHandler memberships, persons, families and tenants required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return PlatformResetPasswordHandler{staff: staffScope{memberships: memberships, uow: uow},
+	return PlatformResetPasswordHandler{staff: staffScope{memberships: memberships, guard: guard},
 		store: newCredentialStore(persons, families, nil), temp: temporaryPasswords{tenants: tenants}, now: now}
 }
 
@@ -242,7 +238,7 @@ func (h PlatformResetPasswordHandler) Handle(ctx context.Context, cmd PlatformRe
 		return "", err
 	}
 	now := h.now()
-	err = h.staff.tx(ctx, func(ctx context.Context) error {
+	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
 		return h.store.applyPassword(ctx, cmd.PersonID, hash, cmd.Actor.OperatorPersonID(), h.temp.expiresAt(now), now)
 	})
 	if err != nil {

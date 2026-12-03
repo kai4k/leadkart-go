@@ -60,7 +60,7 @@ func (h *EmailChangeSubscriber) HandleRequested(ctx context.Context, evt *identi
 	var err error
 	if evt.Approver == emailChangeApproverPlatform {
 		link, kind = emailChangeDeepLinkStaff, SourceStaffEmailChangeRequested
-		inbox, to, err = h.approvers.StaffEmailChangeApprovers(ctx)
+		inbox, to, err = h.approvers.StaffEmailChangeApprovers(ctx, inbox, membership.ID(evt.RequesterMembershipID.String()))
 	} else {
 		to, err = h.approvers.CompanyEmailChangeApprovers(ctx, inbox, membership.ID(evt.RequesterMembershipID.String()), evt.RequesterRank)
 	}

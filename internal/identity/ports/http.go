@@ -258,14 +258,17 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("POST /api/v1/platform/persons/{personId}/lift-global-suspension",
 			platform(p.Platform.UsersManage)(notSelfPerson(handleLiftPersonGlobalSuspension(log, a))))
 		// ADR 0078: LeadKart staff reset a person's password or change their sign-in email (a
-		// company owner, a super-admin member, a person in more than one company), and decide the
-		// email-change requests that are staff's.
+		// company owner, a super-admin member, a person active in more than one company, a
+		// member of the platform tenant: whoever no company alone may change), and read and
+		// decide the email-change requests that are staff's.
 		mux.Handle("POST /api/v1/platform/persons/{personId}/password-resets",
 			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformResetPersonPassword(log, a))))
 		mux.Handle("PUT /api/v1/platform/persons/{personId}/email",
 			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformChangePersonEmail(log, a))))
 		mux.Handle("GET /api/v1/platform/email-change-requests",
 			platform(p.Platform.UsersManage)(handlePlatformListEmailChangeRequests(log, a)))
+		mux.Handle("GET /api/v1/platform/email-change-requests/{requestId}",
+			platform(p.Platform.UsersManage)(handlePlatformGetEmailChangeRequest(log, a)))
 		mux.Handle("POST /api/v1/platform/email-change-requests/{requestId}/approve",
 			platform(p.Platform.UsersManage)(handlePlatformDecideEmailChangeRequest(log, a, true)))
 		mux.Handle("POST /api/v1/platform/email-change-requests/{requestId}/deny",

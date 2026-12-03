@@ -17,9 +17,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -171,7 +173,7 @@ func (w *credWorld) resetter() command.AdminResetPasswordHandler {
 }
 
 func (w *credWorld) staffResetter() command.PlatformResetPasswordHandler {
-	return command.NewPlatformResetPasswordHandler(w.members, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), fakeUoW{}, awClock)
+	return command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), awClock)
 }
 
 func (w *credWorld) emailEditor() command.ChangeUserEmailHandler {
@@ -179,7 +181,7 @@ func (w *credWorld) emailEditor() command.ChangeUserEmailHandler {
 }
 
 func (w *credWorld) staffEmailEditor() command.ChangePersonEmailHandler {
-	return command.NewChangePersonEmailHandler(w.members, w.personsRepo(), w.families, w.requestsRepo(), fakeUoW{}, awClock)
+	return command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), w.families, w.requestsRepo(), awClock)
 }
 
 func (w *credWorld) workflow() command.EmailChangeRequestHandlers {
@@ -463,6 +465,89 @@ func TestPlatformResetPassword_StaffResetsAnyoneButStaffOnlyBySuperUsers(t *test
 	if _, err := h.WithAttemptLimiter(limiter).WithArgonGate(saturatedGate(t)).Handle(t.Context(),
 		command.PlatformResetPasswordCommand{PersonID: staffer.PersonID(), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) || len(limiter.keys) != 0 {
 		t.Fatalf("a refused staff reset: %v, %d attempts spent", err, len(limiter.keys))
+	}
+}
+
+// becomesStaff is a membership store whose person becomes LeadKart staff (an active member of
+// the platform tenant) once `after` cross-tenant lists have been read: the staff rule's first
+// read and the guard's own read, before the person lock, see none; the read through the
+// change's transaction, under the person lock, and every read after it see it.
+type becomesStaff struct {
+	*membershiptest.FakeRepository
+	platform tenant.ID
+	after    int
+	reads    *int
+}
+
+func newBecomesStaff(inner *membershiptest.FakeRepository, platform tenant.ID) becomesStaff {
+	return becomesStaff{FakeRepository: inner, platform: platform, after: 2, reads: new(int)}
+}
+
+func (s becomesStaff) ListAllForPerson(ctx context.Context, id person.ID) ([]*membership.Membership, error) {
+	all, err := s.FakeRepository.ListAllForPerson(ctx, id)
+	staff := *s.reads >= s.after
+	*s.reads++
+	if err != nil || !staff {
+		return all, err
+	}
+	m, err := membership.New(membership.ID(awID(9050)), id, s.platform, membership.ID(""), awClock())
+	return append(all, m), err
+}
+
+func (s becomesStaff) ListActiveRefsForPersonInTx(ctx context.Context, id person.ID) ([]membership.ActiveRef, error) {
+	refs, err := s.FakeRepository.ListActiveRefsForPersonInTx(ctx, id)
+	if *s.reads >= s.after {
+		refs = append(refs, membership.ActiveRef{ID: membership.ID(awID(9050)), TenantID: s.platform})
+	}
+	return refs, err
+}
+
+// Re-review OOS-2: whether the target is LeadKart staff (a super user's only) is decided again
+// once the person row is held: the person change guard re-reads the active memberships
+// through the change's transaction and, when the target became staff since the rule decided,
+// the rule decides again; a non-super operator is refused and nothing changes.
+func TestStaffCredentialChanges_DecideTheTargetIsStaffUnderThePersonLock(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	exec := w.member(t, w.exec)
+	before := personFor(t, w.persons, exec.PersonID())
+	id, err := w.workflow().Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
+		NewEmail: mustAddr(t, "asked@example.com"), Reason: "reason", Actor: credActor(t, exec, authority.RankUser)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform := tenant.ID(awID(9000))
+	guardOver := func(m becomesStaff) command.PersonChangeGuard {
+		return command.NewPersonChangeGuard(fakeUoW{}, w.lock, m, w.roles, w.personsRepo(), awClock)
+	}
+	op := staffActor(t, false, person.ID(awID(9002)))
+
+	resetStore := newBecomesStaff(w.members, platform)
+	reset := command.NewPlatformResetPasswordHandler(guardOver(resetStore), resetStore, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), awClock)
+	if _, err := reset.Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: exec.PersonID(), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
+		t.Fatalf("reset: %v, want ErrInsufficientRank", err)
+	}
+	editStore := newBecomesStaff(w.members, platform)
+	edit := command.NewChangePersonEmailHandler(guardOver(editStore), editStore, w.personsRepo(), w.families, w.requestsRepo(), awClock)
+	if err := edit.Handle(t.Context(), command.ChangePersonEmailCommand{PersonID: exec.PersonID(), Email: mustAddr(t, "edited@example.com"), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
+		t.Fatalf("edit: %v, want ErrInsufficientRank", err)
+	}
+	decideStore := newBecomesStaff(w.members, platform)
+	decide := command.NewEmailChangeRequestHandlers(guardOver(decideStore), fakeUoW{}, w.lock, decideStore, w.roles, w.personsRepo(), w.families, w.requestsRepo(), awClock,
+		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }).DecideAsStaff
+	if err := decide.Handle(t.Context(), command.DecideAsStaffCommand{RequestID: id, Approve: true, Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
+		t.Fatalf("decide: %v, want ErrInsufficientRank", err)
+	}
+	got := w.got(t, exec.PersonID())
+	if got.PasswordHash() != before.PasswordHash() || got.MustChangePassword() || got.Email().String() != before.Email().String() {
+		t.Fatal("a refused staff change changed the person")
+	}
+	if r, _ := w.requests.GetByID(t.Context(), awTenant, id); r.State() != emailchange.StatePending {
+		t.Fatalf("the request after a refused decision: %s", r.State())
+	}
+	// A super user still acts on staff.
+	if _, err := reset.Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: exec.PersonID(), Actor: staffActor(t, true, person.ID(awID(9005)))}); err != nil {
+		t.Fatalf("super user: %v", err)
 	}
 }
 
@@ -827,27 +912,149 @@ func TestDeactivateUser_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *t
 	}
 }
 
-// A person joining a company never brings another company's temporary password (review
-// ACR-C2): a pending one ends when the membership is created.
-func TestCreateUser_ExistingPersonsPendingTemporaryPasswordEnds(t *testing.T) {
-	t.Parallel()
-	addr := mustAddr(t, "returning@example.test")
-	existing := newPersonWithEmail(t, addr.String(), "Returning", "Member")
-	if err := existing.ResetPasswordByAdmin(existing.PasswordHash(), person.ID(awID(7001)), testNow.Add(time.Hour), testNow.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	existing.PullEvents()
-	persons := seedPersonRepo(t, existing)
-	h := newCreateUserHandlerT(fakeUoW{}, persons, newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	if _, err := h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t), TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"),
-		Email: addr, Password: "Tr0ub4dor&3-strong", FirstName: "Returning", LastName: "Member"}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := persons.GetByID(t.Context(), existing.ID())
+// joiningAdmin is a super user acting with a known person behind the call.
+func joiningAdmin(t *testing.T) authority.Actor {
+	t.Helper()
+	r := authority.RankOwner.Int()
+	a, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9999)), TenantID: tenant.ID(awID(9998)), Rank: &r,
+		IsSuperUser: true, MayManageRoles: true, OperatorPersonID: person.ID(awID(9997))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.TemporaryPasswordExpired(testNow) {
-		t.Fatal("another company's temporary password still signs in after the person joined")
+	return a
+}
+
+// wantInitialPassword asserts the person's credential is now plain's hash, issued by the
+// joining company as a must-change temporary password living ttl, with every family ended.
+func wantInitialPassword(t *testing.T, got *person.Person, before person.SecurityStamp, plain string, ttl time.Duration,
+	families *refreshtokentest.FakeRepository, fam refreshtoken.FamilyID, tenantID tenant.ID, membershipID membership.ID, by person.ID,
+) {
+	t.Helper()
+	if err := argon2.Verify(plain, got.PasswordHash().String()); err != nil {
+		t.Fatalf("the joining company's initial password does not sign in: %v", err)
+	}
+	if !got.MustChangePassword() || !got.TemporaryPasswordExpiresAt().Equal(testNow.Add(ttl)) {
+		t.Fatalf("must change %v, expires %v, want true and now + %v", got.MustChangePassword(), got.TemporaryPasswordExpiresAt(), ttl)
+	}
+	if got.SecurityStamp().Equal(before) {
+		t.Fatal("the security stamp did not rotate")
+	}
+	if f, _ := families.GetByID(t.Context(), fam); f == nil || !f.IsRevoked() || f.RevokeReason() != "joined_company" {
+		t.Fatalf("the person's refresh family: revoked %v (%s), want revoked joined_company", f != nil && f.IsRevoked(), revokeReasonOf(f))
+	}
+	var issued bool
+	for _, e := range got.PullEvents() {
+		if ev, ok := e.(person.InitialPasswordIssuedEvent); ok {
+			issued = ev.TenantID == tenantID.String() && ev.MembershipID == membershipID.String() && ev.By == by
+		}
+	}
+	if !issued {
+		t.Fatal("no InitialPasswordIssuedEvent naming the company, the membership and the issuer")
+	}
+}
+
+// Re-review RR-C1: a person reused by POST /users does not keep the credential last set under
+// another company's authority. Their own password (here one an ex-admin chose for them at a
+// forced change) and an unused initial password stop signing in; the new admin's initial
+// password replaces them, must be changed, lives the temporary-password lifetime; the stamp
+// rotates and every session ends.
+func TestCreateUser_ReturningPersonsCredentialIsTheJoiningCompanys(t *testing.T) {
+	t.Parallel()
+	const initial = "Tr0ub4dor&3-strong"
+	for name, prior := range map[string]func(t *testing.T, p *person.Person){
+		"a password they changed to (known to the previous admin)": func(t *testing.T, p *person.Person) {
+			if err := p.ResetPasswordByAdmin(p.PasswordHash(), person.ID(awID(7001)), testNow.Add(-time.Hour), testNow.Add(-2*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.ChangePassword(p.PasswordHash(), testNow.Add(-90*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"an initial password never used":          func(*testing.T, *person.Person) {},
+		"another company's pending temporary one": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			addr := mustAddr(t, "returning@example.test")
+			existing := newPersonWithEmail(t, addr.String(), "Returning", "Member")
+			switch {
+			case prior != nil:
+				prior(t, existing)
+			default:
+				if err := existing.ResetPasswordByAdmin(existing.PasswordHash(), person.ID(awID(7001)), testNow.Add(time.Hour), testNow.Add(-time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			existing.PullEvents()
+			before := existing.SecurityStamp()
+			persons := seedPersonRepo(t, existing)
+			families := refreshtokentest.NewFakeRepository()
+			fam := seedActiveFamily(t, families, existing.ID())
+			h := newCreateUserHandlerT(fakeUoW{}, persons, newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID).
+				WithJoiningCredentials(families, 2*time.Hour)
+			tid := tenant.ID("11111111-1111-1111-1111-111111111111")
+			res, err := h.Handle(t.Context(), command.CreateUserCommand{Actor: joiningAdmin(t), TenantID: tid,
+				Email: addr, Password: initial, FirstName: "Returning", LastName: "Member"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := persons.GetByID(t.Context(), existing.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantInitialPassword(t, got, before, initial, 2*time.Hour, families, fam, tid, res.MembershipID, person.ID(awID(9997)))
+		})
+	}
+}
+
+// The returning-person step fails closed: without the refresh families wired, nobody is
+// attached (a session of the old credential would outlive it).
+func TestCreateUser_ReturningPersonNeedsTheFamiliesWired(t *testing.T) {
+	t.Parallel()
+	addr := mustAddr(t, "returning@example.test")
+	persons := seedPersonRepo(t, newPersonWithEmail(t, addr.String(), "Returning", "Member"))
+	members := newFakeMembershipRepo()
+	h := newCreateUserHandlerT(fakeUoW{}, persons, members, defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
+	if _, err := h.Handle(t.Context(), command.CreateUserCommand{Actor: joiningAdmin(t), TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"),
+		Email: addr, Password: "Tr0ub4dor&3-strong", FirstName: "Returning", LastName: "Member"}); err == nil {
+		t.Fatal("a returning person was attached without their sessions being ended")
+	}
+}
+
+// Re-review OOS-1: registering a company whose owner is an existing person (active nowhere)
+// replaces their credential with the onboarding password the same way.
+func TestRegisterTenant_ReturningOwnersCredentialIsTheNewCompanys(t *testing.T) {
+	t.Parallel()
+	deps := b2NewRegisterDeps()
+	cmd := b2RegisterCmd(t)
+	existing := b2PrebuiltPerson(t, cmd.AdminEmail, person.ID(awID(7101)))
+	if err := existing.ChangePassword(existing.PasswordHash(), testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	existing.PullEvents()
+	before := existing.SecurityStamp()
+	if err := deps.persons.Add(t.Context(), existing); err != nil {
+		t.Fatal(err)
+	}
+	families := refreshtokentest.NewFakeRepository()
+	fam := seedActiveFamily(t, families, existing.ID())
+	out, err := b2NewRegisterHandler(deps).WithJoiningCredentials(families, 3*time.Hour).Handle(t.Context(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := deps.persons.GetByID(t.Context(), existing.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantInitialPassword(t, got, before, cmd.AdminPassword, 3*time.Hour, families, fam, out.TenantID, out.MembershipID, "")
+
+	// Fail closed without the families.
+	deps2 := b2NewRegisterDeps()
+	cmd2 := b2RegisterCmd(t)
+	if err := deps2.persons.Add(t.Context(), b2PrebuiltPerson(t, cmd2.AdminEmail, person.ID(awID(7102)))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b2NewRegisterHandler(deps2).Handle(t.Context(), cmd2); err == nil {
+		t.Fatal("a returning owner was attached without their sessions being ended")
 	}
 }

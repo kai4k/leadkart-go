@@ -156,6 +156,30 @@ func (PersonPasswordResetByAdminV1) Topic() string {
 // OccurredAt returns the domain timestamp.
 func (e PersonPasswordResetByAdminV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
+// PersonInitialPasswordIssuedV1 — a person who was active in no company joined one (a new
+// member, or the owner of a newly registered company), and that company's initial password
+// replaced their credential (ADR 0078, re-review RR-C1): a must-change temporary password with
+// a lifetime. The audit signal: whose, by which company and membership, who typed it (empty
+// when no person was behind the call), never the value. [PersonPasswordChangedV1] fires beside
+// it; the command revoked every refresh-token family in the same transaction.
+type PersonInitialPasswordIssuedV1 struct {
+	platformMarker
+
+	PersonID      uuid.UUID `json:"person_id"`
+	TenantID      string    `json:"tenant_id"`
+	MembershipID  string    `json:"membership_id"`
+	IssuedBy      string    `json:"issued_by,omitempty"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PersonInitialPasswordIssuedV1) Topic() string {
+	return "identity.person_initial_password_issued.v1"
+}
+
+// OccurredAt returns the domain timestamp.
+func (e PersonInitialPasswordIssuedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
 // PersonAccountLockedV1 — Person hit the [person.MaxFailedLogins]
 // threshold; account is now locked until LockedUntilUTC. Platform-
 // scoped (account is global; lockout doesn't carry a tenant).
@@ -205,6 +229,7 @@ var (
 	_ Platform = PersonGloballySuspendedV1{}
 	_ Platform = PersonGlobalSuspensionLiftedV1{}
 	_ Platform = PersonPasswordResetByAdminV1{}
+	_ Platform = PersonInitialPasswordIssuedV1{}
 	_ Platform = PersonEmailChangedV1{}
 	_ Platform = PersonAccountLockedV1{}
 	_ Platform = PersonAccountUnlockedV1{}
@@ -215,6 +240,7 @@ var (
 	_ = register(PersonGloballySuspendedV1{})
 	_ = register(PersonGlobalSuspensionLiftedV1{})
 	_ = register(PersonPasswordResetByAdminV1{})
+	_ = register(PersonInitialPasswordIssuedV1{})
 	_ = register(PersonEmailChangedV1{})
 	_ = register(PersonAccountLockedV1{})
 	_ = register(PersonAccountUnlockedV1{})

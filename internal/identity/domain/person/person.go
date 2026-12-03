@@ -445,6 +445,52 @@ func (p *Person) ResetPasswordByAdmin(newHash PasswordHash, by ID, expiresAt, no
 	return nil
 }
 
+// InitialPasswordIssue is where the initial password of a returning person comes from (ADR
+// 0078, re-review RR-C1): the company they join (TenantID, MembershipID, both required) and
+// the person who typed it (By; empty when no person is behind the call, an onboarding run
+// through the command alone). Kept on the audit event; the password never reaches the
+// aggregate.
+type InitialPasswordIssue struct {
+	TenantID     string
+	MembershipID string
+	By           ID
+}
+
+// IssueInitialPassword replaces the credential of a person who joins a company while active
+// in none (ADR 0078, re-review RR-C1, OOS-1): accounts are admin-managed, so the joining
+// company's admin issues the person's password, as for a brand-new person. Whatever the
+// person had (a password they chose, another company's initial or temporary password, known
+// to that company's admin) stops signing in: the new hash is stored, the SecurityStamp
+// rotates, [Person.MustChangePassword] is set and the password lives until expiresAt like an
+// admin reset's; the login lockout is cleared (it guarded the old password). The caller
+// revokes every refresh family in the same transaction.
+//
+// Records [InitialPasswordIssuedEvent] (the audit: whose, by which company, never the value)
+// and [PasswordChangedEvent] (the security signal). Refused with [ErrInvalid] for a zero hash,
+// a missing company or membership, an issuer who is the person, or no lifetime. NOT
+// idempotent: each call rotates the stamp.
+func (p *Person) IssueInitialPassword(newHash PasswordHash, issue InitialPasswordIssue, expiresAt, now time.Time) error {
+	switch {
+	case newHash.IsZero():
+		return fmt.Errorf("%w: new password hash required", ErrInvalid)
+	case issue.TenantID == "" || issue.MembershipID == "":
+		return fmt.Errorf("%w: the joining company and membership are required for audit", ErrInvalid)
+	case issue.By == p.id:
+		return fmt.Errorf("%w: a person cannot issue their own initial password", ErrInvalid)
+	case !expiresAt.After(now):
+		return fmt.Errorf("%w: an initial password needs a lifetime", ErrInvalid)
+	}
+	now = now.UTC()
+	p.passwordHash = newHash
+	p.securityStamp = NewSecurityStamp()
+	p.mustChangePassword = true
+	p.temporaryPasswordExpiresAt = expiresAt.UTC()
+	p.recordEvent(InitialPasswordIssuedEvent{PersonID: p.id, TenantID: issue.TenantID, MembershipID: issue.MembershipID, By: issue.By, At: now})
+	p.recordEvent(PasswordChangedEvent{PersonID: p.id, At: now})
+	p.RegisterSuccessfulLogin(now) // clears the count and the lock, recording the unlock
+	return nil
+}
+
 // TemporaryPasswordExpiresAt is when the admin-issued temporary password stops signing
 // in; zero when the password is the person's own (ADR 0078, review ACR-C2).
 func (p *Person) TemporaryPasswordExpiresAt() time.Time { return p.temporaryPasswordExpiresAt }
@@ -456,7 +502,8 @@ func (p *Person) TemporaryPasswordExpired(now time.Time) bool {
 }
 
 // ExpireTemporaryPassword ends a still-valid temporary password at now (the member left
-// the company whose admin issued it, or joins another company): whoever was told it can
+// the company whose admin issued it; joining another company replaces the whole credential,
+// [Person.IssueInitialPassword]): whoever was told it can
 // no longer sign in with it. Reports whether there was one to end; the caller persists
 // only then.
 func (p *Person) ExpireTemporaryPassword(now time.Time) bool {

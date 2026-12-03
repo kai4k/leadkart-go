@@ -60,10 +60,12 @@ func CurrentSession(t testing.TB, pool *pgxpool.Pool, personID string) string {
 // (RegisterTenant, CreateUser) can only call change-password until it is cleared;
 // fixtures that need an ordinary logged-in member call this before the login so
 // the many tests that are not about the forced change keep their one-login flow.
-// Exactly one row must change.
+// A temporary password's lifetime goes with the flag, as a completed change ends it
+// (and the table's CHECK requires). Exactly one row must change.
 func ClearMustChangePassword(t testing.TB, pool *pgxpool.Pool, email string) {
 	t.Helper()
-	tag, err := pool.Exec(t.Context(), `UPDATE identity.persons SET must_change_password = false WHERE email = lower($1)`, email)
+	tag, err := pool.Exec(t.Context(),
+		`UPDATE identity.persons SET must_change_password = false, temporary_password_expires_at = NULL WHERE email = lower($1)`, email)
 	if err != nil {
 		t.Fatalf("identitytest.ClearMustChangePassword(%s): %v", email, err)
 	}

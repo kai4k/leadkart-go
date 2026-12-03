@@ -13,9 +13,11 @@ import (
 type EmailChangeApproverResolver interface {
 	// CompanyEmailChangeApprovers are the members of the company who may decide the request of
 	// requester (rank requesterRank): the active Administrator-tier members who may change a
-	// member's sign-in and strictly outrank them, never the requester.
+	// member's sign-in and strictly outrank them, never the requester; in LeadKart's own
+	// tenant only its super users (re-review RR-M3).
 	CompanyEmailChangeApprovers(ctx context.Context, tenantID tenant.ID, requester membership.ID, requesterRank int) ([]membership.ID, error)
-	// StaffEmailChangeApprovers are LeadKart staff who decide email-change requests: the
-	// platform tenant and its active members who may.
-	StaffEmailChangeApprovers(ctx context.Context) (tenant.ID, []membership.ID, error)
+	// StaffEmailChangeApprovers are LeadKart staff who decide the request requester made in
+	// tenantID: the platform tenant and its active members who may (only its super users when
+	// the requester is staff themself, re-review RR-M3).
+	StaffEmailChangeApprovers(ctx context.Context, tenantID tenant.ID, requester membership.ID) (tenant.ID, []membership.ID, error)
 }

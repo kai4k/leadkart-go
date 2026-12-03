@@ -11,7 +11,7 @@
 //
 // Who decides is fixed when the request is made ([Approver]): the company (an admin who
 // outranks the requester) or LeadKart staff (the requester is a company owner or a
-// super-admin member, or their person belongs to more than one company). The email itself
+// super-admin member, or their person is active in more than one company). The email itself
 // lives on the person (person.Person.ChangeEmail); this aggregate is the request and its
 // audit trail.
 //

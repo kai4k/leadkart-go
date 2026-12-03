@@ -19,6 +19,24 @@ AND    m.status    = 'active'
 AND    (r.is_super_admin OR jsonb_exists_any(r.permissions, sqlc.arg(permissions)::text[]))
 ORDER  BY m.id;
 
+-- name: ListActiveSuperUsers :many
+-- The active members of the tenant who hold a live super-admin role: the token's is_super_user
+-- (permissions.Resolver.ResolveAuth). In LeadKart's own tenant only they decide a staff member's
+-- sign-in, so the email-change notices go to them (ADR 0078, re-review RR-M3).
+SELECT DISTINCT m.id
+FROM   identity.tenant_memberships m
+JOIN   identity.role_assignments ra
+    ON ra.membership_id = m.id
+   AND ra.tenant_id     = m.tenant_id
+JOIN   identity.roles r
+    ON r.id        = ra.role_id
+   AND r.tenant_id = ra.tenant_id
+   AND r.is_active
+   AND r.is_super_admin
+WHERE  m.tenant_id = $1
+AND    m.status    = 'active'
+ORDER  BY m.id;
+
 -- name: ListActiveHoldersWithRank :many
 -- The approvals notification (design 2026-11-29): the active members who EFFECTIVELY hold any of
 -- the permissions (the caller passes the approving permission and tenant.admin, which implies it),

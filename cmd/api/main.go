@@ -912,7 +912,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		Persons:        persons,
 		App: app.Application{
 			Commands: app.Commands{
-				RegisterTenant:    command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker),
+				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
+					WithJoiningCredentials(families, cfg.Identity.TemporaryPasswordTTL),
 				Login:             command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
 				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey).WithAttemptLimiter(tokenAttempts.refresh),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
@@ -939,7 +940,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				AssignUserManager:              command.NewAssignUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				RemoveUserManager:              command.NewRemoveUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				TransferReports:                command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
-				CreateUser:                     command.NewCreateUserHandler(tx, persons, memberships, tenants, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker),
+				// A returning person's credential becomes this company's initial password (ADR 0078, RR-C1).
+				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
+					WithJoiningCredentials(families, cfg.Identity.TemporaryPasswordTTL),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
 				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -972,12 +975,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, persons, families, tenants, now).
 					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				PlatformResetPassword: command.NewPlatformResetPasswordHandler(memberships, persons, families, tenants, tx, now).
+				PlatformResetPassword: command.NewPlatformResetPasswordHandler(personChangeGuard, memberships, persons, families, tenants, now).
 					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				ChangeUserEmail: command.NewChangeUserEmailHandler(personChangeGuard, persons, families, emailChangeRequests, now).
 					WithAttemptLimiter(tokenAttempts.emailChange),
-				ChangePersonEmail: command.NewChangePersonEmailHandler(memberships, persons, families, emailChangeRequests, tx, now).
+				ChangePersonEmail: command.NewChangePersonEmailHandler(personChangeGuard, memberships, persons, families, emailChangeRequests, now).
 					WithAttemptLimiter(tokenAttempts.emailChange),
 				CreateEmailChangeRequest:         emailChanges.Create.WithAttemptLimiter(tokenAttempts.emailChange),
 				CancelEmailChangeRequest:         emailChanges.Cancel,

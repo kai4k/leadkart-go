@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -87,6 +88,17 @@ type CreateUserHandler struct {
 	roles           role.Repository
 	history         membership.ReportingHistory
 	breachChecker   passwordpolicy.Checker
+	joining         joiningCredentials
+}
+
+// WithJoiningCredentials wires the step that gives a returning person (an existing person
+// active in no company) this company's initial password (ADR 0078, re-review RR-C1): their
+// refresh families, ended in the same transaction, and the temporary-password lifetime
+// (config identity.temporary_password_ttl; zero keeps [DefaultTemporaryPasswordTTL]).
+// Required to attach an existing person: without it that create is refused.
+func (h CreateUserHandler) WithJoiningCredentials(families refreshtoken.Repository, ttl time.Duration) CreateUserHandler {
+	h.joining = joiningCredentials{families: families, ttl: ttl}
+	return h
 }
 
 // WithBreachChecker returns the handler refusing a temporary password that is a
@@ -254,14 +266,11 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 		return CreateUserResult{}, err
 	}
 	if existing != nil {
-		// A person joining this company keeps their own password, never another company's
-		// temporary one (ADR 0078, review ACR-C2): a still-valid one ends here, and this
-		// company's admin resets it if the person needs one.
-		err := h.persons.UpdateByID(ctx, p.ID(), func(p *person.Person) (bool, error) {
-			return p.ExpireTemporaryPassword(now), nil
-		})
-		if err != nil {
-			return CreateUserResult{}, fmt.Errorf("create user: end another company's temporary password: %w", err)
+		// A returning person signs in with THIS company's initial password, never with a
+		// credential last set under another company's authority (ADR 0078, re-review RR-C1).
+		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: cmd.Actor.OperatorPersonID()}
+		if err := h.joining.issue(ctx, h.persons, p.ID(), pwd, issue, now); err != nil {
+			return CreateUserResult{}, fmt.Errorf("create user: %w", err)
 		}
 	}
 	if placed {

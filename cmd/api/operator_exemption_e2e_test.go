@@ -125,22 +125,34 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 	})
 }
 
-// A super-admin role row, added the way an operator repair would: through the
-// repositories, without the policy.
-func (f e2eFixture) addSuperAdminMember(t *testing.T, owner registeredTenant) createdMember {
+// seededRole is a role added the way an operator repair would: through the repositories,
+// without the policy (a super-admin role and a platform permission have no HTTP grant).
+type seededRole struct {
+	name       string
+	level      int
+	superAdmin bool
+	perms      []string
+}
+
+// addSeededRoleMember adds a member of owner's company holding a new seeded role.
+func (f e2eFixture) addSeededRoleMember(t *testing.T, owner registeredTenant, prefix string, sr seededRole) createdMember {
 	t.Helper()
-	m := f.createMember(t, owner, "super-admin")
+	m := f.createMember(t, owner, prefix)
 	tx := pg.NewTransactor(f.Pool)
-	r, err := role.New(role.ID(ids.NewV7().String()), tenant.ID(owner.TenantID), "Support Super", false, 1, true, time.Now())
+	perms := make([]*permission.Permission, 0, len(sr.perms))
+	for _, p := range sr.perms {
+		perms = append(perms, permission.FromConstant(p))
+	}
+	r, err := role.NewWithPermissions(role.ID(ids.NewV7().String()), tenant.ID(owner.TenantID), sr.name, false, sr.level, sr.superAdmin, perms, time.Now())
 	if err != nil {
-		t.Fatalf("role.New: %v", err)
+		t.Fatalf("role %s: %v", sr.name, err)
 	}
 	if err := adapters.NewRoleRepository(f.Pool, tx).Add(t.Context(), r); err != nil {
-		t.Fatalf("add super-admin role: %v", err)
+		t.Fatalf("add role %s: %v", sr.name, err)
 	}
 	if err := adapters.NewMembershipRepository(f.Pool, tx).UpdateByID(t.Context(), tenant.ID(owner.TenantID), membership.ID(m.membershipID),
 		func(mm *membership.Membership) (bool, error) { return true, mm.AssignRole(r.ID(), time.Now()) }); err != nil {
-		t.Fatalf("assign super-admin role: %v", err)
+		t.Fatalf("assign role %s: %v", sr.name, err)
 	}
 	return m
 }
@@ -168,7 +180,7 @@ func TestE2E_OperatorExemption_StillBoundByOwnerGuardsAndSuperAdmin(t *testing.T
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("cannot act on a super-admin member", func(t *testing.T) {
-		sa := f.addSuperAdminMember(t, b)
+		sa := f.addSeededRoleMember(t, b, "super-admin", seededRole{name: "Support Super", level: 1, superAdmin: true})
 		exec := f.roleIDByName(t, b.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
 		f.wantForbidden(t, "assign a role to a super-admin member",
 			f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+sa.membershipID+"/roles", op, ports.AssignUserRoleRequest{RoleID: exec}, hdr),

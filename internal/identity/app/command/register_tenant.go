@@ -28,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -91,6 +92,17 @@ type RegisterTenantHandler struct {
 	newMembershipID func() membership.ID
 	gate            *argon2.Gate
 	breachChecker   passwordpolicy.Checker
+	joining         joiningCredentials
+}
+
+// WithJoiningCredentials wires the step that gives a returning person (an existing person
+// active in no company) who becomes the new company's owner its onboarding password (ADR
+// 0078, re-review OOS-1): their refresh families, ended in the same transaction, and the
+// temporary-password lifetime (zero keeps [DefaultTemporaryPasswordTTL]). Required to reuse
+// an existing person: without it that registration is refused.
+func (h RegisterTenantHandler) WithJoiningCredentials(families refreshtoken.Repository, ttl time.Duration) RegisterTenantHandler {
+	h.joining = joiningCredentials{families: families, ttl: ttl}
+	return h
 }
 
 // WithBreachChecker returns the handler refusing a first-admin temporary password that
@@ -300,6 +312,15 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 		m, merr := h.createMembership(ctx, p.ID(), t.ID(), now)
 		if merr != nil {
 			return merr
+		}
+		if existing != nil {
+			// A returning person owns the new company with ITS onboarding password, never
+			// with a credential last set under another company's authority (ADR 0078,
+			// re-review OOS-1). No person is named: the command carries no caller.
+			issue := person.InitialPasswordIssue{TenantID: t.ID().String(), MembershipID: m.ID().String()}
+			if err := h.joining.issue(ctx, h.persons, p.ID(), pwd, issue, now); err != nil {
+				return fmt.Errorf("register tenant: %w", err)
+			}
 		}
 		result = RegisterTenantResult{
 			TenantID:     t.ID(),

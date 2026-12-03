@@ -29,14 +29,16 @@ type fakeEmailChangeApprovers struct {
 	staff         []membership.ID
 	askedRank     int
 	askedExcludes membership.ID
+	askedTenant   tenant.ID
 }
 
-func (f *fakeEmailChangeApprovers) CompanyEmailChangeApprovers(_ context.Context, _ tenant.ID, requester membership.ID, rank int) ([]membership.ID, error) {
-	f.askedRank, f.askedExcludes = rank, requester
+func (f *fakeEmailChangeApprovers) CompanyEmailChangeApprovers(_ context.Context, tenantID tenant.ID, requester membership.ID, rank int) ([]membership.ID, error) {
+	f.askedRank, f.askedExcludes, f.askedTenant = rank, requester, tenantID
 	return f.company, nil
 }
 
-func (f *fakeEmailChangeApprovers) StaffEmailChangeApprovers(context.Context) (tenant.ID, []membership.ID, error) {
+func (f *fakeEmailChangeApprovers) StaffEmailChangeApprovers(_ context.Context, tenantID tenant.ID, requester membership.ID) (tenant.ID, []membership.ID, error) {
+	f.askedTenant, f.askedExcludes = tenantID, requester
 	return f.staffTenant, f.staff, nil
 }
 
@@ -78,9 +80,13 @@ func TestEmailChange_NewRequestTellsTheApprovers(t *testing.T) {
 
 	staffTenant := uuid.New()
 	s1 := membership.ID(uuid.NewString())
-	staffSub, staffRepo := newEmailChangeSubWith(t, &fakeEmailChangeApprovers{staffTenant: tenant.ID(staffTenant.String()), staff: []membership.ID{s1}})
+	staffApprovers := &fakeEmailChangeApprovers{staffTenant: tenant.ID(staffTenant.String()), staff: []membership.ID{s1}}
+	staffSub, staffRepo := newEmailChangeSubWith(t, staffApprovers)
 	require.NoError(t, staffSub.HandleRequested(t.Context(), &identityevents.EmailChangeRequestedV1{RequestID: reqID, TenantIDClaim: tid,
 		RequesterMembershipID: requester, PersonID: uuid.New(), Approver: "platform", RequesterRank: 0, OccurredAtUTC: emailChangeAt}))
+	// The resolver learns whose request it is (in LeadKart's own tenant only super users decide).
+	require.Equal(t, tenant.ID(tid.String()), staffApprovers.askedTenant)
+	require.Equal(t, membership.ID(requester.String()), staffApprovers.askedExcludes)
 	got := inbox(t, staffRepo, staffTenant, s1)
 	require.Len(t, got, 1)
 	target, ok := got[0].Target()

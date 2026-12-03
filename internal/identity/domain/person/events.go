@@ -92,6 +92,21 @@ type PasswordResetByAdminEvent struct {
 
 func (PasswordResetByAdminEvent) isPersonEvent() {}
 
+// InitialPasswordIssuedEvent fires when [Person.IssueInitialPassword] replaces a returning
+// person's credential with the initial password of the company they join (ADR 0078,
+// re-review RR-C1). The audit signal: whose credential, by which company and membership, who
+// typed it (empty By: no person behind the call), when; never the value. The sibling
+// [PasswordChangedEvent] is the security signal.
+type InitialPasswordIssuedEvent struct {
+	PersonID     ID
+	TenantID     string
+	MembershipID string
+	By           ID
+	At           time.Time
+}
+
+func (InitialPasswordIssuedEvent) isPersonEvent() {}
+
 // GloballySuspendedEvent fires when [Person.GloballySuspend] is called.
 //
 // Rare — compliance / fraud / cross-tenant abuse. Subscribers (auth,

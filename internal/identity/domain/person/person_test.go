@@ -340,8 +340,88 @@ func TestResetPasswordByAdmin_ClearsTheLoginLockout(t *testing.T) {
 	}
 }
 
+// ----- IssueInitialPassword (re-review RR-C1) -----------------------------------
+
+// A returning person's credential is the joining company's: the admin's initial password
+// replaces whatever they had (their own, another company's temporary one), as a must-change
+// temporary password with a lifetime; the stamp rotates and the lockout ends. The audit event
+// names the company and who issued it, never the value.
+func TestIssueInitialPassword_ReplacesTheCredentialWithTheJoiningCompanysTemporaryOne(t *testing.T) {
+	t.Parallel()
+	p := newPerson(t)
+	for range person.MaxFailedLogins {
+		p.RegisterFailedLogin(testNow)
+	}
+	p.MarkPasswordChanged()
+	_ = p.PullEvents()
+	stamp, admin := p.SecurityStamp(), newID(t)
+	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
+	expires := testNow.Add(24 * time.Hour)
+	issue := person.InitialPasswordIssue{TenantID: "tenant-c", MembershipID: "membership-c", By: admin}
+
+	if err := p.IssueInitialPassword(newHash, issue, expires, testNow); err != nil {
+		t.Fatalf("IssueInitialPassword: %v", err)
+	}
+	if p.PasswordHash() != newHash || !p.MustChangePassword() || !p.TemporaryPasswordExpiresAt().Equal(expires) {
+		t.Fatalf("credential: replaced %v, must change %v, expires %v", p.PasswordHash() == newHash, p.MustChangePassword(), p.TemporaryPasswordExpiresAt())
+	}
+	if p.SecurityStamp().Equal(stamp) {
+		t.Error("SecurityStamp did not rotate")
+	}
+	if p.IsLocked(testNow) || p.FailedLoginCount() != 0 {
+		t.Error("the lockout of the replaced password stayed")
+	}
+	var issued, changed bool
+	for _, e := range p.PullEvents() {
+		switch ev := e.(type) {
+		case person.InitialPasswordIssuedEvent:
+			issued = ev.PersonID == p.ID() && ev.TenantID == "tenant-c" && ev.MembershipID == "membership-c" && ev.By == admin && ev.At.Equal(testNow)
+		case person.PasswordChangedEvent:
+			changed = true
+		}
+	}
+	if !issued || !changed {
+		t.Errorf("events: issued %v, password changed %v", issued, changed)
+	}
+
+	// No person behind the call (an onboarding through the command alone): still issued.
+	q := newPerson(t)
+	if err := q.IssueInitialPassword(newHash, person.InitialPasswordIssue{TenantID: "tenant-d", MembershipID: "membership-d"}, expires, testNow); err != nil {
+		t.Fatalf("without an issuer: %v", err)
+	}
+}
+
+func TestIssueInitialPassword_Refusals(t *testing.T) {
+	t.Parallel()
+	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
+	p := newPerson(t)
+	ok := person.InitialPasswordIssue{TenantID: "tenant-c", MembershipID: "membership-c", By: newID(t)}
+	for name, try := range map[string]func() error{
+		"zero hash": func() error {
+			return p.IssueInitialPassword(person.PasswordHash{}, ok, testNow.Add(time.Hour), testNow)
+		},
+		"no company": func() error {
+			return p.IssueInitialPassword(newHash, person.InitialPasswordIssue{MembershipID: "m"}, testNow.Add(time.Hour), testNow)
+		},
+		"no membership": func() error {
+			return p.IssueInitialPassword(newHash, person.InitialPasswordIssue{TenantID: "t"}, testNow.Add(time.Hour), testNow)
+		},
+		"by yourself": func() error {
+			return p.IssueInitialPassword(newHash, person.InitialPasswordIssue{TenantID: "t", MembershipID: "m", By: p.ID()}, testNow.Add(time.Hour), testNow)
+		},
+		"no lifetime": func() error { return p.IssueInitialPassword(newHash, ok, testNow, testNow) },
+	} {
+		if err := try(); !errors.Is(err, person.ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+	if evs := p.PullEvents(); len(evs) != 1 { // the CreatedEvent only
+		t.Errorf("a refused issue recorded events: %d", len(evs))
+	}
+}
+
 // ACR-C2: the temporary password lives until its expiry, a change of password ends it, and a
-// leaver's (or a person joining another company) is ended at once.
+// leaver's is ended at once.
 func TestTemporaryPassword_Lifetime(t *testing.T) {
 	t.Parallel()
 	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
