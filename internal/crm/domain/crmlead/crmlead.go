@@ -134,10 +134,10 @@ var pincodePattern = regexp.MustCompile(pincodeRegex)
 // the aggregate accepts partial profiles (manual import slice 2+ will use
 // this).
 type Profile struct {
-	ContactName    string
-	PhoneE164      string
-	City     string
-	District string
+	ContactName string
+	PhoneE164   string
+	City        string
+	District    string
 	// StateCode is the customer's state as a GST state code, one of common/gststate.Current ("27"
 	// for Maharashtra); "" when not recorded. The sales documents take their place of supply from it,
 	// so it is a picked code, never typed text (GOR-I1).
@@ -773,9 +773,10 @@ func (p Profile) trimmed() Profile {
 	return p
 }
 
-// stateCodeOf is the GST state code of a state the Platform lead form names as text: an exact match
-// of a current state's code, alpha code or name (gststate.Resolve), else "" (not recorded: the lead
-// cannot be quoted until someone picks its state). No guess.
+// stateCodeOf is the GST state code of a state the Platform lead form names as text, as
+// gststate.Resolve reads it (code, alpha code, name or a common former name; spacing, case, '&' and
+// punctuation folded), else "" (not recorded: the lead cannot be quoted until someone picks its
+// state). No guess.
 func stateCodeOf(typed string) string {
 	if s, ok := gststate.Resolve(typed); ok {
 		return s.GSTCode

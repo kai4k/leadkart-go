@@ -156,18 +156,29 @@ func TestCurrent_LeavesOutTheRetiredCodes(t *testing.T) {
 	}
 }
 
-func TestResolve_OnlyAnExactMatch(t *testing.T) {
+// A state as a person typed it on the Platform lead form: spacing, case, '&' and punctuation do not
+// matter, and the common former or alternate names resolve; a misspelling, a bare digit or a retired
+// code still resolves to nothing (no guess).
+func TestResolve_NormalisesTheTextAndKnowsTheCommonOtherNames(t *testing.T) {
 	t.Parallel()
 	for typed, want := range map[string]string{
+		// exact: code, alpha, name
 		"Maharashtra": "27", " maharashtra ": "27", "MH": "27", "mh": "27", "27": "27",
 		"Andhra Pradesh": "37", "Karnataka": "29", "Dadra and Nagar Haveli and Daman and Diu": "26",
+		// spacing, case, '&', punctuation
+		"  tamil   NADU ": "33", "Jammu & Kashmir": "01", "jammu&kashmir": "01", "Andaman & Nicobar Islands": "35",
+		"West Bengal.": "19", "Uttar-Pradesh": "09", "Dadra & Nagar Haveli & Daman & Diu": "26",
+		// former and alternate names
+		"Orissa": "21", "Pondicherry": "34", "Uttaranchal": "05", "Dadra and Nagar Haveli": "26",
+		"Daman and Diu": "26", "Daman & Diu": "26", "J&K": "01", "J & K": "01", "NCT of Delhi": "07",
+		"N.C.T. of Delhi": "07", "New Delhi": "07", "new  delhi": "07",
 	} {
 		s, ok := gststate.Resolve(typed)
 		if !ok || s.GSTCode != want {
 			t.Errorf("Resolve(%q) = %+v %v, want %s", typed, s, ok, want)
 		}
 	}
-	for _, typed := range []string{"", "Maharastra", "New Delhi", "NCT of Delhi", "Orissa", "Pondicherry", "7", "28", "AP", "Daman and Diu"} {
+	for _, typed := range []string{"", "   ", "Maharastra", "Telengana", "Bombay", "7", "28", "25", "AP", "&", "Delhi NCR region"} {
 		if s, ok := gststate.Resolve(typed); ok {
 			t.Errorf("Resolve(%q) = %+v, want nothing (no guess)", typed, s)
 		}

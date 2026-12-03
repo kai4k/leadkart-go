@@ -126,7 +126,8 @@ func TestE2E_CustomerSearch_StaysInsideTheCallersScope(t *testing.T) {
 	exec := f.createMember(t, owner, "exec")
 	f.assignRole(t, owner.AccessToken, exec.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	colleague := f.createMember(t, owner, "colleague")
-	f.gstRegister(t, owner.TenantID) // a company quotes only with a GSTIN (GOR-I2)
+	// a company quotes only with a GSTIN (GOR-I2)
+	f.gstRegister(t, owner.TenantID)
 	lead := func(name, assignee string) string { // the owner hands each new lead to its member (needs assign)
 		t.Helper()
 		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken, crmports.CreateLeadRequest{

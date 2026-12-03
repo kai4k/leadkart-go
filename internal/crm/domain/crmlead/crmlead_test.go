@@ -207,6 +207,27 @@ func TestNewFromPurchaseSnapshot_HappyPath(t *testing.T) {
 	}
 }
 
+// A purchased lead's state text is read leniently (gststate.Resolve: spacing, case, '&', punctuation,
+// former names); text that names no state is left unset, never guessed, and the lead is still made.
+func TestNewFromPurchaseSnapshot_ReadsTheFormsStateLeniently(t *testing.T) {
+	t.Parallel()
+	for typed, want := range map[string]string{
+		"Orissa": "21", " NEW  Delhi ": "07", "Jammu & Kashmir": "01", "Pondicherry": "34", "Uttaranchal": "05",
+		"Daman and Diu": "26", "Maharastra": "", "Bombay": "", "": "",
+	} {
+		snap := crmlead.PurchaseSnapshot{
+			PurchaseID: tidPurchase1, ContactName: "Naresh Pharma", MobileE164: "+919812345678", State: typed,
+		}
+		l, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(tidLeadX), tenantID1, snap, fixedNow)
+		if err != nil {
+			t.Fatalf("state %q: %v", typed, err)
+		}
+		if got := l.Profile().StateCode; got != want {
+			t.Errorf("state %q: StateCode %q, want %q", typed, got, want)
+		}
+	}
+}
+
 func TestNewFromPurchaseSnapshot_RejectsMissingPurchaseID(t *testing.T) {
 	t.Parallel()
 	snap := crmlead.PurchaseSnapshot{

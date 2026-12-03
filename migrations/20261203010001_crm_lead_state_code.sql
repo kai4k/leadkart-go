@@ -6,8 +6,9 @@
 --
 -- DEVELOPMENT DATABASES ONLY (pre-launch, nothing is live): an existing row keeps a code only when its
 -- text names a current state exactly (its GST code, its alpha code or its name, trimmed, letters in
--- any case: the rule of gststate.Resolve); anything else, a misspelling included, becomes NULL. No
--- fuzzy matching. The list below is gststate.Current(); TestMigration_CrmLeadStateCode holds them equal.
+-- any case: the exact part of gststate.Resolve; the resolver's spacing/punctuation folding and former
+-- names, which the ingest of a purchased lead uses, are not repeated here); anything else, a
+-- misspelling included, becomes NULL. No fuzzy matching. The list below is gststate.Current(); TestMigration_CrmLeadStateCode holds them equal.
 -- The column is replaced, not loosened: ADR 0070, addendum of 2026-12-03, G2 (the place of supply is
 -- the customer's recorded state, never inferred).
 
