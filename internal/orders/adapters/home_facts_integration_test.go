@@ -294,6 +294,8 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		_, _ = owner.Exec(done, `SET session_replication_role = replica`)
 		for _, table := range []string{"orders.receivables", "orders.sales_ledger", "orders.payments", "orders.invoices", "orders.orders"} {
 			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`, tid.String())
+			// the pages and the statistics go back too: a deleted row's page is still priced by the next plan gate
+			_, _ = owner.Exec(done, `VACUUM FULL ANALYZE `+table)
 		}
 	})
 	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables", "orders.sales_ledger"} {

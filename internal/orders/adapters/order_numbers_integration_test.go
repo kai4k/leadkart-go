@@ -55,7 +55,7 @@ func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
 		_, _ = owner.Exec(done, `DELETE FROM orders.orders WHERE tenant_id IN (SELECT md5('on' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.orders`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.orders`) // give the seeded pages back: the Home's plan gates share the table
 	})
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at, created_by_membership_id, number_seq, seller_membership_id,
 		                           company_state_code, place_of_supply, round_off_rule)

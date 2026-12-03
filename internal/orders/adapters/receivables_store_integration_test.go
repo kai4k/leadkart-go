@@ -98,13 +98,16 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 // and a generic plan: the keyset page is served by the open-due partial index, no Sort, no Seq Scan.
 func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	pool := ordersPool(t)
-	// Realistic statistics (5 companies, 12,000 receivables each, a third of them paid), seeded as the schema
-	// owner with the foreign keys off (the plan, not the invoice graph, is under test) and given back after.
+	// Realistic statistics (60 companies, 1,000 receivables each, a third of them paid: one company is a
+	// small part of the table, as in production), seeded as the schema owner with the foreign keys off (the
+	// plan, not the invoice graph, is under test) and given back after. With five companies a company was a
+	// fifth of the table, and once the statistics were gathered (as the owner, below) the generic plan's
+	// one-row estimate priced a scan of the whole table under a walk of the company's open receivables.
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		done := context.WithoutCancel(t.Context())
-		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)`)
 		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
 		_ = owner.Close(done)
 	})
@@ -112,29 +115,37 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	require.NoError(t, err)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('rl' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
+		SELECT md5('rl' || (g % 60))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
 		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
+	// only a warning, which leaves the plan to whatever statistics an earlier test left behind
+	_, err = owner.Exec(t.Context(), `ANALYZE orders.receivables`)
+	require.NoError(t, err)
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5('rl1')::uuid`).Scan(&tid))
-	conn, err := pool.Acquire(t.Context())
+	// The tenant and the planner switches are set for this transaction only (SET LOCAL): a session-level
+	// SET stays on the pooled connection after it is released, and a later test that is handed it plans
+	// without bitmap scans and with forced generic plans.
+	tx, err := pool.Begin(t.Context())
 	require.NoError(t, err)
-	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid.String())
-	for _, stmt := range []string{"ANALYZE orders.receivables", "SET enable_bitmapscan = off", "SET plan_cache_mode = force_generic_plan"} {
-		_, err = conn.Exec(t.Context(), stmt)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	rlstest.SetSessionTenant(t, t.Context(), tx, tid.String())
+	for _, stmt := range []string{"SET LOCAL enable_bitmapscan = off", "SET LOCAL plan_cache_mode = force_generic_plan"} {
+		_, err = tx.Exec(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
 	stmt := generatedStatement(t, "db/receivables_list.sql.go", "listReceivablesPage")
-	_, err = conn.Exec(t.Context(), "PREPARE rec_page AS "+stmt)
+	_, err = tx.Exec(t.Context(), "PREPARE rec_page AS "+stmt)
 	require.NoError(t, err)
-	defer func() { _, _ = conn.Exec(t.Context(), "DEALLOCATE rec_page") }()
+	// a prepared statement outlives the transaction on the pooled connection
+	defer func() { _, _ = tx.Exec(t.Context(), "DEALLOCATE rec_page") }()
 	var raw []byte
 	// tid is a uuid this test just generated; EXPLAIN EXECUTE cannot take bind parameters
 	explain := fmt.Sprintf(`EXPLAIN (FORMAT JSON) EXECUTE rec_page('%s'::uuid, false, '{}'::uuid[], NULL::uuid, NULL::date, NULL::date,
 		false, '1970-01-01'::date, '00000000-0000-0000-0000-000000000000'::uuid, 51)`, tid.String())
-	require.NoError(t, conn.QueryRow(t.Context(), explain).Scan(&raw))
+	require.NoError(t, tx.QueryRow(t.Context(), explain).Scan(&raw))
 	plan := string(raw)
 	require.True(t, strings.Contains(plan, "idx_orders_receivables_tenant_open_due"), "plan does not use the open-due index:\n%s", plan)
 	require.False(t, strings.Contains(plan, `"Node Type": "Sort"`) || strings.Contains(plan, `"Node Type": "Seq Scan"`), "plan sorts or seq-scans:\n%s", plan)

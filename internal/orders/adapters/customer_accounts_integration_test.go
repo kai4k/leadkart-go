@@ -328,7 +328,8 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 }
 
 // The shipped exposure statement reads each part through its own index under a custom and a generic
-// plan, with realistic statistics (5 companies, 12,000 receivables and 8,000 orders over 4,000 customers each).
+// plan, with realistic statistics (5 companies, 12,000 receivables and 8,000 orders over 4,000 customers each,
+// and the orders' payments).
 func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -337,9 +338,11 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		done := context.WithoutCancel(ctx)
 		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM orders.orders WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
+		_, _ = owner.Exec(done, `DELETE FROM orders.payments WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
 		// give the seeded pages back: the Home's own plan gates share these tables
 		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
 		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.orders`)
+		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.payments`)
 		_ = owner.Close(done)
 	})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -358,10 +361,17 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		       1000, 0, 1000, now(), gen_random_uuid(), g, gen_random_uuid(), '29', '29', false
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
+	// every order that was not cancelled was paid in full, once: the unbilled part reads an order's
+	// payments, and the statistics of that table are this test's own (a payments table an earlier test
+	// emptied and vacuumed makes a scan of it the cheapest plan)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
+		SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, now(), now(), gen_random_uuid()
+		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g) AND o.state <> 'cancelled'`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.orders`)
-	require.NoError(t, err)
+	for _, table := range []string{"orders.receivables", "orders.orders", "orders.payments"} {
+		_, err = owner.Exec(ctx, "ANALYZE "+table)
+		require.NoError(t, err)
+	}
 	var tid, lead uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ce1')::uuid, md5('cl1')::uuid`).Scan(&tid, &lead))
 
