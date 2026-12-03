@@ -80,7 +80,7 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no"}, unknownOrder, orderID, "order_not_found"},
 		{"complete", order("complete"), nil, unknownOrder, orderID, "order_not_found"},
 		{"payments", order("payments"), ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found"},
-		{"credit-notes", order("credit-notes"), ordersports.MintCreditNoteRequest{Reason: "r", AmountPaise: 1}, unknownOrder, orderID, "order_not_found"},
+		{"credit-notes", order("credit-notes"), creditLine("r", 1), unknownOrder, orderID, "order_not_found"},
 	}
 	for _, tc := range cases {
 		// arch-test:serial — the rows share one fixture and the final no-write check reads their combined effect.

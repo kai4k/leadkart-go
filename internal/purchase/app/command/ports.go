@@ -31,8 +31,9 @@ var (
 	ErrNotQuarantined = errors.New("purchase: the units are not in quarantine")
 	// ErrBatchNotFound — the batch to send back does not exist (404 batch_not_found).
 	ErrBatchNotFound = errors.New("purchase: batch not found")
-	// ErrCompanyStateUnknown — the company has no GSTIN, so its state is unknown (422 company_state_unknown).
-	ErrCompanyStateUnknown = errors.New("purchase: the company's state is unknown (set the company GSTIN)")
+	// ErrCompanyGSTINMissing — the company has no GSTIN, so its state is unknown and no tax head can be
+	// chosen (422 company_gstin_missing, the code Orders answers for the same company, GOR-I2).
+	ErrCompanyGSTINMissing = errors.New("purchase: the company has no GSTIN (record it to know its state)")
 	// ErrSupplierInactive — an inactive supplier takes no new document (422 supplier_inactive).
 	ErrSupplierInactive = errors.New("purchase: supplier is inactive")
 	// ErrWrongSupplier — the document names another supplier than the one it refers to (422 supplier_mismatch).
@@ -125,9 +126,8 @@ type Tolerances struct {
 }
 
 // TolerancesReader reads the company's purchase tolerances from its commerce policy, through the
-// transaction on ctx when there is one. Purchase owns the question; the composition root binds it to
-// the event-fed policy replica (ADR 0070) the receipt's stock step already reads, so Purchase keeps
-// no second copy of the policy.
+// transaction on ctx when there is one: Purchase's own event-fed replica of the policy
+// (purchase.policy_replica, ADR 0070 D6 and its 2026-12-03 addendum G4); no module reads another's.
 type TolerancesReader interface {
 	PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (Tolerances, error)
 }

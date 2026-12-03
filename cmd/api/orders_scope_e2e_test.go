@@ -32,20 +32,40 @@ import (
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
-// seedLeadAssignedTo inserts a CRM lead assigned to membershipID and returns its id.
+// seedLeadAssignedTo inserts a CRM lead assigned to membershipID and returns its id. It is a customer
+// the company can quote: the lead's state is recorded (Karnataka, 29) and the company has a GSTIN
+// ([e2eFixture.gstRegister]), the two facts a sale's GST needs (GOR-I1, GOR-I2).
 func (f e2eFixture) seedLeadAssignedTo(t *testing.T, tenantID, membershipID string) string {
 	t.Helper()
+	f.gstRegister(t, tenantID)
 	id := uuid.NewString()
 	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at)
-VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now())`, id, tenantID, membershipID, uniquePhone())
+INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at, state_code)
+VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now(), '29')`, id, tenantID, membershipID, uniquePhone())
 		return err
 	})
 	if err != nil {
 		t.Fatalf("seed lead: %v", err)
 	}
 	return id
+}
+
+// e2eGSTIN is the GSTIN the fixtures give a company that sells: registered in Karnataka (29).
+const e2eGSTIN = "29ABCPE1234F1Z5"
+
+// gstRegister records [e2eGSTIN] on the company when it has no GSTIN: a company charges GST, and so
+// quotes, only with one (GOR-I2). A fixture shortcut on the company row; the statutory route has its
+// own tests. A company that already has a GSTIN keeps it.
+func (f e2eFixture) gstRegister(t *testing.T, tenantID string) {
+	t.Helper()
+	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE identity.tenants SET gst_number = $2 WHERE id = $1 AND gst_number = ''`, tenantID, e2eGSTIN)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("register the company for GST: %v", err)
+	}
 }
 
 // leadFor seeds a lead in the company the token belongs to (read from the token's own tenant claim)

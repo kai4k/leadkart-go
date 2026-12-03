@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 // seedInvoiceGraph persists the order + invoice the credit-note FK chain
@@ -45,6 +46,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		CreatedByMembershipID: actor,
 		Now:                   nowUTC(),
 		TaxRule:               gsttax.Sales{},
+		TaxBasis:              quotationtest.Within,
 	})
 	require.NoError(t, err)
 
@@ -73,6 +75,18 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 	return invID
 }
 
+// creditOf is a credit of amount paise in total on the invoice's first line, within the state at 5%:
+// taxable value plus CGST and SGST of 2.5% each (the remainder of an odd amount is taxable value).
+func creditOf(amount int64) creditnote.Credit {
+	head := amount / 42
+	taxable := amount - 2*head
+	return creditnote.Credit{
+		Lines: []creditnote.Line{{Line: 0, ProductID: "0190a000-0000-7000-8000-0000000000f1", HSN: "30049099", GSTRateBps: 500,
+			TaxablePaise: taxable, Tax: quotation.Tax{CGST: head, SGST: head}}},
+		TaxablePaise: taxable, Tax: quotation.Tax{CGST: head, SGST: head}, AmountPaise: amount,
+	}
+}
+
 func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteRepository, tid tenant.ID, invID invoice.ID, kind invoicenumber.Kind, amount int64) error {
 	t.Helper()
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
@@ -86,7 +100,7 @@ func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteReposito
 		cn, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID(uuid.NewString()), TenantID: tid, InvoiceID: invID,
 			Number: num, Kind: kind, Reason: "integration test reversal",
-			AmountPaise: amount, IssuedAt: nowUTC(), IssuedByMembership: actor,
+			Credit: creditOf(amount), IssuedAt: nowUTC(), IssuedByMembership: actor,
 		})
 		if err != nil {
 			return err
@@ -119,6 +133,12 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	require.Equal(t, invoicenumber.KindCancellationNote, notes[0].Kind())
 	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
 	require.Equal(t, int64(94500), notes[0].AmountPaise())
+	// GOR-I6: the lines, the taxable value and the heads round-trip
+	want := creditOf(94500)
+	require.Equal(t, want.Lines, notes[0].Lines())
+	require.Equal(t, want.TaxablePaise, notes[0].TaxablePaise())
+	require.Equal(t, want.Tax, notes[0].Tax())
+	require.Equal(t, int64(0), notes[0].RoundOffPaise())
 
 	// (c) duplicate cancellation rejected with the domain sentinel.
 	err = mintNote(t, tx, repo, tid, invID, invoicenumber.KindCancellationNote, 94500)

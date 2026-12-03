@@ -22,7 +22,9 @@ const (
 // nil, 5%, 18% and the 40% demerit rate, and at no other. This is the one rate rule: the company's GST
 // rate list, the product master, the purchase material master, every document line and the tax
 // arithmetic (common/gsttax) take only these. Pre-launch no document from before GST 2.0 exists, so the
-// retired 12% and 28% are kept nowhere.
+// retired 12% and 28% are kept nowhere. This list is the single source in code; the schema repeats it
+// in four CHECKs (migration 20261130080007) and the spec as an enum. A change of the slabs by the GST
+// Council is a code release plus a migration, never a company setting (ADR 0070, addendum of 2026-12-03).
 var gstSlabsBps = []int{0, 500, 1800, 4000}
 
 // MaxGSTRateBps is the highest GST rate (the 40% slab).
@@ -50,8 +52,10 @@ func GSTRateCode(rateBps int) string {
 }
 
 // GSTRate is one entry of a company's GST rate list. The company confirms each
-// rate by name; LeadKart does not check a rate against the law. A rate is
-// deactivated, never deleted, because products and documents refer to it.
+// rate by name, and LeadKart checks the rate against the law: it must be a GST 2.0
+// slab ([IsGSTSlab]; ADR 0070, addendum of 2026-12-03, supersedes D5's "LeadKart
+// does not check a rate"). A rate is deactivated, never deleted, because products
+// and documents refer to it.
 type GSTRate struct {
 	ID          string `json:"id"`
 	RateBps     int    `json:"rate_bps"`

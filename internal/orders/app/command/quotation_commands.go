@@ -230,8 +230,12 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 
 // ReviseQuotationCommand appends a new revision.
 type ReviseQuotationCommand struct {
-	TenantID            tenant.ID
-	QuotationID         quotation.ID
+	TenantID    tenant.ID
+	QuotationID quotation.ID
+	// CustomerLeadID is the quotation's customer, as the caller's scope probe read it (a quotation's
+	// customer never changes). The revision is priced and taxed for it before the transaction; the
+	// handler checks it against the locked quotation, so a wrong one is refused, never priced (GOR-M11).
+	CustomerLeadID      string
 	Items               []QuotationLine
 	Note                string
 	RevisedByMembership membership.ID
@@ -276,19 +280,22 @@ func NewReviseQuotationHandler(
 // approval requests, in one transaction; [ErrTermsNeedManage] for terms beyond the customer's
 // standard from a caller without orders.credit.manage.
 func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationCommand) error {
-	// The customer never changes on a quotation, so its lead is read before the transaction, with the
-	// states the revision is taxed between (other modules' reads, on connections of their own).
-	current, err := h.quotations.GetByID(ctx, cmd.TenantID, cmd.QuotationID)
-	if err != nil {
-		return fmt.Errorf("orders revise_quotation: %w", err)
+	if cmd.CustomerLeadID == "" {
+		return errors.New("orders revise_quotation: the quotation's customer lead id is required")
 	}
-	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, cmd.TenantID, current.CustomerLeadID().String(), cmd.Items, cmd.MayOverrideRate)
+	// The customer never changes on a quotation, so the revision is priced and its states read before
+	// the transaction (other modules' reads, on connections of their own), for the customer the command
+	// names; the locked quotation must name the same one.
+	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate)
 	if err != nil {
 		return fmt.Errorf("orders revise_quotation: %w", err)
 	}
 	now := h.now().UTC()
 	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := h.quotations.UpdateByID(ctx, cmd.TenantID, cmd.QuotationID, func(q *quotation.Quotation) (bool, error) {
+			if q.CustomerLeadID().String() != cmd.CustomerLeadID {
+				return false, fmt.Errorf("orders revise_quotation: the quotation's customer is %s, not %s", q.CustomerLeadID(), cmd.CustomerLeadID)
+			}
 			if err := checkAskedTerms(ctx, h.standard, cmd.TenantID, string(q.CustomerLeadID()), cmd.CreditTermsDays, cmd.CanManageCredit); err != nil {
 				return false, fmt.Errorf("orders revise_quotation: %w", err)
 			}

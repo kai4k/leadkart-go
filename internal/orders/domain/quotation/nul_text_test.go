@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 // M1: a quotation's free text (note, rejection reason, an item's SKU and
@@ -44,7 +45,7 @@ func TestQuotation_NULInTextIsRefusedWithTheFieldsCode(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	actor := membership.ID(ids.NewV7().String())
-	err = q.Revise(quotation.ReviseInput{Items: []quotation.LineItem{sampleItem()}, Note: nul, RevisedByMembership: actor, Now: fixedNow()})
+	err = q.Revise(quotation.ReviseInput{Items: []quotation.LineItem{sampleItem()}, Note: nul, RevisedByMembership: actor, Now: fixedNow(), TaxBasis: quotationtest.Within})
 	wantCode(t, err, "note_invalid_characters")
 	if got := len(q.Revisions()); got != 1 {
 		t.Fatalf("a refused revise added a revision: %d", got)

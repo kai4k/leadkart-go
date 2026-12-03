@@ -237,7 +237,7 @@ func TestCompensateOrderCancellation(t *testing.T) {
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1800, HSN: "3004",
 		}},
 		Totals:   quotation.Totals{SubtotalPaise: 90000, Tax: quotation.Tax{CGST: 8100, SGST: 8100}, GrandTotalPaise: 106200},
-		TaxRule:  gsttax.Sales{},
+		TaxRule:  gsttax.Sales{}, TaxBasis: quotationtest.Within,
 		IssuedAt: now(), IssuedByMembershipID: actor,
 	})
 	require.NoError(t, err)
@@ -289,7 +289,7 @@ func TestMintCreditNote(t *testing.T) {
 
 	res, err := command.NewMintCreditNoteHandler(uow, creditNotes, invoices, orders, alloc, now, cnID).Handle(ctx, command.MintCreditNoteCommand{
 		TenantID: tid, InvoiceID: inv.ID(), Kind: "cancellation_note",
-		Reason: "order cancelled post-invoice", AmountPaise: 100800, IssuedByMembership: membership.ID(uuid.NewString()),
+		Reason: "order cancelled post-invoice", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 100800}}, IssuedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
 	require.Equal(t, "CN/2026-27/00001", res.NumberDisplay)

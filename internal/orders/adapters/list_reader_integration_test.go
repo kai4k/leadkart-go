@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, lead string, at time.Time) *order.Order {
@@ -35,6 +36,7 @@ func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, le
 		CreatedByMembershipID: membership.ID(uuid.NewString()),
 		Now:                   at,
 		TaxRule:               gsttax.Sales{},
+		TaxBasis:              quotationtest.Within,
 	})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), o))
@@ -50,6 +52,7 @@ func seedQuotationAt(t *testing.T, repo *adapters.QuotationRepository, tid tenan
 		InitialItems:          []quotation.LineItem{sampleLineItem()},
 		CreatedByMembershipID: membership.ID(uuid.NewString()),
 		Now:                   at,
+		TaxBasis:              quotationtest.Within,
 	})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), q))

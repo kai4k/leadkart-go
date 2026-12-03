@@ -25,10 +25,11 @@ func TestE2E_OrdersCustomerNamesNumbersAndSearch(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "ordernames")
 	tok := owner.AccessToken
+	f.gstRegister(t, owner.TenantID)
 
 	newLead := func(name, phone string) string {
 		t.Helper()
-		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, crmports.CreateLeadRequest{ContactName: name, PhoneE164: phone, Pincode: "452001"})
+		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, crmports.CreateLeadRequest{ContactName: name, PhoneE164: phone, Pincode: "452001", StateCode: "23"})
 		var c crmports.CreateLeadResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
 			t.Fatalf("create lead %q: %d %s", name, r.status, r.body)
@@ -125,10 +126,11 @@ func TestE2E_CustomerSearch_StaysInsideTheCallersScope(t *testing.T) {
 	exec := f.createMember(t, owner, "exec")
 	f.assignRole(t, owner.AccessToken, exec.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	colleague := f.createMember(t, owner, "colleague")
+	f.gstRegister(t, owner.TenantID) // a company quotes only with a GSTIN (GOR-I2)
 	lead := func(name, assignee string) string { // the owner hands each new lead to its member (needs assign)
 		t.Helper()
 		r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken, crmports.CreateLeadRequest{
-			ContactName: name, PhoneE164: uniquePhone(), Pincode: "452001", AssigneeMembershipID: assignee,
+			ContactName: name, PhoneE164: uniquePhone(), Pincode: "452001", StateCode: "23", AssigneeMembershipID: assignee,
 		})
 		var c crmports.CreateLeadResponse
 		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {

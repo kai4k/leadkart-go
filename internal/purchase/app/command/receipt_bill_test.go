@@ -324,10 +324,10 @@ func TestPostBillHandler_Refusals(t *testing.T) {
 	_, err := w.billHandler("29").Handle(t.Context(), w.billCmd(other, grn, 1, 0))
 	require.ErrorIs(t, err, command.ErrWrongSupplier, "a bill takes only its own supplier's receipts")
 
-	noState := command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{err: command.ErrCompanyStateUnknown}, w.nums, w.limits, clock,
+	noState := command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{err: command.ErrCompanyGSTINMissing}, w.nums, w.limits, clock,
 		func() bill.ID { return bill.ID(newID()) })
 	_, err = noState.Handle(t.Context(), w.billCmd(sup, grn, 1, 0))
-	require.ErrorIs(t, err, command.ErrCompanyStateUnknown)
+	require.ErrorIs(t, err, command.ErrCompanyGSTINMissing)
 
 	bad := w.billCmd(sup, grn, 1, 0)
 	bad.Lines[0].GRNLineNo = 7

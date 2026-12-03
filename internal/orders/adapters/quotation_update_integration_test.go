@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 // TestQuotationRepository_UpdateByID_ReviseApproveReject pins the UpdateFn
@@ -38,6 +39,7 @@ func TestQuotationRepository_UpdateByID_ReviseApproveReject(t *testing.T) {
 			InitialNote:           "first pass",
 			CreatedByMembershipID: actor,
 			Now:                   nowUTC(),
+			TaxBasis:              quotationtest.Within,
 		})
 		require.NoError(t, err)
 		ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -56,6 +58,7 @@ func TestQuotationRepository_UpdateByID_ReviseApproveReject(t *testing.T) {
 				Note:                "rev",
 				RevisedByMembership: actor,
 				Now:                 nowUTC(),
+				TaxBasis:            quotationtest.Within,
 			})
 		}))
 	}

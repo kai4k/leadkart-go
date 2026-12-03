@@ -16,6 +16,11 @@
 // Catalogue is the OFFICIAL list as of 2026. Updates land in this
 // file (rare — last addition was Ladakh in 2020). Six "special" codes
 // 96+ cover "Other Territory" + central jurisdictions.
+//
+// It is also the one list a customer's state is picked from (GOR-I1): CRM stores a lead's state as
+// one of the [Current] codes, and the sales documents take their place of supply from it. Two codes
+// are kept for reading old GSTINs only ([State.Retired]): 25 (Daman and Diu, merged into 26 in
+// 2020) and 28 (Andhra Pradesh before the 2014 division; the state files under 37).
 package gststate
 
 import (
@@ -40,6 +45,9 @@ type State struct {
 	// IsUnionTerritory true when the entry is a Union Territory rather
 	// than a State proper. Used by some reporting flows.
 	IsUnionTerritory bool
+	// Retired is a code GSTN no longer issues (merged or split): it is read on old GSTINs, never
+	// picked as a place of supply.
+	Retired bool
 }
 
 // catalogue is the full GST state list per gst.gov.in (frozen 2026).
@@ -48,45 +56,45 @@ type State struct {
 //
 //nolint:gochecknoglobals // catalogue is a read-only frozen table.
 var catalogue = []State{
-	{"01", "JK", "Jammu and Kashmir", true},
-	{"02", "HP", "Himachal Pradesh", false},
-	{"03", "PB", "Punjab", false},
-	{"04", "CH", "Chandigarh", true},
-	{"05", "UK", "Uttarakhand", false},
-	{"06", "HR", "Haryana", false},
-	{"07", "DL", "Delhi", true},
-	{"08", "RJ", "Rajasthan", false},
-	{"09", "UP", "Uttar Pradesh", false},
-	{"10", "BR", "Bihar", false},
-	{"11", "SK", "Sikkim", false},
-	{"12", "AR", "Arunachal Pradesh", false},
-	{"13", "NL", "Nagaland", false},
-	{"14", "MN", "Manipur", false},
-	{"15", "MZ", "Mizoram", false},
-	{"16", "TR", "Tripura", false},
-	{"17", "ML", "Meghalaya", false},
-	{"18", "AS", "Assam", false},
-	{"19", "WB", "West Bengal", false},
-	{"20", "JH", "Jharkhand", false},
-	{"21", "OR", "Odisha", false},
-	{"22", "CT", "Chhattisgarh", false},
-	{"23", "MP", "Madhya Pradesh", false},
-	{"24", "GJ", "Gujarat", false},
-	{"25", "DD", "Daman and Diu", true},
-	{"26", "DN", "Dadra and Nagar Haveli", true},
-	{"27", "MH", "Maharashtra", false},
-	{"28", "AP", "Andhra Pradesh", false},
-	{"29", "KA", "Karnataka", false},
-	{"30", "GA", "Goa", false},
-	{"31", "LD", "Lakshadweep", true},
-	{"32", "KL", "Kerala", false},
-	{"33", "TN", "Tamil Nadu", false},
-	{"34", "PY", "Puducherry", true},
-	{"35", "AN", "Andaman and Nicobar Islands", true},
-	{"36", "TG", "Telangana", false},
-	{"37", "AD", "Andhra Pradesh New", false},
-	{"38", "LA", "Ladakh", true},
-	{"97", "OT", "Other Territory", true},
+	{"01", "JK", "Jammu and Kashmir", true, false},
+	{"02", "HP", "Himachal Pradesh", false, false},
+	{"03", "PB", "Punjab", false, false},
+	{"04", "CH", "Chandigarh", true, false},
+	{"05", "UK", "Uttarakhand", false, false},
+	{"06", "HR", "Haryana", false, false},
+	{"07", "DL", "Delhi", true, false},
+	{"08", "RJ", "Rajasthan", false, false},
+	{"09", "UP", "Uttar Pradesh", false, false},
+	{"10", "BR", "Bihar", false, false},
+	{"11", "SK", "Sikkim", false, false},
+	{"12", "AR", "Arunachal Pradesh", false, false},
+	{"13", "NL", "Nagaland", false, false},
+	{"14", "MN", "Manipur", false, false},
+	{"15", "MZ", "Mizoram", false, false},
+	{"16", "TR", "Tripura", false, false},
+	{"17", "ML", "Meghalaya", false, false},
+	{"18", "AS", "Assam", false, false},
+	{"19", "WB", "West Bengal", false, false},
+	{"20", "JH", "Jharkhand", false, false},
+	{"21", "OR", "Odisha", false, false},
+	{"22", "CT", "Chhattisgarh", false, false},
+	{"23", "MP", "Madhya Pradesh", false, false},
+	{"24", "GJ", "Gujarat", false, false},
+	{"25", "DD", "Daman and Diu (before the 2020 merger)", true, true},
+	{"26", "DN", "Dadra and Nagar Haveli and Daman and Diu", true, false},
+	{"27", "MH", "Maharashtra", false, false},
+	{"28", "AP", "Andhra Pradesh (before the 2014 division)", false, true},
+	{"29", "KA", "Karnataka", false, false},
+	{"30", "GA", "Goa", false, false},
+	{"31", "LD", "Lakshadweep", true, false},
+	{"32", "KL", "Kerala", false, false},
+	{"33", "TN", "Tamil Nadu", false, false},
+	{"34", "PY", "Puducherry", true, false},
+	{"35", "AN", "Andaman and Nicobar Islands", true, false},
+	{"36", "TG", "Telangana", false, false},
+	{"37", "AD", "Andhra Pradesh", false, false},
+	{"38", "LA", "Ladakh", true, false},
+	{"97", "OT", "Other Territory", true, false},
 }
 
 // ByCode returns the State for the supplied 2-digit GST code, or
@@ -153,6 +161,55 @@ func All() []State {
 func IsKnownCode(raw string) bool {
 	_, err := ByCode(raw)
 	return err == nil
+}
+
+// Current returns the states and union territories a supply can be made to today: the catalogue
+// without its [State.Retired] codes, ordered by GSTCode. It is the list a customer's state is picked
+// from.
+func Current() []State {
+	out := make([]State, 0, len(catalogue))
+	for _, s := range catalogue {
+		if !s.Retired {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// CurrentByCode returns the current state whose GST code is exactly code (two digits, as stored);
+// [ErrInvalid] for anything else, a retired code included.
+func CurrentByCode(code string) (State, error) {
+	for _, s := range catalogue {
+		if s.GSTCode == code && !s.Retired {
+			return s, nil
+		}
+	}
+	return State{}, fmt.Errorf("%w: %q is not the GST code of a current state or union territory", ErrInvalid, code)
+}
+
+// IsCurrentCode reports whether code is exactly the GST code of a current state or union territory.
+func IsCurrentCode(code string) bool {
+	_, err := CurrentByCode(code)
+	return err == nil
+}
+
+// Resolve reads a state as text names it (its GST code "29", its alpha code "KA" or its name
+// "Karnataka", trimmed, letters in any case) as a current state. Only an exact match counts: a
+// misspelt or unknown name, or a retired code, resolves to nothing (no guess).
+func Resolve(typed string) (State, bool) {
+	t := strings.TrimSpace(typed)
+	if t == "" {
+		return State{}, false
+	}
+	for _, s := range catalogue {
+		if s.Retired {
+			continue
+		}
+		if t == s.GSTCode || strings.EqualFold(t, s.Alpha) || strings.EqualFold(t, s.Name) {
+			return s, true
+		}
+	}
+	return State{}, false
 }
 
 // AllCodes returns the sorted list of all GST codes in the catalogue —

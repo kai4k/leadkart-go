@@ -32,6 +32,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 func intPtr(v int) *int { return &v }
@@ -190,7 +191,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('ca' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cal' || (g % 4000))::uuid, 'INV/' || g, now(),
-		       1000, 0, 0, CASE WHEN g % 10 = 0 THEN 1000 ELSE 0 END, now(), gen_random_uuid(), current_date + (g % 90)
+		       1000, CASE WHEN g % 10 = 0 THEN 0 ELSE 1000 END, 0, CASE WHEN g % 10 = 0 THEN 1000 ELSE 0 END, now(), gen_random_uuid(), current_date + (g % 90)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.customer_accounts (tenant_id, customer_lead_id, terms_days, hold, version,
@@ -242,7 +243,7 @@ func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenant.ID, lead string,
 	o, err := order.New(order.NewInput{
 		NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
 		CustomerLeadID: quotation.CustomerLeadID(lead), ConfirmedItems: []quotation.LineItem{sampleLineItem()},
-		CreatedByMembershipID: actor, Now: nowUTC(), TaxRule: gsttax.Sales{},
+		CreatedByMembershipID: actor, Now: nowUTC(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(actor, nowUTC()))
@@ -346,14 +347,15 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
-		       1000, 0, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90)
+		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
-			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id)
+			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
+			company_state_code, place_of_supply, round_off_rule)
 		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid,
 		       (ARRAY['complete','complete','complete','complete','confirmed','packed','cancelled'])[1 + g % 7], '[]'::jsonb,
-		       1000, 0, 1000, now(), gen_random_uuid(), g, gen_random_uuid()
+		       1000, 0, 1000, now(), gen_random_uuid(), g, gen_random_uuid(), '29', '29', false
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)

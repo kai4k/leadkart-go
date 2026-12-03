@@ -19,8 +19,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 )
 
-// GST 2.0: a material at the 40% slab is stored and read back (the column's bound follows the highest
-// slab, migration 20261130080006).
+// GST 2.0: a material at the 40% slab is stored and read back (the column takes the slabs, migration
+// 20261130080007).
 func TestMaterialRepository_StoresTheFortyPercentSlab(t *testing.T) {
 	repo := adapters.NewMaterialRepository(purchasePool(t), pg.NewTransactor(purchasePool(t)))
 	tid := tenant.ID(ids.NewV7().String())

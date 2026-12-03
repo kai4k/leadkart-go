@@ -1,0 +1,41 @@
+package subscribers
+
+// arch-test:idempotency-via-subscriber-files — this file holds constants only, no handler; each
+// subscriber that uses them declares its own idempotency strategy.
+
+// The source types the subscribers write (notifications.source_entity_type), each the key the web's
+// target is derived from (notification.TargetOf). Every subscriber names its source through these;
+// TestEverySourceTypeHasATarget fails on one the target list does not know (review GOR-M8), so a new
+// subscriber never silently ships notices without a page.
+const (
+	SourceLead                  = "lead"
+	SourceLeadBatch             = "lead_batch"
+	SourceWorkItem              = "work_item"
+	SourceOrder                 = "order"
+	SourceTargetPlan            = "target_plan"
+	SourceApprovalRequest       = "approval_request"
+	SourceInvoiceDueSoon        = "invoice_due_soon"
+	SourceInvoiceOverdue        = "invoice_overdue"
+	SourceChequeBounced         = "cheque_bounced"
+	SourceBatchExpiryTier       = "batch_expiry_tier"
+	SourceBatchExpired          = "batch_expired"
+	SourceProductReorder        = "product_reorder"
+	SourcePurchaseOrderOverdue  = "purchase_order_overdue"
+	SourcePurchaseBillDue       = "purchase_bill_due"
+	SourceHandoverAdmin         = "member_handover_admin"
+	SourceHandoverLead          = "member_handover_lead"
+	SourceHandoverApprover      = "member_handover_approver"
+	SourceHandoverReport        = "member_handover_report"
+	SourceHandoverReceiverLeads = sourceHandoverReceiver + "leads"
+	SourceHandoverReceiverTasks = sourceHandoverReceiver + "tasks"
+)
+
+// SourceTypes is every source type the subscribers write.
+func SourceTypes() []string {
+	return []string{
+		SourceLead, SourceLeadBatch, SourceWorkItem, SourceOrder, SourceTargetPlan, SourceApprovalRequest,
+		SourceInvoiceDueSoon, SourceInvoiceOverdue, SourceChequeBounced, SourceBatchExpiryTier, SourceBatchExpired,
+		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
+		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
+	}
+}

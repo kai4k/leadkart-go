@@ -3466,7 +3466,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`phone_invalid`, `pincode_invalid`, `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: List CRM leads (cursor-paginated, filterable)
@@ -3621,7 +3621,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`phone_invalid`, `pincode_invalid`, `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`, nor \"\"), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: Get one CRM lead by ID
@@ -4704,7 +4704,10 @@ paths:
         and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced`.
         GSTR-1 needs an HSN on every taxable sale: a product without an HSN code is 422
         `product_hsn_missing` with `errors: {"items[i].product_id": ["product_hsn_missing"]}` naming
-        the line (0-based), and nothing is written.
+        the line (0-based), and nothing is written. The place of supply is never inferred (GOR-I1,
+        GOR-I2): a customer lead with no state recorded is 422 `customer_state_missing` with
+        `errors: {"customer_lead_id": ["customer_state_missing"]}`, and a company without a GSTIN is 422
+        `company_gstin_missing` (it may not charge GST); nothing is written.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -4795,7 +4798,9 @@ paths:
         canonical form); a malformed one is 400 `invalid_body`. Lines are priced from the product
         master exactly as on create (a client price is 400 `invalid_body`). A revision supersedes
         the quotation's pending and approved discount requests in the same transaction: an approval
-        is tied to one revision.
+        is tied to one revision. Each revision reads the two states again: 422 `customer_state_missing`
+        (on `customer_lead_id`, the quotation's customer) when the lead's state is no longer recorded,
+        422 `company_gstin_missing` when the company has no GSTIN; nothing is written.
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -4822,7 +4827,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); `customer_state_missing`, `company_gstin_missing` (see the description); the pricing refusals of create; otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/quotations/{quotationId}/approve:
@@ -6380,14 +6385,19 @@ paths:
         answers: 401, 403, 400, 404, then 409 and 422.
 
         Post-delivery return (BRD §A-014). Mints a credit_note (partial amount
-        allowed) against the order's invoice with a gapless number. Requires
-        `orders.orders.manage`. 404 if the order has no invoice.
+        allowed) against the order's invoice with a gapless number: the lines it
+        credits, by taxable value; Go works out each line's tax by head on the
+        invoice's place of supply (GOR-I6). Requires `orders.orders.manage`. 404 if
+        the order has no invoice.
 
-        The notes on one invoice (credit notes and the cancellation note
-        together) may never add up to more than the invoice's grand total:
-        a note that would pass it is `422 credit_note_exceeds_invoice` and
-        nothing is written. The check counts the notes already issued and runs
-        under a lock, so two concurrent notes cannot both fit.
+        A line is never credited past what it still stands for, in taxable value or in
+        any tax head, and the notes on one invoice (credit notes and the cancellation
+        note together) never add up to more than its grand total: a line that would pass
+        it is `422 credit_note_exceeds_invoice` with `errors: {"lines[i].taxable_value_paise":
+        ["credit_note_exceeds_invoice"]}` (i the request line), and nothing is written. A
+        line the invoice does not have, named twice, or with no value is `422
+        credit_note_invalid` on the same field. The check counts the notes already issued
+        and runs under a lock, so two concurrent notes cannot both fit.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -8026,7 +8036,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`duplicate_bill`, `over_billed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `company_state_unknown` (set the company GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `company_gstin_missing` (record the company GSTIN; the code the sales side answers too)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -8303,7 +8313,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`not_quarantined`, `exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `company_state_unknown`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `company_gstin_missing`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -8590,7 +8600,8 @@ components:
         leading zeros, any case, or the bare number) keeps that one document; any other text keeps the documents of the
         suppliers whose name STARTS with it, any case (the customer search's rule). A name no supplier starts with is an
         empty page. Shorter than 2 or longer than 100 characters: 400 `search_query_too_short` / `search_query_too_long`;
-        a prefix that starts more than 500 supplier names: 400 `search_too_broad` (type more of it). Combines with the
+        a prefix that starts more than 50 supplier names: 400 `search_too_broad` (type more of it; GOR-M9: the bound keeps a
+        page's cost to those suppliers' documents). Combines with the
         list's other filters.
     StatusFilter:
       name: status
@@ -9148,11 +9159,11 @@ components:
             write_off_limit_paise: { $ref: '#/components/schemas/CompanyApprovalTierLimits' }
         purchase:
           type: object
-          description: 'PUR-M4: how far a supplier''s goods and documents may stray from the order before Purchase holds or refuses them. PATCH keys `purchase.<name>` (`company_settings.manage`).'
+          description: 'PUR-M4: how far a supplier''s goods and documents may stray from the order before Purchase holds or refuses them. PATCH keys `purchase.<name>`; like the other money controls they need `company_settings.tax.manage` (GOR-M13: 403 otherwise, naming the keys).'
           required: [over_receipt_bps, rate_tolerance_bps, invoice_total_tolerance_paise]
           properties:
-            over_receipt_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Accepted units a goods receipt may take in above the ordered quantity, in basis points of it (default 0: none). Beyond it: 409 `over_receipt`.' }
-            rate_tolerance_bps: { type: integer, minimum: 0, maximum: 10000, description: 'Variance of a billed rate against its reference rate (the order''s, else the receipt''s) a bill accepts without review (default 200 = 2%).' }
+            over_receipt_bps: { type: integer, minimum: 0, maximum: 1000, description: 'Accepted units a goods receipt may take in above the ordered quantity, in basis points of it (default 0: none; at most 10%, so the check cannot be switched off). Beyond it: 409 `over_receipt`.' }
+            rate_tolerance_bps: { type: integer, minimum: 0, maximum: 2000, description: 'Variance of a billed rate against its reference rate (the order''s, else the receipt''s) a bill accepts without review (default 200 = 2%; at most 20%, so the variance review cannot be switched off).' }
             invoice_total_tolerance_paise: { type: integer, format: int64, minimum: 0, maximum: 10000, description: 'How far the supplier''s invoice total may be from the lines and their tax; the difference is the bill''s round-off line (default 100 = one rupee). Beyond it: 422 `invoice_total_mismatch`.' }
 
     CompanyApprovalTierLimits:
@@ -10460,7 +10471,8 @@ components:
         phone_e164:                  { type: string, description: 'BRD §5 — +91 followed by 10 digits' }
         city:                        { type: string }
         district:                    { type: string }
-        state:                       { type: string }
+        state_code:                  { $ref: '#/components/schemas/GstStateCode' }
+        state:                       { type: string, description: 'GOR-I1: the name of `state_code` from the one list (absent with it). Read-only: a lead''s state is written as `state_code`.' }
         pincode:                     { type: string }
         business_type:               { type: string, enum: ['', PCD, ThirdParty] }
         medicine_system:             { type: string, enum: ['', Allopathic, Ayurvedic] }
@@ -10489,17 +10501,27 @@ components:
         profile_updated_at:          { type: string, format: date-time, description: 'when the contact or profile was last edited by hand (LB-4); absent when never' }
         profile_updated_by_membership_id: { type: string, format: uuid }
 
+    GstStateCode:
+      type: string
+      description: |
+        GOR-I1: an Indian state or union territory as its GST state code (the two digits that open a
+        GSTIN), from the one list Go keeps (common/gststate.Current): 26 is Dadra and Nagar Haveli and Daman
+        and Diu, 37 is Andhra Pradesh; the retired 25 and 28 are not taken. A customer lead's state is
+        picked from this list, never typed: the sales documents take their place of supply from it. Any
+        other value is 422 `state_code_invalid`.
+      enum: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '26', '27', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '97']
+
     CreateLeadRequest:
       type: object
       required: [contact_name, phone_e164, pincode]
       additionalProperties: false
-      description: An unknown field is 400 `invalid_body`. contact_name, city, district and state are stored trimmed.
+      description: An unknown field is 400 `invalid_body`. contact_name, city and district are stored trimmed.
       properties:
         contact_name:           { type: string, maxLength: 200 }
         phone_e164:             { type: string, description: '+91 followed by 10 digits' }
         city:                   { type: string }
         district:               { type: string }
-        state:                  { type: string }
+        state_code:             { $ref: '#/components/schemas/GstStateCode' }
         pincode:                { type: string, description: 'India-Post, 6 digits, first digit 1-9' }
         business_type:          { type: string, enum: [PCD, ThirdParty] }
         medicine_system:        { type: string, enum: [Allopathic, Ayurvedic] }
@@ -10520,7 +10542,11 @@ components:
         phone_e164:      { type: string }
         city:            { type: string }
         district:        { type: string }
-        state:           { type: string }
+        state_code:
+          description: 'GOR-I1: a code of `GstStateCode`; "" clears it (the lead then cannot be quoted).'
+          anyOf:
+            - { $ref: '#/components/schemas/GstStateCode' }
+            - { type: string, maxLength: 0 }
         pincode:         { type: string }
         business_type:   { type: string, enum: ['', PCD, ThirdParty] }
         medicine_system: { type: string, enum: ['', Allopathic, Ayurvedic] }
@@ -11494,18 +11520,20 @@ components:
         grand_total_paise: { type: integer, format: int64, description: 'subtotal + tax + round-off' }
         place_of_supply:
           type: string
-          pattern: '^([0-9]{2})?$'
+          pattern: '^[0-9]{2}$'
           example: '27'
           description: |
             PUR-I26: the GST of a quotation (its current revision), an order and an invoice, by head, and the states
             it was worked out between. The quotation reads them when each revision is made; the order copies the
             approved revision's and the invoice its order's, so the three print the same figures. `place_of_supply`
-            is the customer lead's state as a GST state code, else the company's own; `company_state_code` is the
-            first two digits of the company's GSTIN; either is "" when unknown. IGST when both are known and differ,
+            is the state recorded on the customer lead (`CrmLeadDto.state_code`); `company_state_code` is the
+            first two digits of the company's GSTIN. Both are always set: a lead with no state is never quoted
+            (422 `customer_state_missing`), nor is anything quoted by a company without a GSTIN (422
+            `company_gstin_missing`); neither side is ever inferred (GOR-I1, GOR-I2). IGST when they differ,
             else CGST + SGST. Each head is worked out per line on its own and rounded half up to the paisa (the
             purchase bill's rule). `round_off_paise` (-50..50) takes the total to the rupee when the company's
             `invoice.round_off` is `nearest_rupee` (else 0).
-        company_state_code: { type: string, pattern: '^([0-9]{2})?$', example: '29' }
+        company_state_code: { type: string, pattern: '^[0-9]{2}$', example: '29' }
         cgst_paise:         { type: integer, format: int64, minimum: 0 }
         sgst_paise:         { type: integer, format: int64, minimum: 0 }
         igst_paise:         { type: integer, format: int64, minimum: 0 }
@@ -11656,7 +11684,7 @@ components:
                           items: { $ref: '#/components/schemas/HomePeekRow' }
             today:
               type: object
-              description: 'All four Homes. The rows come **most urgent first**, a fixed order (the same facts always give the same list): rows flagged `overdue` first, then the at-risk ones (`late`, `over_24h`, `expiring`, `expired`), then rows with no flag that carry an `amount_paise` (cheques to deposit, bounced cheques), then the rest; inside a tier the larger `amount_paise` first, and on equal amounts the order the Home lists its kinds in. `count` is how many rows there are, all of them returned: the web shows the first five and opens the rest in a sheet. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `discount_requests`, `write_off_requests` (the approver queue, one row per kind of request, each counting only its own kind; `subject.ref` is the quotation or order number), `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`, `targets_to_set` (`orders.targets.manage`, from day 25 of the month: the members in the caller''s scope with no target for next month; `id` is the kind), `cheques_to_deposit`, `cheque_notices_due`, `cheques_bounced`); `subject.items` is how many there are. `cheques_bounced` (Owner Home, `orders.payments.read`): the open bounced cheque with the latest date, `subject.items` how many bounced cheques are open and `amount_paise` what they add up to; no flag (a count is neutral). A cheque stale (more than three months past its date) is not counted in `cheques_to_deposit`, a settled bounce is not open, and a notice whose 30 days have run out is not in `cheque_notices_due`. `overdue_to_collect` / `reminders_to_send` leave out an invoice that cheques in hand or at the bank already cover. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` (Owner and Accounts Homes, `orders.payments.read`): the in-hand cheque that has waited longest since its date and how many are due to deposit (`amount_paise` is their total); `flag` is `late` (amber) once its date is more than 2 days past and `overdue` (red) within 7 days of going stale (three months from its date). `cheque_notices_due`: the bounced cheque whose Section 138 demand notice has waited longest and how many wait; `subject.days` is the days left to send it (negative once the 30 days after the bank''s return memo have passed), `flag` `late` within 5 days and `overdue` once past.'
+              description: 'All four Homes. The rows come **most urgent first**, a fixed order (the same facts always give the same list): rows flagged `overdue` or `expired` first (red: already past), then the at-risk ones (`late`, `over_24h`, `expiring`), then rows with no flag that carry an `amount_paise` (cheques to deposit, bounced cheques), then the rest; inside a tier the larger `amount_paise` first, and on equal amounts the order the Home lists its kinds in. `count` is how many rows there are, all of them returned: the web shows the first five and opens the rest in a sheet. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `discount_requests`, `write_off_requests` (the approver queue, one row per kind of request, each counting only its own kind; `subject.ref` is the quotation or order number), `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`, `targets_to_set` (`orders.targets.manage`, from day 25 of the month: the members in the caller''s scope with no target for next month; `id` is the kind), `cheques_to_deposit`, `cheque_notices_due`, `cheques_bounced`); `subject.items` is how many there are. `cheques_bounced` (Owner Home, `orders.payments.read`): the open bounced cheque with the latest date, `subject.items` how many bounced cheques are open and `amount_paise` what they add up to; no flag (a count is neutral). A cheque stale (more than three months past its date) is not counted in `cheques_to_deposit`, a settled bounce is not open, and a notice whose 30 days have run out is not in `cheque_notices_due`. `overdue_to_collect` / `reminders_to_send` leave out an invoice that cheques in hand or at the bank already cover. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` (Owner and Accounts Homes, `orders.payments.read`): the in-hand cheque that has waited longest since its date and how many are due to deposit (`amount_paise` is their total); `flag` is `late` (amber) once its date is more than 2 days past and `overdue` (red) within 7 days of going stale (three months from its date). `cheque_notices_due`: the bounced cheque whose Section 138 demand notice has waited longest and how many wait; `subject.days` is the days left to send it (negative once the 30 days after the bank''s return memo have passed), `flag` `late` within 5 days and `overdue` once past.'
               required: [items, count]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
@@ -11958,8 +11986,8 @@ components:
         subtotal_paise:      { type: integer, format: int64 }
         tax_paise:           { type: integer, format: int64 }
         grand_total_paise:   { type: integer, format: int64 }
-        place_of_supply:     { type: string, pattern: '^([0-9]{2})?$', description: 'PUR-I26: frozen from the approved quotation revision (see QuotationDto.place_of_supply).' }
-        company_state_code:  { type: string, pattern: '^([0-9]{2})?$' }
+        place_of_supply:     { type: string, pattern: '^[0-9]{2}$', description: 'PUR-I26: frozen from the approved quotation revision (see QuotationDto.place_of_supply).' }
+        company_state_code:  { type: string, pattern: '^[0-9]{2}$' }
         cgst_paise:          { type: integer, format: int64, minimum: 0 }
         sgst_paise:          { type: integer, format: int64, minimum: 0 }
         igst_paise:          { type: integer, format: int64, minimum: 0 }
@@ -11996,12 +12024,13 @@ components:
     OrderReceivableDto:
       type: object
       description: "An order's invoice receivable, on the order: `outstanding_paise` = billed − net received (refunds and cheque returns negative) − credited − written off + bounce charges owed on this order. It can go negative when a cheque clears after a write-off. The receivables list row is `ReceivableDto`."
-      required: [billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise]
+      required: [billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise]
       properties:
         billed_paise:      { type: integer, format: int64 }
         received_paise:    { type: integer, format: int64 }
         credited_paise:    { type: integer, format: int64 }
         written_off_paise: { type: integer, format: int64 }
+        charges_paise:     { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on this order, on top of the bill. billed − received − credited − written off + charges = outstanding, always.' }
         outstanding_paise: { type: integer, format: int64 }
 
     SalesTargetProduct:
@@ -12154,10 +12183,22 @@ components:
 
     MintCreditNoteRequest:
       type: object
-      required: [reason, amount_paise]
+      required: [reason, lines]
+      description: |
+        GOR-I6: a credit note credits lines of the order's invoice by taxable value (returned units
+        at the line's sale rate, or a price correction). Go works out each line's CGST / SGST / IGST
+        on the invoice's place of supply by the invoice's own rule and stamps the line's HSN and rate.
       properties:
-        reason:       { type: string, minLength: 1 }
-        amount_paise: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, minLength: 1 }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [line, taxable_value_paise]
+            properties:
+              line:                { type: integer, minimum: 0, description: 'the invoice line, its 0-based position in `InvoiceDto.items`; each line at most once' }
+              taxable_value_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited on the line, before tax; at most what the line still stands for' }
 
     MintCreditNoteResponse:
       type: object
@@ -12186,7 +12227,7 @@ components:
 
     ReceivableDto:
       type: object
-      required: [invoice_id, order_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, in_cheques_paise, last_reminded_at]
+      required: [invoice_id, order_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise, last_reminded_at]
       properties:
         invoice_id:          { type: string, format: uuid }
         order_id:            { type: string, format: uuid }
@@ -12203,6 +12244,7 @@ components:
         received_paise:      { type: integer, format: int64 }
         credited_paise:      { type: integer, format: int64 }
         written_off_paise:   { type: integer, format: int64 }
+        charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges = outstanding.' }
         outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
@@ -12565,15 +12607,41 @@ components:
 
     CreditNoteDto:
       type: object
-      required: [id, order_id, invoice_id, number_display, reason, amount_paise, issued_at]
+      required: [id, order_id, invoice_id, number_display, kind, reason, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, amount_paise, lines, issued_at]
+      description: |
+        GOR-I6: a credit note carries its GST like the invoice it reverses: the credited lines with their
+        HSN, rate and heads, worked out on the invoice's place of supply (IGST between states, CGST + SGST
+        within one), for GSTR-1 table 9B. `amount_paise` = taxable + heads + round-off; `round_off_paise`
+        is non-zero only on the note that credits the last of the invoice (it takes what is left of the
+        invoice's round-off, so the notes add up to the invoice to the paisa).
       properties:
-        id:             { type: string, format: uuid }
-        order_id:       { type: string, format: uuid }
-        invoice_id:     { type: string, format: uuid }
-        number_display: { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
-        reason:         { type: string }
-        amount_paise:   { type: integer, format: int64 }
-        issued_at:      { type: string, format: date-time }
+        id:                  { type: string, format: uuid }
+        order_id:            { type: string, format: uuid }
+        invoice_id:          { type: string, format: uuid }
+        number_display:      { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
+        kind:                { type: string, enum: [credit_note, cancellation_note] }
+        reason:              { type: string }
+        taxable_value_paise: { type: integer, format: int64, minimum: 1 }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        round_off_paise:     { type: integer, format: int64, minimum: -50, maximum: 50 }
+        amount_paise:        { type: integer, format: int64 }
+        lines:               { type: array, minItems: 1, items: { $ref: '#/components/schemas/CreditNoteLineDto' } }
+        issued_at:           { type: string, format: date-time }
+
+    CreditNoteLineDto:
+      type: object
+      required: [line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise]
+      properties:
+        line:                { type: integer, minimum: 0, description: 'the invoice line credited (0-based position in `InvoiceDto.items`)' }
+        product_id:          { type: string, format: uuid }
+        hsn_code:            { type: string, minLength: 4 }
+        gst_rate_bps:        { type: integer, enum: [0, 500, 1800, 4000] }
+        taxable_value_paise: { type: integer, format: int64, minimum: 1 }
+        cgst_paise:          { type: integer, format: int64, minimum: 0 }
+        sgst_paise:          { type: integer, format: int64, minimum: 0 }
+        igst_paise:          { type: integer, format: int64, minimum: 0 }
 
     ListCreditNotesResponse:
       type: object
@@ -12592,8 +12660,8 @@ components:
         subtotal_paise:    { type: integer, format: int64 }
         tax_paise:         { type: integer, format: int64 }
         grand_total_paise: { type: integer, format: int64 }
-        place_of_supply:    { type: string, pattern: '^([0-9]{2})?$', description: 'PUR-I26: copied from the order (see QuotationDto.place_of_supply).' }
-        company_state_code: { type: string, pattern: '^([0-9]{2})?$' }
+        place_of_supply:    { type: string, pattern: '^[0-9]{2}$', description: 'PUR-I26: copied from the order (see QuotationDto.place_of_supply).' }
+        company_state_code: { type: string, pattern: '^[0-9]{2}$' }
         cgst_paise:         { type: integer, format: int64, minimum: 0 }
         sgst_paise:         { type: integer, format: int64, minimum: 0 }
         igst_paise:         { type: integer, format: int64, minimum: 0 }
@@ -12612,9 +12680,11 @@ components:
 
     InvoiceTaxLineDto:
       type: object
-      required: [hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, tax_amount_paise]
+      required: [hsn_code, uqc, quantity, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, tax_amount_paise]
       properties:
         hsn_code:            { type: string, minLength: 4, example: '30049099' }
+        uqc:                 { type: string, enum: [PAC], description: 'GOR-M7: the GST unit quantity code of `quantity` (GSTR-1 table 12). Every sales line counts the product''s sale packs, so it is PAC.' }
+        quantity:            { type: integer, format: int64, minimum: 1, description: 'The sum of the quantities of the lines with this HSN and rate (sale packs).' }
         gst_rate_bps:        { type: integer, format: int32, enum: [0, 500, 1800, 4000] }
         taxable_value_paise: { type: integer, format: int64, minimum: 0 }
         cgst_paise:          { type: integer, format: int64, minimum: 0 }

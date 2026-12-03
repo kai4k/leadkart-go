@@ -62,11 +62,11 @@ const refreshReceivable = `-- name: RefreshReceivable :exec
 INSERT INTO orders.receivables (
     tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
     billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, updated_at, created_by_membership_id,
-    due_on, in_cheques_paise
+    due_on, in_cheques_paise, charges_paise
 )
 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at,
        i.grand_total_paise, pay.net, cn.total, wo.total, i.grand_total_paise - pay.net - cn.total - wo.total + bc.total, now(),
-       i.issued_by_membership_id, i.due_on, chq.total
+       i.issued_by_membership_id, i.due_on, chq.total, bc.total
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 CROSS  JOIN LATERAL (
@@ -102,6 +102,7 @@ ON CONFLICT (tenant_id, invoice_id) DO UPDATE SET
     received_paise    = EXCLUDED.received_paise,
     credited_paise    = EXCLUDED.credited_paise,
     written_off_paise = EXCLUDED.written_off_paise,
+    charges_paise     = EXCLUDED.charges_paise,
     outstanding_paise = EXCLUDED.outstanding_paise,
     updated_at        = EXCLUDED.updated_at
 `
@@ -115,7 +116,8 @@ type RefreshReceivableParams struct {
 // write-offs, and one invoice's credit notes; the order has one invoice, uq_orders_invoices_order).
 // A no-op while the order has no invoice yet. A write-off settles the balance without a payment, and a
 // bounced cheque's charge is owed on top of the bill:
-// outstanding = billed - net (refunds and cheque returns negative) - credited - written off + bounce charges.
+// outstanding = billed - net (refunds and cheque returns negative) - credited - written off + bounce charges,
+// each term on its own column (charges_paise, GOR-M14), so the row adds up (a CHECK).
 func (q *Queries) RefreshReceivable(ctx context.Context, arg RefreshReceivableParams) error {
 	_, err := q.db.Exec(ctx, refreshReceivable, arg.TenantID, arg.OrderID)
 	return err

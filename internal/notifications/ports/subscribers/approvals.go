@@ -80,7 +80,7 @@ func (h *ApprovalSubscriber) HandleRequested(ctx context.Context, evt *orderseve
 		Title:    fmt.Sprintf("Approval needed: %s on %s", what, evt.Ref),
 		Body: fmt.Sprintf("Above the requester's own limit of %s. Open it to approve or reject.",
 			approvalAmount(evt.Kind, evt.LimitAtRequest)),
-		SourceModule: "orders", SourceEntityType: "approval_request", SourceEntityID: evt.RequestID,
+		SourceModule: "orders", SourceEntityType: SourceApprovalRequest, SourceEntityID: evt.RequestID,
 		DeepLink:              approvalLink("queue", evt.Kind, evt.RequestID),
 		CreatedByMembershipID: membership.ID(evt.Requester),
 	})
@@ -116,7 +116,7 @@ func (h *ApprovalSubscriber) HandleDecided(ctx context.Context, evt *ordersevent
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
 		TenantID: tenant.ID(evt.TenantID), RecipientMembershipID: membership.ID(evt.Requester),
 		Category: notification.CategoryApprovalDecided, Title: title, Body: body,
-		SourceModule: "orders", SourceEntityType: "approval_request", SourceEntityID: evt.RequestID,
+		SourceModule: "orders", SourceEntityType: SourceApprovalRequest, SourceEntityID: evt.RequestID,
 		DeepLink:              approvalLink("mine", evt.Kind, evt.RequestID),
 		CreatedByMembershipID: membership.ID(evt.DecidedBy),
 	})

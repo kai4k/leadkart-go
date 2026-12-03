@@ -131,6 +131,49 @@ func TestAllCodes_Sorted(t *testing.T) {
 	}
 }
 
+// GOR-I1: a customer's state is one of the current codes; the two retired codes are read only.
+func TestCurrent_LeavesOutTheRetiredCodes(t *testing.T) {
+	t.Parallel()
+	current := gststate.Current()
+	if len(current) != len(gststate.All())-2 {
+		t.Fatalf("current %d, want the catalogue less the two retired codes (%d)", len(current), len(gststate.All())-2)
+	}
+	for _, s := range current {
+		if s.Retired || s.GSTCode == "25" || s.GSTCode == "28" {
+			t.Errorf("current holds retired %+v", s)
+		}
+		if !gststate.IsCurrentCode(s.GSTCode) {
+			t.Errorf("IsCurrentCode(%q) = false", s.GSTCode)
+		}
+	}
+	for _, code := range []string{"25", "28", "7", "99", "", " 29"} {
+		if _, err := gststate.CurrentByCode(code); !errors.Is(err, gststate.ErrInvalid) {
+			t.Errorf("CurrentByCode(%q): %v, want ErrInvalid", code, err)
+		}
+	}
+	if s, _ := gststate.CurrentByCode("37"); s.Name != "Andhra Pradesh" {
+		t.Errorf("37 is %q, want Andhra Pradesh (the state files under 37)", s.Name)
+	}
+}
+
+func TestResolve_OnlyAnExactMatch(t *testing.T) {
+	t.Parallel()
+	for typed, want := range map[string]string{
+		"Maharashtra": "27", " maharashtra ": "27", "MH": "27", "mh": "27", "27": "27",
+		"Andhra Pradesh": "37", "Karnataka": "29", "Dadra and Nagar Haveli and Daman and Diu": "26",
+	} {
+		s, ok := gststate.Resolve(typed)
+		if !ok || s.GSTCode != want {
+			t.Errorf("Resolve(%q) = %+v %v, want %s", typed, s, ok, want)
+		}
+	}
+	for _, typed := range []string{"", "Maharastra", "New Delhi", "NCT of Delhi", "Orissa", "Pondicherry", "7", "28", "AP", "Daman and Diu"} {
+		if s, ok := gststate.Resolve(typed); ok {
+			t.Errorf("Resolve(%q) = %+v, want nothing (no guess)", typed, s)
+		}
+	}
+}
+
 func TestUnionTerritoryFlag(t *testing.T) {
 	t.Parallel()
 	cases := map[string]bool{

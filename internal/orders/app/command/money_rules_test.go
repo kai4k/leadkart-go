@@ -39,7 +39,7 @@ func seedOrderRow(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID)
 		ConfirmedItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100, GstRateBps: 0,
 		}},
-		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{},
+		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 	})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(t.Context(), o))
@@ -57,7 +57,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0, HSN: "3004",
 		}},
-		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{},
+		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 		IssuedAt: now(), IssuedByMembershipID: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestMintCreditNote_CappedAtInvoiceTotal(t *testing.T) {
 	do := func(amount int64) error {
 		_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
 			TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return",
-			AmountPaise: amount, IssuedByMembership: actor,
+			Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: amount}}, IssuedByMembership: actor,
 		})
 		return err
 	}
@@ -106,7 +106,7 @@ func TestMintCreditNote_UnknownInvoice(t *testing.T) {
 		invoicetest.NewFakeRepository(), ordertest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), now, cnID)
 	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
 		TenantID: tid, InvoiceID: invoice.ID(uuid.NewString()), Kind: "credit_note", Reason: "r",
-		AmountPaise: 1, IssuedByMembership: membership.ID(uuid.NewString()),
+		Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 1}}, IssuedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.ErrorIs(t, err, invoice.ErrNotFound)
 }
@@ -126,7 +126,7 @@ func TestCompensateOrderCancellation_MintsRemainderAfterEarlierCredit(t *testing
 	inv := seedInvoice(t, invoices, orders, alloc, tid, 100000)
 	mint := command.NewMintCreditNoteHandler(fakeUoW{}, notes, invoices, orders, alloc, now, cnID)
 	_, err := mint.Handle(ctx, command.MintCreditNoteCommand{
-		TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return", AmountPaise: 30000, IssuedByMembership: actor,
+		TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 30000}}, IssuedByMembership: actor,
 	})
 	require.NoError(t, err)
 

@@ -42,7 +42,7 @@ func (q *Queries) OutstandingOfOrder(ctx context.Context, arg OutstandingOfOrder
 }
 
 const receivableOfInvoice = `-- name: ReceivableOfInvoice :one
-SELECT billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise
+SELECT billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id  = $1
 AND    invoice_id = $2
@@ -58,6 +58,7 @@ type ReceivableOfInvoiceRow struct {
 	ReceivedPaise    int64
 	CreditedPaise    int64
 	WrittenOffPaise  int64
+	ChargesPaise     int64
 	OutstandingPaise int64
 }
 
@@ -71,6 +72,7 @@ func (q *Queries) ReceivableOfInvoice(ctx context.Context, arg ReceivableOfInvoi
 		&i.ReceivedPaise,
 		&i.CreditedPaise,
 		&i.WrittenOffPaise,
+		&i.ChargesPaise,
 		&i.OutstandingPaise,
 	)
 	return i, err

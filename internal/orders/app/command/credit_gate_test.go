@@ -274,7 +274,7 @@ func TestQuotation_LongTermsNeedCreditManageAtTheQuotation(t *testing.T) {
 
 	rev := func(terms *int, canManage bool) error {
 		return revise.Handle(ctx, command.ReviseQuotationCommand{
-			TenantID: tid, QuotationID: id, Items: []command.QuotationLine{sampleItem()}, RevisedByMembership: actor,
+			TenantID: tid, QuotationID: id, CustomerLeadID: lead, Items: []command.QuotationLine{sampleItem()}, RevisedByMembership: actor,
 			CreditTermsDays: terms, CanManageCredit: canManage,
 		})
 	}

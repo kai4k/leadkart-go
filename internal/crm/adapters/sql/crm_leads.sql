@@ -18,7 +18,7 @@
 INSERT INTO crm.crm_leads (
     id, tenant_id, source_purchase_id, source_platform_lead_id,
     stage, temperature,
-    contact_name, phone_e164, city, district, state, pincode,
+    contact_name, phone_e164, city, district, state_code, pincode,
     business_type, medicine_system, order_value, buy_timeline,
     has_drug_licence, has_gst, gst_verified,
     product_ranges, dosage_forms, extra_profile,
@@ -44,7 +44,7 @@ INSERT INTO crm.crm_leads (
 -- name: GetCrmLeadByID :one
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -52,7 +52,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -61,7 +61,7 @@ WHERE  id = $1;
 -- check made on the loaded lead cannot be overtaken by a concurrent reassignment.
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -69,7 +69,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -80,7 +80,7 @@ FOR UPDATE;
 -- is empty.
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -88,7 +88,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -111,7 +111,7 @@ SET    stage                      = $2,
        phone_e164                 = $13,
        city                       = $14,
        district                   = $15,
-       state                      = $16,
+       state_code                 = $16,
        pincode                    = $17,
        business_type              = $18,
        medicine_system            = $19,
@@ -214,7 +214,7 @@ WHERE  r.tenant_id = $1
 -- naturally; the adapter wraps the user-supplied query in `%pat%`.
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -222,7 +222,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
@@ -255,7 +255,7 @@ LIMIT  sqlc.arg('page_size')::int;
 -- purchased leads are the bulk of a company, so its keyset walk fills a page at once.)
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -263,7 +263,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_purchase_id IS NULL
@@ -295,7 +295,7 @@ LIMIT  sqlc.arg('page_size')::int;
 -- is who holds no lead, so they cannot apply (the port refuses the combination).
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -303,7 +303,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -333,7 +333,7 @@ LIMIT  sqlc.arg('page_size')::int;
 -- the batch is the small side whichever slice it is.
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -341,7 +341,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads l
 WHERE  l.tenant_id = $1
   AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h

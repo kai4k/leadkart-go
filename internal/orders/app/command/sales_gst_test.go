@@ -62,7 +62,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	states.ByLead[lead] = "29"
 	revise := command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, policy, states, std30(), now)
 	require.NoError(t, revise.Handle(ctx, command.ReviseQuotationCommand{
-		TenantID: tid, QuotationID: qid, RevisedByMembership: actor,
+		TenantID: tid, QuotationID: qid, CustomerLeadID: lead, RevisedByMembership: actor,
 		Items: []command.QuotationLine{{ProductID: product, Quantity: 3}},
 	}))
 	q, err = quotes.GetByID(ctx, tid, qid)
@@ -105,8 +105,66 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	require.Equal(t, within, inv.Totals())
 	require.Equal(t, o.TaxBasis(), inv.TaxBasis())
 	// the invoice carries its per-HSN summary, adding up to its taxable value and tax
-	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", GSTRateBps: 500, TaxableValuePaise: 27000, CGSTPaise: 675, SGSTPaise: 675, TaxAmountPaise: 1350}},
+	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", UQC: invoice.UQCPacks, Quantity: 3, GSTRateBps: 500, TaxableValuePaise: 27000, CGSTPaise: 675, SGSTPaise: 675, TaxAmountPaise: 1350}},
 		inv.TaxLines())
+}
+
+// GOR-I1, GOR-I2: a customer whose state is not recorded, or a company without a GSTIN, is refused on
+// create and on revise by name; nothing is stored and no supply is taxed within the state on a guess.
+func TestSalesGST_NoStateNoGSTINNoQuotation(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		states quotationtest.SupplyStates
+		want   error
+	}{
+		"a customer without a state": {quotationtest.SupplyStates{NoCustomerState: true}, quotation.ErrCustomerStateMissing},
+		"a company without a GSTIN":  {quotationtest.SupplyStates{NoGSTIN: true}, quotation.ErrCompanyGSTINMissing},
+	} {
+		product, lead := uuid.NewString(), uuid.NewString()
+		catalog := quotationtest.NewFakeCatalog()
+		catalog.Prices[product] = quotationtest.DefaultPrice(product)
+		quotes := quotationtest.NewFakeRepository()
+		tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
+		lines := []command.QuotationLine{{ProductID: product, Quantity: 1}}
+		_, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, quotationtest.Policy{}, tc.states, std30(), now, qID).
+			Handle(t.Context(), command.CreateQuotationCommand{TenantID: tid, CustomerLeadID: lead, CreatedByMembershipID: actor, Items: lines})
+		require.ErrorIs(t, err, tc.want, name)
+		require.Empty(t, quotes.Store, name)
+
+		// a quotation made while both were known cannot be revised once either is gone
+		qid, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, quotationtest.Policy{}, quotationtest.SupplyStates{}, std30(), now, qID).
+			Handle(t.Context(), command.CreateQuotationCommand{TenantID: tid, CustomerLeadID: lead, CreatedByMembershipID: actor, Items: lines})
+		require.NoError(t, err, name)
+		err = command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, quotationtest.Policy{}, tc.states, std30(), now).
+			Handle(t.Context(), command.ReviseQuotationCommand{TenantID: tid, QuotationID: qid, CustomerLeadID: lead, RevisedByMembership: actor, Items: lines})
+		require.ErrorIs(t, err, tc.want, name)
+		q, err := quotes.GetByID(t.Context(), tid, qid)
+		require.NoError(t, err, name)
+		require.Len(t, q.Revisions(), 1, name)
+	}
+}
+
+// GOR-M11: the revise command names the quotation's customer (the port's scope probe read it); the
+// handler prices for it without reading the quotation again, and refuses a customer that is not the
+// locked quotation's.
+func TestReviseQuotation_TheCustomerIsTheQuotations(t *testing.T) {
+	t.Parallel()
+	product, lead := uuid.NewString(), uuid.NewString()
+	catalog := quotationtest.NewFakeCatalog()
+	catalog.Prices[product] = quotationtest.DefaultPrice(product)
+	quotes := quotationtest.NewFakeRepository()
+	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	lines := []command.QuotationLine{{ProductID: product, Quantity: 1}}
+	qid, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, quotationtest.Policy{}, quotationtest.SupplyStates{}, std30(), now, qID).
+		Handle(t.Context(), command.CreateQuotationCommand{TenantID: tid, CustomerLeadID: lead, CreatedByMembershipID: actor, Items: lines})
+	require.NoError(t, err)
+	revise := command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, quotationtest.Policy{}, quotationtest.SupplyStates{}, std30(), now)
+	require.Error(t, revise.Handle(t.Context(), command.ReviseQuotationCommand{TenantID: tid, QuotationID: qid, CustomerLeadID: uuid.NewString(), RevisedByMembership: actor, Items: lines}))
+	require.Error(t, revise.Handle(t.Context(), command.ReviseQuotationCommand{TenantID: tid, QuotationID: qid, RevisedByMembership: actor, Items: lines}))
+	require.NoError(t, revise.Handle(t.Context(), command.ReviseQuotationCommand{TenantID: tid, QuotationID: qid, CustomerLeadID: lead, RevisedByMembership: actor, Items: lines}))
+	q, err := quotes.GetByID(t.Context(), tid, qid)
+	require.NoError(t, err)
+	require.Len(t, q.Revisions(), 2)
 }
 
 // GSTR-1 needs an HSN on every taxable sale: a product without one is refused when it is priced, naming

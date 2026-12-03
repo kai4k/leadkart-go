@@ -179,7 +179,6 @@ type CrmCrmLead struct {
 	PhoneE164               string
 	City                    string
 	District                string
-	State                   string
 	Pincode                 string
 	BusinessType            string
 	MedicineSystem          string
@@ -205,6 +204,8 @@ type CrmCrmLead struct {
 	ProfileUpdatedAt             pgtype.Timestamptz
 	ProfileUpdatedByMembershipID pgtype.UUID
 	ContactNameKey               *string
+	// The customer's state as a GST state code (common/gststate.Current); NULL = not recorded. The place of supply of its quotations (GOR-I1).
+	StateCode *string
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -632,7 +633,7 @@ type InventoryStockMovement struct {
 	OccurredAt          pgtype.Timestamptz
 }
 
-// Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle; purge cron (read 7d, unread 30d).
+// Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle. Kept, never purged; the default inbox reads the live rows off idx_notifications_recipient_live_keyset.
 type NotificationsNotification struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
@@ -742,6 +743,13 @@ type OrdersCreditNote struct {
 	AmountPaise          int64
 	IssuedAt             pgtype.Timestamptz
 	IssuedByMembershipID pgtype.UUID
+	TaxableValuePaise    int64
+	CgstPaise            int64
+	SgstPaise            int64
+	IgstPaise            int64
+	RoundOffPaise        int64
+	// The invoice lines credited: [{line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise}], each worked out on the invoice's place of supply (GOR-I6).
+	Lines []byte
 }
 
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
@@ -824,6 +832,7 @@ type OrdersInvoice struct {
 	CompanyStateCode string
 	// GST state code the invoice was taxed for, copied from its order; IGST when it differs from company_state_code, else CGST + SGST.
 	PlaceOfSupply string
+	RoundOffRule  bool
 	CgstPaise     int64
 	SgstPaise     int64
 	IgstPaise     int64
@@ -879,8 +888,10 @@ type OrdersOrder struct {
 	CreditOverrideReason         *string
 	CreditOverrideAt             pgtype.Timestamptz
 	CompanyStateCode             string
-	// GST state code of the customer (the lead's state, else the company's), frozen from the approved quotation revision; '' when neither is known.
+	// GST state code of the customer (the state recorded on the lead), frozen from the approved quotation revision; never inferred.
 	PlaceOfSupply string
+	// Whether the company rounded the document total to the rupee (invoice.round_off = nearest_rupee) when the revision was made.
+	RoundOffRule  bool
 	CgstPaise     int64
 	SgstPaise     int64
 	IgstPaise     int64
@@ -960,16 +971,19 @@ type OrdersReceivable struct {
 	InChequesPaise        int64
 	AlertTier             *string
 	AlertOn               pgtype.Date
+	// Bounce charges the customer owes on this order's invoice, on top of the bill (cheque returns charged to the order).
+	ChargesPaise int64
 }
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.
 type OrdersSalesLedger struct {
-	TenantID              pgtype.UUID
-	SourceID              pgtype.UUID
-	LineNo                int32
-	Kind                  string
-	SellerMembershipID    pgtype.UUID
-	CustomerLeadID        pgtype.UUID
+	TenantID           pgtype.UUID
+	SourceID           pgtype.UUID
+	LineNo             int32
+	Kind               string
+	SellerMembershipID pgtype.UUID
+	CustomerLeadID     pgtype.UUID
+	// The product of an invoice line, or of a credited line on a credit note.
 	ProductID             pgtype.UUID
 	OccurredAt            pgtype.Timestamptz
 	Paise                 int64
@@ -1292,6 +1306,14 @@ type PurchaseMaterialMovement struct {
 	Reference             string
 	OccurredAt            pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+}
+
+// Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
+type PurchasePolicyReplica struct {
+	TenantID  pgtype.UUID
+	Version   int64
+	Policy    []byte
+	UpdatedAt pgtype.Timestamptz
 }
 
 type PurchasePurchaseOrder struct {

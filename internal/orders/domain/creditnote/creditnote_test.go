@@ -18,6 +18,14 @@ import (
 
 func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC) }
 
+// credit is a one-line credit of amount paise of taxable value at the nil rate.
+func credit(amount int64) creditnote.Credit {
+	return creditnote.Credit{
+		Lines:        []creditnote.Line{{Line: 0, ProductID: "p", HSN: "30049099", TaxablePaise: amount}},
+		TaxablePaise: amount, AmountPaise: amount,
+	}
+}
+
 func sampleCDN(t *testing.T, tID tenant.ID, invID invoice.ID, kind invoicenumber.Kind, seq int64) *creditnote.CreditNote {
 	t.Helper()
 	n := invoicenumber.MustNew(kind, "2026-27", seq)
@@ -28,7 +36,7 @@ func sampleCDN(t *testing.T, tID tenant.ID, invID invoice.ID, kind invoicenumber
 		Number:             n,
 		Kind:               kind,
 		Reason:             "customer return",
-		AmountPaise:        50000,
+		Credit:             credit(50000),
 		IssuedAt:           fixedNow(),
 		IssuedByMembership: membership.ID(ids.NewV7().String()),
 	}
@@ -61,7 +69,7 @@ func TestCreditNote_New_RejectsInvalid(t *testing.T) {
 		Number:             invoicenumber.MustNew(invoicenumber.KindCreditNote, "2026-27", 1),
 		Kind:               invoicenumber.KindCreditNote,
 		Reason:             "test",
-		AmountPaise:        100,
+		Credit:             credit(100),
 		IssuedAt:           fixedNow(),
 		IssuedByMembership: membership.ID(ids.NewV7().String()),
 	}
@@ -79,8 +87,21 @@ func TestCreditNote_New_RejectsInvalid(t *testing.T) {
 			// in.Number remains KindCreditNote
 		}},
 		{"empty reason", func(in *creditnote.NewInput) { in.Reason = "   " }},
-		{"zero amount", func(in *creditnote.NewInput) { in.AmountPaise = 0 }},
-		{"negative amount", func(in *creditnote.NewInput) { in.AmountPaise = -1 }},
+		{"zero amount", func(in *creditnote.NewInput) { in.Credit = credit(0) }},
+		{"negative amount", func(in *creditnote.NewInput) { in.Credit = credit(-1) }},
+		{"no lines", func(in *creditnote.NewInput) { in.Credit.Lines = nil }},
+		{"totals not the lines'", func(in *creditnote.NewInput) { in.Credit.TaxablePaise, in.Credit.AmountPaise = 99, 99 }},
+		{"amount not taxable + tax + round-off", func(in *creditnote.NewInput) { in.Credit.AmountPaise = 101 }},
+		{"a line without an HSN", func(in *creditnote.NewInput) {
+			c := credit(100)
+			c.Lines[0].HSN = " "
+			in.Credit = c
+		}},
+		{"round-off past a rupee's", func(in *creditnote.NewInput) {
+			c := credit(100)
+			c.RoundOffPaise, c.AmountPaise = 51, 151
+			in.Credit = c
+		}},
 		{"zero issued at", func(in *creditnote.NewInput) { in.IssuedAt = time.Time{} }},
 		{"zero issuer", func(in *creditnote.NewInput) { in.IssuedByMembership = "" }},
 	}
@@ -165,7 +186,7 @@ func TestCheckWithinInvoice(t *testing.T) {
 		// rebuild with the wanted amount
 		n, err := creditnote.New(creditnote.NewInput{
 			ID: c.ID(), TenantID: c.TenantID(), InvoiceID: c.InvoiceID(), Number: c.Number(), Kind: c.Kind(),
-			Reason: "r", AmountPaise: amount, IssuedAt: fixedNow(), IssuedByMembership: c.IssuedByMembership(),
+			Reason: "r", Credit: credit(amount), IssuedAt: fixedNow(), IssuedByMembership: c.IssuedByMembership(),
 		})
 		if err != nil {
 			t.Fatalf("mk: %v", err)
@@ -211,7 +232,7 @@ func TestCreditNote_New_ReasonTooLong(t *testing.T) {
 	build := func(reason string) error {
 		_, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID(ids.NewV7().String()), TenantID: base.TenantID(), InvoiceID: base.InvoiceID(),
-			Number: base.Number(), Kind: base.Kind(), Reason: reason, AmountPaise: 1, IssuedAt: fixedNow(),
+			Number: base.Number(), Kind: base.Kind(), Reason: reason, Credit: credit(1), IssuedAt: fixedNow(),
 			IssuedByMembership: base.IssuedByMembership(),
 		})
 		return err

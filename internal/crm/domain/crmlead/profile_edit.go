@@ -15,6 +15,7 @@ var (
 	ErrContactNameRequired   = errors.New("contact name required")
 	ErrPhoneInvalid          = errors.New("phone invalid")
 	ErrPincodeInvalid        = errors.New("pincode invalid")
+	ErrStateCodeInvalid      = errors.New("state code invalid")
 	ErrBusinessTypeInvalid   = errors.New("business type invalid")
 	ErrMedicineSystemInvalid = errors.New("medicine system invalid")
 )
@@ -31,7 +32,7 @@ type ProfilePatch struct {
 	PhoneE164      *string
 	City           *string
 	District       *string
-	State          *string
+	StateCode      *string // a GST state code; "" clears it
 	Pincode        *string
 	BusinessType   *BusinessType
 	MedicineSystem *MedicineSystem
@@ -71,8 +72,8 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 	if patch.District != nil {
 		next.District = strings.TrimSpace(*patch.District)
 	}
-	if patch.State != nil {
-		next.State = strings.TrimSpace(*patch.State)
+	if patch.StateCode != nil {
+		next.StateCode = strings.TrimSpace(*patch.StateCode)
 	}
 	if patch.Pincode != nil {
 		next.Pincode = *patch.Pincode
@@ -104,7 +105,7 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 // sameProfile compares the fields a patch can touch.
 func sameProfile(a, b Profile) bool {
 	return a.ContactName == b.ContactName && a.PhoneE164 == b.PhoneE164 && a.City == b.City &&
-		a.District == b.District && a.State == b.State && a.Pincode == b.Pincode &&
+		a.District == b.District && a.StateCode == b.StateCode && a.Pincode == b.Pincode &&
 		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem
 }
 

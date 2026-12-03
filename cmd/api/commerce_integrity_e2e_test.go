@@ -313,38 +313,65 @@ func TestE2E_Orders_PaymentsRouteRefusesToken(t *testing.T) {
 	}
 }
 
-// TestE2E_Orders_CreditNotesCappedAtInvoice is C12 (part): the notes on one
-// invoice never exceed its total (106200), sequentially and under concurrency.
+// creditLine is a credit-note request of taxable value on the invoice's first line.
+func creditLine(reason string, taxable int64) ordersports.MintCreditNoteRequest {
+	return ordersports.MintCreditNoteRequest{Reason: reason, Lines: []ordersports.MintCreditNoteLineRequest{{Line: 0, TaxableValuePaise: taxable}}}
+}
+
+// TestE2E_Orders_CreditNotesCappedAtInvoice is C12 (part) and GOR-I6: the notes on one invoice never
+// credit more than its line holds (90000 taxable, CGST 8100 + SGST 8100 within Karnataka), each note
+// carries its heads worked out on the invoice's place of supply, and the notes add up to the invoice
+// (106200) to the paisa.
 func TestE2E_Orders_CreditNotesCappedAtInvoice(t *testing.T) {
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "cnnotecap").AccessToken
 	orderPath := ordersInvoicedOrder(t, f, tok)
-	mint := func(amount int64) (int, []byte) {
-		resp := f.authedJSON(t, http.MethodPost, orderPath+"/credit-notes", tok,
-			ordersports.MintCreditNoteRequest{Reason: "return", AmountPaise: amount})
+	mint := func(taxable int64) (int, []byte) {
+		resp := f.authedJSON(t, http.MethodPost, orderPath+"/credit-notes", tok, creditLine("return", taxable))
 		return resp.status, resp.body
 	}
+	refused := func(stage string, st int, body []byte) {
+		t.Helper()
+		var er struct {
+			Error  string              `json:"error"`
+			Errors map[string][]string `json:"errors"`
+		}
+		if st != http.StatusUnprocessableEntity || json.Unmarshal(body, &er) != nil || er.Error != "credit_note_exceeds_invoice" ||
+			len(er.Errors["lines[0].taxable_value_paise"]) != 1 {
+			t.Fatalf("%s: status %d body %s; want 422 credit_note_exceeds_invoice on lines[0].taxable_value_paise", stage, st, body)
+		}
+	}
 
-	if st, body := mint(106201); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
-		t.Fatalf("over total: status %d body %s; want 422 credit_note_exceeds_invoice", st, body)
+	st, body := mint(90001)
+	refused("over the line", st, body)
+	if st, body := mint(80000); st != http.StatusCreated {
+		t.Fatalf("80000: status %d body %s", st, body)
 	}
-	if st, body := mint(100000); st != http.StatusCreated {
-		t.Fatalf("100000: status %d body %s", st, body)
+	st, body = mint(10001)
+	refused("10001 after 80000", st, body)
+	if st, body := mint(10000); st != http.StatusCreated {
+		t.Fatalf("10000 (the exact remainder): status %d body %s", st, body)
 	}
-	if st, body := mint(6201); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
-		t.Fatalf("6201 after 100000: status %d body %s; want 422", st, body)
+	st, body = mint(1)
+	refused("1 after the invoice is fully credited", st, body)
+
+	var list ordersports.ListCreditNotesResponse
+	if r := f.authedJSON(t, http.MethodGet, orderPath+"/credit-notes", tok, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil || len(list.CreditNotes) != 2 {
+		t.Fatalf("list credit notes: %d %s", r.status, r.body)
 	}
-	if st, body := mint(6200); st != http.StatusCreated {
-		t.Fatalf("6200 (the exact remainder): status %d body %s", st, body)
+	first, last := list.CreditNotes[0], list.CreditNotes[1]
+	if first.TaxableValuePaise != 80000 || first.CGSTPaise != 7200 || first.SGSTPaise != 7200 || first.IGSTPaise != 0 || first.AmountPaise != 94400 ||
+		len(first.Lines) != 1 || first.Lines[0].HSNCode != "30049099" || first.Lines[0].GSTRateBps != 1800 {
+		t.Errorf("first note %+v, want 80000 taxable, CGST 7200 + SGST 7200, 94400, the line's HSN and rate", first)
 	}
-	if st, body := mint(1); st != http.StatusUnprocessableEntity || errorCode(t, body) != "credit_note_exceeds_invoice" {
-		t.Fatalf("1 after the invoice is fully credited: status %d body %s; want 422", st, body)
+	if last.CGSTPaise != 900 || last.SGSTPaise != 900 || first.AmountPaise+last.AmountPaise != 106200 {
+		t.Errorf("last note %+v: it takes what is left of each head, and the notes add up to the invoice's 106200", last)
 	}
 }
 
 // TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice fires many notes at
-// once on a fresh invoice: the invoice row lock must let exactly the notes
-// that fit through (5 x 20000 <= 106200 < 6 x 20000).
+// once on a fresh invoice: the order row lock must let exactly the notes that
+// fit through (4 x 20000 <= 90000 taxable < 5 x 20000).
 func TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice(t *testing.T) {
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "cnnoterace").AccessToken
@@ -354,8 +381,7 @@ func TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice(t *testing.T) {
 	statuses := make(chan int, workers)
 	for range workers {
 		go func() {
-			resp := f.authedJSON(t, http.MethodPost, orderPath+"/credit-notes", tok,
-				ordersports.MintCreditNoteRequest{Reason: "race", AmountPaise: 20000})
+			resp := f.authedJSON(t, http.MethodPost, orderPath+"/credit-notes", tok, creditLine("race", 20000))
 			statuses <- resp.status
 		}()
 	}
@@ -369,8 +395,8 @@ func TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice(t *testing.T) {
 			t.Fatalf("unexpected status %d from a concurrent credit note", st)
 		}
 	}
-	if created != 5 {
-		t.Fatalf("created %d notes of 20000 on a 106200 invoice, want exactly 5", created)
+	if created != 4 {
+		t.Fatalf("created %d notes of 20000 taxable on a 90000 taxable invoice, want exactly 4", created)
 	}
 }
 
@@ -426,7 +452,7 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 	// Credit-note reason.
 	invoiced := ordersInvoicedOrder(t, f, tok)
 	resp = f.authedJSON(t, http.MethodPost, invoiced+"/credit-notes", tok,
-		ordersports.MintCreditNoteRequest{Reason: strings.Repeat("c", 1001), AmountPaise: 100})
+		creditLine(strings.Repeat("c", 1001), 100))
 	want("credit note reason 1001", resp.status, resp.body, "reason_too_long")
 }
 

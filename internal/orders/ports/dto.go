@@ -207,6 +207,7 @@ type OrderReceivableDto struct {
 	ReceivedPaise    int64 `json:"received_paise"`
 	CreditedPaise    int64 `json:"credited_paise"`
 	WrittenOffPaise  int64 `json:"written_off_paise"`
+	ChargesPaise     int64 `json:"charges_paise"`
 	OutstandingPaise int64 `json:"outstanding_paise"`
 }
 
@@ -338,6 +339,8 @@ type InvoiceDto struct {
 // (each line rounded half up to the paisa); tax_amount_paise = cgst + sgst + igst.
 type TaxLineDto struct {
 	HSNCode           string `json:"hsn_code"`
+	UQC               string `json:"uqc"`
+	Quantity          int64  `json:"quantity"`
 	GSTRateBps        int32  `json:"gst_rate_bps"`
 	TaxableValuePaise int64  `json:"taxable_value_paise"`
 	CGSTPaise         int64  `json:"cgst_paise"`
@@ -365,6 +368,7 @@ type ReceivableDto struct {
 	ReceivedPaise     int64      `json:"received_paise"`
 	CreditedPaise     int64      `json:"credited_paise"`
 	WrittenOffPaise   int64      `json:"written_off_paise"`
+	ChargesPaise      int64      `json:"charges_paise"`
 	OutstandingPaise  int64      `json:"outstanding_paise"`
 	InChequesPaise    int64      `json:"in_cheques_paise"`
 	LastRemindedAt    *time.Time `json:"last_reminded_at"`
@@ -564,13 +568,33 @@ type ChequeNoticeRequest struct {
 
 // CreditNoteDto is one credit note of an order (LB-9).
 type CreditNoteDto struct {
-	ID            string    `json:"id"`
-	OrderID       string    `json:"order_id"`
-	InvoiceID     string    `json:"invoice_id"`
-	NumberDisplay string    `json:"number_display"`
-	Reason        string    `json:"reason"`
-	AmountPaise   int64     `json:"amount_paise"`
-	IssuedAt      time.Time `json:"issued_at"`
+	ID                string              `json:"id"`
+	OrderID           string              `json:"order_id"`
+	InvoiceID         string              `json:"invoice_id"`
+	NumberDisplay     string              `json:"number_display"`
+	Kind              string              `json:"kind"`
+	Reason            string              `json:"reason"`
+	TaxableValuePaise int64               `json:"taxable_value_paise"`
+	CGSTPaise         int64               `json:"cgst_paise"`
+	SGSTPaise         int64               `json:"sgst_paise"`
+	IGSTPaise         int64               `json:"igst_paise"`
+	RoundOffPaise     int64               `json:"round_off_paise"`
+	AmountPaise       int64               `json:"amount_paise"`
+	Lines             []CreditNoteLineDto `json:"lines"`
+	IssuedAt          time.Time           `json:"issued_at"`
+}
+
+// CreditNoteLineDto is one credited invoice line: its position on the invoice, product, HSN and rate,
+// the taxable value credited and its tax by head (GOR-I6).
+type CreditNoteLineDto struct {
+	Line              int    `json:"line"`
+	ProductID         string `json:"product_id"`
+	HSNCode           string `json:"hsn_code"`
+	GSTRateBps        int32  `json:"gst_rate_bps"`
+	TaxableValuePaise int64  `json:"taxable_value_paise"`
+	CGSTPaise         int64  `json:"cgst_paise"`
+	SGSTPaise         int64  `json:"sgst_paise"`
+	IGSTPaise         int64  `json:"igst_paise"`
 }
 
 // ListCreditNotesResponse wraps the credit notes of an order, oldest first.
@@ -580,10 +604,19 @@ type ListCreditNotesResponse struct {
 
 // MintCreditNoteRequest is the body for POST
 // /api/v1/orders/orders/{orderId}/credit-notes — an operator-driven
-// post-delivery return (BRD §A-014). Amount may be partial (≤ invoice total).
+// post-delivery return or price correction (BRD §A-014): the invoice lines it
+// credits, by taxable value (GOR-I6). Go works out each line's tax by head.
 type MintCreditNoteRequest struct {
-	Reason      string `json:"reason"`
-	AmountPaise int64  `json:"amount_paise"`
+	Reason string                      `json:"reason"`
+	Lines  []MintCreditNoteLineRequest `json:"lines"`
+}
+
+// MintCreditNoteLineRequest credits taxable value on one invoice line: Line is its position in the
+// invoice's items (0-based), TaxableValuePaise the value before tax (returned units at the line's
+// sale rate, or a correction).
+type MintCreditNoteLineRequest struct {
+	Line              int   `json:"line"`
+	TaxableValuePaise int64 `json:"taxable_value_paise"`
 }
 
 // ----- Write-offs and approvals -----------------------------------------------

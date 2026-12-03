@@ -47,6 +47,12 @@ const (
 	// errCodeProductHSNMissing: a quotation line's product has no HSN code (GSTR-1 needs one on every
 	// taxable sale); the errors extension names the line's product_id.
 	errCodeProductHSNMissing = "product_hsn_missing"
+	// errCodeCustomerStateMissing: the customer lead has no state recorded, so the place of supply is
+	// unknown and nothing is taxed on a guess (GOR-I1); the errors extension names customer_lead_id.
+	errCodeCustomerStateMissing = "customer_state_missing"
+	// errCodeCompanyGSTINMissing: the company has no GSTIN, so it may not charge GST (GOR-I2); Purchase
+	// answers the same company with the same code.
+	errCodeCompanyGSTINMissing = "company_gstin_missing"
 	// The company's discount rules, binding everyone (422).
 	errCodeDiscountDisabled       = "discount_disabled"
 	errCodeDiscountOverCompanyCap = "discount_over_company_cap"

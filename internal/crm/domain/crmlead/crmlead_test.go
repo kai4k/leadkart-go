@@ -57,7 +57,7 @@ func validProfile() crmlead.Profile {
 		PhoneE164:      "+919876543210",
 		City:           "Pune",
 		District:       "Pune",
-		State:          "Maharashtra",
+		StateCode:      "27",
 		Pincode:        "411001",
 		BusinessType:   "PCD",
 		MedicineSystem: "Allopathic",
@@ -194,6 +194,9 @@ func TestNewFromPurchaseSnapshot_HappyPath(t *testing.T) {
 	}
 	if l.Profile().Extra.Email != "naresh@example.com" {
 		t.Fatalf("Extra.Email: %q", l.Profile().Extra.Email)
+	}
+	if l.Profile().StateCode != "29" {
+		t.Fatalf("StateCode: %q, want Karnataka's 29 read from the form's state name", l.Profile().StateCode)
 	}
 	evs := l.PullEvents()
 	if len(evs) != 1 {

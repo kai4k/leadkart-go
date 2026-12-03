@@ -19,6 +19,10 @@
 // Invariants:
 //
 //   - APPEND-ONLY. Once issued, never updated.
+//   - It carries its GST (GOR-I6, gst.go): the invoice lines it credits, by
+//     taxable value, each with the line's HSN, rate and heads worked out on the
+//     invoice's place of supply by the invoice's rule; amount = taxable + heads +
+//     round-off. No line is credited past what it still stands for.
 //   - Each CreditNote references EXACTLY ONE Invoice. Partial
 //     reversals (multiple CDNs against one invoice) are permitted —
 //     the partial unique index on (tenant_id, invoice_id, kind=cancellation_note)
@@ -37,6 +41,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // MaxReasonChars mirrors the CHECK on orders.credit_notes.reason.
@@ -112,20 +117,21 @@ type CreditNote struct {
 	number             invoicenumber.Number
 	kind               invoicenumber.Kind // credit_note OR cancellation_note
 	reason             string
-	amountPaise        int64
+	credit             Credit
 	issuedAt           time.Time
 	issuedByMembership membership.ID
 }
 
 // NewInput is the ctor input.
 type NewInput struct {
-	ID                 ID
-	TenantID           tenant.ID
-	InvoiceID          invoice.ID
-	Number             invoicenumber.Number
-	Kind               invoicenumber.Kind // KindCreditNote or KindCancellationNote
-	Reason             string
-	AmountPaise        int64
+	ID        ID
+	TenantID  tenant.ID
+	InvoiceID invoice.ID
+	Number    invoicenumber.Number
+	Kind      invoicenumber.Kind // KindCreditNote or KindCancellationNote
+	Reason    string
+	// Credit is the note's money by line and head, worked out against the invoice by [Price] (GOR-I6).
+	Credit             Credit
 	IssuedAt           time.Time
 	IssuedByMembership membership.ID
 }
@@ -159,8 +165,8 @@ func New(in NewInput) (*CreditNote, error) {
 	if err := textlimit.Chars("reason", reason, MaxReasonChars); err != nil { // DB CHECK length() BETWEEN 1 AND 1000
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if in.AmountPaise <= 0 {
-		return nil, fmt.Errorf("%w: amount_paise must be positive (got %d)", ErrInvalid, in.AmountPaise)
+	if err := checkCredit(in.Credit); err != nil {
+		return nil, err
 	}
 	if in.IssuedAt.IsZero() {
 		return nil, fmt.Errorf("%w: issued_at required", ErrInvalid)
@@ -175,10 +181,16 @@ func New(in NewInput) (*CreditNote, error) {
 		number:             in.Number,
 		kind:               in.Kind,
 		reason:             reason,
-		amountPaise:        in.AmountPaise,
+		credit:             cloneCredit(in.Credit),
 		issuedAt:           in.IssuedAt,
 		issuedByMembership: in.IssuedByMembership,
 	}, nil
+}
+
+// cloneCredit copies the lines so the aggregate never shares a slice with its caller.
+func cloneCredit(c Credit) Credit {
+	c.Lines = append([]Line(nil), c.Lines...)
+	return c
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
@@ -189,7 +201,7 @@ type Snapshot struct {
 	Number             invoicenumber.Number
 	Kind               invoicenumber.Kind
 	Reason             string
-	AmountPaise        int64
+	Credit             Credit
 	IssuedAt           time.Time
 	IssuedByMembership membership.ID
 }
@@ -203,7 +215,7 @@ func UnmarshalFromDB(s Snapshot) *CreditNote {
 		number:             s.Number,
 		kind:               s.Kind,
 		reason:             s.Reason,
-		amountPaise:        s.AmountPaise,
+		credit:             cloneCredit(s.Credit),
 		issuedAt:           s.IssuedAt,
 		issuedByMembership: s.IssuedByMembership,
 	}
@@ -229,8 +241,20 @@ func (c *CreditNote) Kind() invoicenumber.Kind { return c.kind }
 // Reason returns the operator-supplied reason.
 func (c *CreditNote) Reason() string { return c.reason }
 
-// AmountPaise returns the reversal amount.
-func (c *CreditNote) AmountPaise() int64 { return c.amountPaise }
+// AmountPaise returns the reversal amount: taxable value + tax + round-off.
+func (c *CreditNote) AmountPaise() int64 { return c.credit.AmountPaise }
+
+// TaxablePaise returns the taxable value credited, before tax.
+func (c *CreditNote) TaxablePaise() int64 { return c.credit.TaxablePaise }
+
+// Tax returns the tax credited, by head.
+func (c *CreditNote) Tax() quotation.Tax { return c.credit.Tax }
+
+// RoundOffPaise returns the round-off credited (non-zero only on the note that closes the invoice).
+func (c *CreditNote) RoundOffPaise() int64 { return c.credit.RoundOffPaise }
+
+// Lines returns a copy of the credited lines.
+func (c *CreditNote) Lines() []Line { return append([]Line(nil), c.credit.Lines...) }
 
 // IssuedAt returns the issue timestamp.
 func (c *CreditNote) IssuedAt() time.Time { return c.issuedAt }

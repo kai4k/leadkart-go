@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 type chequeRig struct {
@@ -50,7 +51,7 @@ func newChequeRig(t *testing.T) *chequeRig {
 	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: r.tid,
 		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(r.lead),
 		ConfirmedItems:        []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100}},
-		CreatedByMembershipID: r.actor, Now: now(), TaxRule: gsttax.Sales{}})
+		CreatedByMembershipID: r.actor, Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
 	require.NoError(t, err)
 	require.NoError(t, r.orders.Add(t.Context(), o))
 	r.orderID = o.ID()
@@ -237,7 +238,7 @@ func (r *chequeRig) addOrder(t *testing.T) order.ID {
 	o, err := order.New(order.NewInput{NumberSeq: 2, ID: order.ID(uuid.NewString()), TenantID: r.tid,
 		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(r.lead),
 		ConfirmedItems:        []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100}},
-		CreatedByMembershipID: r.actor, Now: now(), TaxRule: gsttax.Sales{}})
+		CreatedByMembershipID: r.actor, Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
 	require.NoError(t, err)
 	require.NoError(t, r.orders.Add(t.Context(), o))
 	return o.ID()

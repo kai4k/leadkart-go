@@ -764,6 +764,7 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		PhoneE164:               v.PhoneE164,
 		City:                    v.City,
 		District:                v.District,
+		StateCode:               v.StateCode,
 		State:                   v.State,
 		Pincode:                 v.Pincode,
 		BusinessType:            v.BusinessType,

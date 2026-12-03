@@ -61,7 +61,7 @@ var refusals = []refusal{
 	{command.ErrBatchInvalid, http.StatusUnprocessableEntity, "invalid_batch"},
 	{command.ErrNotQuarantined, http.StatusConflict, "not_quarantined"},
 	{command.ErrBatchNotFound, http.StatusNotFound, "batch_not_found"},
-	{command.ErrCompanyStateUnknown, http.StatusUnprocessableEntity, "company_state_unknown"},
+	{command.ErrCompanyGSTINMissing, http.StatusUnprocessableEntity, "company_gstin_missing"},
 	{goodsreceipt.ErrNotFound, http.StatusNotFound, "goods_receipt_not_found"},
 	{goodsreceipt.ErrOverBilled, http.StatusConflict, "over_billed"},
 	{bill.ErrNotFound, http.StatusNotFound, "bill_not_found"},

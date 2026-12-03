@@ -13,7 +13,7 @@ import (
 
 const getReceivable = `-- name: GetReceivable :one
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, in_cheques_paise,
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
        last_reminded_at
 FROM   orders.receivables
 WHERE  tenant_id  = $1
@@ -36,6 +36,7 @@ type GetReceivableRow struct {
 	ReceivedPaise    int64
 	CreditedPaise    int64
 	WrittenOffPaise  int64
+	ChargesPaise     int64
 	OutstandingPaise int64
 	InChequesPaise   int64
 	LastRemindedAt   pgtype.Timestamptz
@@ -55,6 +56,7 @@ func (q *Queries) GetReceivable(ctx context.Context, arg GetReceivableParams) (G
 		&i.ReceivedPaise,
 		&i.CreditedPaise,
 		&i.WrittenOffPaise,
+		&i.ChargesPaise,
 		&i.OutstandingPaise,
 		&i.InChequesPaise,
 		&i.LastRemindedAt,
@@ -181,7 +183,7 @@ func (q *Queries) ListPaymentReminders(ctx context.Context, arg ListPaymentRemin
 const listReceivablesPage = `-- name: ListReceivablesPage :many
 
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, in_cheques_paise,
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
        last_reminded_at
 FROM   orders.receivables
 WHERE  tenant_id         = $1
@@ -220,6 +222,7 @@ type ListReceivablesPageRow struct {
 	ReceivedPaise    int64
 	CreditedPaise    int64
 	WrittenOffPaise  int64
+	ChargesPaise     int64
 	OutstandingPaise int64
 	InChequesPaise   int64
 	LastRemindedAt   pgtype.Timestamptz
@@ -263,6 +266,7 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 			&i.ReceivedPaise,
 			&i.CreditedPaise,
 			&i.WrittenOffPaise,
+			&i.ChargesPaise,
 			&i.OutstandingPaise,
 			&i.InChequesPaise,
 			&i.LastRemindedAt,

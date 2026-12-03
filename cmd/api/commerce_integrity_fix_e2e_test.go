@@ -91,7 +91,7 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 	}
 
 	invoiced := ordersInvoicedOrder(t, f, tok)
-	want("credit note reason", post(invoiced+"/credit-notes", ordersports.MintCreditNoteRequest{Reason: nul, AmountPaise: 100}), "reason_invalid_characters")
+	want("credit note reason", post(invoiced+"/credit-notes", creditLine(nul, 100)), "reason_invalid_characters")
 
 	// ----- dispatch -------------------------------------------------------------
 	notes := "/api/v1/dispatch/consignment-notes"

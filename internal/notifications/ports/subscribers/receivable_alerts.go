@@ -98,7 +98,7 @@ func (h *ReceivableAlertSubscriber) HandleDueSoon(ctx context.Context, evt *orde
 	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, true, command.CreateNotificationCommand{
 		Category: notification.CategoryInvoiceDueSoon, Title: title,
 		Body:         fmt.Sprintf("%s is outstanding, due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
-		SourceModule: "orders", SourceEntityType: "invoice_due_soon",
+		SourceModule: "orders", SourceEntityType: SourceInvoiceDueSoon,
 		SourceEntityID: fmt.Sprintf("%s:%s", evt.InvoiceID, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
 		DeepLink:       "/payments/due/" + evt.InvoiceID,
 	})
@@ -110,7 +110,7 @@ func (h *ReceivableAlertSubscriber) HandleOverdue(ctx context.Context, evt *orde
 		Category:     notification.CategoryInvoiceOverdue,
 		Title:        fmt.Sprintf("Invoice %s is %d days overdue", evt.InvoiceNumber, evt.DaysPastDue),
 		Body:         fmt.Sprintf("%s is outstanding, was due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
-		SourceModule: "orders", SourceEntityType: "invoice_overdue",
+		SourceModule: "orders", SourceEntityType: SourceInvoiceOverdue,
 		SourceEntityID: fmt.Sprintf("%s:%s", evt.InvoiceID, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
 		DeepLink:       "/payments/due/" + evt.InvoiceID,
 	})
@@ -122,7 +122,7 @@ func (h *ReceivableAlertSubscriber) HandleChequeBounced(ctx context.Context, evt
 		Category:     notification.CategoryChequeBounced,
 		Title:        fmt.Sprintf("A cheque of %s bounced", rupees(evt.AmountPaise)),
 		Body:         "The bank returned a customer's cheque (" + evt.Reason + "). Follow up with the customer.",
-		SourceModule: "orders", SourceEntityType: "cheque_bounced", SourceEntityID: evt.ChequeID,
+		SourceModule: "orders", SourceEntityType: SourceChequeBounced, SourceEntityID: evt.ChequeID,
 		DeepLink: "/payments/bounced/" + evt.ChequeID,
 	})
 }

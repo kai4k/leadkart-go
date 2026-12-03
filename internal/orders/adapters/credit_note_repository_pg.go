@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // CreditNoteRepository is the pgx/sqlc-backed [creditnote.Repository].
@@ -158,8 +159,18 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 	if err != nil {
 		return db.InsertCreditNoteParams{}, fmt.Errorf("orders repo: parse issued_by: %w", err)
 	}
+	lines, err := marshalCreditLines(c.Lines())
+	if err != nil {
+		return db.InsertCreditNoteParams{}, err
+	}
 	n := c.Number()
 	return db.InsertCreditNoteParams{
+		TaxableValuePaise:    c.TaxablePaise(),
+		CgstPaise:            c.Tax().CGST,
+		SgstPaise:            c.Tax().SGST,
+		IgstPaise:            c.Tax().IGST,
+		RoundOffPaise:        c.RoundOffPaise(),
+		Lines:                lines,
 		ID:                   pgconv.PgUUID(cid),
 		TenantID:             pgconv.PgUUID(tid),
 		InvoiceID:            pgconv.PgUUID(invID),
@@ -179,14 +190,22 @@ func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, 
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: rebuild credit note number: %w", err)
 	}
+	lines, err := unmarshalCreditLines(row.Lines)
+	if err != nil {
+		return nil, err
+	}
 	return creditnote.UnmarshalFromDB(creditnote.Snapshot{
-		ID:                 creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:           tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		InvoiceID:          invoice.ID(pgconv.UUIDFromPg(row.InvoiceID).String()),
-		Number:             num,
-		Kind:               invoicenumber.Kind(row.NumberKind),
-		Reason:             row.Reason,
-		AmountPaise:        row.AmountPaise,
+		ID:        creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
+		TenantID:  tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		InvoiceID: invoice.ID(pgconv.UUIDFromPg(row.InvoiceID).String()),
+		Number:    num,
+		Kind:      invoicenumber.Kind(row.NumberKind),
+		Reason:    row.Reason,
+		Credit: creditnote.Credit{
+			Lines: lines, TaxablePaise: row.TaxableValuePaise,
+			Tax:           quotation.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
+			RoundOffPaise: row.RoundOffPaise, AmountPaise: row.AmountPaise,
+		},
 		IssuedAt:           pgconv.TimeFromPg(row.IssuedAt),
 		IssuedByMembership: membership.ID(pgconv.UUIDFromPg(row.IssuedByMembershipID).String()),
 	}), nil

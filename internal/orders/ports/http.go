@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -202,7 +203,7 @@ func handleListCreditNotes(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := ListCreditNotesResponse{CreditNotes: make([]CreditNoteDto, 0, len(vs))}
 		for _, v := range vs {
-			out.CreditNotes = append(out.CreditNotes, CreditNoteDto(v))
+			out.CreditNotes = append(out.CreditNotes, creditNoteToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
@@ -240,15 +241,28 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "mint credit note: load invoice", err)
 			return
 		}
+		lines := make([]creditnote.LineRequest, len(req.Lines))
+		for i, l := range req.Lines {
+			lines[i] = creditnote.LineRequest{Line: l.Line, TaxablePaise: l.TaxableValuePaise}
+		}
 		res, err := a.Commands.MintCreditNote.Handle(r.Context(), command.MintCreditNoteCommand{
 			TenantID:           tid,
 			InvoiceID:          invoice.ID(inv.ID),
 			Kind:               invoicenumber.KindCreditNote.String(),
 			Reason:             req.Reason,
-			AmountPaise:        req.AmountPaise,
+			Lines:              lines,
 			IssuedByMembership: actor,
 		})
+		le, onLine := creditnote.IsLineError(err)
 		switch {
+		case onLine:
+			// a refused line names its field, so the form points at it
+			code := errCodeCreditNoteInvalid
+			if errors.Is(le, creditnote.ErrExceedsInvoice) {
+				code = errCodeCreditNoteExceedsInvoice
+			}
+			httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, code, err.Error(),
+				map[string][]string{fmt.Sprintf("lines[%d].taxable_value_paise", le.Index): {code}})
 		case errors.Is(err, creditnote.ErrExceedsInvoice):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteExceedsInvoice, err.Error())
 		case errors.Is(err, creditnote.ErrTooManyCreditNotes):
@@ -375,11 +389,12 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		if !requireQuotationInScope(w, log, r, a, tid, id, "revise quotation") {
+		lead, ok := quotationCustomerInScope(w, log, r, a, tid, id, "revise quotation")
+		if !ok {
 			return
 		}
 		err := a.Commands.ReviseQuotation.Handle(r.Context(), command.ReviseQuotationCommand{
-			TenantID: tid, QuotationID: id, Items: items, Note: req.Note, RevisedByMembership: actor, CreditTermsDays: req.CreditTermsDays,
+			TenantID: tid, QuotationID: id, CustomerLeadID: lead, Items: items, Note: req.Note, RevisedByMembership: actor, CreditTermsDays: req.CreditTermsDays,
 			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
 			CanManageCredit: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Credit.Manage),
 		})

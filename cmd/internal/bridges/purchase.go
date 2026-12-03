@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
@@ -129,31 +128,6 @@ func (b PurchaseLowStock) ProductsBelowReorder(ctx context.Context, tenantID ten
 	return out, nil
 }
 
-// PolicyReplicaReader is the read side of an event-fed replica of the company commerce policy (ADR 0070).
-type PolicyReplicaReader interface {
-	ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error)
-}
-
-// PurchaseTolerances binds Purchase's tolerances question (PUR-M4) to the commerce policy replica its
-// receipt's stock step already reads (Inventory's): the policy's purchase group, joining the
-// transaction on ctx.
-type PurchaseTolerances struct {
-	Policy PolicyReplicaReader
-}
-
-var _ purchasecommand.TolerancesReader = PurchaseTolerances{}
-
-// PurchaseTolerances answers the company's purchase tolerances (the defaults where none is stored).
-func (b PurchaseTolerances) PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (purchasecommand.Tolerances, error) {
-	v, err := b.Policy.ReadPolicy(ctx, tenantID)
-	if err != nil {
-		return purchasecommand.Tolerances{}, fmt.Errorf("purchase tolerances: %w", err)
-	}
-	p := v.Policy.Purchase
-	return purchasecommand.Tolerances{OverReceiptBps: p.OverReceiptBps, RateToleranceBps: p.RateToleranceBps,
-		InvoiceTotalTolerancePaise: p.InvoiceTotalTolerancePaise}, nil
-}
-
 // PurchaseCompany binds Purchase's question (which state is this company in) to Identity's tenant
 // repository: the first two digits of the company's GSTIN.
 type PurchaseCompany struct {
@@ -162,7 +136,7 @@ type PurchaseCompany struct {
 
 var _ purchasecommand.CompanyStateResolver = PurchaseCompany{}
 
-// StateCode answers the company's GST state code, or ErrCompanyStateUnknown when it has no GSTIN.
+// StateCode answers the company's GST state code, or ErrCompanyGSTINMissing when it has no GSTIN.
 func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (string, error) {
 	t, err := b.Tenants.GetByID(ctx, tenantID)
 	if err != nil {
@@ -170,7 +144,7 @@ func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (str
 	}
 	g := t.Statutory().GST()
 	if g.IsZero() {
-		return "", purchasecommand.ErrCompanyStateUnknown
+		return "", purchasecommand.ErrCompanyGSTINMissing
 	}
 	return fmt.Sprintf("%02d", g.StateCode()), nil
 }

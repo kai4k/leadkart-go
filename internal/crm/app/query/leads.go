@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -38,7 +39,8 @@ type LeadView struct {
 	PhoneE164               string
 	City                    string
 	District                string
-	State                   string
+	StateCode               string // the GST state code; "" when not recorded
+	State                   string // its name, from the one list (common/gststate)
 	Pincode                 string
 	BusinessType            string
 	MedicineSystem          string
@@ -65,6 +67,15 @@ type LeadView struct {
 
 	ProfileUpdatedAt             time.Time
 	ProfileUpdatedByMembershipID string
+}
+
+// stateName is the name of a lead's state code in the one list; "" when none is recorded.
+func stateName(code string) string {
+	s, err := gststate.CurrentByCode(code)
+	if err != nil {
+		return ""
+	}
+	return s.Name
 }
 
 // projectLead maps the write aggregate to the flat read View. This is
@@ -103,7 +114,8 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		PhoneE164:               p.PhoneE164,
 		City:                    p.City,
 		District:                p.District,
-		State:                   p.State,
+		StateCode:               p.StateCode,
+		State:                   stateName(p.StateCode),
 		Pincode:                 p.Pincode,
 		BusinessType:            p.BusinessType.String(),
 		MedicineSystem:          p.MedicineSystem.String(),

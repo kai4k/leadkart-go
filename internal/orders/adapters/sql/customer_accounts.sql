@@ -34,6 +34,13 @@ ON CONFLICT (tenant_id, customer_lead_id) DO UPDATE SET
 -- through the partial idx_orders_receivables_tenant_open_due (predicate `outstanding_paise >= 1`, spelled
 -- as the index spells it): bounded by unpaid invoices, never by the invoice history. The accounts are read
 -- by their key. restrict_leads narrows both to the caller's lead scope (ADR 0075/0076).
+--
+-- Cost per page (GOR-M12): every page re-aggregates ALL the company's open receivables (inside the scope)
+-- and every set account, then sorts the customers, before the keyset cuts the page: O(open receivables +
+-- accounts) per page, not O(page). That is the stated bound: a pharma PCD company keeps a few thousand
+-- unpaid invoices open at most; the plan gate (TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans)
+-- seeds 12,000 invoices per company, 1,200 of them open over 800 customers, and holds the statement to the
+-- partial index with no Seq Scan.
 WITH open AS (
     SELECT r.customer_lead_id,
            SUM(r.outstanding_paise)::bigint AS outstanding_paise,
@@ -65,7 +72,7 @@ FROM   customers c
 LEFT   JOIN open o ON o.customer_lead_id = c.customer_lead_id
 LEFT   JOIN orders.customer_accounts a ON a.tenant_id = sqlc.arg('tenant_id') AND a.customer_lead_id = c.customer_lead_id
 WHERE  (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
-ORDER  BY 5, 1
+ORDER  BY sort_due_on, c.customer_lead_id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: InsertCustomerAccountHistory :exec

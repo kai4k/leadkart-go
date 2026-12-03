@@ -70,9 +70,9 @@ type LineItem struct {
 	ListRatePaise int64
 	DiscountBps   int32
 	UnitSalePaise int64
-	GstRateBps    int32 // basis points (12% = 1200)
+	GstRateBps    int32 // basis points (18% = 1800)
 	// HSN is the product's HSN code from the product master, stamped when the line is priced (the
-	// invoice prints it; GSTR-1 summarises by it). Empty only on a line priced before it was kept.
+	// invoice prints it; GSTR-1 summarises by it).
 	HSN            string
 	RateOverridden bool
 }
@@ -227,8 +227,7 @@ type NewInput struct {
 	NumberSeq int64
 	// CreditTermsDays asks for credit terms for this quotation's order (nil = the standard terms).
 	CreditTermsDays *int
-	// TaxBasis is what revision 1 is taxed on ([NewTaxBasis]); the zero value is a supply within the
-	// state with no round-off.
+	// TaxBasis is what revision 1 is taxed on ([NewTaxBasis]): both states are required.
 	TaxBasis TaxBasis
 }
 

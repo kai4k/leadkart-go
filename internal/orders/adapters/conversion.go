@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -30,12 +31,11 @@ type jsonLineItem struct {
 	DiscountBps    int32  `json:"discount_bps"`
 	UnitSalePaise  int64  `json:"unit_sale_paise"`
 	GstRateBps     int32  `json:"gst_rate_bps"`
-	HSN            string `json:"hsn,omitempty"`
+	HSN            string `json:"hsn"`
 	RateOverridden bool   `json:"rate_overridden,omitempty"`
 }
 
-// jsonTaxBasis is a revision's place of supply (PUR-I26). A revision stored before it was kept has
-// none: a supply within the state, no round-off.
+// jsonTaxBasis is a revision's company state, place of supply and round-off rule (PUR-I26, GOR-I1).
 type jsonTaxBasis struct {
 	CompanyState  string `json:"company_state_code"`
 	PlaceOfSupply string `json:"place_of_supply"`
@@ -53,12 +53,56 @@ type jsonRevision struct {
 
 type jsonTaxLine struct {
 	HSNCode           string `json:"hsn_code"`
+	UQC               string `json:"uqc"`
+	Quantity          int64  `json:"quantity"`
 	GSTRateBps        int32  `json:"gst_rate_bps"`
 	TaxableValuePaise int64  `json:"taxable_value_paise"`
 	CGSTPaise         int64  `json:"cgst_paise"`
 	SGSTPaise         int64  `json:"sgst_paise"`
 	IGSTPaise         int64  `json:"igst_paise"`
 	TaxAmountPaise    int64  `json:"tax_amount_paise"`
+}
+
+// jsonCreditLine is one credited line of a credit note (GOR-I6), stored in orders.credit_notes.lines.
+type jsonCreditLine struct {
+	Line              int    `json:"line"`
+	ProductID         string `json:"product_id"`
+	HSNCode           string `json:"hsn_code"`
+	GSTRateBps        int32  `json:"gst_rate_bps"`
+	TaxableValuePaise int64  `json:"taxable_value_paise"`
+	CGSTPaise         int64  `json:"cgst_paise"`
+	SGSTPaise         int64  `json:"sgst_paise"`
+	IGSTPaise         int64  `json:"igst_paise"`
+}
+
+func marshalCreditLines(lines []creditnote.Line) ([]byte, error) {
+	out := make([]jsonCreditLine, len(lines))
+	for i, l := range lines {
+		out[i] = jsonCreditLine{
+			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
+			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST,
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: marshal credit lines: %w", err)
+	}
+	return b, nil
+}
+
+func unmarshalCreditLines(raw []byte) ([]creditnote.Line, error) {
+	var in []jsonCreditLine
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, fmt.Errorf("orders repo: unmarshal credit lines: %w", err)
+	}
+	out := make([]creditnote.Line, len(in))
+	for i, j := range in {
+		out[i] = creditnote.Line{
+			Line: j.Line, ProductID: j.ProductID, HSN: j.HSNCode, GSTRateBps: j.GSTRateBps, TaxablePaise: j.TaxableValuePaise,
+			Tax: quotation.Tax{CGST: j.CGSTPaise, SGST: j.SGSTPaise, IGST: j.IGSTPaise},
+		}
+	}
+	return out, nil
 }
 
 func lineItemToJSON(li quotation.LineItem) jsonLineItem {
@@ -153,7 +197,7 @@ func marshalTaxLines(lines []invoice.TaxLine) ([]byte, error) {
 	out := make([]jsonTaxLine, len(lines))
 	for i, tl := range lines {
 		out[i] = jsonTaxLine{
-			HSNCode: tl.HSNCode, GSTRateBps: tl.GSTRateBps, TaxableValuePaise: tl.TaxableValuePaise,
+			HSNCode: tl.HSNCode, UQC: tl.UQC, Quantity: tl.Quantity, GSTRateBps: tl.GSTRateBps, TaxableValuePaise: tl.TaxableValuePaise,
 			CGSTPaise: tl.CGSTPaise, SGSTPaise: tl.SGSTPaise, IGSTPaise: tl.IGSTPaise, TaxAmountPaise: tl.TaxAmountPaise,
 		}
 	}
@@ -175,7 +219,7 @@ func unmarshalTaxLines(raw []byte) ([]invoice.TaxLine, error) {
 	out := make([]invoice.TaxLine, len(in))
 	for i, j := range in {
 		out[i] = invoice.TaxLine{
-			HSNCode: j.HSNCode, GSTRateBps: j.GSTRateBps, TaxableValuePaise: j.TaxableValuePaise,
+			HSNCode: j.HSNCode, UQC: j.UQC, Quantity: j.Quantity, GSTRateBps: j.GSTRateBps, TaxableValuePaise: j.TaxableValuePaise,
 			CGSTPaise: j.CGSTPaise, SGSTPaise: j.SGSTPaise, IGSTPaise: j.IGSTPaise, TaxAmountPaise: j.TaxAmountPaise,
 		}
 	}

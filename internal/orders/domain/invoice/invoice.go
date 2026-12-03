@@ -42,7 +42,12 @@ func (id ID) String() string { return string(id) }
 // heads (each line rounded per head, as the invoice's totals are), so the rows add up to the invoice's
 // taxable value and tax exactly. HSNCode is never empty: [BuildTaxLines] refuses a line without one.
 type TaxLine struct {
-	HSNCode           string
+	HSNCode string
+	// UQC is the GST unit quantity code of Quantity (GSTR-1 table 12): UQCPacks, since every sales line
+	// counts the product's sale packs.
+	UQC string
+	// Quantity is the sum of the lines' quantities (sale packs).
+	Quantity          int64
 	GSTRateBps        int32 // basis points (18% = 1800)
 	TaxableValuePaise int64
 	CGSTPaise         int64
@@ -52,9 +57,25 @@ type TaxLine struct {
 	TaxAmountPaise int64
 }
 
+// UQCPacks is the unit quantity code of a sales line's quantity (GOR-M7). A quotation, order or
+// invoice line counts the product's sale packs (the product master's pack_size describes one pack), so
+// the quantity's UQC is PAC whatever the pack holds; a product sold in another unit would need a unit
+// of sale on the product master first.
+const UQCPacks = "PAC"
+
 // BuildTaxLines summarises items by (HSN, rate) on basis by rule, in the order each pair first appears.
 // A line without an HSN is [ErrInvalid]: GSTR-1 needs one on every taxable sale.
 func BuildTaxLines(items []quotation.LineItem, basis quotation.TaxBasis, rule quotation.TaxRule) ([]TaxLine, error) {
+	amounts, err := quotation.LineAmounts(items, basis, rule)
+	if err != nil {
+		return nil, err
+	}
+	return summarise(items, amounts)
+}
+
+// summarise groups the lines' own amounts by (HSN, rate): each row's figures are the sums of its lines',
+// so the rows add up to the document exactly.
+func summarise(items []quotation.LineItem, amounts []quotation.LineAmount) ([]TaxLine, error) {
 	type key struct {
 		hsn  string
 		rate int32
@@ -62,10 +83,6 @@ func BuildTaxLines(items []quotation.LineItem, basis quotation.TaxBasis, rule qu
 	idx := map[key]int{}
 	var out []TaxLine
 	for i, it := range items {
-		taxable, tax, err := quotation.LineTax(it, basis, rule)
-		if err != nil {
-			return nil, fmt.Errorf("item[%d]: %w", i, err)
-		}
 		k := key{hsn: strings.TrimSpace(it.HSN), rate: it.GstRateBps}
 		if k.hsn == "" {
 			// GSTR-1 needs an HSN on every taxable sale; pricing refuses a product without one
@@ -75,13 +92,15 @@ func BuildTaxLines(items []quotation.LineItem, basis quotation.TaxBasis, rule qu
 		if !seen {
 			j = len(out)
 			idx[k] = j
-			out = append(out, TaxLine{HSNCode: k.hsn, GSTRateBps: k.rate})
+			out = append(out, TaxLine{HSNCode: k.hsn, UQC: UQCPacks, GSTRateBps: k.rate})
 		}
-		out[j].TaxableValuePaise += taxable
-		out[j].CGSTPaise += tax.CGST
-		out[j].SGSTPaise += tax.SGST
-		out[j].IGSTPaise += tax.IGST
-		out[j].TaxAmountPaise += tax.Total()
+		a := amounts[i]
+		out[j].Quantity += int64(it.Quantity)
+		out[j].TaxableValuePaise += a.TaxablePaise
+		out[j].CGSTPaise += a.Tax.CGST
+		out[j].SGSTPaise += a.Tax.SGST
+		out[j].IGSTPaise += a.Tax.IGST
+		out[j].TaxAmountPaise += a.Tax.Total()
 	}
 	return out, nil
 }
@@ -138,14 +157,15 @@ func checkTotals(in NewInput) ([]TaxLine, error) {
 	if in.TaxRule == nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, quotation.ErrNoTaxRule)
 	}
-	want, err := quotation.ComputeTotals(in.LineItems, in.TaxBasis, in.TaxRule)
+	// one pass over the lines: the totals and the summary come from the same amounts (GOR-M4)
+	amounts, err := quotation.LineAmounts(in.LineItems, in.TaxBasis, in.TaxRule)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if in.Totals != want {
+	if want := quotation.SumTotals(amounts, in.TaxBasis, in.TaxRule); in.Totals != want {
 		return nil, fmt.Errorf("%w: totals %+v are not what the lines come to (%+v)", ErrInvalid, in.Totals, want)
 	}
-	lines, err := BuildTaxLines(in.LineItems, in.TaxBasis, in.TaxRule)
+	lines, err := summarise(in.LineItems, amounts)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}

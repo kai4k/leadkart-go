@@ -89,6 +89,11 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 	row, err := adapters.NewReceivableStore(pool, tx).Get(ctx, tid, invID.String())
 	require.NoError(t, err)
 	require.EqualValues(t, 300, row.WrittenOffPaise, "the receivables list row names the write-off")
+	// GOR-M14: the row names the bounce charge too, so it adds up
+	require.Equal(t, charge, row.ChargesPaise)
+	require.Equal(t, row.BilledPaise-row.ReceivedPaise-row.CreditedPaise-row.WrittenOffPaise+row.ChargesPaise, row.OutstandingPaise,
+		"billed − received − credited − written off + charges is what is outstanding")
+	require.Equal(t, charge, got.ChargesPaise, "the order's receivable names it as well")
 	require.Equal(t, got.OutstandingPaise, row.OutstandingPaise, "and owes the same figure")
 
 	_, err = balances.ReceivableOf(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, invID.String())

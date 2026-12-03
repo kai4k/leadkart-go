@@ -21,8 +21,9 @@
 //   - 5-min per-recipient dedup on (recipient_membership_id, source_entity_type,
 //     source_entity_id, category): at-least-once delivery lets producers replay;
 //     dedup makes replay safe.
-//   - Read-mostly storage — rows written once, read many. Purge cron: read after
-//     7 days, unread after 30.
+//   - Read-mostly storage — rows written once, read many, kept (no purge: records
+//     are never deleted). The default inbox walks a partial index of the live
+//     rows (GOR-I5), so dismissed history costs the hot path nothing.
 //   - Real-time push via coder/websocket (ADR 0016) when the recipient is
 //     connected; else next-fetch on reconnect.
 //

@@ -202,9 +202,9 @@ func TestInvoice_New_BuildsThePerHSNSummary(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	want := []invoice.TaxLine{
-		{HSNCode: "30049099", GSTRateBps: 500, TaxableValuePaise: 7060, CGSTPaise: 176, SGSTPaise: 176, TaxAmountPaise: 352},
-		{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 20000, CGSTPaise: 1800, SGSTPaise: 1800, TaxAmountPaise: 3600},
-		{HSNCode: "4819", GSTRateBps: 1800, TaxableValuePaise: 5000, CGSTPaise: 450, SGSTPaise: 450, TaxAmountPaise: 900},
+		{HSNCode: "30049099", UQC: invoice.UQCPacks, Quantity: 2, GSTRateBps: 500, TaxableValuePaise: 7060, CGSTPaise: 176, SGSTPaise: 176, TaxAmountPaise: 352},
+		{HSNCode: "30049099", UQC: invoice.UQCPacks, Quantity: 2, GSTRateBps: 1800, TaxableValuePaise: 20000, CGSTPaise: 1800, SGSTPaise: 1800, TaxAmountPaise: 3600},
+		{HSNCode: "4819", UQC: invoice.UQCPacks, Quantity: 1, GSTRateBps: 1800, TaxableValuePaise: 5000, CGSTPaise: 450, SGSTPaise: 450, TaxAmountPaise: 900},
 	}
 	got := inv.TaxLines()
 	if len(got) != len(want) {

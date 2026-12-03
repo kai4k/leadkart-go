@@ -24,6 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -106,6 +107,7 @@ func newFixture(t *testing.T) *fixture {
 		CreatedByMembershipID: f.actor,
 		Now:                   now(),
 		TaxRule:               gsttax.Sales{},
+		TaxBasis:              quotationtest.Within,
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(f.actor, now()))

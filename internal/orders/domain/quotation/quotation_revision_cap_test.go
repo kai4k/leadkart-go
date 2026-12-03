@@ -7,6 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 // TestQuotation_Revise_CapsHistory pins MaxRevisions: the JSONB history is
@@ -23,6 +24,7 @@ func TestQuotation_Revise_CapsHistory(t *testing.T) {
 		Items:               []quotation.LineItem{sampleItem()},
 		RevisedByMembership: actor,
 		Now:                 fixedNow(),
+		TaxBasis:            quotationtest.Within,
 	}
 	for i := 0; i < quotation.MaxRevisions-1; i++ {
 		if err := q.Revise(in); err != nil {

@@ -132,8 +132,10 @@ func (w *world) decide(id approval.ID, c decide.Caller, action command.DecideAct
 
 func (w *world) revise(id quotation.ID, discountBps int32) {
 	w.t.Helper()
+	q, err := w.quotes.GetByID(w.t.Context(), w.tid, id)
+	require.NoError(w.t, err)
 	require.NoError(w.t, command.NewReviseQuotationHandler(fakeUoW{}, w.quotes, w.approvals, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now).Handle(w.t.Context(), command.ReviseQuotationCommand{
-		TenantID: w.tid, QuotationID: id, RevisedByMembership: rep,
+		TenantID: w.tid, QuotationID: id, CustomerLeadID: q.CustomerLeadID().String(), RevisedByMembership: rep,
 		Items: []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 1, DiscountBps: discountBps}},
 	}))
 }

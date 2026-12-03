@@ -111,7 +111,7 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 				CustomerLeadID: pgconv.UUIDFromPg(r.CustomerLeadID).String(), InvoiceNumber: r.InvoiceNumber,
 				IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 				BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
-				WrittenOffPaise: r.WrittenOffPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
+				WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
 				LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 			})
 		}
@@ -147,7 +147,7 @@ func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID
 			CustomerLeadID: pgconv.UUIDFromPg(r.CustomerLeadID).String(), InvoiceNumber: r.InvoiceNumber,
 			IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 			BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
-			WrittenOffPaise: r.WrittenOffPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
+			WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
 			LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 		}
 		return nil

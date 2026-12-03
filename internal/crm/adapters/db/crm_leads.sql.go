@@ -105,7 +105,7 @@ func (q *Queries) FindLeadHoldingPhone(ctx context.Context, arg FindLeadHoldingP
 const getCrmLeadByID = `-- name: GetCrmLeadByID :one
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -113,7 +113,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -132,7 +132,6 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.PhoneE164,
 		&i.City,
 		&i.District,
-		&i.State,
 		&i.Pincode,
 		&i.BusinessType,
 		&i.MedicineSystem,
@@ -157,6 +156,7 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.ProfileUpdatedAt,
 		&i.ProfileUpdatedByMembershipID,
 		&i.ContactNameKey,
+		&i.StateCode,
 	)
 	return i, err
 }
@@ -164,7 +164,7 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 const getCrmLeadByIDForUpdate = `-- name: GetCrmLeadByIDForUpdate :one
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -172,7 +172,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -194,7 +194,6 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.PhoneE164,
 		&i.City,
 		&i.District,
-		&i.State,
 		&i.Pincode,
 		&i.BusinessType,
 		&i.MedicineSystem,
@@ -219,6 +218,7 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.ProfileUpdatedAt,
 		&i.ProfileUpdatedByMembershipID,
 		&i.ContactNameKey,
+		&i.StateCode,
 	)
 	return i, err
 }
@@ -226,7 +226,7 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 const getCrmLeadByPurchaseID = `-- name: GetCrmLeadByPurchaseID :one
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -234,7 +234,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -256,7 +256,6 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.PhoneE164,
 		&i.City,
 		&i.District,
-		&i.State,
 		&i.Pincode,
 		&i.BusinessType,
 		&i.MedicineSystem,
@@ -281,6 +280,7 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.ProfileUpdatedAt,
 		&i.ProfileUpdatedByMembershipID,
 		&i.ContactNameKey,
+		&i.StateCode,
 	)
 	return i, err
 }
@@ -290,7 +290,7 @@ const insertCrmLead = `-- name: InsertCrmLead :exec
 INSERT INTO crm.crm_leads (
     id, tenant_id, source_purchase_id, source_platform_lead_id,
     stage, temperature,
-    contact_name, phone_e164, city, district, state, pincode,
+    contact_name, phone_e164, city, district, state_code, pincode,
     business_type, medicine_system, order_value, buy_timeline,
     has_drug_licence, has_gst, gst_verified,
     product_ranges, dosage_forms, extra_profile,
@@ -325,7 +325,7 @@ type InsertCrmLeadParams struct {
 	PhoneE164               string
 	City                    string
 	District                string
-	State                   string
+	StateCode               *string
 	Pincode                 string
 	BusinessType            string
 	MedicineSystem          string
@@ -377,7 +377,7 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 		arg.PhoneE164,
 		arg.City,
 		arg.District,
-		arg.State,
+		arg.StateCode,
 		arg.Pincode,
 		arg.BusinessType,
 		arg.MedicineSystem,
@@ -406,7 +406,7 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 const listBatchCrmLeadsPage = `-- name: ListBatchCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -414,7 +414,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads l
 WHERE  l.tenant_id = $1
   AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -514,7 +514,6 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 			&i.PhoneE164,
 			&i.City,
 			&i.District,
-			&i.State,
 			&i.Pincode,
 			&i.BusinessType,
 			&i.MedicineSystem,
@@ -539,6 +538,7 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 			&i.ProfileUpdatedAt,
 			&i.ProfileUpdatedByMembershipID,
 			&i.ContactNameKey,
+			&i.StateCode,
 		); err != nil {
 			return nil, err
 		}
@@ -553,7 +553,7 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 const listCrmLeadsPage = `-- name: ListCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -561,7 +561,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
@@ -657,7 +657,6 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 			&i.PhoneE164,
 			&i.City,
 			&i.District,
-			&i.State,
 			&i.Pincode,
 			&i.BusinessType,
 			&i.MedicineSystem,
@@ -682,6 +681,7 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 			&i.ProfileUpdatedAt,
 			&i.ProfileUpdatedByMembershipID,
 			&i.ContactNameKey,
+			&i.StateCode,
 		); err != nil {
 			return nil, err
 		}
@@ -742,7 +742,7 @@ func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContact
 const listManualCrmLeadsPage = `-- name: ListManualCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -750,7 +750,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_purchase_id IS NULL
@@ -841,7 +841,6 @@ func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmL
 			&i.PhoneE164,
 			&i.City,
 			&i.District,
-			&i.State,
 			&i.Pincode,
 			&i.BusinessType,
 			&i.MedicineSystem,
@@ -866,6 +865,7 @@ func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmL
 			&i.ProfileUpdatedAt,
 			&i.ProfileUpdatedByMembershipID,
 			&i.ContactNameKey,
+			&i.StateCode,
 		); err != nil {
 			return nil, err
 		}
@@ -916,7 +916,7 @@ func (q *Queries) ListMembersHoldingLeads(ctx context.Context, arg ListMembersHo
 const listUnassignedCrmLeadsPage = `-- name: ListUnassignedCrmLeadsPage :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
-       contact_name, phone_e164, city, district, state, pincode,
+       contact_name, phone_e164, city, district, pincode,
        business_type, medicine_system, order_value, buy_timeline,
        has_drug_licence, has_gst, gst_verified,
        product_ranges, dosage_forms, extra_profile,
@@ -924,7 +924,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -1007,7 +1007,6 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 			&i.PhoneE164,
 			&i.City,
 			&i.District,
-			&i.State,
 			&i.Pincode,
 			&i.BusinessType,
 			&i.MedicineSystem,
@@ -1032,6 +1031,7 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 			&i.ProfileUpdatedAt,
 			&i.ProfileUpdatedByMembershipID,
 			&i.ContactNameKey,
+			&i.StateCode,
 		); err != nil {
 			return nil, err
 		}
@@ -1148,7 +1148,7 @@ SET    stage                      = $2,
        phone_e164                 = $13,
        city                       = $14,
        district                   = $15,
-       state                      = $16,
+       state_code                 = $16,
        pincode                    = $17,
        business_type              = $18,
        medicine_system            = $19,
@@ -1181,7 +1181,7 @@ type UpdateCrmLeadParams struct {
 	PhoneE164                    string
 	City                         string
 	District                     string
-	State                        string
+	StateCode                    *string
 	Pincode                      string
 	BusinessType                 string
 	MedicineSystem               string
@@ -1217,7 +1217,7 @@ func (q *Queries) UpdateCrmLead(ctx context.Context, arg UpdateCrmLeadParams) er
 		arg.PhoneE164,
 		arg.City,
 		arg.District,
-		arg.State,
+		arg.StateCode,
 		arg.Pincode,
 		arg.BusinessType,
 		arg.MedicineSystem,

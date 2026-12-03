@@ -55,7 +55,7 @@ func newTextLimitFixture(t *testing.T) textLimitFixture {
 	leads := crmleadtest.NewFakeRepository()
 	l, err := crmlead.New(crmlead.ID(f.lead), tenant.ID(f.tenant), crmlead.Profile{
 		ContactName: "Sharma Medical Store", PhoneE164: "+919876543210", City: "Pune", District: "Pune",
-		State: "Maharashtra", Pincode: "411001", BusinessType: "PCD", MedicineSystem: "Allopathic",
+		StateCode: "27", Pincode: "411001", BusinessType: "PCD", MedicineSystem: "Allopathic",
 		OrderValue: "Upto25000", BuyTimeline: "WithinWeek",
 	}, f.actor, tlNow)
 	if err != nil {

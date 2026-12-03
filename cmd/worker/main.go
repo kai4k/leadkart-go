@@ -93,7 +93,9 @@ import (
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	platformsubscribers "github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	purchasejobs "github.com/leadkart/leadkart-go/internal/purchase/app/jobs"
+	purchasesubscribers "github.com/leadkart/leadkart-go/internal/purchase/ports/subscribers"
 	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	tasksjobs "github.com/leadkart/leadkart-go/internal/tasks/app/jobs"
@@ -423,6 +425,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	inventoryAlertScanner := inventoryjobs.NewScanner(inventoryadapters.NewAlertScanRepository(pool, tx), inventoryWindow, logger, time.Now)
 	inventoryPolicyChangedSub := inventorysubscribers.NewPolicyChangedSubscriber(
 		inventorycommand.NewApplyPolicyHandler(tx, inventoryPolicyReplica), logger).WithExpiryRescan(inventoryRescanEnqueuer)
+	// companysettings.policy_changed.v1 -> Purchase's own replica of the company commerce policy (its
+	// receipt and bill tolerances; ADR 0070 D6, addendum G4): stored only when the version is newer.
+	purchasePolicyChangedSub := purchasesubscribers.NewPolicyChangedSubscriber(
+		purchasecommand.NewApplyPolicyHandler(tx, purchaseadapters.NewPolicyReplicaRepository(pool, tx)), logger)
 
 	// Notifications module (BRD §6.9 — subscriber-decides fan-out). Cross-module
 	// consumers map source events → recipient notifications:
@@ -499,6 +505,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)...)
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
+	cqrsHandlers = append(cqrsHandlers, purchasesubscribers.Handlers(purchasePolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)

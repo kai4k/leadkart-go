@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC) }
@@ -56,6 +57,7 @@ func sampleNewInput(t *testing.T) order.NewInput {
 		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
 		TaxRule:               gsttax.Sales{},
+		TaxBasis:              quotationtest.Within,
 	}
 }
 
@@ -79,12 +81,20 @@ func TestOrder_New_TaxesOnTheQuotationsBasis(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, quotation.Tax{CGST: 88, SGST: 88}, o.Totals().Tax)
 
-	in.TaxBasis = quotation.TaxBasis{CompanyState: "KA"}
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "KA", PlaceOfSupply: "29"}
 	_, err = order.New(in)
 	require.ErrorIs(t, err, order.ErrInvalid)
 
+	// GOR-I1/I2: an order is never made on a basis missing either state
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29"}
+	_, err = order.New(in)
+	require.ErrorIs(t, err, quotation.ErrCustomerStateMissing)
+	in.TaxBasis = quotation.TaxBasis{PlaceOfSupply: "29"}
+	_, err = order.New(in)
+	require.ErrorIs(t, err, quotation.ErrCompanyGSTINMissing)
+
 	// the rule is injected by the app layer (the domain is free of common/gsttax): no rule, no order
-	in.TaxBasis, in.TaxRule = quotation.TaxBasis{}, nil
+	in.TaxBasis, in.TaxRule = quotationtest.Within, nil
 	_, err = order.New(in)
 	require.ErrorIs(t, err, quotation.ErrNoTaxRule)
 }

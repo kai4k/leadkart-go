@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 const (
@@ -35,7 +36,7 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no,
 		LineItems: []quotation.LineItem{{ProductID: "p", SKU: "S", Description: "d", Quantity: 1, UnitMrpPaise: 10000, UnitSalePaise: 10000, GstRateBps: 1800, HSN: "30049099"}},
-		Totals:    quotation.Totals{SubtotalPaise: 10000, Tax: quotation.Tax{CGST: 900, SGST: 900}, GrandTotalPaise: 11800}, TaxRule: gsttax.Sales{},
+		Totals:    quotation.Totals{SubtotalPaise: 10000, Tax: quotation.Tax{CGST: 900, SGST: 900}, GrandTotalPaise: 11800}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 		IssuedAt: issued, IssuedByMembershipID: scopeMe,
 	})
 	require.NoError(t, err)
@@ -45,7 +46,11 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 		require.NoError(t, err)
 		cn, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID("0190a000-0000-7000-8000-00000000c0" + string(rune('1'+i))), TenantID: scopeTenant, InvoiceID: inv.ID(), Number: n,
-			Kind: invoicenumber.KindCreditNote, Reason: "damaged in transit", AmountPaise: amount,
+			Kind: invoicenumber.KindCreditNote, Reason: "damaged in transit",
+			Credit: creditnote.Credit{
+				Lines:        []creditnote.Line{{Line: 0, ProductID: "p", HSN: "30049099", GSTRateBps: 1800, TaxablePaise: amount}},
+				TaxablePaise: amount, AmountPaise: amount,
+			},
 			IssuedAt: issued.Add(time.Duration(i+1) * time.Hour), IssuedByMembership: scopeMe,
 		})
 		require.NoError(t, err)
@@ -90,7 +95,7 @@ func TestGetInvoiceByOrder_AnswersThePerHSNSummary(t *testing.T) {
 	got, err := query.NewGetInvoiceByOrderHandler(orders, invoices, leads).Handle(t.Context(),
 		query.GetInvoiceByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})})
 	require.NoError(t, err)
-	require.Equal(t, []query.TaxLineView{{HSNCode: "30049099", GSTRateBps: 1800, TaxableValuePaise: 10000, CGSTPaise: 900, SGSTPaise: 900, TaxAmountPaise: 1800}},
+	require.Equal(t, []query.TaxLineView{{HSNCode: "30049099", UQC: "PAC", Quantity: 1, GSTRateBps: 1800, TaxableValuePaise: 10000, CGSTPaise: 900, SGSTPaise: 900, TaxAmountPaise: 1800}},
 		got.TaxLines)
 }
 

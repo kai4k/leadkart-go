@@ -132,6 +132,28 @@ func TestCheques_OwnerSeesTheOpenBounces(t *testing.T) {
 	require.False(t, without, "no payments permission, absent")
 }
 
+// GOR-M3: two rows of one tier and one amount keep the order the Home lists its kinds in (the owner
+// Home lists cheques to deposit before bounced cheques), through the whole Today build.
+func TestToday_EqualTierAndAmountKeepTheHomeOrder(t *testing.T) {
+	t.Parallel()
+	today := expiry.BusinessDay(now, 330)
+	l := &fakeLeads{names: leadNames{"l1": {Name: "Sharma Medicos"}}}
+	o := &fakeOrders{offset: 330, cheques: homefacts.Cheques{
+		ToDeposit: homefacts.ChequeTotal{Count: 1, Paise: 500000},
+		FirstToDeposit: &homefacts.ChequeRow{ID: "c1", CustomerLeadID: "l1", Number: "004521", DraweeBank: "HDFC Bank",
+			ChequeDate: today, StaleOn: today.AddDate(0, 3, 0), AmountPaise: 500000},
+		BouncedOpen:   homefacts.ChequeTotal{Count: 1, Paise: 500000},
+		LatestBounced: &homefacts.ChequeRow{ID: "c7", CustomerLeadID: "l1", Number: "004577", DraweeBank: "ICICI Bank", AmountPaise: 500000},
+	}}
+	s := ask(t, o, l, query.KindOwner, "orders.payments.read")
+	require.NotNil(t, s.Widgets.Today)
+	var kinds []string
+	for _, r := range s.Widgets.Today.Items {
+		kinds = append(kinds, r.Kind)
+	}
+	require.Equal(t, []string{"cheques_to_deposit", "cheques_bounced"}, kinds)
+}
+
 func TestCheques_NothingToDoSendsNoKind(t *testing.T) {
 	t.Parallel()
 	o := &fakeOrders{offset: 330}

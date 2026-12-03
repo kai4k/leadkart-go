@@ -7,8 +7,8 @@
 // arch-test:no-synctest — the proof runs the real outbox forwarder and router
 // against a real Postgres; virtual time cannot model that.
 
-// The G1 proof (ADR 0070): a company settings change reaches BOTH replicas
-// (Orders and Inventory) through the real outbox, forwarder and router; a stale
+// The G1 proof (ADR 0070): a company settings change reaches EVERY replica
+// (Orders, Inventory and, since GOR-I4, Purchase) through the real outbox, forwarder and router; a stale
 // save is a 409 that changes nothing anywhere; a replayed or re-announced event
 // is harmless; a replica that missed events converges on the next announcement;
 // a tenant gets its first policy through the normal path.
@@ -44,16 +44,20 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	purchasesubscribers "github.com/leadkart/leadkart-go/internal/purchase/ports/subscribers"
 )
 
 // policyStack is the production event path for company settings: the outbox
 // forwarder and routers with the subscribers cmd/worker registers (the
-// tenant-registered seed, the Orders replica, the Inventory replica), plus read
-// access to both replicas. The Orders subscriber can start late, which is how
-// the test makes Orders miss events.
+// tenant-registered seed, the Orders replica, the Inventory replica, the Purchase
+// replica), plus read access to the replicas. The Orders subscriber can start late,
+// which is how the test makes Orders miss events.
 type policyStack struct {
 	orders    *ordersadapters.PolicyReplicaRepository
 	inventory *inventoryadapters.PolicyReplicaRepository
+	purchase  *purchaseadapters.PolicyReplicaRepository
 	pool      *pgxpool.Pool
 	pubsub    *gochannel.GoChannel
 	tx        *pg.Transactor
@@ -127,6 +131,7 @@ func startPolicyStack(t *testing.T, pool *pgxpool.Pool, ordersLate bool) policyS
 	s := policyStack{
 		orders:    ordersadapters.NewPolicyReplicaRepository(pool, tx),
 		inventory: inventoryadapters.NewPolicyReplicaRepository(pool, tx),
+		purchase:  purchaseadapters.NewPolicyReplicaRepository(pool, tx),
 		pool:      pool,
 		pubsub:    gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(log)),
 		tx:        tx,
@@ -139,6 +144,8 @@ func startPolicyStack(t *testing.T, pool *pgxpool.Pool, ordersLate bool) policyS
 		companysettingssubscribers.NewTenantRegisteredSubscriber(companysettingscommand.NewSeedSettingsHandler(settings, time.Now), log))...)
 	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil,
 		inventorysubscribers.NewPolicyChangedSubscriber(inventorycommand.NewApplyPolicyHandler(tx, s.inventory), log))...)
+	handlers = append(handlers, purchasesubscribers.Handlers(
+		purchasesubscribers.NewPolicyChangedSubscriber(purchasecommand.NewApplyPolicyHandler(tx, s.purchase), log))...)
 	if !ordersLate {
 		handlers = append(handlers, s.ordersHandlers()...)
 	}
@@ -172,8 +179,8 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-// replicasAt returns the Orders replica's policy and whether BOTH replicas hold
-// exactly version v with identical policies.
+// replicasAt returns the Orders replica's policy and whether EVERY replica (Orders,
+// Inventory, Purchase) holds exactly version v with identical policies.
 func (s policyStack) replicasAt(t *testing.T, tid string, v int64) (commercepolicy.Versioned, bool) {
 	t.Helper()
 	o, err := s.orders.ReadPolicy(t.Context(), tenant.ID(tid))
@@ -184,7 +191,11 @@ func (s policyStack) replicasAt(t *testing.T, tid string, v int64) (commercepoli
 	if err != nil {
 		t.Fatalf("inventory replica: %v", err)
 	}
-	return o, o.Version == v && i.Version == v && equalPolicies(t, o.Policy, i.Policy)
+	p, err := s.purchase.ReadPolicy(t.Context(), tenant.ID(tid))
+	if err != nil {
+		t.Fatalf("purchase replica: %v", err)
+	}
+	return o, o.Version == v && i.Version == v && p.Version == v && equalPolicies(t, o.Policy, i.Policy) && equalPolicies(t, o.Policy, p.Policy)
 }
 
 func equalPolicies(t *testing.T, a, b commercepolicy.Policy) bool {
@@ -236,16 +247,20 @@ func TestE2E_CompanySettings_AChangeReachesBothReplicasAndReplayIsHarmless(t *te
 	republish()
 	waitFor(t, "both replicas at version 2 after the republish", func() bool { _, ok := stack.replicasAt(t, reg.TenantID, 2); return ok })
 
-	// 3. A change reaches BOTH replicas, with the whole policy.
+	// 3. A change reaches EVERY replica, with the whole policy; Purchase answers its
+	//    tolerances from its own replica (GOR-I4).
 	patched := csDecode[csports.SettingsDto](t, f.authedJSON(t, http.MethodPatch, csSettings, tok,
-		csPatch(2, "", map[string]map[string]any{"expiry": {"stop_months_before": 3}, "credit": {"enabled": true}})), http.StatusOK)
+		csPatch(2, "purchase tolerances per the accounts head", map[string]map[string]any{"expiry": {"stop_months_before": 3}, "credit": {"enabled": true}, "purchase": {"rate_tolerance_bps": 300}})), http.StatusOK)
 	if patched.Version != 3 {
 		t.Fatalf("patched version = %d", patched.Version)
 	}
-	waitFor(t, "version 3 in both replicas", func() bool { _, ok := stack.replicasAt(t, reg.TenantID, 3); return ok })
+	waitFor(t, "version 3 in every replica", func() bool { _, ok := stack.replicasAt(t, reg.TenantID, 3); return ok })
 	got, _ := stack.replicasAt(t, reg.TenantID, 3)
 	if got.Policy.Expiry.StopMonthsBefore != 3 || !got.Policy.Credit.Enabled {
 		t.Fatalf("replica policy = %+v", got.Policy.Expiry)
+	}
+	if tol, err := stack.purchase.PurchaseTolerances(t.Context(), tid); err != nil || tol.RateToleranceBps != 300 {
+		t.Fatalf("purchase tolerances = %+v (%v), want rate tolerance 300 from Purchase's own replica", tol, err)
 	}
 
 	// 4. A stale save is a 409 and nothing moves: not the policy, not either replica.

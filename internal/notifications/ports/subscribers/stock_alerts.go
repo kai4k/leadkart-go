@@ -74,7 +74,7 @@ func (h *StockAlertSubscriber) HandleExpiring(ctx context.Context, evt *inventor
 		evt.ProductName, evt.LastSellableDay.UTC().Format(alertDateLayout), evt.ExpiryDate.UTC().Format(alertDateLayout), evt.FreeQuantity)
 	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
 		Category: notification.CategoryStockExpiring, Title: title, Body: body,
-		SourceModule: "inventory", SourceEntityType: "batch_expiry_tier",
+		SourceModule: "inventory", SourceEntityType: SourceBatchExpiryTier,
 		SourceEntityID: fmt.Sprintf("%s:%d", evt.BatchID, evt.TierDays),
 		DeepLink:       "/inventory/batches/" + evt.BatchID.String(),
 	})
@@ -87,7 +87,7 @@ func (h *StockAlertSubscriber) HandleExpiredOnHand(ctx context.Context, evt *inv
 		Title:    fmt.Sprintf("Expired stock to set apart: %s batch %s, %d units", evt.ProductSKU, evt.BatchNumber, evt.Quantity),
 		Body: fmt.Sprintf("%s expired on %s. Expired stock must be stored apart and marked \"Not for sale\": quarantine it, then return or write it off.",
 			evt.ProductName, evt.ExpiryDate.UTC().Format(alertDateLayout)),
-		SourceModule: "inventory", SourceEntityType: "batch_expired", SourceEntityID: evt.BatchID.String(),
+		SourceModule: "inventory", SourceEntityType: SourceBatchExpired, SourceEntityID: evt.BatchID.String(),
 		DeepLink: "/inventory/batches/" + evt.BatchID.String(),
 	})
 }
@@ -98,7 +98,7 @@ func (h *StockAlertSubscriber) HandleBelowReorder(ctx context.Context, evt *inve
 		Category:     notification.CategoryStockBelowReorder,
 		Title:        fmt.Sprintf("Below reorder level: %s (%d in stock, level %d)", evt.SKU, evt.CurrentStockOnHand, evt.ReorderLevel),
 		Body:         "Sellable stock is below the reorder level set for this product.",
-		SourceModule: "inventory", SourceEntityType: "product_reorder",
+		SourceModule: "inventory", SourceEntityType: SourceProductReorder,
 		SourceEntityID: fmt.Sprintf("%s:%s", evt.ProductID, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
 		DeepLink:       "/inventory/products/" + evt.ProductID.String(),
 	})

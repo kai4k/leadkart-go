@@ -87,7 +87,7 @@ func TestMintCreditNote_AtPoolSaturation_NeverWaitsForASecondConnection(t *testi
 			<-start
 			_, errs[i] = mint.Handle(ctx, command.MintCreditNoteCommand{
 				TenantID: tid, InvoiceID: invIDs[i%invoices], Kind: "credit_note",
-				Reason: "pool saturation", AmountPaise: 1, IssuedByMembership: actor,
+				Reason: "pool saturation", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 1}}, IssuedByMembership: actor,
 			})
 		}()
 	}

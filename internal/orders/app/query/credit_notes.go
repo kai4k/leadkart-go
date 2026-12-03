@@ -13,15 +13,52 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
-// CreditNoteView is the read projection of a credit note (LB-9).
+// CreditNoteView is the read projection of a credit note (LB-9), with its GST by line and head
+// (GOR-I6).
 type CreditNoteView struct {
-	ID            string
-	OrderID       string
-	InvoiceID     string
-	NumberDisplay string
-	Reason        string
-	AmountPaise   int64
-	IssuedAt      time.Time
+	ID                string
+	OrderID           string
+	InvoiceID         string
+	NumberDisplay     string
+	Kind              string
+	Reason            string
+	TaxableValuePaise int64
+	CGSTPaise         int64
+	SGSTPaise         int64
+	IGSTPaise         int64
+	RoundOffPaise     int64
+	AmountPaise       int64
+	Lines             []CreditNoteLineView
+	IssuedAt          time.Time
+}
+
+// CreditNoteLineView is one credited invoice line.
+type CreditNoteLineView struct {
+	Line              int
+	ProductID         string
+	HSNCode           string
+	GSTRateBps        int32
+	TaxableValuePaise int64
+	CGSTPaise         int64
+	SGSTPaise         int64
+	IGSTPaise         int64
+}
+
+// creditNoteView projects a credit note of orderID.
+func creditNoteView(orderID order.ID, n *creditnote.CreditNote) CreditNoteView {
+	lines := make([]CreditNoteLineView, 0, len(n.Lines()))
+	for _, l := range n.Lines() {
+		lines = append(lines, CreditNoteLineView{
+			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
+			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST,
+		})
+	}
+	return CreditNoteView{
+		ID: n.ID().String(), OrderID: orderID.String(), InvoiceID: n.InvoiceID().String(),
+		NumberDisplay: n.Number().String(), Kind: n.Kind().String(), Reason: n.Reason(),
+		TaxableValuePaise: n.TaxablePaise(), CGSTPaise: n.Tax().CGST, SGSTPaise: n.Tax().SGST, IGSTPaise: n.Tax().IGST,
+		RoundOffPaise: n.RoundOffPaise(), AmountPaise: n.AmountPaise(), Lines: lines, IssuedAt: n.IssuedAt(),
+	}
 }
 
 // ListCreditNotesByOrderQuery selects the credit notes of an order. Scope is the caller's lead scope
@@ -67,10 +104,7 @@ func (h ListCreditNotesByOrderHandler) Handle(ctx context.Context, q ListCreditN
 	}
 	out := make([]CreditNoteView, 0, len(notes))
 	for _, n := range notes {
-		out = append(out, CreditNoteView{
-			ID: n.ID().String(), OrderID: q.OrderID.String(), InvoiceID: n.InvoiceID().String(),
-			NumberDisplay: n.Number().String(), Reason: n.Reason(), AmountPaise: n.AmountPaise(), IssuedAt: n.IssuedAt(),
-		})
+		out = append(out, creditNoteView(q.OrderID, n))
 	}
 	return out, nil
 }

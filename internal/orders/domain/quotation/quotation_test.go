@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
 func fixedNow() time.Time {
@@ -41,6 +42,7 @@ func sampleNewInput(t *testing.T) quotation.NewInput {
 		InitialNote:           "First quote draft",
 		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
+		TaxBasis:              quotationtest.Within,
 	}
 }
 
@@ -132,6 +134,7 @@ func TestQuotation_Revise_AppendsRevisionAndEmitsEvent(t *testing.T) {
 		Note:                "Added second line",
 		RevisedByMembership: membership.ID(ids.NewV7().String()),
 		Now:                 fixedNow().Add(time.Hour),
+		TaxBasis:            quotationtest.Within,
 	}
 	if err := q.Revise(revInput); err != nil {
 		t.Fatalf("Revise: %v", err)

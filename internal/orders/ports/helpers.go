@@ -195,21 +195,29 @@ func requireOrderInScope(w http.ResponseWriter, log *slog.Logger, r *http.Reques
 
 // requireQuotationInScope is [requireOrderInScope] for a quotation (404 quotation_not_found).
 func requireQuotationInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, op string) bool {
+	_, ok := quotationCustomerInScope(w, log, r, a, tid, id, op)
+	return ok
+}
+
+// quotationCustomerInScope is [requireQuotationInScope] that also answers the quotation's customer
+// lead, read by the same scope probe: a quotation's customer never changes, so the revise command
+// takes it from here instead of reading the quotation a second time (GOR-M11).
+func quotationCustomerInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, op string) (string, bool) {
 	scope, err := quotationScope(r.Context(), a)
 	if err != nil {
 		internal(w, log, r, op+": scope", err)
-		return false
+		return "", false
 	}
-	_, err = a.Queries.GetQuotation.Handle(r.Context(), query.GetQuotationQuery{TenantID: tid, QuotationID: id, Scope: scope})
+	v, err := a.Queries.GetQuotation.Handle(r.Context(), query.GetQuotationQuery{TenantID: tid, QuotationID: id, Scope: scope})
 	switch {
 	case err == nil:
-		return true
+		return v.CustomerLeadID, true
 	case errors.Is(err, query.ErrQuotationNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeQuotationNotFound, "")
 	default:
 		internal(w, log, r, op+": scope check", err)
 	}
-	return false
+	return "", false
 }
 
 // readQuotationDto is the single-quotation read shared by GET
@@ -262,7 +270,7 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		if rv != nil {
 			dto.Receivable = &OrderReceivableDto{
 				BilledPaise: rv.BilledPaise, ReceivedPaise: rv.ReceivedPaise, CreditedPaise: rv.CreditedPaise,
-				WrittenOffPaise: rv.WrittenOffPaise, OutstandingPaise: rv.OutstandingPaise,
+				WrittenOffPaise: rv.WrittenOffPaise, ChargesPaise: rv.ChargesPaise, OutstandingPaise: rv.OutstandingPaise,
 			}
 		}
 	}
@@ -340,6 +348,19 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 	}
 }
 
+// creditNoteToDto is the wire shape of a credit note, with its GST by line and head (GOR-I6).
+func creditNoteToDto(v query.CreditNoteView) CreditNoteDto {
+	lines := make([]CreditNoteLineDto, 0, len(v.Lines))
+	for _, l := range v.Lines {
+		lines = append(lines, CreditNoteLineDto(l))
+	}
+	return CreditNoteDto{
+		ID: v.ID, OrderID: v.OrderID, InvoiceID: v.InvoiceID, NumberDisplay: v.NumberDisplay, Kind: v.Kind, Reason: v.Reason,
+		TaxableValuePaise: v.TaxableValuePaise, CGSTPaise: v.CGSTPaise, SGSTPaise: v.SGSTPaise, IGSTPaise: v.IGSTPaise,
+		RoundOffPaise: v.RoundOffPaise, AmountPaise: v.AmountPaise, Lines: lines, IssuedAt: v.IssuedAt,
+	}
+}
+
 // mapPricing answers a pricing refusal of a quotation line (the product master and the company's
 // discount rules) and reports whether err was one.
 func mapPricing(w http.ResponseWriter, err error) bool {
@@ -350,8 +371,16 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 			map[string][]string{field: {errCodeProductHSNMissing}})
 		return true
 	}
+	if errors.Is(err, quotation.ErrCustomerStateMissing) {
+		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeCustomerStateMissing,
+			"the customer's state is not recorded: pick it on the lead before quoting",
+			map[string][]string{"customer_lead_id": {errCodeCustomerStateMissing}})
+		return true
+	}
 	code := ""
 	switch {
+	case errors.Is(err, quotation.ErrCompanyGSTINMissing):
+		code = errCodeCompanyGSTINMissing
 	case errors.Is(err, quotation.ErrProductNotFound):
 		code = errCodeProductNotFound
 	case errors.Is(err, quotation.ErrProductInactive):
