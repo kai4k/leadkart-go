@@ -31,14 +31,12 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		for _, table := range []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
-			_, _ = owner.Exec(done, `DELETE FROM purchase.`+table+` WHERE tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`)
-			_, _ = owner.Exec(done, `ANALYZE purchase.`+table)
-		}
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	var seeded []pgtest.Rows
+	for _, table := range []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "suppliers", "materials"} {
+		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`})
+	}
+	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 
@@ -217,7 +215,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			[]string{"idx_purchase_jw_tenant_created"}, nil},
 	} {
 		st := pgtest.ShippedStatement(t, tc.file, tc.name)
-		args := st.Args(nil, tc.named)
+		args := st.Args(t, nil, tc.named)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },

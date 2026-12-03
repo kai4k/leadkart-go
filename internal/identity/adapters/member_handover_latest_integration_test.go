@@ -101,15 +101,11 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.member_handover_retries WHERE tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.member_handover_results WHERE tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.member_handovers WHERE tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`)
-		_, _ = owner.Exec(done, `ANALYZE identity.member_handovers`)
-		_, _ = owner.Exec(done, `ANALYZE identity.member_handover_results`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	seeded := `tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.member_handover_retries", Where: seeded},
+		pgtest.Rows{Table: "identity.member_handover_results", Where: seeded},
+		pgtest.Rows{Table: "identity.member_handovers", Where: seeded})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// 20 companies x 1,500 handovers over 1,000 members each (a few left twice)
@@ -162,7 +158,7 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 		{"one handover's results", "ListMemberHandoverResults", "handover_id", []string{"member_handover_results_pkey"}, map[string]any{"handover_id": handovers[0]}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/member_handovers.sql", tc.query)
-		args := st.Args(nil, map[string]any{"tenant_id": tenantID.String(), tc.arg: tc.args[tc.arg]})
+		args := st.Args(t, nil, map[string]any{"tenant_id": tenantID.String(), tc.arg: tc.args[tc.arg]})
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

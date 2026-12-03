@@ -78,24 +78,20 @@ func ledgerIndexes(t *testing.T, mode string, got []string) {
 		"%s plan joins the batch by %s, not by its key or its product", mode, batch)
 }
 
-// seedOwner opens the owner connection a plan gate seeds through, and deletes what it seeded (matched by
-// tenant) when the test ends, then gathers the statistics again: the rows land in the package's shared
+// seedOwner opens the owner connection a plan gate seeds through, and gives what it seeded (matched by
+// tenant) back when the test ends, with its pages and statistics: the rows land in the package's shared
 // tables, whose statistics every later gate reads (RG2-M9).
 func seedOwner(t *testing.T, tenantSeed string, tables ...string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		for _, table := range tables {
-			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id IN (SELECT md5($1 || g)::uuid FROM generate_series(0, 5) g)`, tenantSeed)
-		}
-		for _, table := range tables {
-			_, _ = owner.Exec(done, `ANALYZE `+table)
-		}
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	seeded := make([]pgtest.Rows, 0, len(tables))
+	for _, table := range tables {
+		seeded = append(seeded, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{tenantSeed}})
+	}
+	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	return owner
@@ -134,7 +130,7 @@ func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testi
 	st := pgtest.ShippedStatement(t, "sql/stock_movements.sql", "ListMovementsByProductPage")
 	for name, typ := range map[string]string{"every type": "", "one type": "inbound"} {
 		t.Run(name, func(t *testing.T) { // arch-test:serial — shares the seeded tenant and one pooled connection
-			args := st.Args(nil, map[string]any{
+			args := st.Args(t, nil, map[string]any{
 				"tenant_id": tenantID, "product_id": productID, "type": typ,
 				"cursor_occurred_at": pagination.FirstPageSortValue().Add(0 * time.Second), "cursor_id": uuid.Max, "row_limit": 51,
 			})
@@ -167,7 +163,7 @@ func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('qt0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/products.sql", "ListProductStockPage")
-	args := st.Args(nil, map[string]any{
+	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tenantID, "min_sellable": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), "include_active": true, "include_inactive": false,
 		"search": "", "category": "", "dosage_form": "", "manufacturer": "", "low_stock": false, "quarantined": true,
 		"expiring_filter": false, "expiring_upper": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),

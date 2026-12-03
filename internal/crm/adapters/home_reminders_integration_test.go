@@ -106,12 +106,8 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		for _, table := range []string{"crm.reminders", "crm.crm_leads"} {
-			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('ho' || k)::uuid FROM generate_series(1, 20) k)`, tid)
-		}
-	})
+	seeded := `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('ho' || k)::uuid FROM generate_series(1, 20) k)`
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{tid}}, pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{tid}})
 	for _, table := range []string{"crm.crm_leads", "crm.reminders"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
@@ -132,10 +128,6 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 	tid := uuid.NewString()
 	now := time.Date(2026, 11, 24, 5, 12, 0, 0, time.UTC)
 	me := seedRealisticReminders(t, tid, now)
-	conn, err := pool.Acquire(t.Context())
-	require.NoError(t, err)
-	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
 
 	named := map[string]any{
 		"tenant_id": tid, "assignee": me, "now": now, "day_end": now.Add(13 * time.Hour), "cutoff": now.AddDate(0, 0, -1),
@@ -156,11 +148,12 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 	} {
 		st := pgtest.ShippedStatement(t, g.file, g.name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(nil, named)...) },
-			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(nil, named)...) },
+			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },
+			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...) },
 		} {
-			tx, berr := conn.Begin(t.Context())
+			tx, berr := pool.Begin(t.Context())
 			require.NoError(t, berr)
+			rlstest.SetSessionTenant(t, t.Context(), tx, tid)
 			got, perr := plan(tx)
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)

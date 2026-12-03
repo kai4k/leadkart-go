@@ -109,17 +109,17 @@ func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
 		}
 	}
 
-	if _, err := pool.Exec(ctx, `ANALYZE inventory.stock_movements`); err != nil {
-		t.Fatalf("analyze: %v", err)
-	}
+	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
+	// only a warning, which left the plan to whatever statistics an earlier test had left behind
+	sharedPG.Analyze(t, "inventory.stock_movements")
 
-	conn, err := pool.Acquire(ctx)
+	// the company's tenant, for this transaction only (a session-level setting stays on the pooled connection)
+	conn, err := pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("acquire: %v", err)
+		t.Fatalf("begin: %v", err)
 	}
-	defer conn.Release()
-
-	rlstest.SetSessionTenantPersistent(t, ctx, conn.Conn(), tid.String())
+	defer func() { _ = conn.Rollback(context.WithoutCancel(ctx)) }()
+	rlstest.SetSessionTenant(t, ctx, conn, tid.String())
 
 	// Same predicate shape as sqlc's ListMovementsByBatchPage.
 	const explainSQL = `

@@ -36,11 +36,9 @@ func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *test
 
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `ANALYZE notifications.notifications`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	// the company's 60,040 rows go back with their pages and statistics: the package's other gates share the table
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "notifications.notifications", Where: `tenant_id = $1::uuid`, Args: []any{tid.String()}})
 	_, err = owner.Exec(ctx, `INSERT INTO notifications.notifications (id, tenant_id, recipient_membership_id, category, title, state, created_at)
 		SELECT gen_random_uuid(), $1::uuid, $2::uuid, 'stock_expiring', 'Batch expiring',
 		       CASE WHEN g % 750 = 0 THEN 'unread' ELSE 'dismissed' END, timestamptz '2026-01-01' + g * interval '17 minutes'
@@ -55,7 +53,7 @@ func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *test
 	require.NoError(t, err)
 
 	st := pgtest.ShippedStatement(t, "sql/notifications.sql", "ListLiveNotificationsForRecipientPage")
-	args := st.Args([]any{tid.String(), heavy.String()}, map[string]any{
+	args := st.Args(t, []any{tid.String(), heavy.String()}, map[string]any{
 		"state_filter": "", "category_filter": "",
 		"cursor_created_at": "9999-12-31T23:59:59Z", "cursor_id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "limit": 21,
 	})

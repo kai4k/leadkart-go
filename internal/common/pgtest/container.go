@@ -60,6 +60,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for database/sql (goose)
 	"github.com/pressly/goose/v3"
@@ -255,6 +256,11 @@ func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 		postgres.WithDatabase(dbName),
 		postgres.WithUsername(ownerRole),
 		postgres.WithPassword(ownerPasswdLit),
+		// No autovacuum: its ANALYZE fired mid-run on the tables the plan gates share (identity
+		// role_assignments, roles, memberships, the audit log), so a gate's statistics depended on the
+		// wall clock. Every gate gathers its own as the owner (Container.Analyze) and gives its rows,
+		// pages and statistics back (Container.GiveBack); nothing else in a test run needs vacuuming.
+		testcontainers.WithCmdArgs("-c", "autovacuum=off"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
@@ -301,9 +307,14 @@ func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 	}
 	appDSN := appDSNURL.String()
 
-	pool, err := pgxpool.New(bootCtx, appDSN)
+	poolCfg, err := pgxpool.ParseConfig(appDSN)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pgxpool.New: %w", err), terminate(pg))
+		return nil, errors.Join(fmt.Errorf("pgxpool.ParseConfig: %w", err), terminate(pg))
+	}
+	poolCfg.AfterRelease = resetSession
+	pool, err := pgxpool.NewWithConfig(bootCtx, poolCfg)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("pgxpool.NewWithConfig: %w", err), terminate(pg))
 	}
 
 	return &Container{
@@ -313,6 +324,21 @@ func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 		appDSN:   appDSN,
 		cfg:      normalizeConfig(cfg),
 	}, nil
+}
+
+// sessionResetLimit bounds the RESET ALL a released connection runs before it goes back to the pool.
+const sessionResetLimit = 5 * time.Second
+
+// resetSession puts every setting of a released connection back to its default before the pool hands
+// it to the next test (RESET ALL: planner switches, app.tenant_id and the other placeholder settings
+// RLS reads). The pool has no session reset of its own, so a test that SETs at session level would
+// otherwise leak its setting to whichever test is handed the connection next, and that test's verdict
+// would depend on the order. A connection that cannot be reset is destroyed, never reused.
+func resetSession(conn *pgx.Conn) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), sessionResetLimit)
+	defer cancel()
+	_, err := conn.Exec(ctx, "RESET ALL")
+	return err == nil
 }
 
 // applyMigrations creates the application role (empty of privileges, exactly as

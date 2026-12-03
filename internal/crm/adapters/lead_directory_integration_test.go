@@ -147,11 +147,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	require.NoError(t, err)
 	// The rows land in the package's shared table, whose statistics every later plan gate reads: they go
 	// away with the test, and the statistics are gathered again without them.
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM crm.crm_leads WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`)
-		_, _ = owner.Exec(done, `ANALYZE crm.crm_leads`)
-	})
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`})
 	// 6 companies x 50,000 leads, each company's leads spread over its 50 members (member k works in
 	// company k % 6), so a rep holds about 1,000 leads and a sixteenth of them start with "store a".
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
@@ -199,11 +195,11 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		args  []any
 		index []string // the only index the plan may read (exactly one of these), under both plans
 	}{
-		{"contacts", contacts, contacts.Args([]any{tenantID}, map[string]any{"lead_ids": page}), leadByIDKeys},
-		{"search, all scope", search, search.Args([]any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}},
-		{"search, own scope", scoped, scoped.Args([]any{tenantID}, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}},
-		{"search, team scope", scoped, scoped.Args([]any{tenantID}, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}},
-		{"lead owners of a team", owners, owners.Args(nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee},
+		{"contacts", contacts, contacts.Args(t, []any{tenantID}, map[string]any{"lead_ids": page}), leadByIDKeys},
+		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}},
+		{"search, own scope", scoped, scoped.Args(t, []any{tenantID}, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}},
+		{"search, team scope", scoped, scoped.Args(t, []any{tenantID}, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}},
+		{"lead owners of a team", owners, owners.Args(t, nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee},
 	}
 	for _, tc := range cases {
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){

@@ -99,7 +99,7 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 	}
 
 	st := pgtest.ShippedStatement(t, "sql/products.sql", "ListProductPrices")
-	args := st.Args(nil, map[string]any{
+	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tenantID, "ids": quote, "min_sellable": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
 	})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){

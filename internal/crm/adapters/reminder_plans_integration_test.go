@@ -3,12 +3,13 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 60,000 reminders in one statement as the schema owner and reads the plans of the
+// arch-test:raw-sql-justified — seeds 60,000 leads and 60,000 reminders as the schema owner and reads the plans of the
 // SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,25 +25,44 @@ import (
 // narrows a set that is already one company's pending reminders. The gate below pins that the
 // tenant predicate alone keeps an INDEX under both plan modes (never a Seq Scan across companies),
 // so the cost of a generic plan is bounded by one company's pending set, not the platform's.
-func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPlans(t *testing.T) {
+// seedReminderCompanies writes, as the schema owner with the foreign keys off (the plan, not the graph,
+// is under test), six companies' leads (10,000 each, one in ten unassigned) and runs reminders, an
+// INSERT ... SELECT over generate_series(1, 60000) g that files reminder g under company g % 6 and lead
+// g % 3000 of the prefix. The leads are seeded too: the lead-scope arm reads crm_leads, and without
+// them its plan was priced on whatever that table held when the gate ran. The statistics of both
+// tables are gathered as the owner, and the rows, pages and statistics go back after the test.
+func seedReminderCompanies(t *testing.T, prefix, reminders string) {
+	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	companies := "tenant_id IN (SELECT md5($1::text ||'t' || g)::uuid FROM generate_series(0, 5) g)"
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: companies, Args: []any{prefix}},
+		pgtest.Rows{Table: "crm.crm_leads", Where: companies, Args: []any{prefix}})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
-		SELECT gen_random_uuid(), md5('gt' || (g % 6))::uuid, md5('gl' || (g % 3000))::uuid, md5('ga' || (g % 400))::uuid,
+	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
+		SELECT md5($1::text ||'l' || g)::uuid, md5($1::text ||'t' || (g % 6))::uuid, 'new', 'warm', 'Store ' || g, '+9195' || lpad(g::text, 8, '0'),
+		       CASE WHEN g % 10 <> 0 THEN md5($1::text ||'a' || (g % 400))::uuid END, now() - (g || ' minutes')::interval
+		FROM generate_series(0, 59999) g`, prefix)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, reminders, prefix)
+	require.NoError(t, err)
+	sharedPG.Analyze(t, "crm.crm_leads", "crm.reminders")
+}
+
+func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	seedReminderCompanies(t, "g", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
+		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
 		       'manual', 'pending', now() + (g || ' minutes')::interval, now()
 		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.reminders`)
-	require.NoError(t, err)
 	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('gt0')::uuid`).Scan(&tenantID))
+	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('gt0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListPendingRemindersPage")
-	args := st.Args([]any{tenantID}, map[string]any{"lead_unassigned": false, "page_size": 51})
+	args := st.Args(t, []any{tenantID}, map[string]any{"lead_unassigned": false, "page_size": 51})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -61,23 +81,15 @@ func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPl
 // (tenant, lead, closed instant, id) index under a custom AND a generic plan, never a scan of the table.
 func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, sent_at, marked_sent_by_membership_id)
-		SELECT gen_random_uuid(), md5('ct' || (g % 6))::uuid, md5('cl' || (g % 3000))::uuid, md5('ca' || (g % 400))::uuid,
-		       'manual', 'sent', now() + (g || ' minutes')::interval, now(), now() - (g || ' minutes')::interval, md5('ca' || (g % 400))::uuid
+	seedReminderCompanies(t, "c", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, sent_at, marked_sent_by_membership_id)
+		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
+		       'manual', 'sent', now() + (g || ' minutes')::interval, now(), now() - (g || ' minutes')::interval, md5($1::text ||'a' || (g % 400))::uuid
 		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.reminders`)
-	require.NoError(t, err)
 	var tenantID, leadID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ct0')::uuid, md5('cl0')::uuid`).Scan(&tenantID, &leadID))
+	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('ct0')::uuid, md5('cl0')::uuid`).Scan(&tenantID, &leadID))
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListClosedRemindersPageByLead")
-	args := st.Args([]any{tenantID, leadID}, map[string]any{"page_size": 51})
+	args := st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -100,27 +112,18 @@ func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testi
 // reminded member, the caller as the custody stand-in), each served by its own partial index.
 func TestMyRemindersRead_KeepsBothIndexArmsUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
-
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
 	// 6 companies x 10,000 pending reminders: 400 assignees each, 1 in 20 held for a stand-in
-	_, err = owner.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id)
-		SELECT gen_random_uuid(), md5('rt' || (g % 6))::uuid, md5('rl' || (g % 3000))::uuid, md5('ra' || (g % 400))::uuid,
+	seedReminderCompanies(t, "r", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id)
+		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
 		       'manual', 'pending', now() + (g || ' minutes')::interval, now(),
-		       CASE WHEN g % 20 = 0 THEN md5('rs' || (g % 40))::uuid END
+		       CASE WHEN g % 20 = 0 THEN md5($1::text ||'s' || (g % 40))::uuid END
 		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.reminders`)
-	require.NoError(t, err)
 
 	var tenantID, mine uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid`).Scan(&tenantID, &mine))
+	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid`).Scan(&tenantID, &mine))
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListMyPendingRemindersPage")
-	args := st.Args([]any{tenantID}, map[string]any{"mine": mine, "lead_unassigned": false, "page_size": 51})
+	args := st.Args(t, []any{tenantID}, map[string]any{"mine": mine, "lead_unassigned": false, "page_size": 51})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

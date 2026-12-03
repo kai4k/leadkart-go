@@ -146,7 +146,7 @@ func TestCreateLead_ConcurrentSamePhone(t *testing.T) {
 // generic plan.
 func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner := crmSeedOwner(t, "ph") // deletes the seed and re-analyses when the test ends (RG2-M9)
+	owner := crmSeedOwner(t, "ph") // gives the seed back, with its pages and statistics, when the test ends (RG2-M9)
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
 		SELECT gen_random_uuid(), md5('ph' || (g % 6))::uuid, 'new', 'warm', 'Phone Lead ' || g,
 		       '+9198' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
@@ -158,7 +158,7 @@ func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ph0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "FindLeadHoldingPhone")
-	args := st.Args([]any{tenantID, "+919800000006"}, nil)
+	args := st.Args(t, []any{tenantID, "+919800000006"}, nil)
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

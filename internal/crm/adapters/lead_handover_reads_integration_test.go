@@ -37,14 +37,13 @@ func seedHandoverBook(t *testing.T, seed string) (company, batch, leaver uuid.UU
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { // the seed goes, and VACUUM drops its dead rows and index entries: the plan gates that run later see the tables as they were
+	// the seed goes back with its pages and statistics: the plan gates that run later see the tables as they were
+	seeded := `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{seed}},
+		pgtest.Rows{Table: "crm.assignment_history", Where: seeded, Args: []any{seed}},
+		pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{seed}})
+	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		for _, table := range []string{"crm.reminders", "crm.assignment_history", "crm.crm_leads"} {
-			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, seed)
-		}
-		for _, table := range []string{"crm.reminders", "crm.assignment_history", "crm.crm_leads"} {
-			_, _ = owner.Exec(done, `VACUUM ANALYZE `+table)
-		}
 		_ = owner.Close(done)
 	})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -103,7 +102,7 @@ func TestHandoverLeadReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 	}
 	for name, c := range cases {
 		st := pgtest.ShippedStatement(t, "sql/handover.sql", name)
-		args := st.Args(nil, named)
+		args := st.Args(t, nil, named)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

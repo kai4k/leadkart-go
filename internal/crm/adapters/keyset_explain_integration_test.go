@@ -84,21 +84,14 @@ func TestKeysetCrmLeadsPage_UsesIndexUnderRLS(t *testing.T) {
 		}
 	}
 
-	// ANALYZE so the planner has up-to-date statistics. Without it
-	// fresh-seeded data may not yet be reflected in pg_stat.
-	if _, err := pool.Exec(ctx, `ANALYZE crm.crm_leads`); err != nil {
-		t.Fatalf("analyze: %v", err)
-	}
+	// ANALYZE so the planner has up-to-date statistics, as the owner: the application role does not own
+	// the table, and PostgreSQL skips its ANALYZE with only a warning, which left the plan to whatever
+	// statistics an earlier test had left behind.
+	sharedPG.Analyze(t, "crm.crm_leads")
 
 	// --- EXPLAIN under RLS scope ----------------------------------------
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	defer conn.Release()
-
-	// SET LOCAL only takes effect inside a tx.
-	dbtx, err := conn.Begin(ctx)
+	// the tenant binding is transaction-local: it ends with the transaction
+	dbtx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}

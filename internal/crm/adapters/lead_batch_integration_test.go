@@ -10,7 +10,6 @@
 package adapters_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -30,7 +29,10 @@ import (
 // seedBatchBook seeds 6 companies x 10,000 leads, each lead with the history row of its one single
 // assignment (no batch: most of the table), and, in company 0, a handover of 2,000 leads (a leaver's
 // book) whose rows share one batch id; company 1 reuses that batch id for 100 leads, so a read that
-// forgot the company would find them. It returns company 0 and the batch id.
+// forgot the company would find them. A third of the other rows came in by the 200 earlier bulk moves
+// of about 100 leads each, as in a company that has run for a while: with one batch id in the whole
+// table, a generic plan priced any batch at every batched row, and read the company's leads first
+// in about one run in eight. It returns company 0 and the batch id.
 func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUID, batch uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
@@ -43,16 +45,16 @@ func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUI
 		SELECT gen_random_uuid(), md5($1::text || (g % 6))::uuid, md5($1::text || 'lead' || g)::uuid, NULL, md5($1::text || 'assignee' || (g % 40))::uuid,
 		       md5($1::text || 'admin')::uuid, 'assigned', now() - (g || ' minutes')::interval,
 		       CASE WHEN g % 6 = 0 AND g % 30 = 0 THEN md5($1::text || 'handover')::uuid
-		            WHEN g % 6 = 1 AND g % 600 = 1 THEN md5($1::text || 'handover')::uuid END
+		            WHEN g % 6 = 1 AND g % 600 = 1 THEN md5($1::text || 'handover')::uuid
+		            WHEN g % 3 = 0 THEN md5($1::text || 'bulk' || (g / 300))::uuid END
 		FROM generate_series(1, 60000) g`, seed)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE crm.assignment_history`)
 	require.NoError(t, err)
-	t.Cleanup(func() { // runs before crmSeedOwner's own cleanup: the history goes with its leads
-		_, _ = owner.Exec(context.WithoutCancel(ctx), `DELETE FROM crm.assignment_history WHERE tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, seed)
-	})
+	// the history goes back with its leads (crmSeedOwner gives the leads back)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.assignment_history", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}})
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'handover')::uuid`, seed).Scan(&company, &batch))
 	return company, batch
 }
@@ -109,7 +111,7 @@ func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T
 	company, batch := seedBatchBook(t, owner, "bt")
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListBatchCrmLeadsPage")
-	args := st.Args([]any{company}, map[string]any{"batch_id": batch, "page_size": 51, "self_unassigned": false, "purchased_only": false, "manual_only": false})
+	args := st.Args(t, []any{company}, map[string]any{"batch_id": batch, "page_size": 51, "self_unassigned": false, "purchased_only": false, "manual_only": false})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

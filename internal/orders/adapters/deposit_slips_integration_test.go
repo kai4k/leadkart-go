@@ -139,12 +139,8 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.deposit_slips WHERE tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.deposit_slips`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.deposit_slips", Where: "tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)"})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slips (id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on, created_by_membership_id, created_at, updated_at)
@@ -157,7 +153,7 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ds1')::uuid`).Scan(&tid))
 
 	st := pgtest.ShippedStatement(t, "sql/deposit_slips.sql", "ListDepositSlipsPage")
-	args := st.Args(nil, map[string]any{
+	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tid.String(), "has_cursor": true, "cursor_created_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "cursor_id": uuid.NewString(), "row_limit": 51,
 	})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){

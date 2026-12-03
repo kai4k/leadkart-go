@@ -3,6 +3,8 @@
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` already bound
 //   execution.
+// arch-test:raw-sql-justified — seeds 20,000 already-handled contacts in one statement as the schema
+//   owner for realistic statistics; the repository inserts one contact at a time.
 
 package adapters_test
 
@@ -13,9 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
@@ -38,8 +43,8 @@ func TestKeysetUnverifiedContactsPage_UsesIndexUnderRLS(t *testing.T) {
 
 	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
 
-	// 200 StateNew rows so the planner prefers the index; staggered
-	// created_at gives distinct (created_at, id) keyset pairs.
+	// 200 StateNew rows through the repository (the handled ones follow, in bulk);
+	// staggered created_at gives distinct (created_at, id) keyset pairs.
 	const seedCount = 200
 	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC).UTC()
 	for i := range seedCount {
@@ -76,19 +81,32 @@ func TestKeysetUnverifiedContactsPage_UsesIndexUnderRLS(t *testing.T) {
 		}
 	}
 
-	if _, err := pool.Exec(t.Context(), `ANALYZE platform.unverified_contacts`); err != nil {
-		t.Fatalf("analyze: %v", err)
+	// Realistic statistics: the queue of new contacts is a small part of every contact ever received
+	// (20,000 already verified or rejected beside the 200 new), written as the schema owner. Planned on
+	// 200 rows that all match the filter, a scan and a sort cost less than the walk, and the gate held
+	// only because the application role's ANALYZE was skipped and the planner guessed. The test owns the
+	// table (it truncated it), so every row goes back after, with its pages and statistics.
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	if err != nil {
+		t.Fatalf("connect as owner: %v", err)
 	}
+	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := owner.Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
+			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
+		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END, 'Old Contact', '+9188' || lpad(g::text, 8, '0'), '411001',
+		       'Pune', 'Pune', 'Maharashtra', true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
+		       timestamptz '2025-01-01' + (g || ' minutes')::interval, gen_random_uuid()
+		FROM generate_series(1, 20000) g`); err != nil {
+		t.Fatalf("seed the received contacts: %v", err)
+	}
+	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
+	// only a warning, which left the plan to whatever statistics an earlier test had left behind
+	sharedPG.Analyze(t, "platform.unverified_contacts")
 
 	// EXPLAIN runs under the platform GUC so RLS admits the rows (mirrors the
 	// read path, where authn sets app.is_platform=true).
-	conn, err := pool.Acquire(t.Context())
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	defer conn.Release()
-
-	dbtx, err := conn.Begin(t.Context())
+	dbtx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}

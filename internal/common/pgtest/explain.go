@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -17,7 +18,7 @@ import (
 )
 
 var (
-	sqlcNamed      = regexp.MustCompile(`sqlc\.n?arg\('(\w+)'\)`)
+	sqlcNamed      = regexp.MustCompile(`sqlc\.(n?)arg\('?(\w+)'?\)`) // sqlc takes the name bare or quoted
 	sqlcPositional = regexp.MustCompile(`\$(\d+)`)
 )
 
@@ -27,7 +28,13 @@ var (
 type Statement struct {
 	SQL   string
 	count int
-	named map[string]int
+	named map[string]namedArg
+}
+
+// namedArg is one sqlc macro's placeholder number and whether it may be NULL (sqlc.narg).
+type namedArg struct {
+	n        int
+	nullable bool
 }
 
 // ShippedStatement reads the sqlc query called name out of file (a path relative to the test's package
@@ -59,31 +66,46 @@ func ShippedStatement(t testing.TB, file, name string) Statement {
 }
 
 func numberPlaceholders(sql string) Statement {
-	st := Statement{named: map[string]int{}}
+	st := Statement{named: map[string]namedArg{}}
 	for _, m := range sqlcPositional.FindAllStringSubmatch(sql, -1) {
 		n, _ := strconv.Atoi(m[1])
 		st.count = max(st.count, n)
 	}
 	st.SQL = sqlcNamed.ReplaceAllStringFunc(sql, func(macro string) string {
-		argName := sqlcNamed.FindStringSubmatch(macro)[1]
-		n, ok := st.named[argName]
+		m := sqlcNamed.FindStringSubmatch(macro)
+		nullable, argName := m[1] == "n", m[2]
+		arg, ok := st.named[argName]
 		if !ok {
 			st.count++
-			n = st.count
-			st.named[argName] = n
+			arg = namedArg{n: st.count, nullable: true}
 		}
-		return "$" + strconv.Itoa(n)
+		// one sqlc.arg use makes the argument NOT NULL, as sqlc types it
+		arg.nullable = arg.nullable && nullable
+		st.named[argName] = arg
+		return "$" + strconv.Itoa(arg.n)
 	})
 	return st
 }
 
-// Args lays the positional values ($1..) then the named ones out in placeholder order. A named
-// argument that is not listed is NULL (a first-page cursor).
-func (s Statement) Args(positional []any, named map[string]any) []any {
+// Args lays the positional values ($1..) then the named ones out in placeholder order. A sqlc.narg
+// that is not listed is NULL (a first-page cursor). A sqlc.arg that is not listed fails the test: the
+// repository always sends it, and planning it as NULL would gate a predicate production never runs
+// (a NOT NULL argument added to a statement after its gate was written).
+func (s Statement) Args(t testing.TB, positional []any, named map[string]any) []any {
+	t.Helper()
 	out := make([]any, s.count)
 	copy(out, positional)
-	for argName, n := range s.named {
-		out[n-1] = named[argName]
+	var missing []string
+	for argName, arg := range s.named {
+		v, ok := named[argName]
+		if !ok && !arg.nullable {
+			missing = append(missing, argName)
+		}
+		out[arg.n-1] = v
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		t.Fatalf("pgtest: Statement.Args: no value for sqlc.arg %s (only a sqlc.narg may be left out, as NULL)", strings.Join(missing, ", "))
 	}
 	return out
 }
@@ -101,6 +123,11 @@ func (s Statement) Plan(ctx context.Context, tx pgx.Tx, args ...any) (string, er
 // GenericPlan returns the plan Postgres keeps once a prepared statement has switched to its generic
 // plan (what pgx's statement cache reaches after five executions): the parameters are unknown to the
 // planner, so a catch-all "$n IS NULL OR ..." predicate cannot be simplified away. Runs inside tx.
+//
+// A prepared statement is session state: it outlives the transaction on a pooled connection, and a
+// rollback does not undo it. So the EXPLAIN runs under a savepoint: when it fails, only the savepoint
+// aborts, the transaction can still DEALLOCATE, and the next plan on the connection reports its own
+// verdict instead of "prepared statement already exists".
 func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
 	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_generic_plan"); err != nil {
 		return "", fmt.Errorf("pgtest: generic plan mode: %w", err)
@@ -109,14 +136,29 @@ func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (str
 	if _, err := tx.Exec(ctx, "PREPARE "+prep+" AS "+s.SQL); err != nil {
 		return "", fmt.Errorf("pgtest: prepare: %w", err)
 	}
-	// session-level state outlives the transaction on a pooled connection
-	defer func() { _, _ = tx.Exec(ctx, "DEALLOCATE "+prep) }()
 	lits := make([]string, len(args))
 	for i, a := range args {
 		lits[i] = literal(a)
 	}
+	raw, explainErr := explainUnderSavepoint(ctx, tx, "EXPLAIN (FORMAT JSON) EXECUTE "+prep+"("+strings.Join(lits, ", ")+")")
+	if _, err := tx.Exec(ctx, "DEALLOCATE "+prep); err != nil {
+		return "", errors.Join(explainErr, fmt.Errorf("pgtest: deallocate: %w", err))
+	}
+	return raw, explainErr
+}
+
+// explainUnderSavepoint runs one EXPLAIN under a savepoint of tx, rolled back whatever the outcome.
+func explainUnderSavepoint(ctx context.Context, tx pgx.Tx, explain string) (string, error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("pgtest: savepoint: %w", err)
+	}
 	var raw []byte
-	if err := tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) EXECUTE "+prep+"("+strings.Join(lits, ", ")+")").Scan(&raw); err != nil {
+	err = sp.QueryRow(ctx, explain).Scan(&raw)
+	if rerr := sp.Rollback(ctx); rerr != nil {
+		return "", errors.Join(err, fmt.Errorf("pgtest: rollback to savepoint: %w", rerr))
+	}
+	if err != nil {
 		return "", fmt.Errorf("pgtest: explain execute: %w", err)
 	}
 	return string(raw), nil

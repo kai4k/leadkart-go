@@ -111,11 +111,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	require.NoError(t, err)
 	// The rows land in the package's shared table, whose statistics every later plan gate reads: they go
 	// away with the test, and the statistics are gathered again without them.
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM dispatch.consignment_notes WHERE tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`)
-		_, _ = owner.Exec(done, `ANALYZE dispatch.consignment_notes`)
-	})
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`})
 	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id)
 		SELECT gen_random_uuid(), md5('nt0')::uuid, gen_random_uuid(), md5('nl' || (g % 5000))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
@@ -173,7 +169,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 		{"team scope, by status", ofLeads, page("in_transit", team), "idx_cn_tenant_status_created", "idx_cn_tenant_lead_created"},
 	}
 	for _, tc := range cases {
-		args := tc.st.Args(nil, tc.named)
+		args := tc.st.Args(t, nil, tc.named)
 		for _, p := range []struct {
 			mode, want string
 			plan       func(pgx.Tx) (string, error)

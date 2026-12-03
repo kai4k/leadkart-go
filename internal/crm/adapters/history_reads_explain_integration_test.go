@@ -10,6 +10,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -28,9 +29,12 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
-	// 20 companies x 100 leads, 20 rows per lead in each table. Foreign keys are skipped for the bulk seed.
+	// 20 companies x 100 leads, 20 rows per lead in each table. Foreign keys are skipped for the bulk
+	// seed. The rows go back after, with their pages and statistics.
+	seeded := `tenant_id IN (SELECT md5('t' || g)::uuid FROM generate_series(0, 19) g)`
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.call_logs", Where: seeded}, pgtest.Rows{Table: "crm.assignment_history", Where: seeded})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at)
@@ -57,7 +61,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			st := pgtest.ShippedStatement(t, tc.file, tc.name)
-			args := st.Args([]any{tenantID, leadID}, map[string]any{"page_size": 51})
+			args := st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
 			plans := map[string]func(pgx.Tx) (string, error){
 				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

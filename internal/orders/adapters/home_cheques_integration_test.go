@@ -33,13 +33,9 @@ func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.cheque_returns WHERE tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM orders.cheques WHERE tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.cheques`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	seeded := "tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)"
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.cheque_returns", Where: seeded}, pgtest.Rows{Table: "orders.cheques", Where: seeded})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// states by g % 25: 20 cleared, 2 in hand, 1 deposited, 1 bounced, 1 returned
@@ -103,7 +99,7 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for _, restricted := range []bool{false, true} {
-			args := st.Args(nil, named(restricted))
+			args := st.Args(t, nil, named(restricted))
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
 				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },

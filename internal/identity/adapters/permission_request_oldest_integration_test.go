@@ -95,22 +95,15 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		_, err = owner.Exec(ctx, sql)
 		require.NoError(t, err)
 	}
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		for _, sql := range []string{
-			`DELETE FROM identity.role_assignments WHERE membership_id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)
-			   OR membership_id IN (SELECT md5('opom' || g)::uuid FROM generate_series(1, 60000) g)`,
-			`DELETE FROM identity.roles WHERE id IN (SELECT md5('opr' || t || '-' || k)::uuid
-			   FROM (SELECT 'c' AS t UNION ALL SELECT g::text FROM generate_series(0, 19) g) ts, generate_series(1, 6) k)`,
-			`DELETE FROM identity.permission_requests WHERE id IN (SELECT md5('opc' || g)::uuid FROM generate_series(1, 3300) g)
-			   OR id IN (SELECT md5('opo' || g)::uuid FROM generate_series(1, 60000) g)`,
-			`DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)`,
-			`ANALYZE identity.permission_requests`, `ANALYZE identity.tenant_memberships`,
-			`ANALYZE identity.roles`, `ANALYZE identity.role_assignments`,
-		} {
-			_, _ = owner.Exec(done, sql)
-		}
-	})
+	// the rows, their pages, their B-tree heights and their statistics go back with the test
+	sharedPG.GiveBack(t,
+		pgtest.Rows{Table: "identity.role_assignments", Where: `membership_id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)
+			   OR membership_id IN (SELECT md5('opom' || g)::uuid FROM generate_series(1, 60000) g)`},
+		pgtest.Rows{Table: "identity.roles", Where: `id IN (SELECT md5('opr' || t || '-' || k)::uuid
+			   FROM (SELECT 'c' AS t UNION ALL SELECT g::text FROM generate_series(0, 19) g) ts, generate_series(1, 6) k)`},
+		pgtest.Rows{Table: "identity.permission_requests", Where: `id IN (SELECT md5('opc' || g)::uuid FROM generate_series(1, 3300) g)
+			   OR id IN (SELECT md5('opo' || g)::uuid FROM generate_series(1, 60000) g)`},
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)`})
 
 	tid := tenant.ID(company.String())
 	reqs := adapters.NewPermissionRequestRepository(pool, pg.NewTransactor(pool))
@@ -162,7 +155,7 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		"a manager, their reports":             {"tenant_id": company, "excluding": manager, "reports_to": manager, "rank_floor": int32(20), "window_size": int32(101), "row_limit": int32(5)},
 		"an exempt operator, rank not binding": {"tenant_id": company, "window_size": int32(101), "row_limit": int32(5)},
 	} {
-		args := st.Args(nil, named)
+		args := st.Args(t, nil, named)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },

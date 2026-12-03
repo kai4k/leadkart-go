@@ -9,12 +9,15 @@
 package adapters_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
 // Review G4 scope M-10 (ADR 0076 section 6): the list rule "assigned to one of my scope OR assigned
@@ -24,9 +27,11 @@ func TestWorkItemList_AssignedByArmUsesTheTenantAssignerIndex(t *testing.T) {
 	ctx := t.Context()
 	conn, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close(ctx) })
+	t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(ctx)) })
 
 	tid, assigner := uuid.NewString(), uuid.NewString()
+	// the rows, their pages and their statistics go back: the other plan gates of the package read the table
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_items", Where: "tenant_id = $1::uuid", Args: []any{tid}})
 	// 20,000 open tasks of one company: 400 assignees and 400 assigners; the assigner asked for owns 50
 	_, err = conn.Exec(ctx, `INSERT INTO tasks.work_items
 		(id, tenant_id, type, priority, state, title, assigned_to_membership_id, assigned_by_membership_id, due_at, created_at, created_by_membership_id)

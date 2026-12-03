@@ -34,17 +34,18 @@ import (
 // and dates are the point of the test, not the domain transitions) and returns its id.
 func seedNote(t *testing.T, tenantID, leadID, status string, created time.Time, expected, dispatched *time.Time) string {
 	t.Helper()
-	conn, err := dispatchPool(t).Acquire(t.Context())
+	tx, err := dispatchPool(t).Begin(t.Context())
 	require.NoError(t, err)
-	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tenantID)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	rlstest.SetSessionTenant(t, t.Context(), tx, tenantID)
 	id := uuid.NewString()
-	_, err = conn.Exec(t.Context(), `
+	_, err = tx.Exec(t.Context(), `
 		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
 		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
 		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9)`,
 		id, tenantID, uuid.NewString(), leadID, status, expected, dispatched, created, uuid.NewString())
 	require.NoError(t, err)
+	require.NoError(t, tx.Commit(t.Context()))
 	return id
 }
 
@@ -154,12 +155,8 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 		      UNION ALL SELECT md5('do' || k)::uuid, 300, 60 FROM generate_series(1, 20) k) c
 		CROSS JOIN LATERAL generate_series(1, c.n) g`, tid, realisticNotes, realisticLeads)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM dispatch.consignment_notes
-			WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('do' || k)::uuid FROM generate_series(1, 20) k)`, tid)
-		_, _ = owner.Exec(done, "ANALYZE dispatch.consignment_notes")
-	})
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes",
+		Where: `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('do' || k)::uuid FROM generate_series(1, 20) k)`, Args: []any{tid}})
 	_, err = owner.Exec(ctx, "ANALYZE dispatch.consignment_notes")
 	require.NoError(t, err)
 	return func(k int) string {
@@ -171,8 +168,9 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
 // realistic company, for every scope (RG1-C2 on RG2-I2's column), no `enable_*` switch set, a
-// sequential scan failing. The whole company reads its open notes through
-// idx_cn_tenant_status_created exactly. A scope (a rep's own: 30 of the company's 1,000
+// sequential scan failing. The whole company lists its open notes through
+// idx_cn_tenant_status_created exactly, and counts them through it or the open-notes index (see
+// below). A scope (a rep's own: 30 of the company's 1,000
 // customers, 150 notes; a team's: 800) counts through exactly idx_cn_tenant_lead_open, the
 // partial index of the open notes by lead (review FG-M2: bounded by the scope's open queue,
 // about 1% of its history, under a custom and a generic plan alike; without it the generic
@@ -193,10 +191,6 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 		return out
 	}
 	own, team := leads(30), leads(800)
-	conn, err := pool.Acquire(t.Context())
-	require.NoError(t, err)
-	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
 
 	newest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(realisticNotes * 80 * time.Minute)
 	company, scoped := []string{"idx_cn_tenant_status_created"}, []string{"idx_cn_tenant_lead_open"}
@@ -230,14 +224,23 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 					allow = []string{"idx_cn_tenant_status_created", "idx_cn_tenant_lead_open"}
 				}
 			}
+			if !tc.ofLds && base == "HomeDispatchCounts" {
+				// The company's counts read exactly its open notes either way: through the status key, or
+				// through idx_cn_tenant_lead_open, whose predicate is the statement's status list and whose
+				// key leads with the company. The planner takes the smaller index: the partial one once its
+				// pages are compact (an earlier gate's dead rows left it the larger, and status won only
+				// then). Both are bounded by the company's open notes, never by its history.
+				allow = []string{"idx_cn_tenant_status_created", "idx_cn_tenant_lead_open"}
+			}
 			st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
-			args := st.Args(nil, named)
+			args := st.Args(t, nil, named)
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
 				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, args...) },
 				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
 			} {
-				tx, err := conn.Begin(t.Context())
+				tx, err := pool.Begin(t.Context())
 				require.NoError(t, err)
+				rlstest.SetSessionTenant(t, t.Context(), tx, tid)
 				got, err := plan(tx)
 				require.NoError(t, tx.Rollback(t.Context()))
 				require.NoError(t, err)

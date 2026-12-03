@@ -36,25 +36,15 @@ const (
 // `SELECT set_config('app.tenant_id', $1, true)`. Use inside a
 // BEGIN/COMMIT block; the binding evaporates at COMMIT.
 //
-// For session-wide binding (rare in tests; used in
-// long-lived fixture connections), use SetSessionTenantPersistent.
+// There is no session-wide tenant binding: on a pooled connection it
+// outlives the test that set it, and the next test handed the
+// connection would read under that tenant. A plan gate that needs the
+// scope for several reads takes a transaction per read.
 func SetSessionTenant(t testing.TB, ctx context.Context, tx pgx.Tx, tenantID string) {
 	t.Helper()
 	const q = `SELECT set_config($1, $2, true)`
 	if _, err := tx.Exec(ctx, q, GUCAppTenantID, tenantID); err != nil {
 		t.Fatalf("rlstest.SetSessionTenant(%s): %v", tenantID, err)
-	}
-}
-
-// SetSessionTenantPersistent sets app.tenant_id session-wide
-// (`is_local=false`). Used in EXPLAIN-gate fixtures where the
-// pool-acquired connection lives across multiple queries that
-// each need the same RLS scope.
-func SetSessionTenantPersistent(t testing.TB, ctx context.Context, conn *pgx.Conn, tenantID string) {
-	t.Helper()
-	const q = `SELECT set_config($1, $2, false)`
-	if _, err := conn.Exec(ctx, q, GUCAppTenantID, tenantID); err != nil {
-		t.Fatalf("rlstest.SetSessionTenantPersistent(%s): %v", tenantID, err)
 	}
 }
 

@@ -106,7 +106,7 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListUnassignedCrmLeadsPage")
-	args := st.Args([]any{tenantID}, map[string]any{"page_size": 51, "purchased_only": false, "manual_only": false})
+	args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "purchased_only": false, "manual_only": false})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -138,12 +138,8 @@ func crmSeedOwner(t *testing.T, seed string) *pgx.Conn {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM crm.crm_leads WHERE tenant_id IN (SELECT md5($1 || g)::uuid FROM generate_series(0, 5) g)`, seed)
-		_, _ = owner.Exec(done, `ANALYZE crm.crm_leads`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	return owner
@@ -184,7 +180,7 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 	} {
 		var tenantID uuid.UUID
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text)::uuid`, tc.company).Scan(&tenantID))
-		args := st.Args([]any{tenantID}, map[string]any{"page_size": 51, "self_unassigned": false})
+		args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "self_unassigned": false})
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
