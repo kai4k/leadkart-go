@@ -42,11 +42,11 @@ type LimiterConfig struct {
 const (
 	// DefaultMaxLimiterKeys bounds one limiter's map: ~200 bytes a key, so ~10 MB
 	// per limiter (~15 MB for a per-person map, whose key is a 64-hex account),
-	// whatever the number of distinct sources. cmd/api builds 11: the global limiter,
-	// the signed-in per-address ceiling, the two per-address route limiters and their
-	// two IPv6 /48 twins, the two per-person sign-in and reset-request maps, and the
-	// change-password, refresh (per session) and reset-password per-person limiters,
-	// so ~120 MB at most in all.
+	// whatever the number of distinct sources. cmd/api builds 8: the global limiter,
+	// the signed-in per-address ceiling, the per-address tenant-registration limiter
+	// and its IPv6 /48 twin, the per-person sign-in map, and the change-password,
+	// refresh (per session) and admin password-reset (per acting person) limiters,
+	// so ~90 MB at most in all.
 	DefaultMaxLimiterKeys = 50_000
 
 	// limiterSweepEvery spaces the idle sweeps: at most one scan a minute, run

@@ -86,6 +86,11 @@ const (
 	// CategoryPurchaseBillDue — a supplier bill falls due soon or is overdue
 	// (purchase.bill_due.v1, the daily scan).
 	CategoryPurchaseBillDue Category = "purchase_bill_due"
+
+	// CategoryEmailChange — the recipient's sign-in email was changed (an admin's edit or
+	// an approved request), or their email-change request was denied (ADR 0078; no email
+	// is sent, the inbox is how the member learns it).
+	CategoryEmailChange Category = "email_change"
 )
 
 // String returns the wire form.
@@ -99,7 +104,7 @@ func (c Category) IsValid() bool {
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
-		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue:
+		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange:
 		return true
 	}
 	return false

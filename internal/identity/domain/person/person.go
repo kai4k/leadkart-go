@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 )
 
@@ -70,16 +71,14 @@ type Person struct {
 	passwordHash           PasswordHash
 	securityStamp          SecurityStamp
 	isActive               bool
-	isGloballySuspended    bool                 // rare global ban — compliance / fraud / cross-tenant abuse
-	globalSuspensionReason string               // populated when isGloballySuspended; cleared on Lift
-	globallySuspendedAt    time.Time            // zero unless suspended; reset on Lift
-	pendingPasswordReset   PendingPasswordReset // zero unless reset requested + pending
-	pendingEmailChange     PendingEmailChange   // zero unless email change requested + pending
-	mustChangePassword     bool                 // BRD line 241 — true when admin/operator provisioned the credential
-	failedLoginCount       int                  // NIST 800-63B §5.2.2 sliding-window counter
-	lockedUntil            time.Time            // zero unless locked + LockedUntil > now
-	lastFailedLoginAt      time.Time            // drives the sliding-window reset
-	currentSession         SessionID            // the one signed-in device (zero: never signed in)
+	isGloballySuspended    bool      // rare global ban — compliance / fraud / cross-tenant abuse
+	globalSuspensionReason string    // populated when isGloballySuspended; cleared on Lift
+	globallySuspendedAt    time.Time // zero unless suspended; reset on Lift
+	mustChangePassword     bool      // BRD line 241 — true when admin/operator provisioned the credential
+	failedLoginCount       int       // NIST 800-63B §5.2.2 sliding-window counter
+	lockedUntil            time.Time // zero unless locked + LockedUntil > now
+	lastFailedLoginAt      time.Time // drives the sliding-window reset
+	currentSession         SessionID // the one signed-in device (zero: never signed in)
 	createdAt              time.Time
 	events                 []Event
 }
@@ -148,8 +147,8 @@ func New(id ID, e email.Address, firstName, lastName string, passwordHash Passwo
 //
 // Used by RegisterTenant (the admin Person created during tenant
 // onboarding) and CreateUser (a user Person whose initial password
-// was chosen by the inviting admin). Self-rotated paths
-// (ChangePassword + ConfirmPasswordReset) clear the flag.
+// was chosen by the inviting admin). ChangePassword clears the flag;
+// ResetPasswordByAdmin sets it again.
 //
 // Wraps [New] so all invariant validation flows through one path —
 // the only difference is the trailing flag.
@@ -164,35 +163,28 @@ func NewWithMustChangePassword(id ID, e email.Address, firstName, lastName strin
 
 // Snapshot is the persistence-layer DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	ID                          ID
-	Email                       email.Address
-	FirstName                   string
-	LastName                    string
-	PasswordHash                PasswordHash
-	SecurityStamp               SecurityStamp
-	IsActive                    bool
-	IsGloballySuspended         bool
-	GlobalSuspensionReason      string
-	GloballySuspendedAt         time.Time
-	PasswordResetTokenHash      PasswordResetTokenHash
-	PasswordResetExpiresAt      time.Time
-	PasswordResetRequestedAt    time.Time
-	PasswordResetFailedAttempts int
-	PendingEmailChangeNewEmail  email.Address
-	PendingEmailChangeHash      EmailChangeTokenHash
-	PendingEmailChangeExpiresAt time.Time
-	MustChangePassword          bool
-	FailedLoginCount            int
-	LockedUntil                 time.Time
-	LastFailedLoginAt           time.Time
-	CurrentSession              SessionID
-	CreatedAt                   time.Time
+	ID                     ID
+	Email                  email.Address
+	FirstName              string
+	LastName               string
+	PasswordHash           PasswordHash
+	SecurityStamp          SecurityStamp
+	IsActive               bool
+	IsGloballySuspended    bool
+	GlobalSuspensionReason string
+	GloballySuspendedAt    time.Time
+	MustChangePassword     bool
+	FailedLoginCount       int
+	LockedUntil            time.Time
+	LastFailedLoginAt      time.Time
+	CurrentSession         SessionID
+	CreatedAt              time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Person from persistence. Used ONLY by
 // the repository on read paths — does NOT re-validate (TDL canon).
 func UnmarshalFromDB(s Snapshot) *Person {
-	p := &Person{
+	return &Person{
 		id:                     s.ID,
 		email:                  s.Email,
 		firstName:              s.FirstName,
@@ -210,22 +202,6 @@ func UnmarshalFromDB(s Snapshot) *Person {
 		currentSession:         s.CurrentSession,
 		createdAt:              s.CreatedAt,
 	}
-	if !s.PasswordResetTokenHash.IsZero() {
-		p.pendingPasswordReset = PendingPasswordReset{
-			hash:           s.PasswordResetTokenHash,
-			expiresAt:      s.PasswordResetExpiresAt,
-			requestedAt:    s.PasswordResetRequestedAt,
-			failedAttempts: s.PasswordResetFailedAttempts,
-		}
-	}
-	if !s.PendingEmailChangeHash.IsZero() {
-		p.pendingEmailChange = PendingEmailChange{
-			newEmail:  s.PendingEmailChangeNewEmail,
-			hash:      s.PendingEmailChangeHash,
-			expiresAt: s.PendingEmailChangeExpiresAt,
-		}
-	}
-	return p
 }
 
 // ----- Getters --------------------------------------------------------------
@@ -254,11 +230,11 @@ func (p *Person) SecurityStamp() SecurityStamp { return p.securityStamp }
 func (p *Person) IsActive() bool { return p.isActive }
 
 // MaySignIn is THE predicate for "this person may be given a session": active
-// and not globally suspended. Login (before the verify and again
-// under the session insert's lock), refresh, the password-reset request and the
-// reset confirm all ask it, so a state added here cannot be forgotten on one path
-// (a suspended person once signed in again for exactly that reason). Everything
-// that answers "no" does so exactly like an unknown email on the anonymous routes.
+// and not globally suspended. Login (before the verify and again under the
+// session insert's lock) and refresh both ask it, so a state added here cannot be
+// forgotten on one path (a suspended person once signed in again for exactly that
+// reason). Everything that answers "no" does so exactly like an unknown email on
+// the anonymous routes.
 func (p *Person) MaySignIn() bool {
 	return p.isActive && !p.isGloballySuspended
 }
@@ -279,18 +255,9 @@ func (p *Person) GlobalSuspensionReason() string { return p.globalSuspensionReas
 // suspension. Zero if not currently suspended.
 func (p *Person) GloballySuspendedAt() time.Time { return p.globallySuspendedAt }
 
-// PendingPasswordReset returns the per-Person reset sub-state. Zero
-// value means no reset is pending. Repository adapter reads
-// `.Hash().IsZero()` to decide whether to write the reset columns.
-func (p *Person) PendingPasswordReset() PendingPasswordReset { return p.pendingPasswordReset }
-
-// PendingEmailChange returns the per-Person email-change sub-state.
-// Zero value means no change is pending.
-func (p *Person) PendingEmailChange() PendingEmailChange { return p.pendingEmailChange }
-
 // MustChangePassword reports whether the credential was provisioned by
-// an admin/operator (BRD line 241). True forces the change-password
-// flow on first login; cleared on self-changed/self-reset paths.
+// an admin/operator (BRD line 241, an admin reset included). True forces
+// the change-password flow on the next sign-in; ChangePassword clears it.
 func (p *Person) MustChangePassword() bool { return p.mustChangePassword }
 
 // FailedLoginCount returns the current sliding-window failure count.
@@ -428,364 +395,93 @@ func (p *Person) UpdateProfile(firstName, lastName string, now time.Time) error 
 	return nil
 }
 
-// RequestPasswordReset opens a one-shot password-reset window. The
-// caller has already minted a high-entropy raw token, hashed it via
-// SHA-256, and supplies the hash + an absolute TTL.
+// ResetPasswordByAdmin replaces the credential with a temporary password an
+// administrator handed out (ADR 0078; ADR 0069 pending item 27, ADR 0068 D8): the
+// new hash is stored, the SecurityStamp rotates (every access token of the person
+// dies on its next request) and [Person.MustChangePassword] is set, so the person
+// must replace the temporary password at the next sign-in. by is the person who
+// reset it (a company admin or LeadKart staff), kept on the audit event; the
+// temporary password itself never reaches the aggregate.
 //
-// Per Auth0 / Okta / Microsoft Entra ID canon: at-most-one pending
-// reset — the most recent request supersedes any prior. The previous
-// emailed token is silently invalidated. This avoids ambiguity when a
-// user clicks "forgot password" twice; without this rule both old +
-// new tokens would validate, expanding the attack window.
-//
-// ttl MUST be positive; spec is caller's choice but security.md
-// recommends 1h for high-traffic SaaS, up to 24h for low-traffic B2B.
-//
-// Rejected on:
-//   - Globally-suspended Person (no path back via self-service reset
-//     during suspension; admin must lift first)
-//   - A repeat within [PasswordResetResendInterval] of the pending reset's
-//     request ([ErrPasswordResetTooSoon]): nothing changes and no event is
-//     recorded, so one person gets at most one reset email a minute however
-//     many clients ask; the link already sent stays valid.
-//
-// Allowed on inactive Persons (admin may need to reset before
-// reactivation per Identity workflow).
-//
-// Does NOT rotate SecurityStamp — the reset hasn't happened yet,
-// only the request. SecurityStamp rotates inside ConfirmPasswordReset.
-//
-// Emits TWO events per ADR 0057:
-//
-//   - [PasswordResetRequestedEvent]  — AUDIT signal (no plaintext).
-//   - [PasswordResetEmailRequestedEvent] — ACTION signal carrying the
-//     plaintext token + recipient details for the async email
-//     subscriber. The plaintext NEVER hits the row state; it lives in
-//     the recordEvent transient buffer + the outbox payload exactly
-//     once.
-//
-// plaintextToken MUST be the same plaintext the caller hashed into
-// tokenHash — the aggregate cannot verify this invariant (one-way
-// hash); the application service is the boundary that guarantees
-// consistency. Empty plaintextToken means "no email needed" (admin
-// hotwire path); the AUDIT event still fires.
-func (p *Person) RequestPasswordReset(plaintextToken string, tokenHash PasswordResetTokenHash, ttl time.Duration, now time.Time) error {
-	if tokenHash.IsZero() {
-		return fmt.Errorf("%w: reset token hash required", ErrInvalid)
-	}
-	if ttl <= 0 {
-		return fmt.Errorf("%w: reset ttl must be positive (got %v)", ErrInvalid, ttl)
-	}
-	if p.isGloballySuspended {
-		return fmt.Errorf("%w: cannot reset password while globally suspended", ErrInvalid)
-	}
-	now = now.UTC()
-	if pr := p.pendingPasswordReset; !pr.IsZero() && !pr.requestedAt.IsZero() && now.Before(pr.requestedAt.Add(PasswordResetResendInterval)) {
-		return ErrPasswordResetTooSoon
-	}
-	expiresAt := now.Add(ttl)
-	p.pendingPasswordReset = PendingPasswordReset{
-		hash:        tokenHash,
-		expiresAt:   expiresAt,
-		requestedAt: now,
-	}
-	p.recordEvent(PasswordResetRequestedEvent{
-		PersonID:  p.id,
-		ExpiresAt: expiresAt,
-		At:        now,
-	})
-	if plaintextToken != "" {
-		p.recordEvent(PasswordResetEmailRequestedEvent{
-			PersonID:       p.id,
-			Email:          p.email,
-			PlaintextToken: plaintextToken,
-			ExpiresAt:      expiresAt,
-			RecipientName:  p.firstName,
-			At:             now,
-		})
-	}
-	return nil
-}
-
-// ConfirmPasswordReset applies a new password by presenting a valid
-// reset token. Caller hashes the user-presented raw token (SHA-256)
-// and supplies the hash; aggregate constant-time-compares against
-// the stored hash.
-//
-// Effects on success:
-//   - passwordHash set to newHash.
-//   - SecurityStamp rotated (kills outstanding JWTs).
-//   - pendingPasswordReset cleared (one-shot — token consumed).
-//   - Both PasswordResetConfirmedEvent + PasswordChangedEvent emitted
-//     (the narrower Confirmed event lets compliance subscribers
-//     distinguish reset-flow from any-other password-change flow;
-//     the broader Changed event is the load-bearing security signal
-//     downstream auth subscribers consume to revoke families).
-//
-// Rejected on:
-//   - No pending reset — caller has nothing to confirm.
-//   - Token hash mismatch — defeats brute-force; same error shape
-//     as expired so attackers can't distinguish "wrong token" from
-//     "expired token" via timing.
-//   - Expired (now > expiresAt at call site).
-//   - Globally-suspended Person — same as Request gates.
-//   - Zero newHash.
-//
-// Idempotency: NOT idempotent. Each successful call rotates the
-// SecurityStamp + emits events. The pending reset is single-use.
-func (p *Person) ConfirmPasswordReset(presentedHash PasswordResetTokenHash, newHash PasswordHash, now time.Time) error {
+// Records [PasswordResetByAdminEvent] (the audit signal) and [PasswordChangedEvent]
+// (the security signal the family-revocation and stamp-cache subscribers react to).
+// Allowed on an inactive or suspended person: it only ever narrows what the old
+// credential can do. NOT idempotent: each call rotates the stamp.
+func (p *Person) ResetPasswordByAdmin(newHash PasswordHash, by ID, now time.Time) error {
 	if newHash.IsZero() {
 		return fmt.Errorf("%w: new password hash required", ErrInvalid)
 	}
-	if presentedHash.IsZero() {
-		return fmt.Errorf("%w: presented reset token hash required", ErrInvalid)
+	if by.IsZero() {
+		return fmt.Errorf("%w: the resetting person is required for audit", ErrInvalid)
 	}
-	if p.isGloballySuspended {
-		return fmt.Errorf("%w: cannot reset password while globally suspended", ErrInvalid)
-	}
-	if p.pendingPasswordReset.IsZero() {
-		return fmt.Errorf("%w: no pending password reset", ErrInvalid)
+	if by == p.id {
+		return fmt.Errorf("%w: a person cannot reset their own password; they change it", ErrInvalid)
 	}
 	now = now.UTC()
-	if !now.Before(p.pendingPasswordReset.expiresAt) {
-		// Clear the expired token defensively so subsequent calls don't
-		// bother comparing — same resulting state, no event emitted.
-		p.pendingPasswordReset = PendingPasswordReset{}
-		return fmt.Errorf("%w: reset token expired", ErrInvalid)
-	}
-	if !p.pendingPasswordReset.hash.Equal(presentedHash) {
-		return fmt.Errorf("%w: reset token mismatch", ErrInvalid)
-	}
-	// Success — apply, rotate, clear, emit. The forced-rotation gate
-	// (BRD line 241) is satisfied: clearing must_change_password lets
-	// the next login proceed without the change-password prompt.
 	p.passwordHash = newHash
 	p.securityStamp = NewSecurityStamp()
-	p.pendingPasswordReset = PendingPasswordReset{}
-	p.mustChangePassword = false
-	p.recordEvent(PasswordResetConfirmedEvent{
-		PersonID: p.id,
-		At:       now,
-	})
-	p.recordEvent(PasswordChangedEvent{
-		PersonID: p.id,
-		At:       now,
-	})
+	p.mustChangePassword = true
+	p.recordEvent(PasswordResetByAdminEvent{PersonID: p.id, By: by, At: now})
+	p.recordEvent(PasswordChangedEvent{PersonID: p.id, At: now})
 	return nil
 }
 
-// ExpirePasswordReset clears the pending reset when it is the one `presented`
-// names and its expiry has passed (now >= expiresAt), recording a cancellation
-// audit event with reason "expired". Reports whether it cleared anything: false for
-// a reset that is not pending, is another token, or has not expired. The confirm
-// flow calls it BEFORE any password work, so an expired link does nothing and costs
-// nothing.
-func (p *Person) ExpirePasswordReset(presented PasswordResetTokenHash, now time.Time) bool {
-	pr := p.pendingPasswordReset
-	if pr.IsZero() || !pr.hash.Equal(presented) || now.UTC().Before(pr.expiresAt) {
-		return false
-	}
-	p.pendingPasswordReset = PendingPasswordReset{}
-	p.recordEvent(PasswordResetCancelledEvent{PersonID: p.id, Reason: "expired", At: now.UTC()})
-	return true
+// ErrSameEmail is the refusal of an email change to the address the person
+// already has: nothing would change, so nothing is recorded.
+var ErrSameEmail = errs.New(errs.KindInvalidInput, "person", "the new email is the person's current email")
+
+// EmailChange is how an email change came about, carried on its audit event:
+// By is the person who applied it (the admin who edited it, the approver of a
+// request, LeadKart staff); RequestID is the approved email-change request (empty
+// for a direct edit). NotifyTenantID and NotifyMembershipID name the membership
+// whose inbox is told (empty when the person has no membership to tell).
+type EmailChange struct {
+	By                 ID
+	RequestID          string
+	NotifyTenantID     string
+	NotifyMembershipID string
 }
 
-// RecordRejectedPasswordResetAttempt counts one presentation of the pending reset
-// token with a password that was refused (the policy, the breach list) without
-// consuming the token. The token stays usable until maxAttempts rejections; the
-// maxAttempts-th clears it (cancellation event, reason "too_many_attempts"), so a
-// holder of the link cannot probe the password rules forever. Rejected with
-// [ErrInvalid] when no reset is pending or the pending one is not `presented`
-// (a newer request replaced it meanwhile), so the caller answers "token invalid".
-func (p *Person) RecordRejectedPasswordResetAttempt(presented PasswordResetTokenHash, maxAttempts int, now time.Time) error {
-	if p.pendingPasswordReset.IsZero() || !p.pendingPasswordReset.hash.Equal(presented) {
-		return fmt.Errorf("%w: no such pending password reset", ErrInvalid)
-	}
-	p.pendingPasswordReset.failedAttempts++
-	if p.pendingPasswordReset.failedAttempts >= maxAttempts {
-		p.pendingPasswordReset = PendingPasswordReset{}
-		p.recordEvent(PasswordResetCancelledEvent{PersonID: p.id, Reason: "too_many_attempts", At: now.UTC()})
-	}
-	return nil
-}
-
-// CancelPasswordReset invalidates a pending reset without applying a
-// new password. Reasons (string supplied by caller, audit-required):
-//   - operator action (admin cleared a stuck reset)
-//   - security-incident response (token leaked, kill the window)
-//   - implicit cancel via direct password change (the change-password
-//     flow calls this before its own update to prevent the pending
-//     emailed token from being usable post-change)
+// ChangeEmail replaces the sign-in email (ADR 0078: an admin's direct edit, or the
+// approval of the person's own request). The SecurityStamp rotates, so every access
+// token of the person dies on its next request; the caller revokes every refresh
+// family in the same unit of work, so the person signs in again everywhere with the
+// new address. Records [EmailChangedEvent] with the old and new address and how the
+// change came about.
 //
-// Idempotent — no-op when no reset is pending.
+// CALLER INVARIANT: emails are globally unique. The caller checks the new address is
+// free before calling; the repository refuses a duplicate that races in
+// ([ErrEmailTaken]).
 //
-// Does NOT rotate SecurityStamp — the cancel is purely state cleanup;
-// no credential changed. (If the caller is canceling because the
-// account is compromised, they should call ChangePassword which DOES
-// rotate.)
-func (p *Person) CancelPasswordReset(reason string, now time.Time) error {
-	if p.pendingPasswordReset.IsZero() {
-		return nil
-	}
-	if strings.TrimSpace(reason) == "" {
-		return fmt.Errorf("%w: cancel reason required for audit", ErrInvalid)
-	}
-	p.pendingPasswordReset = PendingPasswordReset{}
-	p.recordEvent(PasswordResetCancelledEvent{
-		PersonID: p.id,
-		Reason:   reason,
-		At:       now.UTC(),
-	})
-	return nil
-}
-
-// RequestEmailChange opens an email-change confirmation window. The
-// caller has already minted a high-entropy raw token, hashed it via
-// SHA-256, and supplies the proposed new email + hash + TTL.
-//
-// At-most-one-pending invariant per Person — a fresh request
-// supersedes any prior pending change. Industry canon (Auth0, Stripe,
-// Microsoft Entra ID): most-recent wins, prior emailed token silently
-// invalidated.
-//
-// Validation:
-//   - newEmail MUST be non-zero and DIFFERENT from current email
-//     (no-op rejected — prevents accidental "change to same address"
-//     from emitting a spurious confirmation request)
-//   - tokenHash non-zero
-//   - ttl positive
-//
-// Rejected on:
-//   - Globally-suspended Person (no path forward without operator lift)
-//
-// Does NOT rotate SecurityStamp — change hasn't applied yet, only
-// the request. SecurityStamp rotates inside ConfirmEmailChange.
-//
-// CALLER INVARIANT: the application service MUST verify the proposed
-// new email is not already taken globally before calling this method
-// (per multi-tenancy.md "Email is globally unique system-wide" partial
-// unique index). Domain trusts the boundary check; the Repository
-// will fail the persist if a race materialises a duplicate.
-//
-// Emits TWO events per ADR 0057:
-//
-//   - [EmailChangeRequestedEvent]  — AUDIT signal (no plaintext).
-//   - [EmailChangeConfirmationRequestedEvent] — ACTION signal carrying
-//     the plaintext token + new + old addresses for the email
-//     subscriber. Same two-event pattern as RequestPasswordReset.
-func (p *Person) RequestEmailChange(newEmail email.Address, plaintextToken string, tokenHash EmailChangeTokenHash, ttl time.Duration, now time.Time) error {
+// Refused with [ErrSameEmail] when the address is the current one, and with
+// [ErrInvalid] for a zero address or a missing author. A person never applies a
+// change to their own email: by must not be the person.
+func (p *Person) ChangeEmail(newEmail email.Address, how EmailChange, now time.Time) error {
 	if newEmail.IsZero() {
 		return fmt.Errorf("%w: new email required", ErrInvalid)
 	}
+	if how.By.IsZero() {
+		return fmt.Errorf("%w: the person applying the change is required for audit", ErrInvalid)
+	}
+	if how.By == p.id {
+		return fmt.Errorf("%w: a person cannot apply a change to their own email", ErrInvalid)
+	}
 	if newEmail.String() == p.email.String() {
-		return fmt.Errorf("%w: new email same as current", ErrInvalid)
-	}
-	if tokenHash.IsZero() {
-		return fmt.Errorf("%w: email change token hash required", ErrInvalid)
-	}
-	if ttl <= 0 {
-		return fmt.Errorf("%w: email change ttl must be positive (got %v)", ErrInvalid, ttl)
-	}
-	if p.isGloballySuspended {
-		return fmt.Errorf("%w: cannot change email while globally suspended", ErrInvalid)
+		return ErrSameEmail
 	}
 	now = now.UTC()
-	expiresAt := now.Add(ttl)
-	p.pendingEmailChange = PendingEmailChange{
-		newEmail:  newEmail,
-		hash:      tokenHash,
-		expiresAt: expiresAt,
-	}
-	p.recordEvent(EmailChangeRequestedEvent{
-		PersonID:  p.id,
-		NewEmail:  newEmail,
-		ExpiresAt: expiresAt,
-		At:        now,
-	})
-	if plaintextToken != "" {
-		p.recordEvent(EmailChangeConfirmationRequestedEvent{
-			PersonID:       p.id,
-			NewEmail:       newEmail,
-			OldEmail:       p.email,
-			PlaintextToken: plaintextToken,
-			ExpiresAt:      expiresAt,
-			RecipientName:  p.firstName,
-			At:             now,
-		})
-	}
-	return nil
-}
-
-// ConfirmEmailChange applies the pending new email by presenting a
-// valid confirmation token. Caller hashes the user-presented raw
-// token (SHA-256) and supplies the hash; aggregate constant-time-
-// compares against the stored hash.
-//
-// Effects on success:
-//   - email rotated to the pending new email.
-//   - SecurityStamp rotated (kills outstanding JWTs — `sub` rebound).
-//   - pendingEmailChange cleared (single-use).
-//   - EmailChangedEvent emitted with OLD + NEW for audit.
-//
-// Rejected on:
-//   - No pending change.
-//   - Token hash mismatch (defensive: pending preserved for retry
-//     within the window — same shape as ConfirmPasswordReset).
-//   - Expired (defensive cleanup: pending cleared so subsequent calls
-//     see "no pending" rather than re-rejecting on expiry).
-//   - Globally-suspended.
-//
-// NOT idempotent — single-use token; second call returns "no pending".
-func (p *Person) ConfirmEmailChange(presentedHash EmailChangeTokenHash, now time.Time) error {
-	if presentedHash.IsZero() {
-		return fmt.Errorf("%w: presented email change token hash required", ErrInvalid)
-	}
-	if p.isGloballySuspended {
-		return fmt.Errorf("%w: cannot change email while globally suspended", ErrInvalid)
-	}
-	if p.pendingEmailChange.IsZero() {
-		return fmt.Errorf("%w: no pending email change", ErrInvalid)
-	}
-	now = now.UTC()
-	if !now.Before(p.pendingEmailChange.expiresAt) {
-		p.pendingEmailChange = PendingEmailChange{}
-		return fmt.Errorf("%w: email change token expired", ErrInvalid)
-	}
-	if !p.pendingEmailChange.hash.Equal(presentedHash) {
-		return fmt.Errorf("%w: email change token mismatch", ErrInvalid)
-	}
-	oldEmail := p.email
-	p.email = p.pendingEmailChange.newEmail
+	old := p.email
+	p.email = newEmail
 	p.securityStamp = NewSecurityStamp()
-	p.pendingEmailChange = PendingEmailChange{}
 	p.recordEvent(EmailChangedEvent{
-		PersonID: p.id,
-		OldEmail: oldEmail,
-		NewEmail: p.email,
-		At:       now,
-	})
-	return nil
-}
-
-// CancelEmailChange invalidates a pending email change without
-// applying it. Reasons: admin action, security incident response,
-// implicit cancel via direct admin email update.
-//
-// Idempotent — no-op when no change is pending. Audit reason
-// required when pending. Does NOT rotate SecurityStamp (no
-// credential changed).
-func (p *Person) CancelEmailChange(reason string, now time.Time) error {
-	if p.pendingEmailChange.IsZero() {
-		return nil
-	}
-	if strings.TrimSpace(reason) == "" {
-		return fmt.Errorf("%w: cancel reason required for audit", ErrInvalid)
-	}
-	p.pendingEmailChange = PendingEmailChange{}
-	p.recordEvent(EmailChangeCancelledEvent{
-		PersonID: p.id,
-		Reason:   reason,
-		At:       now.UTC(),
+		PersonID:           p.id,
+		OldEmail:           old,
+		NewEmail:           newEmail,
+		By:                 how.By,
+		RequestID:          how.RequestID,
+		NotifyTenantID:     how.NotifyTenantID,
+		NotifyMembershipID: how.NotifyMembershipID,
+		At:                 now,
 	})
 	return nil
 }
@@ -857,9 +553,8 @@ func (p *Person) LiftGlobalSuspension(now time.Time) error {
 // Used by the login flow when an operator-provisioned credential was
 // verified successfully + the v0.3 strict-middleware enforcement
 // (forced redirect to change-password) lands. v0.2 doesn't call this —
-// the flag is cleared via the change-password / confirm-reset paths
-// instead. Kept on the aggregate so the future middleware lands
-// without re-opening domain.
+// the flag is cleared via the change-password path instead. Kept on the
+// aggregate so the future middleware lands without re-opening domain.
 //
 // No-op when already false.
 func (p *Person) MarkPasswordChanged() {

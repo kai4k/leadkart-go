@@ -115,8 +115,9 @@ type DeactivateUserCommand struct {
 
 // DeactivateUserHandler runs the deactivate flow.
 type DeactivateUserHandler struct {
-	w        authorityWriter
-	handover *HandoverDeps
+	w            authorityWriter
+	handover     *HandoverDeps
+	emailChanges *EmailChangeRequests
 }
 
 // NewDeactivateUserHandler wires the handler. `now` is the explicit
@@ -157,7 +158,24 @@ func (h DeactivateUserHandler) decide(ctx context.Context, cmd DeactivateUserCom
 	if err := m.DeactivateWithHandover(cmd.Reason, p, now); err != nil {
 		return err
 	}
+	if h.emailChanges != nil && m.HasPendingEvents() {
+		// A leaver's pending email-change request is cancelled with them (ADR 0078).
+		var by membership.ID
+		if actor.TenantID() == cmd.TenantID {
+			by = actor.MembershipID()
+		}
+		if err := h.emailChanges.CancelForLeaver(ctx, cmd.TenantID, m.PersonID(), by, now); err != nil {
+			return err
+		}
+	}
 	return h.w.rotateStampIfChanged(ctx, m, "deactivated", now)
+}
+
+// WithEmailChangeRequests returns the handler cancelling a leaver's pending email-change
+// request in the deactivation's transaction (ADR 0078). The composition root always wires it.
+func (h DeactivateUserHandler) WithEmailChangeRequests(r EmailChangeRequests) DeactivateUserHandler {
+	h.emailChanges = &r
+	return h
 }
 
 // Handle decides [authority.Actor.MayDeactivate] under the tenant lock (the

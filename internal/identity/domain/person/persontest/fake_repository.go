@@ -93,8 +93,9 @@ func (f *FakeRepository) Add(_ context.Context, p *person.Person) error {
 // production, giving false-green tests.
 //
 // Re-keys the emails index if a committed mutation changed the email
-// (email-change confirm flow) so subsequent GetByEmail lookups resolve to
-// the new address.
+// (an email change) so subsequent GetByEmail lookups resolve to the new
+// address; an address another person holds is refused with
+// [person.ErrEmailTaken] and rolled back, like the unique index.
 func (f *FakeRepository) UpdateByID(_ context.Context, id person.ID, updateFn func(*person.Person) (bool, error)) error {
 
 	p, ok := f.rows[id]
@@ -110,6 +111,10 @@ func (f *FakeRepository) UpdateByID(_ context.Context, id person.ID, updateFn fu
 	if !commit {
 		*p = snapshot // roll back — mirror the adapter's no-persist branch
 		return nil
+	}
+	if other, taken := f.emails[p.Email().String()]; taken && other != id {
+		*p = snapshot
+		return person.ErrEmailTaken
 	}
 	// Refresh the emails index in case the email rotated.
 	for k, kID := range f.emails {
@@ -196,45 +201,4 @@ func (f *FakeRepository) GetByEmail(_ context.Context, e email.Address) (*person
 		return nil, person.ErrNotFound
 	}
 	return p, nil
-}
-
-// GetByPasswordResetTokenHash returns the Person whose pending
-// password-reset matches the supplied hash, or [person.ErrNotFound].
-// Linear scan; the SQL adapter uses a partial unique index. A zero
-// hash returns ErrNotFound (mirrors the adapter's IsZero short-circuit).
-func (f *FakeRepository) GetByPasswordResetTokenHash(_ context.Context, hash person.PasswordResetTokenHash) (*person.Person, error) {
-
-	if hash.IsZero() {
-		return nil, person.ErrNotFound
-	}
-	for _, p := range f.rows {
-		pending := p.PendingPasswordReset()
-		if pending.IsZero() {
-			continue
-		}
-		if pending.Hash() == hash {
-			return p, nil
-		}
-	}
-	return nil, person.ErrNotFound
-}
-
-// GetByEmailChangeTokenHash returns the Person whose pending
-// email-change matches the supplied hash, or [person.ErrNotFound].
-// Same hash-only lookup shape as [GetByPasswordResetTokenHash].
-func (f *FakeRepository) GetByEmailChangeTokenHash(_ context.Context, hash person.EmailChangeTokenHash) (*person.Person, error) {
-
-	if hash.IsZero() {
-		return nil, person.ErrNotFound
-	}
-	for _, p := range f.rows {
-		pending := p.PendingEmailChange()
-		if pending.IsZero() {
-			continue
-		}
-		if pending.Hash() == hash {
-			return p, nil
-		}
-	}
-	return nil, person.ErrNotFound
 }

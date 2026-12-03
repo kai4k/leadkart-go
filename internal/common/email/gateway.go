@@ -1,6 +1,6 @@
-// Package email defines the [Gateway] interface — the abstraction
-// every Identity flow uses to deliver emails (password-reset, email-
-// change confirmation, welcome, security alerts).
+// Package email defines the [Gateway] interface — the abstraction a
+// flow uses to deliver emails. No flow sends email today (ADR 0078:
+// account recovery is admin-managed); the port stays for a future one.
 //
 // The interface lives at the platform tier because every module that
 // needs outbound email plugs into the same gateway. Production wires

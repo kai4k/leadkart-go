@@ -534,11 +534,9 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 }
 
 // tokenLimitedRoutes are the credential routes whose handler limits them per person:
-// refresh per session (the family its token belongs to) and reset-password per person
-// (the one its token names). See [newTokenAttemptLimiters].
+// refresh per session (the family its token belongs to). See [newTokenAttemptLimiters].
 var tokenLimitedRoutes = []string{
 	"POST /api/v1/auth/refresh",
-	"POST /api/v1/auth/reset-password",
 }
 
 // accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the
@@ -575,20 +573,19 @@ func argonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 // routeRateLimits maps the per-route, per-address settings onto the exact "METHOD /path"
 // patterns the host registers (TestRouteRateLimits_KeysAreRegisteredRoutes pins
 // each key to a real route, so a renamed path cannot silently lose its limit).
-// The four credential routes are not here: they are limited per person
-// ([accountRateLimits], [tokenLimitedRoutes]).
+// The credential routes are not here: they are limited per person
+// ([accountRateLimits], [tokenLimitedRoutes]), and the admin password reset per
+// acting person in its handler ([tokenAttemptLimiters]).
 func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 	return httpmw.RouteRateLimits{
-		"POST /api/v1/auth/confirm-email-change": perSecond(rl.EmailChangeConfirm),
-		"POST /api/v1/tenants":                   perSecond(rl.TenantRegistration),
+		"POST /api/v1/tenants": perSecond(rl.TenantRegistration),
 	}
 }
 
-// tokenAttemptLimiters are the per-session (per-person key) refresh budget and the per-person
-// reset-password budget the two token-carrying credential routes spend in their
-// handlers.
+// tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
+// per-acting-person admin password-reset budget (ADR 0078) the handlers spend.
 type tokenAttemptLimiters struct {
-	refresh, passwordReset *httpmw.KeyedLimiter
+	refresh, adminPasswordReset *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -600,8 +597,8 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		return l
 	}
 	return tokenAttemptLimiters{
-		refresh:       httpmw.NewKeyedLimiter(perSecond(orDefault(rl.Refresh, defaults.Refresh))),
-		passwordReset: httpmw.NewKeyedLimiter(perSecond(orDefault(rl.PasswordReset, defaults.PasswordReset))),
+		refresh:            httpmw.NewKeyedLimiter(perSecond(orDefault(rl.Refresh, defaults.Refresh))),
+		adminPasswordReset: httpmw.NewKeyedLimiter(perSecond(orDefault(rl.AdminPasswordReset, defaults.AdminPasswordReset))),
 	}
 }
 
@@ -610,8 +607,7 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 // limit per person from every address together, and no per-address limit.
 func accountRateLimits(rl config.RateLimitConfig) httpmw.AccountRateLimits {
 	return httpmw.AccountRateLimits{
-		"POST /api/v1/auth/login":                  perSecond(rl.Login),
-		"POST /api/v1/auth/request-password-reset": perSecond(rl.PasswordResetRequest),
+		"POST /api/v1/auth/login": perSecond(rl.Login),
 	}
 }
 
@@ -786,6 +782,11 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
 		Team:     newProductionHierarchyReader(tx),
 	})
+	// Admin-managed sign-in (ADR 0078): the email-change request workflow; a leaver's pending
+	// request is cancelled in the deactivation's transaction.
+	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
+	emailChanges := command.NewEmailChangeRequests(personChangeGuard, tx, authorityLock, memberships, roles, persons, families, emailChangeRequests, now)
+	deactivateUser = deactivateUser.WithEmailChangeRequests(emailChanges)
 	retryHandover := command.NewRetryHandoverHandler(tx, authorityLock, memberships, roles, persons, memberHandovers, memberHandovers,
 		adapters.NewOutboxEnqueuer(), now, func() string { return ids.NewV7().String() })
 
@@ -846,13 +847,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	// [passwordpolicy.Checker] interface, not the concrete impl.
 	breachChecker := adapters.NewOfflinePasswordList()
 
-	// Per ADR 0057 — email delivery moved to cmd/worker subscriber.
-	// cmd/api no longer holds an email.Gateway; the command handlers
-	// emit the dispatch event onto the outbox + return immediately.
-	// The Watermill subscriber (in cmd/worker) drains + sends.
-	//
-	// Composition-root simplification: no recorder + no no-reply
-	// address wiring here; that's the worker's concern.
+	// LeadKart sends no email (ADR 0078, superseding the email flows of ADR 0057): an
+	// admin resets a forgotten password and changes a sign-in email, and the member
+	// learns of it in their inbox (the notifications worker). No email.Gateway is wired.
 
 	// Aggregate-ID factories per the Pure Domain refactor (ADR 0047 +
 	// Khorikov §8). Handlers depend on `func() <T>.ID` injected at
@@ -910,18 +907,14 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		Persons:        persons,
 		App: app.Application{
 			Commands: app.Commands{
-				RegisterTenant:       command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker),
-				Login:                command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
-				Refresh:              command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey).WithAttemptLimiter(tokenAttempts.refresh),
-				Logout:               command.NewLogoutHandler(families, persons, tx, now),
-				SavePreferences:      command.NewSavePreferencesHandler(preferences, now),
-				ChangePassword:       command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(changePasswordAttempts),
-				RevokeSession:        command.NewRevokeSessionHandler(families, persons, tx, now),
-				RevokeAllSessions:    command.NewRevokeAllSessionsHandler(families, persons, tx, now),
-				RequestPasswordReset: command.NewRequestPasswordResetHandler(persons, now),
-				ConfirmPasswordReset: command.NewConfirmPasswordResetHandler(persons, families, memberships, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.passwordReset),
-				RequestEmailChange:   command.NewRequestEmailChangeHandler(persons, now),
-				ConfirmEmailChange:   command.NewConfirmEmailChangeHandler(persons, now),
+				RegisterTenant:    command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker),
+				Login:             command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
+				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey).WithAttemptLimiter(tokenAttempts.refresh),
+				Logout:            command.NewLogoutHandler(families, persons, tx, now),
+				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
+				ChangePassword:    command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(changePasswordAttempts),
+				RevokeSession:     command.NewRevokeSessionHandler(families, persons, tx, now),
+				RevokeAllSessions: command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 
 				UpdateTenantProfile:            command.NewUpdateTenantProfileHandler(tenants, now),
 				UpdateTenantStatutory:          command.NewUpdateTenantStatutoryHandler(tenants, now),
@@ -967,6 +960,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 
 				AuthorizePermissionRequestView:  command.NewAuthorizePermissionRequestViewHandler(tx, permissionRequests, memberships, roles, persons, now),
 				ListDecidablePermissionRequests: command.NewListDecidablePermissionRequestsHandler(tx, permissionRequests, memberships, roles, persons, now),
+
+				// Admin-managed sign-in (ADR 0078).
+				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, memberships, persons, families, tenants, tx, now).
+					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset),
+				ChangeUserEmail:     command.NewChangeUserEmailHandler(personChangeGuard, memberships, persons, families, emailChangeRequests, tx, now),
+				EmailChangeRequests: emailChanges,
 			},
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),

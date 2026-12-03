@@ -138,8 +138,8 @@ func TestAccountRateLimit_ManyPeopleFromOneAddressMeetNoAddressLimit(t *testing.
 	}
 }
 
-// A route its handler limits per person (refresh, reset-password: a token names the
-// person) meets no address limit either.
+// A route its handler limits per person (refresh: a token names the person) meets no
+// address limit either.
 func TestPublicChain_PersonLimitedRoutesSkipTheGlobalAddressLimiter(t *testing.T) {
 	t.Parallel()
 	h := accountChain(t, slowLimit(2), slowLimit(1))

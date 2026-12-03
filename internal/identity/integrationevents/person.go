@@ -107,109 +107,26 @@ func (PersonGlobalSuspensionLiftedV1) Topic() string {
 // OccurredAt returns the domain timestamp.
 func (e PersonGlobalSuspensionLiftedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonPasswordResetRequestedV1 — Person initiated a forgot-password
-// flow. The raw plaintext token is delivered out-of-band by the
-// command handler's email gateway BEFORE this event fires; the event
-// is the audit/observability marker that the request happened. The
-// hash-only column on the Person row is the security-critical state.
+// PersonEmailChangedV1 — the Person's sign-in email was replaced (ADR 0078: an
+// admin's direct edit, or an approved email-change request). Email is the global
+// identity primary; changing it ends every session per `security.md`
+// SecurityStamp rotation triggers: the command revokes every refresh-token family
+// in the same transaction and the stamp-cache subscriber evicts the stamp.
 //
-// Email lookup deferred to subscribers via Person.GetByID since the
-// domain event itself doesn't carry the email — keeps the event
-// payload small + avoids stale data if the Person email changed
-// between request + delivery.
-type PersonPasswordResetRequestedV1 struct {
-	platformMarker
-
-	PersonID      uuid.UUID `json:"person_id"`
-	ExpiresAtUTC  time.Time `json:"expires_at_utc"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (PersonPasswordResetRequestedV1) Topic() string {
-	return "identity.person_password_reset_requested.v1"
-}
-
-// OccurredAt returns the domain timestamp.
-func (e PersonPasswordResetRequestedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// PersonPasswordResetConfirmedV1 — reset token accepted; password
-// rotated. PersonPasswordChangedV1 ALSO fires (the aggregate emits
-// both — narrower flow-marker + broader security-critical signal).
-// The cascade subscribers (revoke families) react to PasswordChanged;
-// audit / compliance subscribers may distinguish the reset path via
-// this event.
-type PersonPasswordResetConfirmedV1 struct {
-	platformMarker
-
-	PersonID      uuid.UUID `json:"person_id"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (PersonPasswordResetConfirmedV1) Topic() string {
-	return "identity.person_password_reset_confirmed.v1"
-}
-
-// OccurredAt returns the domain timestamp.
-func (e PersonPasswordResetConfirmedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// PersonPasswordResetCancelledV1 — pending reset cleared without
-// confirmation (user cancelled, password changed directly, etc.).
-// Audit-only; no cascade.
-type PersonPasswordResetCancelledV1 struct {
-	platformMarker
-
-	PersonID      uuid.UUID `json:"person_id"`
-	Reason        string    `json:"reason"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (PersonPasswordResetCancelledV1) Topic() string {
-	return "identity.person_password_reset_cancelled.v1"
-}
-
-// OccurredAt returns the domain timestamp.
-func (e PersonPasswordResetCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// PersonEmailChangeRequestedV1 — Person initiated email change.
-// Notifications subscriber emails the confirmation link to the NEW
-// address. Auth0/Okta canon: confirmation goes to NEW (proves
-// control), informational to OLD post-confirmation. Old-email field
-// is omitted (the domain event doesn't carry it; subscribers that
-// want OLD lookup via Person.GetByID before the change confirms).
-type PersonEmailChangeRequestedV1 struct {
-	platformMarker
-
-	PersonID      uuid.UUID `json:"person_id"`
-	NewEmail      string    `json:"new_email"`
-	ExpiresAtUTC  time.Time `json:"expires_at_utc"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (PersonEmailChangeRequestedV1) Topic() string {
-	return "identity.person_email_change_requested.v1"
-}
-
-// OccurredAt returns the domain timestamp.
-func (e PersonEmailChangeRequestedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// PersonEmailChangedV1 — confirmation token accepted; Person email
-// rotated. Email is the global identity primary; changing it
-// invalidates every authenticated session per `security.md`
-// SecurityStamp rotation triggers. Identity subscribers MUST revoke
-// every refresh-token family for this Person across tenants. The
-// SecurityStamp on the Person aggregate is also rotated by the
-// aggregate method.
+// ChangedBy is the person who applied the change; RequestID the approved request
+// (empty for a direct edit). NotifyTenantID and NotifyMembershipID name the inbox
+// the Notifications module tells "your sign-in email was changed" (empty: nobody).
 type PersonEmailChangedV1 struct {
 	platformMarker
 
-	PersonID      uuid.UUID `json:"person_id"`
-	OldEmail      string    `json:"old_email"`
-	NewEmail      string    `json:"new_email"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	PersonID           uuid.UUID `json:"person_id"`
+	OldEmail           string    `json:"old_email"`
+	NewEmail           string    `json:"new_email"`
+	ChangedBy          uuid.UUID `json:"changed_by"`
+	RequestID          string    `json:"request_id,omitempty"`
+	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
+	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
+	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
@@ -218,88 +135,26 @@ func (PersonEmailChangedV1) Topic() string { return "identity.person_email_chang
 // OccurredAt returns the domain timestamp.
 func (e PersonEmailChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonEmailChangeCancelledV1 — pending email change cleared without
-// confirmation. Audit-only; no cascade.
-type PersonEmailChangeCancelledV1 struct {
+// PersonPasswordResetByAdminV1 — an admin (or LeadKart staff) replaced the
+// Person's password with a temporary one (ADR 0078). The audit signal: who reset
+// whose password, never the value. [PersonPasswordChangedV1] fires beside it as
+// the security signal; the command revoked every refresh-token family in the same
+// transaction.
+type PersonPasswordResetByAdminV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
-	Reason        string    `json:"reason"`
+	ResetBy       uuid.UUID `json:"reset_by"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
-func (PersonEmailChangeCancelledV1) Topic() string {
-	return "identity.person_email_change_cancelled.v1"
+func (PersonPasswordResetByAdminV1) Topic() string {
+	return "identity.person_password_reset_by_admin.v1"
 }
 
 // OccurredAt returns the domain timestamp.
-func (e PersonEmailChangeCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// PersonPasswordResetEmailRequestedV1 is the ACTION-side counterpart
-// to [PersonPasswordResetRequestedV1] per ADR 0057 — carries the
-// plaintext reset token + recipient address so a Watermill subscriber
-// (the email sender) can deliver the link asynchronously.
-//
-// Why a separate event with plaintext:
-//   - PersonPasswordResetRequestedV1   = audit/SIEM signal (no plaintext).
-//   - PersonPasswordResetEmailRequestedV1 = single-consumer action signal.
-//
-// Security boundary on the plaintext: outbox is RLS+FORCE + tenant-
-// isolated; forwarder drains within ~1s; token TTL is 1h. The
-// at-rest window for plaintext is ≤1s typical, ≤1h bound. Same
-// boundary Stripe / Auth0 use for short-lived OTP-style delivery via
-// async queues (per ADR 0057 §"Plaintext-in-outbox security analysis").
-//
-// Platform-scoped: the operation is global identity (no per-tenant
-// context).
-type PersonPasswordResetEmailRequestedV1 struct {
-	platformMarker
-
-	PersonID       uuid.UUID `json:"person_id"`
-	Email          string    `json:"email"`
-	PlaintextToken string    `json:"plaintext_token"`
-	ExpiresAtUTC   time.Time `json:"expires_at_utc"`
-	RecipientName  string    `json:"recipient_name"`
-	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (PersonPasswordResetEmailRequestedV1) Topic() string {
-	return "identity.person_password_reset_email_requested.v1"
-}
-
-// OccurredAt returns the domain timestamp.
-func (e PersonPasswordResetEmailRequestedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// PersonEmailChangeConfirmationRequestedV1 is the ACTION-side
-// counterpart to [PersonEmailChangeRequestedV1] per ADR 0057 — carries
-// the plaintext confirmation token + new+old addresses so the email
-// subscriber can deliver the confirmation link asynchronously to the
-// NEW address (Auth0/Okta canon).
-//
-// OldEmail is carried for a future "inform the OLD address" subscriber
-// (deferred per ADR 0057 §"Deferred work"); current shape is plaintext-
-// only to the NEW address.
-type PersonEmailChangeConfirmationRequestedV1 struct {
-	platformMarker
-
-	PersonID       uuid.UUID `json:"person_id"`
-	NewEmail       string    `json:"new_email"`
-	OldEmail       string    `json:"old_email"`
-	PlaintextToken string    `json:"plaintext_token"`
-	ExpiresAtUTC   time.Time `json:"expires_at_utc"`
-	RecipientName  string    `json:"recipient_name"`
-	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (PersonEmailChangeConfirmationRequestedV1) Topic() string {
-	return "identity.person_email_change_confirmation_requested.v1"
-}
-
-// OccurredAt returns the domain timestamp.
-func (e PersonEmailChangeConfirmationRequestedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e PersonPasswordResetByAdminV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // PersonAccountLockedV1 — Person hit the [person.MaxFailedLogins]
 // threshold; account is now locked until LockedUntilUTC. Platform-
@@ -349,14 +204,8 @@ var (
 	_ Platform = PersonProfileUpdatedV1{}
 	_ Platform = PersonGloballySuspendedV1{}
 	_ Platform = PersonGlobalSuspensionLiftedV1{}
-	_ Platform = PersonPasswordResetRequestedV1{}
-	_ Platform = PersonPasswordResetConfirmedV1{}
-	_ Platform = PersonPasswordResetCancelledV1{}
-	_ Platform = PersonPasswordResetEmailRequestedV1{}
-	_ Platform = PersonEmailChangeRequestedV1{}
+	_ Platform = PersonPasswordResetByAdminV1{}
 	_ Platform = PersonEmailChangedV1{}
-	_ Platform = PersonEmailChangeCancelledV1{}
-	_ Platform = PersonEmailChangeConfirmationRequestedV1{}
 	_ Platform = PersonAccountLockedV1{}
 	_ Platform = PersonAccountUnlockedV1{}
 
@@ -365,14 +214,8 @@ var (
 	_ = register(PersonProfileUpdatedV1{})
 	_ = register(PersonGloballySuspendedV1{})
 	_ = register(PersonGlobalSuspensionLiftedV1{})
-	_ = register(PersonPasswordResetRequestedV1{})
-	_ = register(PersonPasswordResetConfirmedV1{})
-	_ = register(PersonPasswordResetCancelledV1{})
-	_ = register(PersonPasswordResetEmailRequestedV1{})
-	_ = register(PersonEmailChangeRequestedV1{})
+	_ = register(PersonPasswordResetByAdminV1{})
 	_ = register(PersonEmailChangedV1{})
-	_ = register(PersonEmailChangeCancelledV1{})
-	_ = register(PersonEmailChangeConfirmationRequestedV1{})
 	_ = register(PersonAccountLockedV1{})
 	_ = register(PersonAccountUnlockedV1{})
 )

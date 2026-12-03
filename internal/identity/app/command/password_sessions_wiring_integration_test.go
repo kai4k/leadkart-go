@@ -17,7 +17,3 @@ import (
 func newChangePasswordHandler(pool *pgxpool.Pool, persons *adapters.PersonRepository, families *adapters.RefreshTokenFamilyRepository, tx *pg.Transactor, now func() time.Time) command.ChangePasswordHandler {
 	return command.NewChangePasswordHandler(persons, families, adapters.NewTenantRepository(pool, tx), tx, passwordpolicy.Noop{}, now)
 }
-
-func newConfirmPasswordResetHandler(pool *pgxpool.Pool, persons *adapters.PersonRepository, families *adapters.RefreshTokenFamilyRepository, tx *pg.Transactor, now func() time.Time) command.ConfirmPasswordResetHandler {
-	return command.NewConfirmPasswordResetHandler(persons, families, adapters.NewMembershipRepository(pool, tx), adapters.NewTenantRepository(pool, tx), tx, passwordpolicy.Noop{}, now)
-}

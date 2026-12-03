@@ -34,7 +34,7 @@ linters:
       # Generated SQL string literals trip gosec's G101 false-positive
       # heuristic when table / column names contain substrings like
       # "credit" / "credential" / "secret" / "token" (e.g. lead_credits,
-      # password_reset_token_hash). The generator output isn't hand-
+      # refresh token_hash). The generator output isn't hand-
       # written; we don't author secrets in SQL literals.
       - path: adapters/db/.*\.sql\.go
         linters: [gosec]

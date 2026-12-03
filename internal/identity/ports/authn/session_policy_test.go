@@ -65,7 +65,7 @@ func TestRequireFreshStamp_MustChangePassword_BlocksEverythingButTheAllowlist(t 
 		"POST /api/v1/users/{userId}/roles",
 		"POST /api/v1/permission-requests",
 		"GET /api/v1/auth/sessions",
-		"POST /api/v1/auth/request-email-change",
+		"POST /api/v1/email-change-requests",
 		"DELETE /api/v1/auth/sessions",
 		"GET /api/v1/platform/stats",
 	} {

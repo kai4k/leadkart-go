@@ -23,18 +23,11 @@ SELECT p.id                              AS person_id,
        p.is_globally_suspended,
        p.global_suspension_reason,
        p.globally_suspended_at,
-       p.password_reset_token_hash,
-       p.password_reset_expires_at,
-       p.pending_email_change_new_email,
-       p.pending_email_change_token_hash,
-       p.pending_email_change_expires_at,
        p.created_by_person_id,
        p.must_change_password,
        p.failed_login_count,
        p.locked_until,
        p.last_failed_login_at,
-       p.password_reset_failed_attempts,
-       p.password_reset_requested_at,
        p.current_session_id,
        m.id                             AS membership_id,
        m.tenant_id,
@@ -53,40 +46,33 @@ WHERE  p.email = $1
 `
 
 type GetPersonAndActiveMembershipByEmailRow struct {
-	PersonID                    pgtype.UUID
-	Email                       string
-	FirstName                   string
-	LastName                    string
-	PasswordHash                string
-	SecurityStamp               pgtype.UUID
-	IsActive                    bool
-	PersonCreatedAt             pgtype.Timestamptz
-	IsGloballySuspended         bool
-	GlobalSuspensionReason      string
-	GloballySuspendedAt         pgtype.Timestamptz
-	PasswordResetTokenHash      *string
-	PasswordResetExpiresAt      pgtype.Timestamptz
-	PendingEmailChangeNewEmail  *string
-	PendingEmailChangeTokenHash *string
-	PendingEmailChangeExpiresAt pgtype.Timestamptz
-	CreatedByPersonID           pgtype.UUID
-	MustChangePassword          bool
-	FailedLoginCount            int32
-	LockedUntil                 pgtype.Timestamptz
-	LastFailedLoginAt           pgtype.Timestamptz
-	PasswordResetFailedAttempts int32
-	PasswordResetRequestedAt    pgtype.Timestamptz
-	CurrentSessionID            pgtype.UUID
-	MembershipID                pgtype.UUID
-	TenantID                    pgtype.UUID
-	MembershipStatus            *string
-	JoinedAt                    pgtype.Timestamptz
-	LeftAt                      pgtype.Timestamptz
-	Designation                 *string
-	Department                  *string
-	StatusMessage               *string
-	ReportsTo                   pgtype.UUID
-	CreatedByMembershipID       pgtype.UUID
+	PersonID               pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
+	PasswordHash           string
+	SecurityStamp          pgtype.UUID
+	IsActive               bool
+	PersonCreatedAt        pgtype.Timestamptz
+	IsGloballySuspended    bool
+	GlobalSuspensionReason string
+	GloballySuspendedAt    pgtype.Timestamptz
+	CreatedByPersonID      pgtype.UUID
+	MustChangePassword     bool
+	FailedLoginCount       int32
+	LockedUntil            pgtype.Timestamptz
+	LastFailedLoginAt      pgtype.Timestamptz
+	CurrentSessionID       pgtype.UUID
+	MembershipID           pgtype.UUID
+	TenantID               pgtype.UUID
+	MembershipStatus       *string
+	JoinedAt               pgtype.Timestamptz
+	LeftAt                 pgtype.Timestamptz
+	Designation            *string
+	Department             *string
+	StatusMessage          *string
+	ReportsTo              pgtype.UUID
+	CreatedByMembershipID  pgtype.UUID
 }
 
 // Single-roundtrip auth-routing lookup for the login flow. Joins
@@ -121,18 +107,11 @@ func (q *Queries) GetPersonAndActiveMembershipByEmail(ctx context.Context, email
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
-		&i.PasswordResetTokenHash,
-		&i.PasswordResetExpiresAt,
-		&i.PendingEmailChangeNewEmail,
-		&i.PendingEmailChangeTokenHash,
-		&i.PendingEmailChangeExpiresAt,
 		&i.CreatedByPersonID,
 		&i.MustChangePassword,
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
-		&i.PasswordResetFailedAttempts,
-		&i.PasswordResetRequestedAt,
 		&i.CurrentSessionID,
 		&i.MembershipID,
 		&i.TenantID,
@@ -152,12 +131,9 @@ const getPersonByEmail = `-- name: GetPersonByEmail :one
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  email = $1
 `
@@ -177,65 +153,11 @@ func (q *Queries) GetPersonByEmail(ctx context.Context, email string) (IdentityP
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
-		&i.PasswordResetTokenHash,
-		&i.PasswordResetExpiresAt,
-		&i.PendingEmailChangeNewEmail,
-		&i.PendingEmailChangeTokenHash,
-		&i.PendingEmailChangeExpiresAt,
 		&i.CreatedByPersonID,
 		&i.MustChangePassword,
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
-		&i.PasswordResetFailedAttempts,
-		&i.PasswordResetRequestedAt,
-		&i.CurrentSessionID,
-	)
-	return i, err
-}
-
-const getPersonByEmailChangeTokenHash = `-- name: GetPersonByEmailChangeTokenHash :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
-       is_active, created_at,
-       is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
-       created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
-FROM   identity.persons
-WHERE  pending_email_change_token_hash = $1
-`
-
-// Hash-only lookup for the confirm-email-change flow.
-func (q *Queries) GetPersonByEmailChangeTokenHash(ctx context.Context, pendingEmailChangeTokenHash *string) (IdentityPerson, error) {
-	row := q.db.QueryRow(ctx, getPersonByEmailChangeTokenHash, pendingEmailChangeTokenHash)
-	var i IdentityPerson
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.FirstName,
-		&i.LastName,
-		&i.PasswordHash,
-		&i.SecurityStamp,
-		&i.IsActive,
-		&i.CreatedAt,
-		&i.IsGloballySuspended,
-		&i.GlobalSuspensionReason,
-		&i.GloballySuspendedAt,
-		&i.PasswordResetTokenHash,
-		&i.PasswordResetExpiresAt,
-		&i.PendingEmailChangeNewEmail,
-		&i.PendingEmailChangeTokenHash,
-		&i.PendingEmailChangeExpiresAt,
-		&i.CreatedByPersonID,
-		&i.MustChangePassword,
-		&i.FailedLoginCount,
-		&i.LockedUntil,
-		&i.LastFailedLoginAt,
-		&i.PasswordResetFailedAttempts,
-		&i.PasswordResetRequestedAt,
 		&i.CurrentSessionID,
 	)
 	return i, err
@@ -245,12 +167,9 @@ const getPersonByID = `-- name: GetPersonByID :one
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1
 `
@@ -270,18 +189,11 @@ func (q *Queries) GetPersonByID(ctx context.Context, id pgtype.UUID) (IdentityPe
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
-		&i.PasswordResetTokenHash,
-		&i.PasswordResetExpiresAt,
-		&i.PendingEmailChangeNewEmail,
-		&i.PendingEmailChangeTokenHash,
-		&i.PendingEmailChangeExpiresAt,
 		&i.CreatedByPersonID,
 		&i.MustChangePassword,
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
-		&i.PasswordResetFailedAttempts,
-		&i.PasswordResetRequestedAt,
 		&i.CurrentSessionID,
 	)
 	return i, err
@@ -291,12 +203,9 @@ const getPersonByIDForShare = `-- name: GetPersonByIDForShare :one
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE
@@ -327,18 +236,11 @@ func (q *Queries) GetPersonByIDForShare(ctx context.Context, id pgtype.UUID) (Id
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
-		&i.PasswordResetTokenHash,
-		&i.PasswordResetExpiresAt,
-		&i.PendingEmailChangeNewEmail,
-		&i.PendingEmailChangeTokenHash,
-		&i.PendingEmailChangeExpiresAt,
 		&i.CreatedByPersonID,
 		&i.MustChangePassword,
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
-		&i.PasswordResetFailedAttempts,
-		&i.PasswordResetRequestedAt,
 		&i.CurrentSessionID,
 	)
 	return i, err
@@ -348,12 +250,9 @@ const getPersonByIDForUpdate = `-- name: GetPersonByIDForUpdate :one
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -380,67 +279,11 @@ func (q *Queries) GetPersonByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
-		&i.PasswordResetTokenHash,
-		&i.PasswordResetExpiresAt,
-		&i.PendingEmailChangeNewEmail,
-		&i.PendingEmailChangeTokenHash,
-		&i.PendingEmailChangeExpiresAt,
 		&i.CreatedByPersonID,
 		&i.MustChangePassword,
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
-		&i.PasswordResetFailedAttempts,
-		&i.PasswordResetRequestedAt,
-		&i.CurrentSessionID,
-	)
-	return i, err
-}
-
-const getPersonByPasswordResetTokenHash = `-- name: GetPersonByPasswordResetTokenHash :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
-       is_active, created_at,
-       is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
-       created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
-FROM   identity.persons
-WHERE  password_reset_token_hash = $1
-`
-
-// Hash-only lookup for the confirm-password-reset flow.
-// Caller hashes the plaintext + queries here; UNIQUE index makes this
-// a single-row lookup.
-func (q *Queries) GetPersonByPasswordResetTokenHash(ctx context.Context, passwordResetTokenHash *string) (IdentityPerson, error) {
-	row := q.db.QueryRow(ctx, getPersonByPasswordResetTokenHash, passwordResetTokenHash)
-	var i IdentityPerson
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.FirstName,
-		&i.LastName,
-		&i.PasswordHash,
-		&i.SecurityStamp,
-		&i.IsActive,
-		&i.CreatedAt,
-		&i.IsGloballySuspended,
-		&i.GlobalSuspensionReason,
-		&i.GloballySuspendedAt,
-		&i.PasswordResetTokenHash,
-		&i.PasswordResetExpiresAt,
-		&i.PendingEmailChangeNewEmail,
-		&i.PendingEmailChangeTokenHash,
-		&i.PendingEmailChangeExpiresAt,
-		&i.CreatedByPersonID,
-		&i.MustChangePassword,
-		&i.FailedLoginCount,
-		&i.LockedUntil,
-		&i.LastFailedLoginAt,
-		&i.PasswordResetFailedAttempts,
-		&i.PasswordResetRequestedAt,
 		&i.CurrentSessionID,
 	)
 	return i, err
@@ -450,12 +293,9 @@ const getPersonsByIDs = `-- name: GetPersonsByIDs :many
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = ANY($1::uuid[])
 `
@@ -484,18 +324,11 @@ func (q *Queries) GetPersonsByIDs(ctx context.Context, ids []pgtype.UUID) ([]Ide
 			&i.IsGloballySuspended,
 			&i.GlobalSuspensionReason,
 			&i.GloballySuspendedAt,
-			&i.PasswordResetTokenHash,
-			&i.PasswordResetExpiresAt,
-			&i.PendingEmailChangeNewEmail,
-			&i.PendingEmailChangeTokenHash,
-			&i.PendingEmailChangeExpiresAt,
 			&i.CreatedByPersonID,
 			&i.MustChangePassword,
 			&i.FailedLoginCount,
 			&i.LockedUntil,
 			&i.LastFailedLoginAt,
-			&i.PasswordResetFailedAttempts,
-			&i.PasswordResetRequestedAt,
 			&i.CurrentSessionID,
 		); err != nil {
 			return nil, err
@@ -514,53 +347,41 @@ INSERT INTO identity.persons (
     id, email, first_name, last_name, password_hash, security_stamp,
     is_active, created_at,
     is_globally_suspended, global_suspension_reason, globally_suspended_at,
-    password_reset_token_hash, password_reset_expires_at,
-    pending_email_change_new_email, pending_email_change_token_hash,
-    pending_email_change_expires_at,
     created_by_person_id,
     must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    password_reset_failed_attempts, password_reset_requested_at, current_session_id
+    current_session_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11,
-    $12, $13,
-    $14, $15, $16,
-    $17,
-    $18, $19, $20, $21,
-    $22, $23, $24
+    $12,
+    $13, $14, $15, $16,
+    $17
 )
 `
 
 type InsertPersonParams struct {
-	ID                          pgtype.UUID
-	Email                       string
-	FirstName                   string
-	LastName                    string
-	PasswordHash                string
-	SecurityStamp               pgtype.UUID
-	IsActive                    bool
-	CreatedAt                   pgtype.Timestamptz
-	IsGloballySuspended         bool
-	GlobalSuspensionReason      string
-	GloballySuspendedAt         pgtype.Timestamptz
-	PasswordResetTokenHash      *string
-	PasswordResetExpiresAt      pgtype.Timestamptz
-	PendingEmailChangeNewEmail  *string
-	PendingEmailChangeTokenHash *string
-	PendingEmailChangeExpiresAt pgtype.Timestamptz
-	CreatedByPersonID           pgtype.UUID
-	MustChangePassword          bool
-	FailedLoginCount            int32
-	LockedUntil                 pgtype.Timestamptz
-	LastFailedLoginAt           pgtype.Timestamptz
-	PasswordResetFailedAttempts int32
-	PasswordResetRequestedAt    pgtype.Timestamptz
-	CurrentSessionID            pgtype.UUID
+	ID                     pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
+	PasswordHash           string
+	SecurityStamp          pgtype.UUID
+	IsActive               bool
+	CreatedAt              pgtype.Timestamptz
+	IsGloballySuspended    bool
+	GlobalSuspensionReason string
+	GloballySuspendedAt    pgtype.Timestamptz
+	CreatedByPersonID      pgtype.UUID
+	MustChangePassword     bool
+	FailedLoginCount       int32
+	LockedUntil            pgtype.Timestamptz
+	LastFailedLoginAt      pgtype.Timestamptz
+	CurrentSessionID       pgtype.UUID
 }
 
 // Person queries — identity.persons is non-RLS (global identity).
 // Email is globally unique; lookup by email is the entry point for login
-// + password-reset + email-change flows per multi-tenancy.md "Identity model".
+// + the email-change uniqueness checks per multi-tenancy.md "Identity model".
 func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) error {
 	_, err := q.db.Exec(ctx, insertPerson,
 		arg.ID,
@@ -574,18 +395,11 @@ func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) erro
 		arg.IsGloballySuspended,
 		arg.GlobalSuspensionReason,
 		arg.GloballySuspendedAt,
-		arg.PasswordResetTokenHash,
-		arg.PasswordResetExpiresAt,
-		arg.PendingEmailChangeNewEmail,
-		arg.PendingEmailChangeTokenHash,
-		arg.PendingEmailChangeExpiresAt,
 		arg.CreatedByPersonID,
 		arg.MustChangePassword,
 		arg.FailedLoginCount,
 		arg.LockedUntil,
 		arg.LastFailedLoginAt,
-		arg.PasswordResetFailedAttempts,
-		arg.PasswordResetRequestedAt,
 		arg.CurrentSessionID,
 	)
 	return err
@@ -831,51 +645,36 @@ SET    email                            = $2,
        is_globally_suspended            = $8,
        global_suspension_reason         = $9,
        globally_suspended_at            = $10,
-       password_reset_token_hash        = $11,
-       password_reset_expires_at        = $12,
-       pending_email_change_new_email   = $13,
-       pending_email_change_token_hash  = $14,
-       pending_email_change_expires_at  = $15,
-       must_change_password             = $16,
-       failed_login_count               = $17,
-       locked_until                     = $18,
-       last_failed_login_at             = $19,
-       password_reset_failed_attempts   = $20,
-       password_reset_requested_at      = $21,
-       current_session_id               = $22
+       must_change_password             = $11,
+       failed_login_count               = $12,
+       locked_until                     = $13,
+       last_failed_login_at             = $14,
+       current_session_id               = $15
 WHERE  id = $1
 `
 
 type UpdatePersonParams struct {
-	ID                          pgtype.UUID
-	Email                       string
-	FirstName                   string
-	LastName                    string
-	PasswordHash                string
-	SecurityStamp               pgtype.UUID
-	IsActive                    bool
-	IsGloballySuspended         bool
-	GlobalSuspensionReason      string
-	GloballySuspendedAt         pgtype.Timestamptz
-	PasswordResetTokenHash      *string
-	PasswordResetExpiresAt      pgtype.Timestamptz
-	PendingEmailChangeNewEmail  *string
-	PendingEmailChangeTokenHash *string
-	PendingEmailChangeExpiresAt pgtype.Timestamptz
-	MustChangePassword          bool
-	FailedLoginCount            int32
-	LockedUntil                 pgtype.Timestamptz
-	LastFailedLoginAt           pgtype.Timestamptz
-	PasswordResetFailedAttempts int32
-	PasswordResetRequestedAt    pgtype.Timestamptz
-	CurrentSessionID            pgtype.UUID
+	ID                     pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
+	PasswordHash           string
+	SecurityStamp          pgtype.UUID
+	IsActive               bool
+	IsGloballySuspended    bool
+	GlobalSuspensionReason string
+	GloballySuspendedAt    pgtype.Timestamptz
+	MustChangePassword     bool
+	FailedLoginCount       int32
+	LockedUntil            pgtype.Timestamptz
+	LastFailedLoginAt      pgtype.Timestamptz
+	CurrentSessionID       pgtype.UUID
 }
 
-// General-purpose update covering ChangePassword + global
-// suspension / lift + password-reset request/confirm/cancel + email-
-// change request/confirm/cancel + lockout-state transitions on the
-// self-contained Login success path + future mutations. Repository
-// writes whatever the aggregate currently says.
+// General-purpose update covering ChangePassword, the admin reset, an email
+// change, global suspension / lift and the lockout-state transitions on the
+// self-contained Login success path. Repository writes whatever the aggregate
+// currently says.
 func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) error {
 	_, err := q.db.Exec(ctx, updatePerson,
 		arg.ID,
@@ -888,17 +687,10 @@ func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) erro
 		arg.IsGloballySuspended,
 		arg.GlobalSuspensionReason,
 		arg.GloballySuspendedAt,
-		arg.PasswordResetTokenHash,
-		arg.PasswordResetExpiresAt,
-		arg.PendingEmailChangeNewEmail,
-		arg.PendingEmailChangeTokenHash,
-		arg.PendingEmailChangeExpiresAt,
 		arg.MustChangePassword,
 		arg.FailedLoginCount,
 		arg.LockedUntil,
 		arg.LastFailedLoginAt,
-		arg.PasswordResetFailedAttempts,
-		arg.PasswordResetRequestedAt,
 		arg.CurrentSessionID,
 	)
 	return err

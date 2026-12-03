@@ -22,8 +22,8 @@ func TestArch_EveryAuthnEventAudited(t *testing.T) {
 	t.Parallel()
 
 	authChangeNames := []string{
-		"change_password", "confirm_password_reset",
-		"request_password_reset", "impersonation",
+		"change_password", "admin_password_reset", "email_change",
+		"impersonation",
 	}
 	root := internalDir(t)
 	var bad []string

@@ -27,8 +27,16 @@ func Handlers(
 	memberHandover *MemberHandoverSubscriber,
 	targetSet *TargetSetSubscriber,
 	approvals *ApprovalSubscriber,
+	emailChange *EmailChangeSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
+	if emailChange != nil {
+		// Replay-safe: each notice says a change or a refusal that does not un-happen; the dedup
+		// window keeps a double delivery to one row.
+		handlers = append(handlers,
+			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChanged, emailChange.HandleEmailChanged)),
+			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChangeDenied, emailChange.HandleDenied)))
+	}
 	if memberHandover != nil {
 		// Replay-safe like the others: a digest says a handover finished, which does not un-happen.
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberHandover, memberHandover.Handle)))

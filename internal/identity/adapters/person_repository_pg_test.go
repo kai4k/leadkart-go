@@ -35,7 +35,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -157,64 +156,60 @@ func TestPersonRepository_GetByEmail_ResolvesViaGeneratedColumn(t *testing.T) {
 	}
 }
 
-// SQL-contract: the pending reset's request instant (password_reset_requested_at) is
-// written with the reset, read back by every load, so the resend interval holds across
-// requests and replicas, and cleared with the pending reset (review LLR-M4).
+// SQL-contract (ADR 0078): an email change is written by UpdateByID and found by the
+// new address only; a change to an address another person holds is the unique index's
+// refusal, translated to person.ErrEmailTaken, and writes nothing.
 //
-// arch-test:parallel-safe — shared pgtest container; the test owns its person (a
-// unique email) and touches no other row. No TruncateAll, no cross-tenant scan, no
+// arch-test:parallel-safe — shared pgtest container; the test owns its two persons
+// (unique emails) and touches no other row. No TruncateAll, no cross-tenant scan, no
 // process-global mutation.
-func TestPersonRepository_UpdateByID_PasswordResetRequestedAtRoundTrip(t *testing.T) {
+func TestPersonRepository_UpdateByID_EmailChangeRoundTripAndTakenAddress(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
 
-	p := newPerson(t, "resend@example.test")
-	if err := repo.Add(ctx, p); err != nil {
-		t.Fatalf("Add: %v", err)
+	p := newPerson(t, "change-from@example.test")
+	other := newPerson(t, "change-held@example.test")
+	for _, x := range []*person.Person{p, other} {
+		if err := repo.Add(ctx, x); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
 	}
-	h, err := person.NewPasswordResetTokenHash(strings.Repeat("ab", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := func(at time.Time) error {
+	change := func(to string) error {
+		addr, err := email.New(to)
+		if err != nil {
+			t.Fatal(err)
+		}
 		return repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-			if err := p2.RequestPasswordReset("", h, time.Hour, at); err != nil {
-				return false, err
-			}
-			return true, nil
+			return true, p2.ChangeEmail(addr, person.EmailChange{By: other.ID()}, testNow)
 		})
 	}
-	if err := request(testNow); err != nil {
-		t.Fatalf("first request: %v", err)
+	if err := change("change-to@example.test"); err != nil {
+		t.Fatalf("change: %v", err)
 	}
-	got, err := repo.GetByEmail(ctx, p.Email())
-	if err != nil {
-		t.Fatal(err)
+	moved, _ := email.New("change-to@example.test")
+	if got, err := repo.GetByEmail(ctx, moved); err != nil || got.ID() != p.ID() {
+		t.Fatalf("by the new address: %v, %v", got, err)
 	}
-	if at := got.PendingPasswordReset().RequestedAt(); !at.Equal(testNow) {
-		t.Fatalf("RequestedAt read back = %v, want %v", at, testNow)
+	if _, err := repo.GetByEmail(ctx, mustEmailAddr(t, "change-from@example.test")); !errors.Is(err, person.ErrNotFound) {
+		t.Fatalf("by the old address: %v, want ErrNotFound", err)
 	}
-	if err := request(testNow.Add(time.Second)); !errors.Is(err, person.ErrPasswordResetTooSoon) {
-		t.Fatalf("a repeat one second later through the database: %v, want ErrPasswordResetTooSoon", err)
+	if err := change("change-held@example.test"); !errors.Is(err, person.ErrEmailTaken) {
+		t.Fatalf("an address another person holds: %v, want ErrEmailTaken", err)
 	}
+	if got, err := repo.GetByID(ctx, p.ID()); err != nil || got.Email() != moved {
+		t.Fatalf("a refused change wrote: %v, %v", got.Email(), err)
+	}
+}
 
-	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-		return true, p2.CancelPasswordReset("operator-cleared-stuck-reset", testNow)
-	}); err != nil {
-		t.Fatalf("cancel: %v", err)
-	}
-	if err := request(testNow.Add(time.Second)); err != nil {
-		t.Fatalf("a request after the cancellation: %v", err)
-	}
-	got, err = repo.GetByID(ctx, p.ID())
+func mustEmailAddr(t *testing.T, s string) email.Address {
+	t.Helper()
+	a, err := email.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at := got.PendingPasswordReset().RequestedAt(); !at.Equal(testNow.Add(time.Second)) {
-		t.Fatalf("RequestedAt after the new request = %v, want %v", at, testNow.Add(time.Second))
-	}
+	return a
 }
 
 // SQL-contract: the person's one current session (current_session_id; one device at a

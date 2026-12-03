@@ -1194,13 +1194,14 @@ func TestLoginPhantomFailuresMigration_UpDownUpAndGrants(t *testing.T) {
 	}
 }
 
-// resetAttemptsMigration is the version of 20261120000005_persons_password_reset_failed_attempts.sql.
-const resetAttemptsMigration = 20261120000005
+// dropEmailLinkColumnsMigration is the version of 20261203020001_persons_drop_email_link_columns.sql.
+const dropEmailLinkColumnsMigration = 20261203020001
 
-// The refused-reset-attempt counter is a NOT NULL column defaulting to 0 that
-// the application role can read and write through its table grant, is dropped by
-// Down and recreated by Up, and the start-up privilege check passes with it.
-func TestPersonsResetAttemptsMigration_UpDownUpAndGrants(t *testing.T) {
+// ADR 0078: the emailed-link columns of a person (the pending reset token, its
+// attempts and request instant, the pending email change) are gone after Up, come
+// back with Down and go again with Up, and the start-up privilege check passes
+// without them.
+func TestPersonsDropEmailLinkColumnsMigration_UpDownUp(t *testing.T) {
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1210,20 +1211,20 @@ func TestPersonsResetAttemptsMigration_UpDownUpAndGrants(t *testing.T) {
 	createAppRole(t, db)
 	applyMigrations(t, dsn)
 
-	column := func() bool {
-		return hasPriv(t, db, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'identity' AND table_name = 'persons' AND column_name = 'password_reset_failed_attempts'
-			  AND is_nullable = 'NO' AND column_default = '0')`)
+	columns := func() int {
+		var n int
+		if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM information_schema.columns
+			WHERE table_schema = 'identity' AND table_name = 'persons'
+			  AND (column_name LIKE 'password_reset_%' OR column_name LIKE 'pending_email_change_%')`).Scan(&n); err != nil {
+			t.Fatalf("count columns: %v", err)
+		}
+		return n
 	}
-	write := func() bool {
-		return hasPriv(t, db, `SELECT has_column_privilege('leadkart_app', 'identity.persons', 'password_reset_failed_attempts', 'UPDATE')
-			AND has_column_privilege('leadkart_app', 'identity.persons', 'password_reset_failed_attempts', 'SELECT')`)
-	}
-	if !column() || !write() {
-		t.Fatalf("after up: column(not null, default 0)=%v app read+write=%v, want both", column(), write())
+	if n := columns(); n != 0 {
+		t.Fatalf("after up: %d email-link columns remain, want none", n)
 	}
 	if err := pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Production: true, Logger: discardLogger()}); err != nil {
-		t.Fatalf("start-up privilege check with the new column: %v", err)
+		t.Fatalf("start-up privilege check without the columns: %v", err)
 	}
 
 	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
@@ -1234,17 +1235,17 @@ func TestPersonsResetAttemptsMigration_UpDownUpAndGrants(t *testing.T) {
 	if err := pg.EnsureGooseDialect(); err != nil {
 		t.Fatalf("dialect: %v", err)
 	}
-	if err := goose.DownToContext(t.Context(), gdb, migrationsDir(t), resetAttemptsMigration-1); err != nil {
+	if err := goose.DownToContext(t.Context(), gdb, migrationsDir(t), dropEmailLinkColumnsMigration-1); err != nil {
 		t.Fatalf("goose down: %v", err)
 	}
-	if column() {
-		t.Fatal("the column survived the down migration")
+	if n := columns(); n != 7 {
+		t.Fatalf("after down: %d email-link columns, want the 7 back", n)
 	}
 	if err := goose.UpContext(t.Context(), gdb, migrationsDir(t)); err != nil {
 		t.Fatalf("goose up again: %v", err)
 	}
-	if !column() || !write() {
-		t.Fatalf("after re-up: column=%v app read+write=%v, want both", column(), write())
+	if n := columns(); n != 0 {
+		t.Fatalf("after re-up: %d email-link columns remain, want none", n)
 	}
 }
 

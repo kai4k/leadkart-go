@@ -39,8 +39,8 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 		}
 	}
 	limits := routeRateLimits(config.Defaults().RateLimit)
-	if len(limits) != 2 {
-		t.Fatalf("%d per-address route limits, want 2 (confirm-email-change, tenant registration)", len(limits))
+	if len(limits) != 1 {
+		t.Fatalf("%d per-address route limits, want 1 (tenant registration)", len(limits))
 	}
 	for key, cfg := range limits {
 		if cfg.RatePerSecond <= 0 || cfg.Burst <= 0 {
@@ -48,12 +48,12 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 		}
 		registered(key)
 	}
-	// The four credential routes are limited per person and never per address (owner
-	// decision 2026-11-29): two in the chain by the account their body names, two by
-	// their handlers.
+	// The credential routes are limited per person and never per address (owner
+	// decision 2026-11-29): sign-in in the chain by the account its body names,
+	// refresh by its handler.
 	accounts := accountRateLimits(config.Defaults().RateLimit)
-	if len(accounts) != 2 {
-		t.Fatalf("%d account limits, want 2 (login, request-password-reset)", len(accounts))
+	if len(accounts) != 1 {
+		t.Fatalf("%d account limits, want 1 (login)", len(accounts))
 	}
 	personLimited := append([]string{}, tokenLimitedRoutes...)
 	for key := range accounts {
@@ -65,8 +65,8 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 			t.Errorf("credential route %s has a per-address limit", key)
 		}
 	}
-	if len(personLimited) != 4 {
-		t.Fatalf("%d person-limited routes, want 4", len(personLimited))
+	if len(personLimited) != 2 {
+		t.Fatalf("%d person-limited routes, want 2", len(personLimited))
 	}
 }
 

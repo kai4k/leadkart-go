@@ -5,11 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -89,47 +87,6 @@ func TestChangePassword_RejectedChangeRevokesNothing(t *testing.T) {
 	}
 	if f, err := families.GetByID(t.Context(), id); err != nil || f.IsRevoked() {
 		t.Fatalf("a rejected change must not end the session: err %v", err)
-	}
-}
-
-// Confirming a reset ends every session of the person.
-func TestConfirmPasswordReset_RevokesEveryFamilyOfThePerson(t *testing.T) {
-	t.Parallel()
-	addr, _ := email.New("alice@example.test")
-	p := newPersonWithPassword(t, "current-pw")
-	repo := newResettableRepo(t, p)
-	families := refreshtokentest.NewFakeRepository()
-	a := seedActiveFamily(t, families, p.ID())
-	b := seedActiveFamily(t, families, p.ID())
-
-	if err := command.NewRequestPasswordResetHandler(repo, func() time.Time { return testNow }).
-		Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
-		t.Fatalf("Request: %v", err)
-	}
-	h := command.NewConfirmPasswordResetHandler(repo, families, membershiptest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: repo.emailRequestedToken(t), NewPassword: "Tr0ub4dor&3-newly-strong"}); err != nil {
-		t.Fatalf("Confirm: %v", err)
-	}
-	for _, id := range []refreshtoken.FamilyID{a, b} {
-		if f, err := families.GetByID(t.Context(), id); err != nil || !f.IsRevoked() || f.RevokeReason() != "password_reset" {
-			t.Errorf("family %s: err %v reason %q; want revoked, password_reset", id, err, revokeReasonOf(f))
-		}
-	}
-}
-
-// A bad token revokes nothing.
-func TestConfirmPasswordReset_BadTokenRevokesNothing(t *testing.T) {
-	t.Parallel()
-	p := newPersonWithPassword(t, "current-pw")
-	repo := newResettableRepo(t, p)
-	families := refreshtokentest.NewFakeRepository()
-	id := seedActiveFamily(t, families, p.ID())
-	h := command.NewConfirmPasswordResetHandler(repo, families, membershiptest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: "not-a-real-token", NewPassword: "Tr0ub4dor&3-newly-strong"}); !errors.Is(err, command.ErrResetTokenInvalid) {
-		t.Fatalf("err = %v, want ErrResetTokenInvalid", err)
-	}
-	if f, err := families.GetByID(t.Context(), id); err != nil || f.IsRevoked() {
-		t.Fatalf("a bad token must not end sessions: err %v", err)
 	}
 }
 

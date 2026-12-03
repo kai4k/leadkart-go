@@ -15,6 +15,11 @@ import (
 // (see [IdempotencyCallerKeyer]).
 const authRoutePrefix = "/api/v1/auth/"
 
+// passwordResetSuffix ends an admin's password-reset route (ADR 0078,
+// /users/{userId}/password-resets and /platform/persons/{personId}/password-resets):
+// its 201 carries the temporary password, which must never be stored.
+const passwordResetSuffix = "/password-resets"
+
 // Markers the scope hash records for an X-Tenant-Id the scope middleware will
 // refuse. They are constants on purpose: every malformed value shares ONE scope,
 // which always ends in a 4xx that is never stored, so a caller cannot mint
@@ -67,6 +72,8 @@ const (
 //   - everything under /api/v1/auth/: login and refresh answers carry plaintext
 //     refresh tokens, and the stored hash of a body containing a password has no
 //     business in a table; these are credential exchanges, not commands to replay;
+//   - an admin's password reset (a path ending in /password-resets, ADR 0078): its
+//     201 carries the one-time temporary password, which must never be stored;
 //   - every anonymous request (no verifiable bearer token): there is no caller to
 //     scope to, and replaying one client's answer to another that sent the same
 //     key is exactly the cross-caller leak the scope exists to prevent.
@@ -77,7 +84,8 @@ func IdempotencyCallerKeyer(verifier Verifier) idempotency.CallerKeyer {
 		panic("authn: IdempotencyCallerKeyer verifier required")
 	}
 	return func(r *http.Request) string {
-		if strings.HasPrefix(r.URL.Path, authRoutePrefix) {
+		if strings.HasPrefix(r.URL.Path, authRoutePrefix) ||
+			strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), passwordResetSuffix) {
 			return idempotency.Ineligible
 		}
 		token := extractBearer(r.Header)

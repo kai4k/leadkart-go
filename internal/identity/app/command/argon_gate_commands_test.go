@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -47,27 +46,6 @@ func TestPasswordCommands_RefuseWithErrBusyWhenTheGateIsSaturated(t *testing.T) 
 		}
 		if p.PasswordHash().String() != before {
 			t.Fatal("the password changed although the gate refused")
-		}
-	})
-
-	t.Run("confirm password reset", func(t *testing.T) {
-		t.Parallel()
-		addr, _ := email.New("alice@example.test")
-		p := newPersonWithPassword(t, "current-pw")
-		repo := newResettableRepo(t, p)
-		if err := command.NewRequestPasswordResetHandler(repo, now).Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
-			t.Fatal(err)
-		}
-		raw := repo.emailRequestedToken(t)
-		stamp := p.SecurityStamp().String()
-		h := command.NewConfirmPasswordResetHandler(repo, refreshtokentest.NewFakeRepository(), membershiptest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, now).
-			WithArgonGate(saturatedGate(t))
-		err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: raw, NewPassword: "Tr0ub4dor&3-newly-strong"})
-		if !errors.Is(err, argon2.ErrBusy) {
-			t.Fatalf("err = %v, want ErrBusy", err)
-		}
-		if p.SecurityStamp().String() != stamp || p.PendingPasswordReset().IsZero() {
-			t.Fatal("the reset was applied although the gate refused")
 		}
 	})
 

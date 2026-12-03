@@ -36,6 +36,9 @@ const (
 	TargetPurchaseBill       = "purchase_bill"
 	TargetTeam               = "team"
 	TargetPermissionRequests = "permission_requests"
+	// TargetAccount is the member's own account page: their sign-in email and their
+	// email-change requests (ADR 0078).
+	TargetAccount = "account"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -43,7 +46,7 @@ func TargetKinds() []string {
 	return []string{
 		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
-		TargetPurchaseBill, TargetTeam, TargetPermissionRequests,
+		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount,
 	}
 }
 
@@ -76,6 +79,8 @@ var pageKinds = map[string]string{
 	"member_handover_report":         TargetTeam,
 	"member_handover_lead":           TargetLeads,
 	"member_handover_approver":       TargetPermissionRequests,
+	"email_changed":                  TargetAccount,
+	"email_change_denied":            TargetAccount,
 }
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the

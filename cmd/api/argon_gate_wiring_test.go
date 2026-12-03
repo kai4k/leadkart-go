@@ -20,11 +20,11 @@ func TestWiring_EveryPasswordHandlerRunsUnderTheArgonGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	passwordHandlers := map[string]bool{
-		"NewLoginHandler":                false,
-		"NewChangePasswordHandler":       false,
-		"NewConfirmPasswordResetHandler": false,
-		"NewRegisterTenantHandler":       false,
-		"NewCreateUserHandler":           false,
+		"NewLoginHandler":              false,
+		"NewChangePasswordHandler":     false,
+		"NewAdminResetPasswordHandler": false,
+		"NewRegisterTenantHandler":     false,
+		"NewCreateUserHandler":         false,
 	}
 	built := map[string]int{} // constructor calls seen
 	gated := map[string]int{} // constructor calls whose result is passed through WithArgonGate(argonGate)

@@ -99,8 +99,8 @@ type PublicChainConfig struct {
 	AccountKeyer      AccountKeyer
 
 	// PersonLimitedRoutes are further exact "METHOD /path" routes whose handler limits
-	// them per person (POST /auth/refresh per session, POST /auth/reset-password per
-	// person, both named by the token the request carries). Like the account routes, no
+	// them per person (POST /auth/refresh per session, named by the token the request
+	// carries). Like the account routes, no
 	// per-address limiter counts them, and they may have no RouteRateLimits entry.
 	PersonLimitedRoutes []string
 

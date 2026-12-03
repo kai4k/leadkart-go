@@ -1102,33 +1102,20 @@ func TestE2E_ChangePassword_RejectsWrongCurrent(t *testing.T) {
 	}
 }
 
-// TestE2E_ResetPassword_BadTokenRejected — submitting reset-password
-// with an invalid token → 400 reset_token_invalid. Anonymous endpoint.
-func TestE2E_ResetPassword_BadTokenRejected(t *testing.T) {
+// TestE2E_EmailLinkRoutesAreGone — ADR 0078: no emailed-link flow is served any
+// more (a forgotten password is an admin reset, an email change an approved
+// request); the four routes are unknown.
+func TestE2E_EmailLinkRoutesAreGone(t *testing.T) {
 	f := newE2EFixture(t)
-	resp := f.postJSON(t, "/api/v1/auth/reset-password", ports.ResetPasswordRequest{
-		Token:       "totally-bogus-token-not-issued-by-us",
-		NewPassword: "Tr0ub4dor&3-newly-strong",
-	})
-	if resp.status != http.StatusBadRequest {
-		t.Fatalf("status: got %d, want 400; body=%s", resp.status, resp.body)
-	}
-	er := decodeError(t, resp.body)
-	if er.Error != ports.ErrCodeResetTokenInvalid {
-		t.Errorf("error code: got %q, want %q", er.Error, ports.ErrCodeResetTokenInvalid)
-	}
-}
-
-// TestE2E_RequestPasswordReset_SilentSuccess — unknown email → 204
-// (Auth0/Okta canon: never disclose account existence). Same wire
-// shape as known-email path.
-func TestE2E_RequestPasswordReset_SilentSuccess(t *testing.T) {
-	f := newE2EFixture(t)
-	resp := f.postJSON(t, "/api/v1/auth/request-password-reset",
-		ports.RequestPasswordResetRequest{
-			Email: fmt.Sprintf("never-registered-%s@nowhere.test", ids.NewV7().String()),
-		})
-	if resp.status != http.StatusNoContent {
-		t.Errorf("status: got %d, want 204 silent success; body=%s", resp.status, resp.body)
+	for _, path := range []string{
+		"/api/v1/auth/request-password-reset",
+		"/api/v1/auth/reset-password",
+		"/api/v1/auth/request-email-change",
+		"/api/v1/auth/confirm-email-change",
+	} {
+		resp := f.postJSON(t, path, map[string]string{"email": "someone@nowhere.test", "token": "x", "new_password": "x", "new_email": "x@nowhere.test"})
+		if resp.status != http.StatusNotFound {
+			t.Errorf("POST %s: status %d, want 404; body=%s", path, resp.status, resp.body)
+		}
 	}
 }

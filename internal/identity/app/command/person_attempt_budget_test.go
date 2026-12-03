@@ -3,14 +3,8 @@ package command_test
 import (
 	"errors"
 	"testing"
-	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 // Refresh meets no per-address limit (owner decision 2026-11-29): its budget is the
@@ -61,41 +55,5 @@ func TestRefresh_AnUnknownTokenSpendsNoBudget(t *testing.T) {
 	}
 	if len(budget.keys) != 0 {
 		t.Fatalf("budget consulted for an unknown token: %v", budget.keys)
-	}
-}
-
-// Reset-password meets no per-address limit either: a live reset token names the
-// person, whose budget it spends before any password work. A token that names no live
-// reset spends nothing.
-func TestConfirmPasswordReset_PerPersonAttemptBudget(t *testing.T) {
-	t.Parallel()
-	addr, _ := email.New("alice@example.test")
-	p := newPersonWithPassword(t, "current-pw")
-	repo := newResettableRepo(t, p)
-	if err := command.NewRequestPasswordResetHandler(repo, func() time.Time { return testNow }).
-		Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
-		t.Fatal(err)
-	}
-	raw := repo.emailRequestedToken(t)
-	budget := &spyAttempts{left: 0}
-	h := command.NewConfirmPasswordResetHandler(repo, refreshtokentest.NewFakeRepository(), membershiptest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow }).
-		WithAttemptLimiter(budget)
-
-	if err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: "no-such-token", NewPassword: "Tr0ub4dor&3-newly-strong"}); !errors.Is(err, command.ErrResetTokenInvalid) {
-		t.Fatalf("unknown token: %v", err)
-	}
-	if len(budget.keys) != 0 {
-		t.Fatalf("budget consulted for a token that names no live reset: %v", budget.keys)
-	}
-	err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: raw, NewPassword: "Tr0ub4dor&3-newly-strong"})
-	var tooMany *command.TooManyAttemptsError
-	if !errors.As(err, &tooMany) {
-		t.Fatalf("over the budget: %v, want TooManyAttemptsError", err)
-	}
-	if len(budget.keys) != 1 || budget.keys[0] != p.ID().String() {
-		t.Fatalf("budget keyed by %v, want the person id", budget.keys)
-	}
-	if p.PendingPasswordReset().IsZero() {
-		t.Fatal("a refused confirmation consumed the reset")
 	}
 }

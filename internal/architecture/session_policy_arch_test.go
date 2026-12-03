@@ -52,16 +52,13 @@ import (
 )
 
 // anonymousAPIRoutes is the PINNED set of /api/v1 routes that never pass through
-// the stamp check (no bearer token): credential exchange and the emailed-token
-// flows. They are the only routes a must_change_password token is not judged on,
-// because they do not look at a token at all.
+// the stamp check (no bearer token): credential exchange. They are the only
+// routes a must_change_password token is not judged on, because they do not look
+// at a token at all.
 var anonymousAPIRoutes = []string{
-	"POST /api/v1/auth/confirm-email-change",
 	"POST /api/v1/auth/login",
 	"POST /api/v1/auth/logout",
 	"POST /api/v1/auth/refresh",
-	"POST /api/v1/auth/request-password-reset",
-	"POST /api/v1/auth/reset-password",
 }
 
 // tokenFake serves one claims set for the bearer "tok".
@@ -220,7 +217,10 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
-	"POST /api/v1/auth/request-email-change",
+	"POST /api/v1/email-change-requests",
+	"POST /api/v1/email-change-requests/{requestId}/approve",
+	"POST /api/v1/email-change-requests/{requestId}/cancel",
+	"POST /api/v1/email-change-requests/{requestId}/deny",
 	"POST /api/v1/orders/approvals/{approvalId}/approve",
 	"POST /api/v1/orders/approvals/{approvalId}/cancel",
 	"POST /api/v1/orders/approvals/{approvalId}/reject",
@@ -233,7 +233,9 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"POST /api/v1/tenants",
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
+	"POST /api/v1/users/{userId}/password-resets",
 	"PUT /api/v1/auth/me/preferences",
+	"PUT /api/v1/users/{userId}/email",
 }
 
 // impersonationOpenSelfService are the routes with no permission gate that an
@@ -241,10 +243,14 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 // front-end renders the session from them) and the two permission-request reads
 // (read-only, empty for the synthetic member), and the Home summary (read-only; its
 // widgets are gated by the session's own permissions, its approvals are absent for a
-// session). Every OTHER route that acts on "the caller" without a permission gate
-// must be on the refusal list.
+// session), and the two email-change-request reads (ADR 0078; read-only: the
+// synthetic member has no requests and the credential policy refuses a session, so
+// the approver queue is empty). Every OTHER route that acts on "the caller"
+// without a permission gate must be on the refusal list.
 var impersonationOpenSelfService = []string{
 	"GET /api/v1/auth/me/capabilities",
+	"GET /api/v1/email-change-requests",
+	"GET /api/v1/email-change-requests/{requestId}",
 	"GET /api/v1/home/summary",
 	"GET /api/v1/permission-requests",
 	"GET /api/v1/permission-requests/{requestId}",

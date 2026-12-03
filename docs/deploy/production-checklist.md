@@ -26,8 +26,6 @@ address (the edge is the first hop; item 7's `ADDRESS_HEADER` / `XFF_DEPTH` must
 | What | Browser request (web origin) | Go call the BFF makes |
 |---|---|---|
 | Sign-in | `POST /signin` | `POST /api/v1/auth/login` |
-| Forgot password (the reset request) | `POST /forgot-password` | `POST /api/v1/auth/request-password-reset` |
-| Reset password | `POST /reset-password?token=…` | `POST /api/v1/auth/reset-password` |
 | First sign-in password change | `POST /must-change-password` | `POST /api/v1/auth/change-password` |
 | Change password (signed in) | `POST /settings/account/security?/changePassword` | `POST /api/v1/auth/change-password` |
 | Refresh | **any** request (page or `/api/*`) that carries an `lk_refresh` cookie and no live access cookie: `hooks.server.ts` refreshes before the request runs, the proxy once more on a Go 401. Anyone can set any `lk_refresh` value, so a refresh flood rides arbitrary paths. | `POST /api/v1/auth/refresh` |
@@ -38,14 +36,14 @@ needs: 40 reps behind one address signing in in the same minute must pass untouc
 - [ ] **R1 sign-in rate.** `POST /signin`: at most 60 requests a minute per source (an
   IPv4 address, an IPv6 `/64`); above that a managed bot challenge (not a block); above
   300 a minute, block for 10 minutes.
-- [ ] **R2 reset rate.** `POST /forgot-password` and `POST /reset-password`: at most 10 a
-  minute per source; above that the challenge.
+- **R2 (retired, ADR 0078).** There is no anonymous password-reset surface any more: an
+  admin resets a forgotten password from inside the app. Nothing to configure.
 - [ ] **R3 password-change rate.** `POST /must-change-password` and
   `POST /settings/account/security`: at most 20 a minute per source; above that the
   challenge.
-- [ ] **R4 IPv6 networks.** R1 to R3 also per IPv6 `/48`, at 10 times the per-source
+- [ ] **R4 IPv6 networks.** R1 and R3 also per IPv6 `/48`, at 10 times the per-source
   number (one `/48` is 65,536 `/64`s).
-- [ ] **R5 burst challenge.** A source sending more than 20 of the R1 to R3 requests in 10
+- [ ] **R5 burst challenge.** A source sending more than 20 of the R1 and R3 requests in 10
   seconds gets the challenge on those paths for 10 minutes.
 - [ ] **R6 general request rate** (the refresh flood, which has no path of its own): at
   most 600 requests a minute per source across the whole web origin; above that the
@@ -57,6 +55,23 @@ needs: 40 reps behind one address signing in in the same minute must pass untouc
   challenged.
 - [ ] **Alerts wired:** the `leadkart.identity.argon2.*` rows and the edge's
   challenge and block rates (see "Alerts to configure").
+
+## No email is sent (ADR 0078)
+
+LeadKart sends no email: there is no mail provider to configure and no outbound mail to
+allow. A member who forgot their password asks their company admin, who resets it in the
+app (`POST /users/{userId}/password-resets`: a temporary password shown once, a forced
+change at the next sign-in, every session ended); a company owner, a super-admin member or
+a person in more than one company asks LeadKart staff (`platform.users.manage`). A sign-in
+email changes by an admin's edit or an approved request; the member is told in their inbox.
+
+- [ ] **Support knows the path.** LeadKart staff who hold `platform.users.manage` know how to
+  reset an owner's password and decide the email-change requests in the platform queue
+  (`GET /platform/email-change-requests`), and confirm who is asking before they do (the
+  temporary password is read out of band; never send it by email or chat in clear).
+- [ ] **The admin reset limit** (`LEADKART_RATE_LIMIT__ADMIN_PASSWORD_RESET__PER_MINUTE`,
+  default 0.2, and `__BURST`, default 5) is per ACTING person; raise it only for a company
+  that onboards many members at once.
 
 ## Before the deploy
 
@@ -73,7 +88,8 @@ needs: 40 reps behind one address signing in in the same minute must pass untouc
 
    *May the OLD api keep running while `migrate` runs?* For migrations 20261120000004,
    `...05` and `...06` yes: they only add a table and columns with defaults
-   (`persons.password_reset_failed_attempts integer NOT NULL DEFAULT 0`,
+   (`persons.password_reset_failed_attempts integer NOT NULL DEFAULT 0`, dropped again by
+   `20261203020001` with the emailed reset,
    `refresh_tokens.grace_replays smallint NOT NULL DEFAULT 0`,
    `refresh_tokens.consumed_client_binding text NULL`), which the old statements never
    name, so old inserts and updates keep working (read from the SQL; not run against an
@@ -108,7 +124,7 @@ needs: 40 reps behind one address signing in in the same minute must pass untouc
 5. **The worker is deployed and healthy.** It is part of `compose.prod.yml`
    (`worker`, image `WORKER_IMAGE` = `ghcr.io/<org>/leadkart-go-worker:<tag>`, health
    check `/worker -healthcheck`). Without it: no outbox row is delivered (stamp-cache
-   and family-revocation backstops, cascades, audit, email, **the tenant-suspension
+   and family-revocation backstops, cascades, audit, inbox notifications, **the tenant-suspension
    revocation of live sessions**) and the phantom failed-login table is never purged.
    Its admin listener (`/alive`, probed by the health check) is
    **`LEADKART_LISTEN__WORKER_ADMIN`** (default `:9091`; the compose file and the
@@ -232,7 +248,8 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 - **Someone who holds a CONSUMED refresh token can force a sign-out.** Presenting a consumed token revokes the whole family (reuse detection): a stolen old token can end the owner's session. That is the price of detecting theft.
 - **Residual timing differences between login branches** (a right password is distinguishable by design; one branch writes an extra row) are below database jitter next to the Argon2 time (ADR 0068 D12).
 - **Sign-in has no per-address bound in the app (owner decision 2026-11-29).** One host sending sign-ins for made-up emails can fill the password pool (about 300 checks a second per api instance; every sign-in answers 503 once about 600 are queued) until the edge rules of L1 stop it; password spraying (one password against many accounts) is bounded only by that pool, the per-person lockout (10 tries, 15 minutes) and the breached-password block (ADR 0068 D11 addendum 2).
-- **Anyone can hold up one person's reset email or lock their sign-in.** The reset request's bucket is the person's alone (5 a minute): someone spending 5 a minute from anywhere keeps it empty, so the person's own "send link" answers 429 (they still get at most one email a minute from the attacker's requests). Ten wrong passwords lock any known account for 15 minutes, as before. Known and unknown emails answer the same.
+- **Anyone can lock one person's sign-in.** Ten wrong passwords lock any known account for 15 minutes. Known and unknown emails answer the same.
+- **No self-service recovery (ADR 0078).** No email is sent, so a member who forgot their password waits for their admin, and an owner waits for LeadKart support. The temporary password is shown once to the admin, who hands it over out of band: whoever reads it can sign in once, and must change it at once.
 - **Impersonation sessions live in one process's memory.** A restart of the api ends every session; with more than one api instance a session is only known to the instance that created it (ADR 0045).
 
 ## Alerts to configure
@@ -240,7 +257,7 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 | Signal | Meaning | Alert when |
 |---|---|---|
 | `leadkart.http.trusted_proxy_header_unusable` (counter) | a trusted proxy sent no usable `X-Forwarded-For`: its users share a bucket | rate > 0 for 5 minutes |
-| `leadkart.http.account_limit_capped` (counter; `http.request.method`, `http.route`) | the per-person map of sign-in or the reset request is full, so new people pass on unmetered by that tier (only the account lockout and the Argon2 gate count them); a key-flooding attack is likely. The api also logs a WARN naming the route at most once a minute | rate > 0 for 5 minutes |
+| `leadkart.http.account_limit_capped` (counter; `http.request.method`, `http.route`) | the per-person map of sign-in is full, so new people pass on unmetered by that tier (only the account lockout and the Argon2 gate count them); a key-flooding attack is likely. The api also logs a WARN naming the route at most once a minute | rate > 0 for 5 minutes |
 | `leadkart.outbox.oldest_unacked_age_seconds` (gauge) | age of the oldest outbox row the worker has not acknowledged | above 300 for 5 minutes (a dead or wedged worker; the api also logs a WARN at boot) |
 | `leadkart.identity.login_phantom_failures.rows` (gauge) | rows in the phantom failed-login table | still growing for 30 minutes, or above 100,000 (the purge job is not running) |
 | River job failures (`river_job` with state `discarded`, or the worker's job error log) | background jobs failing, `identity.login_phantom_purge` included | any discarded job |
@@ -263,4 +280,4 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 | `LEADKART_REFRESH__SLIDING_TTL` | 24h: the IDLE timeout (a session unused for this long ends, 401 `session_expired`; a rotation renews it, never past `ABSOLUTE_TTL`). The owner's ruling of 2026-11-21 (it was 2h) | above `GRACE_WINDOW`, below `ABSOLUTE_TTL` |
 | `GOMEMLIMIT` | 900MiB (compose) | Go runtime setting |
 
-**Customers behind one NAT address (an office, a carrier-grade NAT).** The four credential routes are limited PER PERSON, never per address (owner decision 2026-11-29, ADR 0068 D11 addendum 2): login 6 per minute, burst 12 per person; the reset request 5 per minute per person; reset-password 10 per minute per person; refresh 30 per minute, burst 20 per session (keyed by the session's person); and the global per-address limiter skips them. The password-work gate counts nothing per address either (same owner rule): it is one process-wide pool (`MAX_CONCURRENT` 16, 4 kept for signed-in work, so 12 for sign-in) plus at most 1 running check per person (`MAX_PER_PERSON`). Forty people behind one address signing in at the same instant share the 12 slots and finish in about four rounds of 30 to 50 ms, inside the 2 s queue timeout (`TestE2E_Login_FortyAtOnceFromOneAddress`); a shift start of several hundred within one second would queue past it and see `503 service_busy` + `Retry-After`: raise `MAX_CONCURRENT` (with the container memory and `GOMEMLIMIT`) or `QUEUE_TIMEOUT` for that, or add replicas. **The edge is the only volumetric bound on these requests, and a blocking launch gate:** see "Launch gate" (L1) at the top, with the BFF paths it must cover (never Go's `/api/v1/auth/*`, which no browser reaches); ADR 0068 D11 addendum 2 records the accepted password-spraying risk and its numbers.
+**Customers behind one NAT address (an office, a carrier-grade NAT).** The two anonymous credential routes are limited PER PERSON, never per address (owner decision 2026-11-29, ADR 0068 D11 addendum 2): login 6 per minute, burst 12 per person; refresh 30 per minute, burst 20 per session (keyed by the session's person); and the global per-address limiter skips them. The password-work gate counts nothing per address either (same owner rule): it is one process-wide pool (`MAX_CONCURRENT` 16, 4 kept for signed-in work, so 12 for sign-in) plus at most 1 running check per person (`MAX_PER_PERSON`). Forty people behind one address signing in at the same instant share the 12 slots and finish in about four rounds of 30 to 50 ms, inside the 2 s queue timeout (`TestE2E_Login_FortyAtOnceFromOneAddress`); a shift start of several hundred within one second would queue past it and see `503 service_busy` + `Retry-After`: raise `MAX_CONCURRENT` (with the container memory and `GOMEMLIMIT`) or `QUEUE_TIMEOUT` for that, or add replicas. **The edge is the only volumetric bound on these requests, and a blocking launch gate:** see "Launch gate" (L1) at the top, with the BFF paths it must cover (never Go's `/api/v1/auth/*`, which no browser reaches); ADR 0068 D11 addendum 2 records the accepted password-spraying risk and its numbers.

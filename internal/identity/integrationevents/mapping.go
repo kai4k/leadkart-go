@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -180,68 +181,23 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
-	case person.PasswordResetRequestedEvent:
-		return PersonPasswordResetRequestedV1{
+	case person.PasswordResetByAdminEvent:
+		return PersonPasswordResetByAdminV1{
 			PersonID:      mustParseUUID(e.PersonID.String()),
-			ExpiresAtUTC:  e.ExpiresAt.UTC(),
+			ResetBy:       mustParseUUID(e.By.String()),
 			OccurredAtUTC: e.At.UTC(),
-		}, nil
-
-	case person.PasswordResetEmailRequestedEvent:
-		return PersonPasswordResetEmailRequestedV1{
-			PersonID:       mustParseUUID(e.PersonID.String()),
-			Email:          e.Email.String(),
-			PlaintextToken: e.PlaintextToken,
-			ExpiresAtUTC:   e.ExpiresAt.UTC(),
-			RecipientName:  e.RecipientName,
-			OccurredAtUTC:  e.At.UTC(),
-		}, nil
-
-	case person.PasswordResetConfirmedEvent:
-		return PersonPasswordResetConfirmedV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			OccurredAtUTC: e.At.UTC(),
-		}, nil
-
-	case person.PasswordResetCancelledEvent:
-		return PersonPasswordResetCancelledV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			Reason:        e.Reason,
-			OccurredAtUTC: e.At.UTC(),
-		}, nil
-
-	case person.EmailChangeRequestedEvent:
-		return PersonEmailChangeRequestedV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			NewEmail:      e.NewEmail.String(),
-			ExpiresAtUTC:  e.ExpiresAt.UTC(),
-			OccurredAtUTC: e.At.UTC(),
-		}, nil
-
-	case person.EmailChangeConfirmationRequestedEvent:
-		return PersonEmailChangeConfirmationRequestedV1{
-			PersonID:       mustParseUUID(e.PersonID.String()),
-			NewEmail:       e.NewEmail.String(),
-			OldEmail:       e.OldEmail.String(),
-			PlaintextToken: e.PlaintextToken,
-			ExpiresAtUTC:   e.ExpiresAt.UTC(),
-			RecipientName:  e.RecipientName,
-			OccurredAtUTC:  e.At.UTC(),
 		}, nil
 
 	case person.EmailChangedEvent:
 		return PersonEmailChangedV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			OldEmail:      e.OldEmail.String(),
-			NewEmail:      e.NewEmail.String(),
-			OccurredAtUTC: e.At.UTC(),
-		}, nil
-
-	case person.EmailChangeCancelledEvent:
-		return PersonEmailChangeCancelledV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			Reason:        e.Reason,
-			OccurredAtUTC: e.At.UTC(),
+			PersonID:           mustParseUUID(e.PersonID.String()),
+			OldEmail:           e.OldEmail.String(),
+			NewEmail:           e.NewEmail.String(),
+			ChangedBy:          mustParseUUID(e.By.String()),
+			RequestID:          e.RequestID,
+			NotifyTenantID:     e.NotifyTenantID,
+			NotifyMembershipID: e.NotifyMembershipID,
+			OccurredAtUTC:      e.At.UTC(),
 		}, nil
 
 	case person.AccountLockedEvent:
@@ -496,6 +452,55 @@ func FromDomainEvent(d any) (Event, error) {
 		}
 		return out, nil
 
+	// ----- Email-change requests (ADR 0078) ----------------------------
+
+	case emailchange.RequestedEvent:
+		return EmailChangeRequestedV1{
+			RequestID:             mustParseUUID(e.RequestID.String()),
+			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
+			RequesterMembershipID: mustParseUUID(e.RequesterMembershipID.String()),
+			PersonID:              mustParseUUID(e.PersonID.String()),
+			Approver:              string(e.Approver),
+			OccurredAtUTC:         e.At.UTC(),
+		}, nil
+
+	case emailchange.ApprovedEvent:
+		byM, byP := deciderUUIDs(e.DecidedBy)
+		return EmailChangeRequestApprovedV1{
+			RequestID:           mustParseUUID(e.RequestID.String()),
+			TenantIDClaim:       mustParseUUID(e.TenantID.String()),
+			PersonID:            mustParseUUID(e.PersonID.String()),
+			DecidedByMembership: byM,
+			DecidedByPerson:     byP,
+			OccurredAtUTC:       e.At.UTC(),
+		}, nil
+
+	case emailchange.DeniedEvent:
+		byM, byP := deciderUUIDs(e.DecidedBy)
+		return EmailChangeRequestDeniedV1{
+			RequestID:             mustParseUUID(e.RequestID.String()),
+			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
+			RequesterMembershipID: mustParseUUID(e.RequesterMembershipID.String()),
+			PersonID:              mustParseUUID(e.PersonID.String()),
+			DecidedByMembership:   byM,
+			DecidedByPerson:       byP,
+			Reason:                e.Reason,
+			OccurredAtUTC:         e.At.UTC(),
+		}, nil
+
+	case emailchange.CancelledEvent:
+		out := EmailChangeRequestCancelledV1{
+			RequestID:     mustParseUUID(e.RequestID.String()),
+			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			PersonID:      mustParseUUID(e.PersonID.String()),
+			Cause:         string(e.Cause),
+			OccurredAtUTC: e.At.UTC(),
+		}
+		if !e.By.IsZero() {
+			out.CancelledBy = mustParseUUID(e.By.String())
+		}
+		return out, nil
+
 	// ----- Role hierarchy edges (ADR 0058 — Wave 9.4) ----------------
 
 	case rolehierarchy.EstablishedEvent:
@@ -583,6 +588,17 @@ func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
 // mustParseUUID panics on a malformed UUID. Domain IDs are minted via
 // ids.NewV7 (RFC 9562); a parse failure means the aggregate used a
 // non-canonical ID path — fail-fast per coding-standards.md.
+// deciderUUIDs is a request decider as the wire's two optional ids (one is set).
+func deciderUUIDs(d emailchange.Decider) (byMembership, byPerson uuid.UUID) {
+	if !d.Membership.IsZero() {
+		byMembership = mustParseUUID(d.Membership.String())
+	}
+	if !d.Person.IsZero() {
+		byPerson = mustParseUUID(d.Person.String())
+	}
+	return byMembership, byPerson
+}
+
 func mustParseUUID(s string) uuid.UUID {
 	u, err := uuid.Parse(s)
 	if err != nil {

@@ -277,6 +277,26 @@ type IdentityAuthRouting struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+// ADR 0078. A member's request to change their sign-in email, and its decision. Never deleted.
+type IdentityEmailChangeRequest struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	PersonID              pgtype.UUID
+	CurrentEmail          string
+	NewEmail              string
+	Reason                string
+	Approver              string
+	State                 string
+	DecidedByMembershipID pgtype.UUID
+	DecidedByOperatorID   pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
+	DecisionReason        *string
+	CancelCause           *string
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
 // Failed-login counter for addresses with no usable account. key = HMAC-SHA-256(server key, canonical email): never an email. Same atomic statement shape as identity.persons lockout. Purged by identity.login_phantom_purge. ADR 0068 D12.
 type IdentityLoginPhantomFailure struct {
 	Key          []byte
@@ -362,22 +382,17 @@ type IdentityPermissionRequest struct {
 
 // Person aggregate. Global identity (Auth0/Entra ID pattern). NOT tenant-scoped.
 type IdentityPerson struct {
-	ID                          pgtype.UUID
-	Email                       string
-	FirstName                   string
-	LastName                    string
-	PasswordHash                string
-	SecurityStamp               pgtype.UUID
-	IsActive                    bool
-	CreatedAt                   pgtype.Timestamptz
-	IsGloballySuspended         bool
-	GlobalSuspensionReason      string
-	GloballySuspendedAt         pgtype.Timestamptz
-	PasswordResetTokenHash      *string
-	PasswordResetExpiresAt      pgtype.Timestamptz
-	PendingEmailChangeNewEmail  *string
-	PendingEmailChangeTokenHash *string
-	PendingEmailChangeExpiresAt pgtype.Timestamptz
+	ID                     pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
+	PasswordHash           string
+	SecurityStamp          pgtype.UUID
+	IsActive               bool
+	CreatedAt              pgtype.Timestamptz
+	IsGloballySuspended    bool
+	GlobalSuspensionReason string
+	GloballySuspendedAt    pgtype.Timestamptz
 	// Audit chain — Person of the user who created this row globally. NULL = system-bootstrapped (SuperAdmin, first-admin via RegisterTenant). Allows cross-tenant lookup of "who originally onboarded this user."
 	CreatedByPersonID pgtype.UUID
 	// BRD line 241 — true when admin/operator provisioned the credential; cleared on self-change/self-reset. Login still succeeds (frontend redirects); strict middleware enforcement is a v0.3 follow-up.
@@ -388,10 +403,6 @@ type IdentityPerson struct {
 	LockedUntil pgtype.Timestamptz
 	// Timestamp of the most recent failed login; drives the sliding-window counter reset. NULL when failed_login_count = 0.
 	LastFailedLoginAt pgtype.Timestamptz
-	// Refused presentations of the pending password-reset token (policy / breach list); the token is invalidated at command.PasswordResetMaxAttempts. 0 when no reset is pending.
-	PasswordResetFailedAttempts int32
-	// When the pending password reset was requested (its email sent); a repeat inside person.PasswordResetResendInterval sends nothing. NULL when no reset is pending.
-	PasswordResetRequestedAt pgtype.Timestamptz
 	// The refresh-token family of the person's one signed-in device (one device at a time); an access token of any other family is refused with session_replaced. NULL until the first sign-in.
 	CurrentSessionID pgtype.UUID
 }

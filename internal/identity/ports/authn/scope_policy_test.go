@@ -85,7 +85,6 @@ func TestTenantScopePolicy_IgnoredRoutes(t *testing.T) {
 		{"GET", "/api/v1/auth/me/capabilities"},
 		{"GET", "/api/v1/auth/sessions"},
 		{"POST", "/api/v1/auth/change-password"},
-		{"POST", "/api/v1/auth/request-email-change"},
 		{"GET", "/api/v1/auth/me/activity"},
 		{"GET", "/api/v1/platform/stats"},
 		{"GET", "/api/v1/platform/tenants"},

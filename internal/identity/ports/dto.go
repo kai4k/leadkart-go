@@ -78,38 +78,6 @@ type LogoutRequest struct {
 	Reason       string `json:"reason,omitzero"`
 }
 
-// ----- Password reset --------------------------------------------------------
-
-// RequestPasswordResetRequest — POST /api/v1/auth/request-password-reset.
-//
-// Anonymous. Always 204 regardless of email registration (Auth0/Okta) —
-// defeats enumeration.
-type RequestPasswordResetRequest struct {
-	Email string `json:"email"`
-}
-
-// ResetPasswordRequest — POST /api/v1/auth/reset-password. Anonymous;
-// carries the emailed token + the new password.
-type ResetPasswordRequest struct {
-	Token       string `json:"token"`
-	NewPassword string `json:"new_password"`
-}
-
-// ----- Email change ---------------------------------------------------------
-
-// RequestEmailChangeRequest — POST /api/v1/auth/request-email-change.
-// Authenticated; PersonID from JWT Subject, confirmation link emailed to
-// the new address.
-type RequestEmailChangeRequest struct {
-	NewEmail string `json:"new_email"`
-}
-
-// ConfirmEmailChangeRequest — POST /api/v1/auth/confirm-email-change.
-// Anonymous — the emailed token IS the proof, no session needed.
-type ConfirmEmailChangeRequest struct {
-	Token string `json:"token"`
-}
-
 // ----- ChangePassword --------------------------------------------------------
 
 // ChangePasswordRequest — POST /api/v1/auth/change-password.
@@ -909,6 +877,61 @@ type PermissionRequestDto struct {
 	// whether the caller may approve the request as asked. Every listed request
 	// may be denied; approve succeeds iff can_approve is true.
 	CanApprove *bool `json:"can_approve,omitzero" optional:"true"`
+}
+
+// ----- Admin-managed sign-in (ADR 0078) ----------------------------------------
+
+// CreateEmailChangeRequestRequest — POST /email-change-requests: the caller's own request.
+type CreateEmailChangeRequestRequest struct {
+	NewEmail string `json:"new_email"`
+	Reason   string `json:"reason"`
+}
+
+// DenyEmailChangeRequestRequest — POST .../deny: the reason the requester is told.
+type DenyEmailChangeRequestRequest struct {
+	DecisionReason string `json:"decision_reason"`
+}
+
+// ChangeUserEmailRequest — PUT /users/{userId}/email and /platform/persons/{personId}/email.
+type ChangeUserEmailRequest struct {
+	Email string `json:"email"`
+}
+
+// TemporaryPasswordResponse — the 201 of a password reset: shown once, never stored in
+// clear, never logged. The person must replace it at the next sign-in.
+type TemporaryPasswordResponse struct {
+	TemporaryPassword  string `json:"temporary_password"`
+	MustChangePassword bool   `json:"must_change_password"`
+}
+
+// EmailChangeRequestDto — one email-change request. approver is company or platform (who
+// decides); state pending, approved, denied or cancelled; cancel_cause withdrawn,
+// superseded, requester_left or email_changed. A decision names the company decider
+// (decided_by_membership_id) or says LeadKart staff decided (decided_by_staff).
+type EmailChangeRequestDto struct {
+	ID                    string    `json:"id"`
+	TenantID              string    `json:"tenant_id"`
+	RequesterMembershipID string    `json:"requester_membership_id"`
+	PersonID              string    `json:"person_id"`
+	CurrentEmail          string    `json:"current_email"`
+	NewEmail              string    `json:"new_email"`
+	Reason                string    `json:"reason"`
+	Approver              string    `json:"approver"`
+	State                 string    `json:"state"`
+	DecidedByMembershipID string    `json:"decided_by_membership_id,omitzero"`
+	DecidedByStaff        bool      `json:"decided_by_staff"`
+	DecidedAt             time.Time `json:"decided_at,omitzero"`
+	DecisionReason        string    `json:"decision_reason,omitzero"`
+	CancelCause           string    `json:"cancel_cause,omitzero"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
+}
+
+// ListEmailChangeRequestsResponse — paginated list (ADR 0038).
+type ListEmailChangeRequestsResponse struct {
+	Requests   []EmailChangeRequestDto `json:"requests"`
+	HasMore    bool                    `json:"has_more"`
+	NextCursor string                  `json:"next_cursor,omitzero"`
 }
 
 // ListPermissionRequestsResponse — paginated GET response. requests

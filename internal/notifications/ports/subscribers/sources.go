@@ -28,6 +28,8 @@ const (
 	SourceHandoverReport        = "member_handover_report"
 	SourceHandoverReceiverLeads = sourceHandoverReceiver + "leads"
 	SourceHandoverReceiverTasks = sourceHandoverReceiver + "tasks"
+	SourceEmailChanged          = "email_changed"
+	SourceEmailChangeDenied     = "email_change_denied"
 )
 
 // SourceTypes is every source type the subscribers write.
@@ -37,5 +39,6 @@ func SourceTypes() []string {
 		SourceInvoiceDueSoon, SourceInvoiceOverdue, SourceChequeBounced, SourceBatchExpiryTier, SourceBatchExpired,
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
+		SourceEmailChanged, SourceEmailChangeDenied,
 	}
 }

@@ -81,7 +81,16 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 	// Self-service routes act on the caller: refused.
 	f.requireImpersonationRefused(t, "change password", http.MethodPost, "/api/v1/auth/change-password", tok,
 		map[string]string{"current_password": tenantA.Password, "new_password": "Hijacked-Pass-2026!x"})
-	f.requireImpersonationRefused(t, "change email", http.MethodPost, "/api/v1/auth/request-email-change", tok, map[string]string{"new_email": "hijack@e2e.test"})
+	f.requireImpersonationRefused(t, "request an email change", http.MethodPost, "/api/v1/email-change-requests", tok,
+		ports.CreateEmailChangeRequestRequest{NewEmail: "hijack@e2e.test", Reason: "reach e2e"})
+	f.requireImpersonationRefused(t, "cancel an email change", http.MethodPost, "/api/v1/email-change-requests/"+someID+"/cancel", tok, map[string]string{})
+	f.requireImpersonationRefused(t, "approve an email change", http.MethodPost, "/api/v1/email-change-requests/"+someID+"/approve", tok, map[string]string{})
+	f.requireImpersonationRefused(t, "deny an email change", http.MethodPost, "/api/v1/email-change-requests/"+someID+"/deny", tok,
+		ports.DenyEmailChangeRequestRequest{DecisionReason: "reach e2e deny"})
+	// Credential administration acts on another person's global sign-in: refused too.
+	f.requireImpersonationRefused(t, "edit a member's email", http.MethodPut, "/api/v1/users/"+someID+"/email", tok,
+		ports.ChangeUserEmailRequest{Email: "hijack2@e2e.test"})
+	f.requireImpersonationRefused(t, "reset a member's password", http.MethodPost, "/api/v1/users/"+someID+"/password-resets", tok, map[string]string{})
 	f.requireImpersonationRefused(t, "list sessions", http.MethodGet, "/api/v1/auth/sessions", tok, nil)
 	f.requireImpersonationRefused(t, "revoke a session", http.MethodDelete, "/api/v1/auth/sessions/"+someID, tok, nil)
 	f.requireImpersonationRefused(t, "revoke all sessions", http.MethodDelete, "/api/v1/auth/sessions", tok, nil)

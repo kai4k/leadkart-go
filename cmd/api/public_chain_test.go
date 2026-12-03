@@ -41,19 +41,15 @@ func chainClaims(tenant, person string) *jwt.Claims {
 // it never matters inside a test, so the number of requests a route admits is
 // exactly its configured burst.
 //
-// The two routes that name an account (Login, PasswordResetRequest) are limited per
-// person; every request below that carries the same body is one person. Refresh and
-// PasswordReset are limited per session / person by their handlers, so the chain does
-// not count them at all.
+// The route that names an account (Login) is limited per person; every request below
+// that carries the same body is one person. Refresh is limited per session by its
+// handler, so the chain does not count it at all.
 func distinctBursts() config.RateLimitConfig {
 	slow := func(burst int) config.RouteLimit { return config.RouteLimit{PerMinute: 0.0001, Burst: burst} }
 	return config.RateLimitConfig{
-		Login:                slow(2),
-		Refresh:              slow(3),
-		PasswordResetRequest: slow(4),
-		PasswordReset:        slow(5),
-		EmailChangeConfirm:   slow(6),
-		TenantRegistration:   slow(7),
+		Login:              slow(2),
+		Refresh:            slow(3),
+		TenantRegistration: slow(7),
 	}
 }
 
@@ -123,8 +119,7 @@ func (c builtChain) send(t *testing.T, method, path, remote, xff, bearer, comman
 func TestPublicChain_EachAddressLimitedRouteAdmitsExactlyItsOwnBurst(t *testing.T) {
 	t.Parallel()
 	want := map[string]int{
-		"/api/v1/auth/confirm-email-change": 6,
-		"/api/v1/tenants":                   7,
+		"/api/v1/tenants": 7,
 	}
 	for path, burst := range want {
 		t.Run(path, func(t *testing.T) {
@@ -147,25 +142,21 @@ func TestPublicChain_EachAddressLimitedRouteAdmitsExactlyItsOwnBurst(t *testing.
 	}
 }
 
-// Owner decision 2026-11-29: no per-address limit counts the four credential routes,
-// the global anonymous one included. Under the production limits, 200 people behind one
-// office address each sign in and ask for a reset, and 200 refreshes and reset
-// confirmations pass the chain (their handlers limit them per session / person).
+// Owner decision 2026-11-29: no per-address limit counts the credential routes, the
+// global anonymous one included. Under the production limits, 200 people behind one
+// office address each sign in, and 200 refreshes pass the chain (the handler limits
+// them per session).
 func TestPublicChain_TheCredentialRoutesMeetNoAddressLimit(t *testing.T) {
 	t.Parallel()
 	c := newChainFrom(t, chainConfig("none"), nil)
 	const office = "203.0.113.5:4000"
 	for i := range 200 {
 		rep := loginAs("rep" + strconv.Itoa(i) + "@example.com")
-		for _, path := range []string{"/api/v1/auth/login", "/api/v1/auth/request-password-reset"} {
-			if w := c.send(t, http.MethodPost, path, office, "", "", "", rep); w.Code != http.StatusOK {
-				t.Fatalf("rep %d on %s = %d, want it through to the handler", i, path, w.Code)
-			}
+		if w := c.send(t, http.MethodPost, "/api/v1/auth/login", office, "", "", "", rep); w.Code != http.StatusOK {
+			t.Fatalf("rep %d signing in = %d, want it through to the handler", i, w.Code)
 		}
-		for _, path := range []string{"/api/v1/auth/refresh", "/api/v1/auth/reset-password"} {
-			if w := c.do(t, http.MethodPost, path, office, "", "", ""); w.Code != http.StatusOK {
-				t.Fatalf("request %d on %s = %d, want it through to the handler", i, path, w.Code)
-			}
+		if w := c.do(t, http.MethodPost, "/api/v1/auth/refresh", office, "", "", ""); w.Code != http.StatusOK {
+			t.Fatalf("refresh %d = %d, want it through to the handler", i, w.Code)
 		}
 	}
 	// The global anonymous limiter still holds every other anonymous route.
@@ -181,44 +172,12 @@ func TestPublicChain_TheCredentialRoutesMeetNoAddressLimit(t *testing.T) {
 	}
 }
 
-// Web contract A-4: when the reset request is refused for being sent too often, the 429
-// carries Retry-After in whole seconds (the resend pause the check-your-email screen
-// counts down), under the production limits. The 204 of an accepted request stays empty.
-func TestPublicChain_ResetRequestOverTheLimitAdvertisesTheResendPause(t *testing.T) {
-	t.Parallel()
-	const path = "/api/v1/auth/request-password-reset"
-	cfg := chainConfig("none")
-	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), chainVerifier{}, time.Now)
-	if err != nil {
-		t.Fatalf("buildPublicChain: %v", err)
-	}
-	accepted := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	c := builtChain{handler: mw(accepted), runs: &atomic.Int32{}}
-
-	burst := cfg.RateLimit.PasswordResetRequest.Burst
-	for i := 1; i <= burst; i++ {
-		w := c.do(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "")
-		if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
-			t.Fatalf("request %d = %d with %d body bytes, want an empty 204", i, w.Code, w.Body.Len())
-		}
-	}
-	w := c.do(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "")
-	if w.Code != http.StatusTooManyRequests {
-		t.Fatalf("request %d = %d, want 429", burst+1, w.Code)
-	}
-	secs, err := strconv.Atoi(w.Header().Get("Retry-After"))
-	// 5 a minute refills one slot every 12 s: the pause is at most that, rounded up.
-	if err != nil || secs < 1 || secs > 12 {
-		t.Fatalf("Retry-After = %q, want a whole number of seconds in [1, 12]", w.Header().Get("Retry-After"))
-	}
-}
-
 // Behind a trusted BFF, two users are two buckets (the forwarded client), and a
 // user cannot reach another's bucket by writing a hop to the left.
 func TestPublicChain_TheTrustedProxyListIsWired(t *testing.T) {
 	t.Parallel()
-	const route = "/api/v1/auth/confirm-email-change" // per address, burst 6
-	const burst = 6
+	const route = "/api/v1/tenants" // per address, burst 7
+	const burst = 7
 	c := newChain(t, "10.0.0.0/8", nil)
 	for i := range burst {
 		if w := c.do(t, http.MethodPost, route, "10.0.0.5:4000", "198.51.100.1", "", ""); w.Code != http.StatusOK {
@@ -251,10 +210,10 @@ func TestPublicChain_TheTrustedProxyListIsWired(t *testing.T) {
 func TestPublicChain_ATrustedPeerWithoutAHeaderIsKeyedByThePeer(t *testing.T) {
 	t.Parallel()
 	c := newChain(t, "10.0.0.0/8", nil)
-	for range 6 {
-		c.do(t, http.MethodPost, "/api/v1/auth/confirm-email-change", "10.0.0.5:4000", "", "", "")
+	for range 7 {
+		c.do(t, http.MethodPost, "/api/v1/tenants", "10.0.0.5:4000", "", "", "")
 	}
-	if w := c.do(t, http.MethodPost, "/api/v1/auth/confirm-email-change", "10.0.0.5:4000", "", "", ""); w.Code != http.StatusTooManyRequests {
+	if w := c.do(t, http.MethodPost, "/api/v1/tenants", "10.0.0.5:4000", "", "", ""); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("= %d, want 429 on the shared peer bucket", w.Code)
 	}
 }
@@ -315,12 +274,12 @@ func loginAs(addr string) string {
 	return `{"email":` + strconv.Quote(addr) + `,"password":"Wrong-Password-1!"}`
 }
 
-// Owner decision 2026-11-29: sign-in and the reset request are limited per person, from
-// every address together. Colleagues behind one office address each have their own
-// bucket; one person's tries from many addresses share one.
+// Owner decision 2026-11-29: sign-in is limited per person, from every address
+// together. Colleagues behind one office address each have their own bucket; one
+// person's tries from many addresses share one.
 func TestPublicChain_AccountRoutesCountEachPersonFromEveryAddress(t *testing.T) {
 	t.Parallel()
-	for path, burst := range map[string]int{"/api/v1/auth/login": 2, "/api/v1/auth/request-password-reset": 4} {
+	for path, burst := range map[string]int{"/api/v1/auth/login": 2} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			c := newChain(t, "10.0.0.0/8", nil)

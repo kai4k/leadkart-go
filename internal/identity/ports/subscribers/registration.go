@@ -50,11 +50,6 @@ const (
 
 	// SIEM subscriber.
 	HandlerReuseDetectedSIEM = "identity.subscribers.ReuseDetectedSIEM"
-
-	// Email-dispatch subscribers (ADR 0057 — must-succeed; Watermill
-	// retries on transient gateway failure).
-	HandlerSendPasswordResetEmail      = "identity.subscribers.SendPasswordResetEmail"
-	HandlerSendEmailChangeConfirmation = "identity.subscribers.SendEmailChangeConfirmation"
 )
 
 // Handlers builds every Identity in-module cqrs event handler. The
@@ -70,13 +65,10 @@ const (
 //
 // stampCache feeds the [InvalidateSecurityStampCache] handlers; families
 // feeds [RevokeFamiliesOnSecurityChange]; both depend on domain
-// interfaces (Cheney "accept interfaces, return structs"). emailSender
-// may be nil — tests that don't exercise the email path skip those two
-// handlers to avoid wiring a Recorder.
+// interfaces (Cheney "accept interfaces, return structs").
 func Handlers(
 	families refreshtoken.Repository,
 	stampCache SecurityStampInvalidator,
-	emailSender *EmailSender,
 	log *slog.Logger,
 	now func() time.Time,
 ) []cqrs.EventHandler {
@@ -87,7 +79,7 @@ func Handlers(
 	revoke := NewRevokeFamiliesOnSecurityChange(families, log, now)
 	siem := NewReuseDetectedSIEM(log)
 
-	handlers := []cqrs.EventHandler{
+	return []cqrs.EventHandler{
 		// Cache-evict (opportunistic). Replay-safe: it only drops a cached stamp, so
 		// delivering it late costs one reload and can never leave a wrong value behind.
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInvalidateCacheOnPasswordChanged, invalidate.HandlePasswordChanged)),
@@ -112,15 +104,6 @@ func Handlers(
 		// SIEM.
 		cqrs.NewEventHandler(HandlerReuseDetectedSIEM, siem.Handle),
 	}
-
-	// Email-dispatch (ADR 0057). Skipped when emailSender is nil.
-	if emailSender != nil {
-		handlers = append(handlers,
-			cqrs.NewEventHandler(HandlerSendPasswordResetEmail, emailSender.HandlePasswordResetEmail),
-			cqrs.NewEventHandler(HandlerSendEmailChangeConfirmation, emailSender.HandleEmailChangeConfirmation),
-		)
-	}
-	return handlers
 }
 
 // integrationevents import retained for the package's event types used in

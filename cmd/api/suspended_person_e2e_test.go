@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -47,12 +46,11 @@ func (f e2eFixture) familyCount(t *testing.T, personID string) int {
 	return n
 }
 
-func TestE2E_SuspendedPerson_CannotLogInRefreshOrReset_AndLiftRestores(t *testing.T) {
-	f := newE2EFixture(t) // no stamp/revocation cascade: the paths must refuse by themselves; the clock is pinned, so the seeded reset token is live
+func TestE2E_SuspendedPerson_CannotLogInOrRefresh_AndLiftRestores(t *testing.T) {
+	f := newE2EFixture(t) // no stamp/revocation cascade: the paths must refuse by themselves
 	owner := f.registerAndLogin(t, "suspme")
 	m := f.createMember(t, owner, "banned")
 	pair := f.loginPair(t, m.email, m.password) // a session that exists BEFORE the suspension
-	resetToken := f.seedResetToken(t, m.personID)
 	before := f.familyCount(t, m.personID)
 
 	f.suspend(t, m.personID)
@@ -74,20 +72,6 @@ func TestE2E_SuspendedPerson_CannotLogInRefreshOrReset_AndLiftRestores(t *testin
 	// Refresh with the token of the session that existed before: 401.
 	if r := f.postJSON(t, "/api/v1/auth/refresh", ports.RefreshRequest{RefreshToken: pair.RefreshToken}); r.status != http.StatusUnauthorized {
 		t.Fatalf("suspended refresh: %d %s, want 401", r.status, r.body)
-	}
-
-	// Reset request: the same 204 as an unknown address.
-	susp := f.postJSON(t, "/api/v1/auth/request-password-reset", ports.RequestPasswordResetRequest{Email: m.email})
-	unknown := f.postJSON(t, "/api/v1/auth/request-password-reset", ports.RequestPasswordResetRequest{Email: "nobody-" + ids.NewV7().String()[24:] + "@e2e.test"})
-	if susp.status != http.StatusNoContent || surfaceOf(susp) != surfaceOf(unknown) {
-		t.Fatalf("suspended reset request %+v, unknown %+v", surfaceOf(susp), surfaceOf(unknown))
-	}
-
-	// Reset confirm with a token minted before the suspension: refused, and the
-	// password is unchanged (proved below by signing in with it after the lift).
-	r = f.postJSON(t, "/api/v1/auth/reset-password", ports.ResetPasswordRequest{Token: resetToken, NewPassword: "Reset-Pass-2026!suspended"})
-	if r.status != http.StatusBadRequest || decodeError(t, r.body).Error != ports.ErrCodeResetTokenInvalid {
-		t.Fatalf("suspended reset confirm: %d %s, want 400 reset_token_invalid", r.status, r.body)
 	}
 
 	// Lifting restores sign-in with the ORIGINAL password.

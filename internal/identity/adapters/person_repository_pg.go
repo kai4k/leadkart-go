@@ -343,40 +343,6 @@ func (r *PersonRepository) GetByEmail(ctx context.Context, e email.Address) (*pe
 	return rowToPerson(row)
 }
 
-// GetByPasswordResetTokenHash satisfies [person.Repository]. Hash-only
-// lookup for the confirm-password-reset flow.
-func (r *PersonRepository) GetByPasswordResetTokenHash(ctx context.Context, hash person.PasswordResetTokenHash) (*person.Person, error) {
-	if hash.IsZero() {
-		return nil, person.ErrNotFound
-	}
-	hashStr := hash.String()
-	row, err := r.q.GetPersonByPasswordResetTokenHash(ctx, &hashStr)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, person.ErrNotFound
-		}
-		return nil, fmt.Errorf("person repo: get by password_reset_token_hash: %w", err)
-	}
-	return rowToPerson(row)
-}
-
-// GetByEmailChangeTokenHash satisfies [person.Repository]. Hash-only
-// lookup for the confirm-email-change flow.
-func (r *PersonRepository) GetByEmailChangeTokenHash(ctx context.Context, hash person.EmailChangeTokenHash) (*person.Person, error) {
-	if hash.IsZero() {
-		return nil, person.ErrNotFound
-	}
-	hashStr := hash.String()
-	row, err := r.q.GetPersonByEmailChangeTokenHash(ctx, &hashStr)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, person.ErrNotFound
-		}
-		return nil, fmt.Errorf("person repo: get by email_change_token_hash: %w", err)
-	}
-	return rowToPerson(row)
-}
-
 // ----- Helpers ---------------------------------------------------------------
 
 // loadPerson reads the person without locking it (read paths).
@@ -437,8 +403,6 @@ func insertPersonRow(ctx context.Context, q *db.Queries, p *person.Person) error
 		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
 		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
 	}
-	applyPendingResetTo(&params, p.PendingPasswordReset())
-	applyPendingEmailChangeTo(&params, p.PendingEmailChange())
 	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
 		return err
 	}
@@ -449,53 +413,6 @@ func insertPersonRow(ctx context.Context, q *db.Queries, p *person.Person) error
 		return fmt.Errorf("person repo: insert: %w", err)
 	}
 	return nil
-}
-
-// applyPendingResetTo and applyPendingEmailChangeTo project the Person's
-// pending sub-states onto the params struct. Zero values map to NULL;
-// shared by Insert + Update params so projection rules stay in one place.
-func applyPendingResetTo(p *db.InsertPersonParams, pr person.PendingPasswordReset) {
-	if pr.IsZero() {
-		return
-	}
-	hash := pr.Hash().String()
-	p.PasswordResetTokenHash = &hash
-	p.PasswordResetExpiresAt = pgconv.PgTimestamp(pr.ExpiresAt())
-	p.PasswordResetRequestedAt = pgconv.PgTimestamp(pr.RequestedAt())
-	p.PasswordResetFailedAttempts = int32(pr.FailedAttempts()) //nolint:gosec // bounded by command.PasswordResetMaxAttempts (=5)
-}
-
-func applyPendingEmailChangeTo(p *db.InsertPersonParams, ec person.PendingEmailChange) {
-	if ec.IsZero() {
-		return
-	}
-	hash := ec.Hash().String()
-	newEmail := ec.NewEmail().String()
-	p.PendingEmailChangeNewEmail = &newEmail
-	p.PendingEmailChangeTokenHash = &hash
-	p.PendingEmailChangeExpiresAt = pgconv.PgTimestamp(ec.ExpiresAt())
-}
-
-func applyPendingResetToUpdate(p *db.UpdatePersonParams, pr person.PendingPasswordReset) {
-	if pr.IsZero() {
-		return
-	}
-	hash := pr.Hash().String()
-	p.PasswordResetTokenHash = &hash
-	p.PasswordResetExpiresAt = pgconv.PgTimestamp(pr.ExpiresAt())
-	p.PasswordResetRequestedAt = pgconv.PgTimestamp(pr.RequestedAt())
-	p.PasswordResetFailedAttempts = int32(pr.FailedAttempts()) //nolint:gosec // bounded by command.PasswordResetMaxAttempts (=5)
-}
-
-func applyPendingEmailChangeToUpdate(p *db.UpdatePersonParams, ec person.PendingEmailChange) {
-	if ec.IsZero() {
-		return
-	}
-	hash := ec.Hash().String()
-	newEmail := ec.NewEmail().String()
-	p.PendingEmailChangeNewEmail = &newEmail
-	p.PendingEmailChangeTokenHash = &hash
-	p.PendingEmailChangeExpiresAt = pgconv.PgTimestamp(ec.ExpiresAt())
 }
 
 func persistPerson(ctx context.Context, q *db.Queries, p *person.Person) error {
@@ -523,12 +440,15 @@ func persistPerson(ctx context.Context, q *db.Queries, p *person.Person) error {
 		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
 		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
 	}
-	applyPendingResetToUpdate(&params, p.PendingPasswordReset())
-	applyPendingEmailChangeToUpdate(&params, p.PendingEmailChange())
 	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
 		return err
 	}
 	if err := q.UpdatePerson(ctx, params); err != nil {
+		// The only unique key a person write can collide on is the email (an
+		// email change racing another person's sign-up or change).
+		if isUniqueViolation(err) {
+			return person.ErrEmailTaken
+		}
 		return fmt.Errorf("person repo: update: %w", err)
 	}
 	return nil
@@ -585,29 +505,6 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 		LastFailedLoginAt:      pgconv.TimeFromPg(row.LastFailedLoginAt),
 		CurrentSession:         sessionFromPg(row.CurrentSessionID),
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
-	}
-	if row.PasswordResetTokenHash != nil {
-		resetHash, herr := person.NewPasswordResetTokenHash(*row.PasswordResetTokenHash)
-		if herr != nil {
-			return nil, fmt.Errorf("person repo: hydrate password_reset_token_hash: %w", herr)
-		}
-		snap.PasswordResetTokenHash = resetHash
-		snap.PasswordResetExpiresAt = pgconv.TimeFromPg(row.PasswordResetExpiresAt)
-		snap.PasswordResetRequestedAt = pgconv.TimeFromPg(row.PasswordResetRequestedAt)
-		snap.PasswordResetFailedAttempts = int(row.PasswordResetFailedAttempts)
-	}
-	if row.PendingEmailChangeTokenHash != nil && row.PendingEmailChangeNewEmail != nil {
-		newAddr, eerr := email.New(*row.PendingEmailChangeNewEmail)
-		if eerr != nil {
-			return nil, fmt.Errorf("person repo: hydrate pending_email_change_new_email: %w", eerr)
-		}
-		ecHash, herr := person.NewEmailChangeTokenHash(*row.PendingEmailChangeTokenHash)
-		if herr != nil {
-			return nil, fmt.Errorf("person repo: hydrate pending_email_change_token_hash: %w", herr)
-		}
-		snap.PendingEmailChangeNewEmail = newAddr
-		snap.PendingEmailChangeHash = ecHash
-		snap.PendingEmailChangeExpiresAt = pgconv.TimeFromPg(row.PendingEmailChangeExpiresAt)
 	}
 	return person.UnmarshalFromDB(snap), nil
 }

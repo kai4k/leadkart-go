@@ -9,13 +9,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 // signedIn stores a person whose current session is current.
@@ -156,11 +153,6 @@ func TestPresentedTokens_LongerThanAnyMintedOneAreUnknownAndNeverLookedUp(t *tes
 	rig.families.getByHashErr = errBoom
 	if _, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: long}); !errors.Is(err, command.ErrRefreshRejected) {
 		t.Fatalf("refresh: %v, want ErrRefreshRejected without a lookup", err)
-	}
-	persons := &failingPersonsRepo{FakeRepository: persontest.NewFakeRepository(), failGetByTokenHash: true}
-	reset := command.NewConfirmPasswordResetHandler(persons, refreshtokentest.NewFakeRepository(), membershiptest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
-	if err := reset.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: long, NewPassword: "Tulip-Fog-2026"}); !errors.Is(err, command.ErrResetTokenInvalid) {
-		t.Fatalf("reset: %v, want ErrResetTokenInvalid without a lookup", err)
 	}
 }
 

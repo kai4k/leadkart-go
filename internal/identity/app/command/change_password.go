@@ -236,13 +236,7 @@ func applyPasswordChange(p *person.Person, verified, newHash person.PasswordHash
 	if p.PasswordHash() != verified {
 		return ErrIncorrectCurrentPassword
 	}
-	if err := p.ChangePassword(newHash, now); err != nil {
-		return err
-	}
-	// A pending password reset is invalidated by the direct change: no point letting
-	// an emailed token unlock a password the user just rotated. CancelPasswordReset
-	// is idempotent (no-op when none is pending).
-	return p.CancelPasswordReset("password-changed-directly", now)
+	return p.ChangePassword(newHash, now)
 }
 
 // verifyPassword is the one place the handler checks the current password.

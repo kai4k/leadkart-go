@@ -28,18 +28,14 @@ type Application struct {
 // use case. New use cases extend this struct, never reach into a
 // shared service abstraction.
 type Commands struct {
-	RegisterTenant       command.RegisterTenantHandler
-	Login                command.LoginHandler
-	Refresh              command.RefreshHandler
-	Logout               command.LogoutHandler
-	SavePreferences      command.SavePreferencesHandler
-	ChangePassword       command.ChangePasswordHandler
-	RevokeSession        command.RevokeSessionHandler
-	RevokeAllSessions    command.RevokeAllSessionsHandler
-	RequestPasswordReset command.RequestPasswordResetHandler
-	ConfirmPasswordReset command.ConfirmPasswordResetHandler
-	RequestEmailChange   command.RequestEmailChangeHandler
-	ConfirmEmailChange   command.ConfirmEmailChangeHandler
+	RegisterTenant    command.RegisterTenantHandler
+	Login             command.LoginHandler
+	Refresh           command.RefreshHandler
+	Logout            command.LogoutHandler
+	SavePreferences   command.SavePreferencesHandler
+	ChangePassword    command.ChangePasswordHandler
+	RevokeSession     command.RevokeSessionHandler
+	RevokeAllSessions command.RevokeAllSessionsHandler
 
 	// Tenant management.
 	UpdateTenantProfile            command.UpdateTenantProfileHandler
@@ -92,6 +88,13 @@ type Commands struct {
 	// that share the authority facts loader, so they live with the commands).
 	AuthorizePermissionRequestView  command.AuthorizePermissionRequestViewHandler
 	ListDecidablePermissionRequests command.ListDecidablePermissionRequestsHandler
+
+	// Admin-managed sign-in (ADR 0078): an admin's password reset and email edit
+	// (company and staff), and the email-change request workflow (its reads share
+	// the authority facts loader, so they live with the commands).
+	AdminResetPassword  command.AdminResetPasswordHandler
+	ChangeUserEmail     command.ChangeUserEmailHandler
+	EmailChangeRequests command.EmailChangeRequests
 }
 
 // Queries aggregates all Identity query handlers. Read-side only — no

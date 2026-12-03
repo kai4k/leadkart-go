@@ -125,7 +125,7 @@ func TestIdempotencyCallerKeyer_AuthRoutesAreIneligibleEvenWhenSignedIn(t *testi
 	k := authn.IdempotencyCallerKeyer(tokenVerifier{"a1": scopeClaims(scopeTenantA, scopePerson1)})
 	for _, path := range []string{
 		"/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout", "/api/v1/auth/change-password",
-		"/api/v1/auth/reset-password", "/api/v1/auth/request-password-reset", "/api/v1/auth/sessions/abc/revoke",
+		"/api/v1/auth/sessions/abc/revoke",
 	} {
 		if got := scopeOf(t, k, "POST", path, "a1", "127.0.0.1:1", ""); got != idempotency.Ineligible {
 			t.Errorf("%s: scope %q, want Ineligible", path, got)
@@ -133,6 +133,25 @@ func TestIdempotencyCallerKeyer_AuthRoutesAreIneligibleEvenWhenSignedIn(t *testi
 	}
 	if got := scopeOf(t, k, "POST", "/api/v1/authors", "a1", "127.0.0.1:1", ""); got == idempotency.Ineligible {
 		t.Error("a path that merely starts with /api/v1/auth must not be excluded")
+	}
+}
+
+// An admin's password reset answers the temporary password in its body (ADR 0078): a
+// stored 2xx would keep it in clear in the idempotency table, so the route never stores.
+func TestIdempotencyCallerKeyer_PasswordResetsAreIneligible(t *testing.T) {
+	t.Parallel()
+	k := authn.IdempotencyCallerKeyer(tokenVerifier{"a1": scopeClaims(scopeTenantA, scopePerson1)})
+	for _, path := range []string{
+		"/api/v1/users/0190f1e2-0000-7000-8000-000000000001/password-resets",
+		"/api/v1/platform/persons/0190f1e2-0000-7000-8000-000000000002/password-resets",
+		"/api/v1/users/0190f1e2-0000-7000-8000-000000000001/password-resets/",
+	} {
+		if got := scopeOf(t, k, "POST", path, "a1", "127.0.0.1:1", ""); got != idempotency.Ineligible {
+			t.Errorf("%s: scope %q, want Ineligible", path, got)
+		}
+	}
+	if got := scopeOf(t, k, "PUT", "/api/v1/users/0190f1e2-0000-7000-8000-000000000001/email", "a1", "127.0.0.1:1", ""); got == idempotency.Ineligible {
+		t.Error("the email edit answers no secret: it stays eligible")
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -67,35 +66,5 @@ func TestE2E_Login_LockedAccountAnswersTheSameForTheCorrectPassword(t *testing.T
 	resp := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: real.Email, Password: real.Password, DeviceLabel: "enum"})
 	if resp.status != http.StatusLocked || resp.header.Get("Retry-After") == "" {
 		t.Fatalf("locked account with the correct password: %d (Retry-After %q), want 423", resp.status, resp.header.Get("Retry-After"))
-	}
-}
-
-// Known and unknown address give the same answer on request-password-reset, and
-// neither leaves the server before the response floor (a lower bound only:
-// timers never fire early, so this cannot flake).
-func TestE2E_RequestPasswordReset_SameAnswerAndAFloorForKnownAndUnknownEmail(t *testing.T) {
-	f := newE2EFixture(t)
-	real := f.registerAndLogin(t, "resetenum")
-	ask := func(addr string) (httpResp, time.Duration) {
-		start := time.Now()
-		resp := f.postJSON(t, "/api/v1/auth/request-password-reset", ports.RequestPasswordResetRequest{Email: addr})
-		return resp, time.Since(start)
-	}
-	known, knownTook := ask(real.Email)
-	unknown, unknownTook := ask(fmt.Sprintf("never-registered-%s@nowhere.test", ids.NewV7().String()))
-	if known.status != http.StatusNoContent || unknown.status != http.StatusNoContent {
-		t.Fatalf("statuses %d / %d, want 204 / 204", known.status, unknown.status)
-	}
-	if string(known.body) != string(unknown.body) {
-		t.Fatalf("bodies differ: %q vs %q", known.body, unknown.body)
-	}
-	for _, h := range []string{"Content-Type", "Content-Length"} {
-		if known.header.Get(h) != unknown.header.Get(h) {
-			t.Errorf("header %s differs: %q vs %q", h, known.header.Get(h), unknown.header.Get(h))
-		}
-	}
-	const floor = 300 * time.Millisecond
-	if knownTook < floor || unknownTook < floor {
-		t.Fatalf("answered after %v (known) / %v (unknown), want at least the %v floor on both", knownTook, unknownTook, floor)
 	}
 }

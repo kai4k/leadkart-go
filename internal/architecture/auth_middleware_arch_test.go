@@ -16,23 +16,20 @@ import (
 )
 
 // publicRoutesAllowList enumerates routes that legitimately ship with NO auth
-// gate at all: the endpoints that pre-date the JWT exchange (login /
-// password-reset) or serve non-product surface (docs, openapi). Asserted
+// gate at all: the endpoints that pre-date the JWT exchange (login, refresh,
+// logout) or serve non-product surface (docs, openapi). Asserted
 // exactly: an unlisted route without a gate fails, a listed one that is not
 // registered (or has a gate) fails. health/alive/ready are registered by
 // internal/common/obs, outside the scanned surface.
 var publicRoutesAllowList = map[string]bool{
-	"GET /{$}":                                 true, // root redirect to docs
-	"GET /favicon.ico":                         true,
-	"GET /docs":                                true,
-	"GET /docs/":                               true,
-	"GET /openapi.yaml":                        true,
-	"POST /api/v1/auth/login":                  true,
-	"POST /api/v1/auth/refresh":                true,
-	"POST /api/v1/auth/logout":                 true,
-	"POST /api/v1/auth/request-password-reset": true,
-	"POST /api/v1/auth/reset-password":         true,
-	"POST /api/v1/auth/confirm-email-change":   true,
+	"GET /{$}":                  true, // root redirect to docs
+	"GET /favicon.ico":          true,
+	"GET /docs":                 true,
+	"GET /docs/":                true,
+	"GET /openapi.yaml":         true,
+	"POST /api/v1/auth/login":   true,
+	"POST /api/v1/auth/refresh": true,
+	"POST /api/v1/auth/logout":  true,
 }
 
 // ----------------------------------------------------------------------------
@@ -288,6 +285,9 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 		"PasswordSettings":     true, // domain VO — string is part of the type definition
 		"PasswordRequirements": true,
 		"RedisConfig":          true, // config struct sources Redis password from koanf-loaded env
+		// ADR 0078: the admin reset's one-time temporary password IS the response (201, Cache-Control:
+		// no-store, never logged or stored in clear: only its Argon2id hash is persisted).
+		"TemporaryPasswordResponse": true,
 	}
 
 	type violation struct {

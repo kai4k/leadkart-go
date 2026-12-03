@@ -41,8 +41,7 @@ import (
 //
 // Both MUST be non-nil for the auth-route block to register; pass
 // (nil, nil) ONLY in test fixtures that exercise the unauthenticated
-// surface only (probe routes / login / refresh / logout / emailed-token
-// flows).
+// surface only (probe routes / login / refresh / logout).
 //
 // Routes registered here:
 //
@@ -56,11 +55,6 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/auth/refresh", handleRefresh(log, a))
 	mux.Handle("POST /api/v1/auth/logout", handleLogout(log, a))
 
-	// Anonymous endpoints (no JWT required) — emailed-token flows.
-	mux.Handle("POST /api/v1/auth/request-password-reset", handleRequestPasswordReset(log, a))
-	mux.Handle("POST /api/v1/auth/reset-password", handleResetPassword(log, a))
-	mux.Handle("POST /api/v1/auth/confirm-email-change", handleConfirmEmailChange(log, a))
-
 	if verifier != nil && stampValidator != nil {
 		// Every authenticated route runs RequireFreshStamp — JWT signature
 		// + expiry + tenant_id binding + security_stamp freshness check.
@@ -70,7 +64,6 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// outbox-driven cascade subscriber has invalidated the cache.
 		auth := authn.RequireFreshStamp(verifier, stampValidator)
 		mux.Handle("POST /api/v1/auth/change-password", auth(handleChangePassword(log, a)))
-		mux.Handle("POST /api/v1/auth/request-email-change", auth(handleRequestEmailChange(log, a)))
 		mux.Handle("GET /api/v1/auth/sessions", auth(handleListSessions(log, a)))
 		// /me/capabilities — frontend nav/tier/button-visibility driver.
 		// JWT-resident fields only (sub-millisecond, no DB hit). Per
@@ -206,6 +199,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("POST /api/v1/users/{userId}/reports/transfer",
 			writable(usersUpdate(handleTransferReports(log, a))))
 		mux.Handle("POST /api/v1/users", writable(usersCreate(handleCreateUser(log, a))))
+		// ADR 0078: an admin's reset of a member's forgotten password (the temporary password,
+		// shown once) and edit of a member's sign-in email. The credential policy decides inside
+		// the command (same company, strictly outranks, never self, never an impersonation
+		// session); a foreign X-Tenant-Id is refused: staff use the platform routes.
+		mux.Handle("POST /api/v1/users/{userId}/password-resets",
+			authn.RejectTenantScope(usersUpdate(handleResetUserPassword(log, a))))
+		mux.Handle("PUT /api/v1/users/{userId}/email",
+			authn.RejectTenantScope(usersUpdate(handleChangeUserEmail(log, a))))
 
 		// Role management — permission-gated per ADR 0036/0068.
 		rolesView := authn.RequirePermission(verifier, stampValidator, p.Roles.View)
@@ -256,6 +257,19 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 			platform(p.Platform.UsersManage)(notSelfPerson(handleGlobalSuspendPerson(log, a))))
 		mux.Handle("POST /api/v1/platform/persons/{personId}/lift-global-suspension",
 			platform(p.Platform.UsersManage)(notSelfPerson(handleLiftPersonGlobalSuspension(log, a))))
+		// ADR 0078: LeadKart staff reset a person's password or change their sign-in email (a
+		// company owner, a super-admin member, a person in more than one company), and decide the
+		// email-change requests that are staff's.
+		mux.Handle("POST /api/v1/platform/persons/{personId}/password-resets",
+			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformResetPersonPassword(log, a))))
+		mux.Handle("PUT /api/v1/platform/persons/{personId}/email",
+			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformChangePersonEmail(log, a))))
+		mux.Handle("GET /api/v1/platform/email-change-requests",
+			platform(p.Platform.UsersManage)(handlePlatformListEmailChangeRequests(log, a)))
+		mux.Handle("POST /api/v1/platform/email-change-requests/{requestId}/approve",
+			platform(p.Platform.UsersManage)(handlePlatformDecideEmailChangeRequest(log, a, true)))
+		mux.Handle("POST /api/v1/platform/email-change-requests/{requestId}/deny",
+			platform(p.Platform.UsersManage)(handlePlatformDecideEmailChangeRequest(log, a, false)))
 
 		// Impersonation sessions per multi-tenancy.md "Impersonation".
 		// Reason captured ONCE at session creation; subsequent
@@ -317,6 +331,23 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 			authn.RejectTenantScope(auth(handleDenyPermissionRequest(log, a))))
 		mux.Handle("POST /api/v1/permission-requests/{requestId}/cancel",
 			authn.RejectTenantScope(auth(handleCancelPermissionRequest(log, a))))
+
+		// Email-change requests (ADR 0078): a member asks for their own sign-in email to change;
+		// an admin who outranks them decides (approve / deny, decided by the credential policy
+		// inside the command under the tenant lock); the requester cancels. Get / list filter
+		// through the same policy. Any member may ask; never under a foreign X-Tenant-Id.
+		mux.Handle("POST /api/v1/email-change-requests",
+			authn.RejectTenantScope(auth(handleCreateEmailChangeRequest(log, a))))
+		mux.Handle("GET /api/v1/email-change-requests",
+			authn.RejectTenantScope(auth(handleListEmailChangeRequests(log, a))))
+		mux.Handle("GET /api/v1/email-change-requests/{requestId}",
+			authn.RejectTenantScope(auth(handleGetEmailChangeRequest(log, a))))
+		mux.Handle("POST /api/v1/email-change-requests/{requestId}/approve",
+			authn.RejectTenantScope(auth(handleDecideEmailChangeRequest(log, a, true))))
+		mux.Handle("POST /api/v1/email-change-requests/{requestId}/deny",
+			authn.RejectTenantScope(auth(handleDecideEmailChangeRequest(log, a, false))))
+		mux.Handle("POST /api/v1/email-change-requests/{requestId}/cancel",
+			authn.RejectTenantScope(auth(handleCancelEmailChangeRequest(log, a))))
 
 		// Audit-log reads per ADR 0027 (outbox doubles as audit) +
 		// ADR 0038 (keyset pagination). Self-read is always allowed
@@ -868,171 +899,6 @@ func handleRevokeAllSessions(log *slog.Logger, a app.Application) http.Handler {
 		httpanswer.WriteJSON(w, http.StatusOK, RevokeAllSessionsResponse{
 			RevokedCount: out.RevokedCount,
 		})
-	})
-}
-
-// passwordResetResponseFloor is the earliest the request-password-reset answer
-// leaves the server (ADR 0068 D12): the known-account path persists a reset token
-// and the unknown-account path does not, so without a floor the response time says
-// whether the address has an account. It must exceed the p99 of the known-account
-// path (one indexed lookup plus one row update, single-digit milliseconds); 300 ms
-// leaves two orders of magnitude of headroom and is imperceptible on an emailed flow.
-const passwordResetResponseFloor = 300 * time.Millisecond
-
-// handleRequestPasswordReset applies the response floor INSIDE the handler, not at
-// the registration: the route scanner admits only authn functions as outer wrappers
-// of a registered handler, and this route is anonymous.
-func handleRequestPasswordReset(log *slog.Logger, a app.Application) http.Handler {
-	return newRequestPasswordResetHandler(log, a, httpmw.MinDuration(passwordResetResponseFloor))
-}
-
-// newRequestPasswordResetHandler is the handler over a given floor middleware, so
-// a test can inject a clock (see TestRequestPasswordReset_*).
-func newRequestPasswordResetHandler(log *slog.Logger, a app.Application, floor httpmw.Middleware) http.Handler {
-	return floor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req RequestPasswordResetRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
-			return
-		}
-		// Per Auth0/Okta canon: the EXISTENCE of the email is not
-		// disclosed. Even malformed-email failures collapse into the
-		// same 204 response so the wire shape never reveals "we
-		// rejected your input" vs "no such account".
-		addr, err := email.New(req.Email)
-		if err != nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if err := a.Commands.RequestPasswordReset.Handle(r.Context(), command.RequestPasswordResetCommand{
-			Email: addr,
-		}); err != nil {
-			log.ErrorContext(r.Context(), "request password reset failed", "err", err)
-			// Even on internal error, return 204 to avoid leaking
-			// presence info via differentiated status codes. The
-			// server-side log carries the diagnostic.
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-}
-
-func handleResetPassword(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req ResetPasswordRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
-			return
-		}
-		err := a.Commands.ConfirmPasswordReset.Handle(r.Context(), command.ConfirmPasswordResetCommand{
-			RawToken:    req.Token,
-			NewPassword: req.NewPassword,
-		})
-		switch {
-		case writePasswordPolicyError(w, "new_password", err):
-			return
-		case writePasswordWorkRefusal(w, err):
-			return
-		case errors.Is(err, command.ErrResetTokenInvalid):
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeResetTokenInvalid, "")
-			return
-		case errors.Is(err, command.ErrPasswordSameAsCurrent):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,
-				"new password must differ from current password")
-			return
-		case errors.Is(err, command.ErrNewPasswordRequired):
-			// Typed-sentinel match per Russ Cox "Working with Errors in Go 1.13".
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidPassword, err.Error())
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "reset password failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-}
-
-func handleRequestEmailChange(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, ok := authn.ClaimsFromContext(r.Context())
-		if !ok || strings.TrimSpace(c.Subject) == "" {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
-			return
-		}
-		var req RequestEmailChangeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
-			return
-		}
-		newAddr, err := email.New(req.NewEmail)
-		if err != nil {
-			writeBadField(w, ErrCodeInvalidEmail, "new_email", err)
-			return
-		}
-		err = a.Commands.RequestEmailChange.Handle(r.Context(), command.RequestEmailChangeCommand{
-			PersonID: person.ID(c.Subject),
-			NewEmail: newAddr,
-		})
-		switch {
-		case errors.Is(err, command.ErrEmailAlreadyTaken):
-			// Anti-enumeration: collapse to 204 (same shape as
-			// successful submission). A 409 here would let any
-			// authenticated user probe the email space (try every
-			// candidate, observe 204 vs 409). Auth0 / Okta /
-			// Microsoft Entra ID canon: change-email flows MUST NOT
-			// disclose target-email registration status. The
-			// confirmation step (POST /confirm-email-change) still
-			// fails on the unique-index constraint at apply time —
-			// the user just learns later, not during enumeration.
-			// The originating request is silently dropped + audit
-			// logged for SIEM forensics.
-			log.WarnContext(r.Context(), "email-change request collapsed to 204 (target already taken)",
-				"person_id", c.Subject)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		case errors.Is(err, command.ErrEmailChangeRejected):
-			// Same anti-enumeration policy: a request rejected
-			// (e.g. trying to set the same email already on the
-			// account) collapses to 204. Domain-shape errors are
-			// not user-facing here.
-			log.WarnContext(r.Context(), "email-change request collapsed to 204 (rejected)",
-				"person_id", c.Subject)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "request email change failed", "err", err)
-			// Even on internal errors, return 204 to avoid
-			// revealing failure-shape differentially. Server-side
-			// log carries the diagnostic.
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-}
-
-func handleConfirmEmailChange(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req ConfirmEmailChangeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
-			return
-		}
-		err := a.Commands.ConfirmEmailChange.Handle(r.Context(), command.ConfirmEmailChangeCommand{
-			RawToken: req.Token,
-		})
-		switch {
-		case errors.Is(err, command.ErrEmailChangeTokenInvalid):
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeEmailChangeTokenInvalid, "")
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "confirm email change failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
 	})
 }
 

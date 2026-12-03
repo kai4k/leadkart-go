@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -365,16 +364,5 @@ func TestChangePassword_DeactivatedPerson_IsRefusedLikeAWrongPassword(t *testing
 	})
 	if !errors.Is(err, command.ErrIncorrectCurrentPassword) {
 		t.Fatalf("deactivated person = %v, want ErrIncorrectCurrentPassword", err)
-	}
-}
-
-func TestRequestEmailChange_DeactivatedPerson_Rejected(t *testing.T) {
-	t.Parallel()
-	p := newPersonInactive(t, "irrelevant")
-	repo := seedPersonRepo(t, p)
-	h := command.NewRequestEmailChangeHandler(repo, func() time.Time { return testNow })
-	addr, _ := email.New("new@example.test")
-	if err := h.Handle(t.Context(), command.RequestEmailChangeCommand{PersonID: p.ID(), NewEmail: addr}); !errors.Is(err, command.ErrEmailChangeRejected) {
-		t.Fatalf("deactivated person = %v, want ErrEmailChangeRejected", err)
 	}
 }

@@ -160,24 +160,43 @@ const (
 	// UUID parse. 400 surface.
 	ErrCodeInvalidFamilyID = "invalid_family_id"
 
-	// ErrCodeResetTokenInvalid — confirm-password-reset rejection
-	// (mismatch / expired / no pending). Per security.md "Password
-	// reset" + Auth0/Okta canon: NEVER distinguish causes. 400 surface.
-	//nolint:gosec // G101: error code, not a credential
-	ErrCodeResetTokenInvalid = "reset_token_invalid"
+	// ErrCodeEmailTaken — an email change (a request, its approval or an
+	// admin's direct edit) names an address another person signs in with.
+	// 409 surface (ADR 0078: the asker is a signed-in member or an admin, and
+	// a sign-up already tells whether an address is taken).
+	ErrCodeEmailTaken = "email_taken"
 
-	// ErrCodeEmailChangeRejected — request-email-change rejected
-	// (terminal Person, same-as-current, etc.). 400 surface.
-	ErrCodeEmailChangeRejected = "email_change_rejected"
+	// ErrCodeEmailSame — the new email is the person's current one. 422 surface.
+	ErrCodeEmailSame = "email_same"
 
-	// ErrCodeEmailAlreadyTaken — request-email-change rejected because
-	// another Person already owns the new email. 409 surface.
-	ErrCodeEmailAlreadyTaken = "email_already_taken"
+	// ErrCodeEmailChangePending — the person already has a pending email-change
+	// request in another company (one pending per person; a pending request in
+	// the same company is superseded instead). 409.
+	ErrCodeEmailChangePending = "email_change_pending"
 
-	// ErrCodeEmailChangeTokenInvalid — confirm-email-change rejection.
-	// 400 surface, same enumeration-safety rule as reset.
-	//nolint:gosec // G101: error code, not a credential
-	ErrCodeEmailChangeTokenInvalid = "email_change_token_invalid"
+	// ErrCodeUserInactive — the member is not active in the company, so the
+	// company does not change their sign-in (ADR 0078). 409 surface.
+	ErrCodeUserInactive = "user_inactive"
+
+	// ErrCodeEmailChangeRequestNotFound — no such request, or the caller may
+	// not see it (never told apart). 404 surface.
+	ErrCodeEmailChangeRequestNotFound = "email_change_request_not_found"
+
+	// ErrCodeInvalidEmailChangeRequestID — path parameter `{requestId}` failed
+	// UUID parse. 400 surface.
+	ErrCodeInvalidEmailChangeRequestID = "invalid_email_change_request_id"
+
+	// ErrCodeEmailChangeRequestInvalid — a reason missing or too long. 422.
+	ErrCodeEmailChangeRequestInvalid = "email_change_request_invalid"
+
+	// ErrCodeEmailChangeRequestNotPending — the request was already approved,
+	// denied or cancelled. 409 surface.
+	ErrCodeEmailChangeRequestNotPending = "email_change_request_not_pending"
+
+	// ErrCodeNotAllowedCrossCompany — the person also belongs to another
+	// company, or is the company's owner: their sign-in credentials are global,
+	// so only LeadKart staff may change them (ADR 0078). 403 surface.
+	ErrCodeNotAllowedCrossCompany = "not_allowed_cross_company"
 
 	// ErrCodeTenantNotFound — tenant ID has no matching row. 404 surface.
 	ErrCodeTenantNotFound = "tenant_not_found"

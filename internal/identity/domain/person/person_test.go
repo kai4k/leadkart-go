@@ -252,538 +252,109 @@ func TestUpdateProfile_RejectsEmptyAndOverlong(t *testing.T) {
 	}
 }
 
-// ----- Password reset (token flow) ------------------------------------------
+// ----- ResetPasswordByAdmin (ADR 0078) ---------------------------------------
 
-const validResetHash = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" // 64 hex chars
-
-func mustResetHash(t *testing.T, raw string) person.PasswordResetTokenHash {
-	t.Helper()
-	h, err := person.NewPasswordResetTokenHash(raw)
-	if err != nil {
-		t.Fatalf("NewPasswordResetTokenHash(%q): %v", raw, err)
-	}
-	return h
-}
-
-func TestRequestPasswordReset_StoresPendingAndEmitsEvent(t *testing.T) {
+func TestResetPasswordByAdmin_ReplacesTheHashRotatesTheStampAndForcesAChange(t *testing.T) {
 	t.Parallel()
-
 	p := newPerson(t)
+	p.MarkPasswordChanged()
 	_ = p.PullEvents()
-
-	h := mustResetHash(t, validResetHash)
-	if err := p.RequestPasswordReset("plaintext", h, time.Hour, testNow); err != nil {
-		t.Fatalf("RequestPasswordReset: %v", err)
-	}
-	pending := p.PendingPasswordReset()
-	if pending.IsZero() {
-		t.Fatal("PendingPasswordReset is zero")
-	}
-	if !pending.Hash().Equal(h) {
-		t.Errorf("hash mismatch")
-	}
-	expectedExpiry := testNow.Add(time.Hour)
-	if !pending.ExpiresAt().Equal(expectedExpiry) {
-		t.Errorf("ExpiresAt = %v, want %v", pending.ExpiresAt(), expectedExpiry)
-	}
-
-	events := p.PullEvents()
-	// Per ADR 0057: TWO events fire — the AUDIT signal
-	// (PasswordResetRequestedEvent, no plaintext) AND the ACTION
-	// signal (PasswordResetEmailRequestedEvent, carries plaintext).
-	if len(events) != 2 {
-		t.Fatalf("events: %d, want 2", len(events))
-	}
-	ev, ok := events[0].(person.PasswordResetRequestedEvent)
-	if !ok {
-		t.Fatalf("event[0] = %T, want PasswordResetRequestedEvent", events[0])
-	}
-	if !ev.ExpiresAt.Equal(expectedExpiry) {
-		t.Errorf("event ExpiresAt mismatch")
-	}
-	emailEv, ok := events[1].(person.PasswordResetEmailRequestedEvent)
-	if !ok {
-		t.Fatalf("event[1] = %T, want PasswordResetEmailRequestedEvent", events[1])
-	}
-	if emailEv.PlaintextToken != "plaintext" {
-		t.Errorf("dispatch plaintext = %q, want %q", emailEv.PlaintextToken, "plaintext")
-	}
-	if !emailEv.ExpiresAt.Equal(expectedExpiry) {
-		t.Errorf("dispatch ExpiresAt mismatch")
-	}
-}
-
-func TestRequestPasswordReset_RejectsZeroHashAndZeroTTL(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	if err := p.RequestPasswordReset("plaintext", person.PasswordResetTokenHash{}, time.Hour, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("zero hash: expected ErrInvalid, got %v", err)
-	}
-	h := mustResetHash(t, validResetHash)
-	for _, ttl := range []time.Duration{0, -1 * time.Second} {
-		if err := p.RequestPasswordReset("plaintext", h, ttl, testNow); !errors.Is(err, person.ErrInvalid) {
-			t.Errorf("ttl %v: expected ErrInvalid, got %v", ttl, err)
-		}
-	}
-}
-
-func TestRequestPasswordReset_RejectedWhenSuspended(t *testing.T) {
-	t.Parallel()
-	h := mustResetHash(t, validResetHash)
-
-	pSusp := newPerson(t)
-	_ = pSusp.GloballySuspend("fraud", testNow) // arch-test:ignore-err - test fixture setup
-	if err := pSusp.RequestPasswordReset("plaintext", h, time.Hour, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("suspended: expected ErrInvalid, got %v", err)
-	}
-}
-
-func TestRequestPasswordReset_NewRequestSupersedesOld(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-
-	first := mustResetHash(t, validResetHash)
-	_ = p.RequestPasswordReset("plaintext-first", first, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-	_ = p.PullEvents()
-
-	second := mustResetHash(t, "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
-	later := testNow.Add(person.PasswordResetResendInterval)
-	if err := p.RequestPasswordReset("plaintext-second", second, 30*time.Minute, later); err != nil {
-		t.Fatalf("second request: %v", err)
-	}
-	pending := p.PendingPasswordReset()
-	if !pending.Hash().Equal(second) {
-		t.Error("second request did not supersede first")
-	}
-	expectedExpiry := later.Add(30 * time.Minute)
-	if !pending.ExpiresAt().Equal(expectedExpiry) {
-		t.Errorf("ExpiresAt = %v, want %v", pending.ExpiresAt(), expectedExpiry)
-	}
-	if !pending.RequestedAt().Equal(later) {
-		t.Errorf("RequestedAt = %v, want %v", pending.RequestedAt(), later)
-	}
-}
-
-// A person's reset email is sent at most once per PasswordResetResendInterval, however
-// many addresses ask for it (review LLR-M4: the per-(address, account) limit is the only
-// other per-victim throttle, and it fails open when its map is full). A repeat inside
-// the interval changes nothing and records no event: the first link stays valid.
-func TestRequestPasswordReset_ARepeatInsideTheResendIntervalSendsNothing(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	first := mustResetHash(t, validResetHash)
-	if err := p.RequestPasswordReset("plaintext-first", first, time.Hour, testNow); err != nil {
-		t.Fatal(err)
-	}
-	_ = p.PullEvents()
-
-	second := mustResetHash(t, "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
-	for _, at := range []time.Time{testNow, testNow.Add(person.PasswordResetResendInterval - time.Nanosecond)} {
-		if err := p.RequestPasswordReset("plaintext-second", second, time.Hour, at); !errors.Is(err, person.ErrPasswordResetTooSoon) {
-			t.Fatalf("a repeat at +%v: err = %v, want ErrPasswordResetTooSoon", at.Sub(testNow), err)
-		}
-	}
-	if pending := p.PendingPasswordReset(); !pending.Hash().Equal(first) || !pending.ExpiresAt().Equal(testNow.Add(time.Hour)) || !pending.RequestedAt().Equal(testNow) {
-		t.Fatal("a repeat inside the interval changed the pending reset")
-	}
-	if evs := p.PullEvents(); len(evs) != 0 {
-		t.Fatalf("a repeat inside the interval recorded %d events, want none (no email)", len(evs))
-	}
-	if err := p.RequestPasswordReset("plaintext-second", second, time.Hour, testNow.Add(person.PasswordResetResendInterval)); err != nil {
-		t.Fatalf("a request once the interval passed: %v", err)
-	}
-	if evs := p.PullEvents(); len(evs) != 2 {
-		t.Fatalf("%d events once the interval passed, want the audit and the email", len(evs))
-	}
-}
-
-// The interval is about the pending reset: once it is consumed, cancelled or expired a
-// new request is served at once, and a pending reset rehydrated without its request
-// instant (none recorded) does not hold one back.
-func TestRequestPasswordReset_TheResendIntervalEndsWithThePendingReset(t *testing.T) {
-	t.Parallel()
-	h := mustResetHash(t, validResetHash)
-	p := newPerson(t)
-	if err := p.RequestPasswordReset("plaintext", h, time.Hour, testNow); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.CancelPasswordReset("operator-cleared-stuck-reset", testNow); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.RequestPasswordReset("plaintext", h, time.Hour, testNow); err != nil {
-		t.Fatalf("a request after the cancellation: %v", err)
-	}
-
-	snap := person.Snapshot{
-		ID: p.ID(), Email: p.Email(), FirstName: p.FirstName(), LastName: p.LastName(),
-		PasswordHash: p.PasswordHash(), SecurityStamp: p.SecurityStamp(), IsActive: true,
-		PasswordResetTokenHash: h, PasswordResetExpiresAt: testNow.Add(time.Hour),
-	}
-	if err := person.UnmarshalFromDB(snap).RequestPasswordReset("plaintext", h, time.Hour, testNow); err != nil {
-		t.Fatalf("a pending reset with no request instant: %v", err)
-	}
-	snap.PasswordResetRequestedAt = testNow
-	rehydrated := person.UnmarshalFromDB(snap)
-	if !rehydrated.PendingPasswordReset().RequestedAt().Equal(testNow) {
-		t.Fatalf("RequestedAt did not survive rehydration: %v", rehydrated.PendingPasswordReset().RequestedAt())
-	}
-	if err := rehydrated.RequestPasswordReset("plaintext", h, time.Hour, testNow.Add(time.Second)); !errors.Is(err, person.ErrPasswordResetTooSoon) {
-		t.Fatalf("a rehydrated pending reset: err = %v, want ErrPasswordResetTooSoon", err)
-	}
-}
-
-func TestConfirmPasswordReset_AppliesNewPasswordAndRotatesStamp(t *testing.T) {
-	t.Parallel()
-
-	p := newPerson(t)
-	originalStamp := p.SecurityStamp()
-	originalHash := p.PasswordHash()
-
-	h := mustResetHash(t, validResetHash)
-	_ = p.RequestPasswordReset("plaintext", h, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-	_ = p.PullEvents()
+	stamp, admin := p.SecurityStamp(), newID(t)
 
 	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	if err := p.ConfirmPasswordReset(h, newHash, testNow); err != nil {
-		t.Fatalf("ConfirmPasswordReset: %v", err)
+	if err := p.ResetPasswordByAdmin(newHash, admin, testNow); err != nil {
+		t.Fatalf("ResetPasswordByAdmin: %v", err)
 	}
-	if p.PendingPasswordReset().Hash().IsZero() != true {
-		t.Error("pending reset not cleared after confirm")
+	if p.PasswordHash() != newHash {
+		t.Error("the temporary password's hash is not stored")
 	}
-	if p.PasswordHash().String() == originalHash.String() {
-		t.Error("PasswordHash not updated")
-	}
-	if p.SecurityStamp().Equal(originalStamp) {
+	if p.SecurityStamp().Equal(stamp) {
 		t.Error("SecurityStamp did not rotate")
 	}
-
+	if !p.MustChangePassword() {
+		t.Error("must_change_password is not set: the temporary password would stay usable")
+	}
 	events := p.PullEvents()
 	if len(events) != 2 {
-		t.Fatalf("events: %d, want 2 (Confirmed + Changed)", len(events))
+		t.Fatalf("events: %d, want the audit and the password change", len(events))
 	}
-	if _, ok := events[0].(person.PasswordResetConfirmedEvent); !ok {
-		t.Errorf("event[0] = %T, want PasswordResetConfirmedEvent", events[0])
+	audit, ok := events[0].(person.PasswordResetByAdminEvent)
+	if !ok || audit.By != admin || audit.PersonID != p.ID() {
+		t.Errorf("event[0] = %#v, want PasswordResetByAdminEvent by the admin", events[0])
 	}
 	if _, ok := events[1].(person.PasswordChangedEvent); !ok {
 		t.Errorf("event[1] = %T, want PasswordChangedEvent", events[1])
 	}
 }
 
-func TestConfirmPasswordReset_RejectsExpiredToken(t *testing.T) {
+func TestResetPasswordByAdmin_Refusals(t *testing.T) {
 	t.Parallel()
-
-	p := newPerson(t)
-	h := mustResetHash(t, validResetHash)
-	_ = p.RequestPasswordReset("plaintext", h, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-
-	// Confirm AFTER the 1h TTL window — token expired.
-	expired := testNow.Add(2 * time.Hour)
 	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	if err := p.ConfirmPasswordReset(h, newHash, expired); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("expired: expected ErrInvalid, got %v", err)
-	}
-	// Pending defensively cleared after expired confirm — second call has no pending.
-	if !p.PendingPasswordReset().IsZero() {
-		t.Error("expired pending not cleared defensively")
-	}
-}
-
-func TestConfirmPasswordReset_RejectsMismatchedHash(t *testing.T) {
-	t.Parallel()
 	p := newPerson(t)
-	stored := mustResetHash(t, validResetHash)
-	_ = p.RequestPasswordReset("plaintext", stored, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-
-	wrong := mustResetHash(t, "0000000000000000000000000000000000000000000000000000000000000000")
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	if err := p.ConfirmPasswordReset(wrong, newHash, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("wrong hash: expected ErrInvalid, got %v", err)
+	for name, try := range map[string]func() error{
+		"zero hash":   func() error { return p.ResetPasswordByAdmin(person.PasswordHash{}, newID(t), testNow) },
+		"no author":   func() error { return p.ResetPasswordByAdmin(newHash, "", testNow) },
+		"on yourself": func() error { return p.ResetPasswordByAdmin(newHash, p.ID(), testNow) },
+	} {
+		if err := try(); !errors.Is(err, person.ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
 	}
-	// Pending NOT cleared on mismatch — legitimate user retry within window must work.
-	if p.PendingPasswordReset().IsZero() {
-		t.Error("pending should remain after mismatch")
-	}
-}
-
-func TestConfirmPasswordReset_RejectsWhenNoPending(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := mustResetHash(t, validResetHash)
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	if err := p.ConfirmPasswordReset(h, newHash, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("no pending: expected ErrInvalid, got %v", err)
+	if evs := p.PullEvents(); len(evs) != 1 { // the CreatedEvent only
+		t.Errorf("a refused reset recorded events: %d", len(evs))
 	}
 }
 
-func TestCancelPasswordReset_ClearsPendingAndEmitsEvent(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := mustResetHash(t, validResetHash)
-	_ = p.RequestPasswordReset("plaintext", h, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-	_ = p.PullEvents()
+// ----- ChangeEmail (ADR 0078) -------------------------------------------------
 
-	if err := p.CancelPasswordReset("operator-cleared-stuck-reset", testNow); err != nil {
-		t.Fatalf("Cancel: %v", err)
-	}
-	if !p.PendingPasswordReset().IsZero() {
-		t.Error("pending not cleared")
-	}
-	events := p.PullEvents()
-	if len(events) != 1 {
-		t.Fatalf("events: %d", len(events))
-	}
-	ev, ok := events[0].(person.PasswordResetCancelledEvent)
-	if !ok {
-		t.Fatalf("event[0] = %T, want PasswordResetCancelledEvent", events[0])
-	}
-	if ev.Reason != "operator-cleared-stuck-reset" {
-		t.Errorf("reason = %q", ev.Reason)
-	}
-}
-
-func TestCancelPasswordReset_NoOp_WhenNoPending(t *testing.T) {
+func TestChangeEmail_ReplacesTheEmailRotatesTheStampAndRecordsHow(t *testing.T) {
 	t.Parallel()
 	p := newPerson(t)
 	_ = p.PullEvents()
-	if err := p.CancelPasswordReset("preemptive", testNow); err != nil {
-		t.Fatalf("Cancel no-op: %v", err)
-	}
-	if got := p.PullEvents(); len(got) != 0 {
-		t.Errorf("expected 0 events on no-op cancel, got %d", len(got))
-	}
-}
+	stamp, old, admin := p.SecurityStamp(), p.Email(), newID(t)
+	how := person.EmailChange{By: admin, RequestID: "req-1", NotifyTenantID: "t-1", NotifyMembershipID: "m-1"}
 
-func TestCancelPasswordReset_RequiresReason_WhenPending(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := mustResetHash(t, validResetHash)
-	_ = p.RequestPasswordReset("plaintext", h, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-	if err := p.CancelPasswordReset("", testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("expected ErrInvalid on empty reason, got %v", err)
-	}
-}
-
-// ----- Email change (token flow) --------------------------------------------
-
-const validEmailChangeHash = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef" // 64 hex chars
-
-func mustEmailChangeHash(t *testing.T, raw string) person.EmailChangeTokenHash {
-	t.Helper()
-	h, err := person.NewEmailChangeTokenHash(raw)
-	if err != nil {
-		t.Fatalf("NewEmailChangeTokenHash(%q): %v", raw, err)
-	}
-	return h
-}
-
-func TestRequestEmailChange_StoresPendingAndEmitsEvent(t *testing.T) {
-	t.Parallel()
-
-	p := newPerson(t)
-	_ = p.PullEvents()
-
-	newE := mustEmail(t, "new@b.io")
-	h := mustEmailChangeHash(t, validEmailChangeHash)
-	if err := p.RequestEmailChange(newE, "plaintext", h, time.Hour, testNow); err != nil {
-		t.Fatalf("RequestEmailChange: %v", err)
-	}
-	pending := p.PendingEmailChange()
-	if pending.IsZero() {
-		t.Fatal("PendingEmailChange is zero")
-	}
-	if pending.NewEmail().String() != "new@b.io" {
-		t.Errorf("NewEmail = %q", pending.NewEmail())
-	}
-	if !pending.Hash().Equal(h) {
-		t.Error("hash mismatch")
-	}
-	expectedExpiry := testNow.Add(time.Hour)
-	if !pending.ExpiresAt().Equal(expectedExpiry) {
-		t.Errorf("ExpiresAt mismatch")
-	}
-
-	events := p.PullEvents()
-	// Per ADR 0057: TWO events fire — audit + email-dispatch.
-	if len(events) != 2 {
-		t.Fatalf("events: %d, want 2", len(events))
-	}
-	ev, ok := events[0].(person.EmailChangeRequestedEvent)
-	if !ok {
-		t.Fatalf("event[0] = %T, want EmailChangeRequestedEvent", events[0])
-	}
-	if ev.NewEmail.String() != "new@b.io" {
-		t.Errorf("event NewEmail = %q", ev.NewEmail)
-	}
-	confirmEv, ok := events[1].(person.EmailChangeConfirmationRequestedEvent)
-	if !ok {
-		t.Fatalf("event[1] = %T, want EmailChangeConfirmationRequestedEvent", events[1])
-	}
-	if confirmEv.PlaintextToken != "plaintext" {
-		t.Errorf("dispatch plaintext = %q, want %q", confirmEv.PlaintextToken, "plaintext")
-	}
-	if confirmEv.NewEmail.String() != "new@b.io" {
-		t.Errorf("dispatch NewEmail = %q", confirmEv.NewEmail)
-	}
-}
-
-func TestRequestEmailChange_RejectsSameAddress(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := mustEmailChangeHash(t, validEmailChangeHash)
-	if err := p.RequestEmailChange(p.Email(), "plaintext", h, time.Hour, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("same email: expected ErrInvalid, got %v", err)
-	}
-}
-
-func TestRequestEmailChange_RejectsZeroAndInvalid(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := mustEmailChangeHash(t, validEmailChangeHash)
-
-	if err := p.RequestEmailChange(email.Address{}, "plaintext", h, time.Hour, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("zero email: %v", err)
-	}
-	if err := p.RequestEmailChange(mustEmail(t, "new@b.io"), "plaintext", person.EmailChangeTokenHash{}, time.Hour, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("zero hash: %v", err)
-	}
-	if err := p.RequestEmailChange(mustEmail(t, "new@b.io"), "plaintext", h, 0, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("zero ttl: %v", err)
-	}
-}
-
-func TestRequestEmailChange_NewSupersedesOld(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-
-	first := mustEmailChangeHash(t, validEmailChangeHash)
-	_ = p.RequestEmailChange(mustEmail(t, "first@b.io"), "plaintext-first", first, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-	_ = p.PullEvents()
-
-	second := mustEmailChangeHash(t, "00000000aaaaaaaa00000000aaaaaaaa00000000aaaaaaaa00000000aaaaaaaa")
-	if err := p.RequestEmailChange(mustEmail(t, "second@b.io"), "plaintext-second", second, time.Hour, testNow); err != nil {
-		t.Fatalf("second: %v", err)
-	}
-	pending := p.PendingEmailChange()
-	if pending.NewEmail().String() != "second@b.io" {
-		t.Errorf("NewEmail = %q, want second@b.io", pending.NewEmail())
-	}
-	if !pending.Hash().Equal(second) {
-		t.Error("hash not superseded")
-	}
-}
-
-func TestConfirmEmailChange_AppliesNewEmailAndRotatesStamp(t *testing.T) {
-	t.Parallel()
-
-	p := newPerson(t)
-	originalStamp := p.SecurityStamp()
-	originalEmail := p.Email()
-
-	newE := mustEmail(t, "rotated@b.io")
-	h := mustEmailChangeHash(t, validEmailChangeHash)
-	_ = p.RequestEmailChange(newE, "plaintext", h, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-	_ = p.PullEvents()
-
-	if err := p.ConfirmEmailChange(h, testNow); err != nil {
-		t.Fatalf("ConfirmEmailChange: %v", err)
+	if err := p.ChangeEmail(mustEmail(t, "rotated@b.io"), how, testNow); err != nil {
+		t.Fatalf("ChangeEmail: %v", err)
 	}
 	if p.Email().String() != "rotated@b.io" {
-		t.Errorf("Email not applied: %q", p.Email())
+		t.Errorf("Email = %q", p.Email())
 	}
-	if p.SecurityStamp().Equal(originalStamp) {
+	if p.SecurityStamp().Equal(stamp) {
 		t.Error("SecurityStamp did not rotate")
 	}
-	if !p.PendingEmailChange().IsZero() {
-		t.Error("pending not cleared")
-	}
-
 	events := p.PullEvents()
 	if len(events) != 1 {
-		t.Fatalf("events: %d", len(events))
+		t.Fatalf("events: %d, want 1", len(events))
 	}
 	ev, ok := events[0].(person.EmailChangedEvent)
 	if !ok {
 		t.Fatalf("event[0] = %T, want EmailChangedEvent", events[0])
 	}
-	if ev.OldEmail.String() != originalEmail.String() {
-		t.Errorf("OldEmail = %q, want %q", ev.OldEmail, originalEmail)
-	}
-	if ev.NewEmail.String() != "rotated@b.io" {
-		t.Errorf("NewEmail = %q", ev.NewEmail)
+	if ev.OldEmail != old || ev.NewEmail.String() != "rotated@b.io" || ev.By != admin ||
+		ev.RequestID != "req-1" || ev.NotifyTenantID != "t-1" || ev.NotifyMembershipID != "m-1" {
+		t.Errorf("event = %#v", ev)
 	}
 }
 
-func TestConfirmEmailChange_RejectsExpired(t *testing.T) {
+func TestChangeEmail_Refusals(t *testing.T) {
 	t.Parallel()
 	p := newPerson(t)
-	h := mustEmailChangeHash(t, validEmailChangeHash)
-	_ = p.RequestEmailChange(mustEmail(t, "new@b.io"), "plaintext", h, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-
-	// Confirm AFTER the 1h TTL window — token expired.
-	expired := testNow.Add(2 * time.Hour)
-	if err := p.ConfirmEmailChange(h, expired); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("expired: expected ErrInvalid, got %v", err)
+	by := person.EmailChange{By: newID(t)}
+	if err := p.ChangeEmail(p.Email(), by, testNow); !errors.Is(err, person.ErrSameEmail) {
+		t.Errorf("same email: err = %v, want ErrSameEmail", err)
 	}
-	if !p.PendingEmailChange().IsZero() {
-		t.Error("expired pending not defensively cleared")
+	if err := p.ChangeEmail(email.Address{}, by, testNow); !errors.Is(err, person.ErrInvalid) {
+		t.Errorf("zero email: err = %v, want ErrInvalid", err)
 	}
-}
-
-func TestConfirmEmailChange_RejectsMismatch(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	stored := mustEmailChangeHash(t, validEmailChangeHash)
-	_ = p.RequestEmailChange(mustEmail(t, "new@b.io"), "plaintext", stored, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-
-	wrong := mustEmailChangeHash(t, "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe")
-	if err := p.ConfirmEmailChange(wrong, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("mismatch: %v", err)
+	if err := p.ChangeEmail(mustEmail(t, "new@b.io"), person.EmailChange{}, testNow); !errors.Is(err, person.ErrInvalid) {
+		t.Errorf("no author: err = %v, want ErrInvalid", err)
 	}
-	if p.PendingEmailChange().IsZero() {
-		t.Error("pending should remain after mismatch")
+	if err := p.ChangeEmail(mustEmail(t, "new@b.io"), person.EmailChange{By: p.ID()}, testNow); !errors.Is(err, person.ErrInvalid) {
+		t.Errorf("on yourself: err = %v, want ErrInvalid", err)
 	}
-}
-
-func TestConfirmEmailChange_RejectsWhenNoPending(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := mustEmailChangeHash(t, validEmailChangeHash)
-	if err := p.ConfirmEmailChange(h, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Errorf("no pending: %v", err)
-	}
-}
-
-func TestCancelEmailChange_ClearsPendingAndEmitsEvent(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := mustEmailChangeHash(t, validEmailChangeHash)
-	_ = p.RequestEmailChange(mustEmail(t, "new@b.io"), "plaintext", h, time.Hour, testNow) // arch-test:ignore-err - test fixture setup
-	_ = p.PullEvents()
-
-	if err := p.CancelEmailChange("operator-cleared", testNow); err != nil {
-		t.Fatalf("Cancel: %v", err)
-	}
-	if !p.PendingEmailChange().IsZero() {
-		t.Error("pending not cleared")
-	}
-	events := p.PullEvents()
-	if len(events) != 1 {
-		t.Fatalf("events: %d", len(events))
-	}
-	if _, ok := events[0].(person.EmailChangeCancelledEvent); !ok {
-		t.Errorf("event[0] = %T, want EmailChangeCancelledEvent", events[0])
-	}
-}
-
-func TestCancelEmailChange_NoOp_WhenNoPending(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	_ = p.PullEvents()
-	if err := p.CancelEmailChange("preempt", testNow); err != nil {
-		t.Fatalf("Cancel no-op: %v", err)
-	}
-	if got := p.PullEvents(); len(got) != 0 {
-		t.Errorf("expected 0 events, got %d", len(got))
+	if evs := p.PullEvents(); len(evs) != 1 { // the CreatedEvent only
+		t.Errorf("a refused change recorded events: %d", len(evs))
 	}
 }
 
@@ -1023,67 +594,6 @@ func TestMaySignIn_IsTheOnePredicate(t *testing.T) {
 	}
 	if err := p.LiftGlobalSuspension(testNow); err != nil || !p.MaySignIn() {
 		t.Fatalf("after the lift: err=%v MaySignIn=%v, want true", err, p.MaySignIn())
-	}
-}
-
-// ----- pending-reset expiry and attempts (fix round 13, item 2) ----------------
-
-func resetHash(t *testing.T, s string) person.PasswordResetTokenHash {
-	t.Helper()
-	h, err := person.NewPasswordResetTokenHash(strings.Repeat(s, 40))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
-
-func TestExpirePasswordReset(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := resetHash(t, "a")
-	if err := p.RequestPasswordReset("", h, time.Hour, testNow); err != nil {
-		t.Fatal(err)
-	}
-	_ = p.PullEvents()
-	if p.ExpirePasswordReset(h, testNow.Add(time.Hour-time.Second)) || p.PendingPasswordReset().IsZero() {
-		t.Fatal("a live token must not be expired")
-	}
-	if p.ExpirePasswordReset(resetHash(t, "b"), testNow.Add(2*time.Hour)) || p.PendingPasswordReset().IsZero() {
-		t.Fatal("another token's expiry must not clear this one")
-	}
-	if !p.ExpirePasswordReset(h, testNow.Add(time.Hour)) || !p.PendingPasswordReset().IsZero() {
-		t.Fatal("an expired token must be cleared (at the expiry instant)")
-	}
-	if evs := p.PullEvents(); len(evs) != 1 {
-		t.Fatalf("%d events, want the one cancellation", len(evs))
-	}
-}
-
-func TestRecordRejectedPasswordResetAttempt(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	h := resetHash(t, "a")
-	if err := p.RequestPasswordReset("", h, time.Hour, testNow); err != nil {
-		t.Fatal(err)
-	}
-	for i := 1; i < 3; i++ {
-		if err := p.RecordRejectedPasswordResetAttempt(h, 3, testNow); err != nil || p.PendingPasswordReset().FailedAttempts() != i {
-			t.Fatalf("attempt %d: err=%v count=%d", i, err, p.PendingPasswordReset().FailedAttempts())
-		}
-	}
-	if err := p.RecordRejectedPasswordResetAttempt(resetHash(t, "b"), 3, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Fatalf("another token: %v, want ErrInvalid", err)
-	}
-	_ = p.PullEvents()
-	if err := p.RecordRejectedPasswordResetAttempt(h, 3, testNow); err != nil || !p.PendingPasswordReset().IsZero() {
-		t.Fatalf("the limit: err=%v pending=%v, want cleared", err, !p.PendingPasswordReset().IsZero())
-	}
-	if err := p.RecordRejectedPasswordResetAttempt(h, 3, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Fatalf("no pending reset: %v, want ErrInvalid", err)
-	}
-	// A new request starts from zero.
-	if err := p.RequestPasswordReset("", h, time.Hour, testNow); err != nil || p.PendingPasswordReset().FailedAttempts() != 0 {
-		t.Fatalf("fresh request: err=%v count=%d", err, p.PendingPasswordReset().FailedAttempts())
 	}
 }
 

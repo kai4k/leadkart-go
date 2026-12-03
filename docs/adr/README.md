@@ -45,7 +45,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0054 | Role hierarchy — organizational tree (NO permission inheritance) | Superseded by 0058 |
 | 0055 | Permission-elevation approval workflow | Accepted |
 | 0056 | Impersonation context propagation via outbox metadata | Accepted |
-| 0057 | Email decoupling via subscribers (outbox-driven send) | Accepted |
+| 0057 | Email decoupling via subscribers (outbox-driven send) | Accepted (email flows superseded by 0078) |
 | 0058 | Role hierarchy as join-table aggregate (supersedes 0054) | Accepted |
 | 0059 | Platform module — aggregates + events | Accepted |
 | 0060 | CRM module — aggregates + events | Accepted |
@@ -66,6 +66,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0075 | Which lead-linked records a caller sees: own, team or all, decided by permissions (orders, quotations; CRM through the same rule) | Accepted (amended by 0076) |
 | 0076 | Organisation hierarchy, record visibility and the people lifecycle: the reporting tree decides team scope, a write follows the read, a leaver rewrites nothing, platform access is logged with a reason (amends 0069 D3 and D8, 0075) | Accepted (amended by 0077) |
 | 0077 | A deactivation hands the leaver's work on: the plan rides the deactivation, requests are cancelled, reports re-parented, leads and tasks move from the outbox to the team lead, a named member or the lightest-loaded teammate (amends 0076 L2, L8) | Accepted |
+| 0078 | Account recovery without email: an admin resets a forgotten password (a temporary password shown once), a sign-in email changes by an admin's edit or an approved request, LeadKart staff decide for owners and multi-company people (supersedes the email flows of 0057) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

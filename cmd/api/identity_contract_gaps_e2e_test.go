@@ -564,8 +564,8 @@ func TestE2E_C7_I6_InvalidEmailNamesItsField(t *testing.T) {
 	for _, bad := range []string{"a..b@x.com", ".a@x.com", "a,b@x.com", "not-an-email"} {
 		want("add member "+bad, f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
 			ports.CreateUserRequest{Email: bad, Password: "Member-Pass-2026!x", FirstName: "A", LastName: "B"}), "email")
-		want("change email "+bad, f.authedJSON(t, http.MethodPost, "/api/v1/auth/request-email-change", owner.AccessToken,
-			ports.RequestEmailChangeRequest{NewEmail: bad}), "new_email")
+		want("request an email change "+bad, f.authedJSON(t, http.MethodPost, "/api/v1/email-change-requests", owner.AccessToken,
+			ports.CreateEmailChangeRequestRequest{NewEmail: bad, Reason: "new address"}), "new_email")
 	}
 }
 

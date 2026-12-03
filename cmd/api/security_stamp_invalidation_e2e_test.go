@@ -275,7 +275,7 @@ func startStampCascade(t *testing.T, pool *pgxpool.Pool, wiring identityWiring) 
 	if err != nil {
 		t.Fatalf("messaging.NewEventProcessor: %v", err)
 	}
-	for _, h := range subscribers.Handlers(wiring.Families, wiring.StampCache, nil, silentLogger(), time.Now) {
+	for _, h := range subscribers.Handlers(wiring.Families, wiring.StampCache, silentLogger(), time.Now) {
 		if err := router.AddCqrsHandler(ep, h); err != nil {
 			t.Fatalf("AddCqrsHandler: %v", err)
 		}

@@ -269,11 +269,9 @@ func validateHTTP(cfg AppConfig) error {
 	}{
 		{"login", cfg.RateLimit.Login},
 		{"refresh", cfg.RateLimit.Refresh},
-		{"password_reset_request", cfg.RateLimit.PasswordResetRequest},
-		{"password_reset", cfg.RateLimit.PasswordReset},
-		{"email_change_confirm", cfg.RateLimit.EmailChangeConfirm},
 		{"tenant_registration", cfg.RateLimit.TenantRegistration},
 		{"change_password", cfg.RateLimit.ChangePassword},
+		{"admin_password_reset", cfg.RateLimit.AdminPasswordReset},
 	} {
 		// !(>0) also rejects NaN; IsInf rejects +Inf (a limit that never limits).
 		if !(r.limit.PerMinute > 0) || math.IsInf(r.limit.PerMinute, 0) || r.limit.Burst < 1 || r.limit.Burst > maxRouteBurst {

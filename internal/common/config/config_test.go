@@ -177,13 +177,11 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 		t.Fatalf("TrustedProxies default %q, want empty (trust nobody)", cfg.HTTP.TrustedProxies)
 	}
 	want := config.RateLimitConfig{
-		Login:                config.RouteLimit{PerMinute: 6, Burst: 12},
-		Refresh:              config.RouteLimit{PerMinute: 30, Burst: 20},
-		PasswordResetRequest: config.RouteLimit{PerMinute: 5, Burst: 5},
-		PasswordReset:        config.RouteLimit{PerMinute: 10, Burst: 10},
-		EmailChangeConfirm:   config.RouteLimit{PerMinute: 10, Burst: 5},
-		TenantRegistration:   config.RouteLimit{PerMinute: 10, Burst: 5},
-		ChangePassword:       config.RouteLimit{PerMinute: 5, Burst: 5},
+		Login:              config.RouteLimit{PerMinute: 6, Burst: 12},
+		Refresh:            config.RouteLimit{PerMinute: 30, Burst: 20},
+		TenantRegistration: config.RouteLimit{PerMinute: 10, Burst: 5},
+		ChangePassword:     config.RouteLimit{PerMinute: 5, Burst: 5},
+		AdminPasswordReset: config.RouteLimit{PerMinute: 0.2, Burst: 5},
 	}
 	if cfg.RateLimit != want {
 		t.Fatalf("RateLimit defaults = %+v, want %+v", cfg.RateLimit, want)
@@ -232,8 +230,8 @@ func TestLoad_HTTPAndRateLimitEnvOverrides(t *testing.T) {
 	if got := cfg.RateLimit.Refresh; got.PerMinute != 120 || got.Burst != 40 {
 		t.Fatalf("Refresh = %+v, want {120 40}", got)
 	}
-	if cfg.RateLimit.PasswordReset.PerMinute != 10 {
-		t.Fatalf("an untouched route lost its default: %+v", cfg.RateLimit.PasswordReset)
+	if cfg.RateLimit.TenantRegistration.PerMinute != 10 {
+		t.Fatalf("an untouched route lost its default: %+v", cfg.RateLimit.TenantRegistration)
 	}
 }
 

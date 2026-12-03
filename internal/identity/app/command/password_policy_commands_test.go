@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
@@ -172,93 +171,4 @@ func TestChangePassword_PolicyAndSizeBoundComeBeforeAnyHashing(t *testing.T) {
 	if !errors.Is(err, argon2.ErrBusy) {
 		t.Fatalf("compliant request: %v, want ErrBusy", err)
 	}
-}
-
-// A person holds at most one active membership (409 person_active_elsewhere), so
-// there is nothing to choose between: the reset reads that membership's tenant.
-func TestConfirmPasswordReset_AppliesThePolicyOfTheActiveMembershipsTenant(t *testing.T) {
-	t.Parallel()
-	lenient, lenientID := lenientTenantRepo(t)
-	strictID := tenant.ID("22222222-2222-2222-2222-222222222222")
-
-	cases := []struct {
-		name     string
-		tenantID tenant.ID // active membership's tenant; "" = no membership
-		newPw    string
-		rules    []string
-	}{
-		{"strict tenant", strictID, "abcdefgh12", []string{tenant.PasswordRuleUppercase, tenant.PasswordRuleSymbol}},
-		{"lenient tenant", lenientID, "abcdefgh12", nil},
-		{"no active membership applies the default", "", "abcdefgh12", []string{tenant.PasswordRuleUppercase, tenant.PasswordRuleSymbol}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			addr, _ := email.New("alice@example.test")
-			p := newPersonWithPassword(t, "current-pw")
-			repo := newResettableRepo(t, p)
-			members := membershiptest.NewFakeRepository()
-			if tc.tenantID != "" {
-				tn, err := lenient.GetByID(t.Context(), tc.tenantID)
-				if err != nil {
-					t.Fatalf("tenant: %v", err)
-				}
-				if err := members.Add(t.Context(), activeMembership(t, p, tn)); err != nil {
-					t.Fatalf("membership: %v", err)
-				}
-			}
-			if err := command.NewRequestPasswordResetHandler(repo, policyNow).Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
-				t.Fatal(err)
-			}
-			raw := repo.emailRequestedToken(t)
-			stamp := p.SecurityStamp().String()
-
-			h := command.NewConfirmPasswordResetHandler(repo, refreshtokentest.NewFakeRepository(), members, lenient, fakeUoW{}, passwordpolicy.Noop{}, policyNow)
-			err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: raw, NewPassword: tc.newPw})
-			if tc.rules == nil {
-				if err != nil {
-					t.Fatalf("unexpected %v", err)
-				}
-				return
-			}
-			requireViolation(t, err, tc.rules...)
-			// A refused password spends nothing: the stamp is unchanged and the
-			// token still works for a compliant one.
-			if p.SecurityStamp().String() != stamp || p.PendingPasswordReset().IsZero() {
-				t.Fatal("a refused password must leave the pending reset intact")
-			}
-			if err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: raw, NewPassword: "Brand-New-Passphrase-9!"}); err != nil {
-				t.Fatalf("retry with a compliant password: %v", err)
-			}
-		})
-	}
-}
-
-// The policy answer is reachable only with a valid token: with a bad token the
-// answer is the same ErrResetTokenInvalid whether the password is weak or not.
-func TestConfirmPasswordReset_PolicyAnswerNeedsAValidToken(t *testing.T) {
-	t.Parallel()
-	repo := newResettableRepo(t, newPersonWithPassword(t, "current-pw"))
-	h := command.NewConfirmPasswordResetHandler(repo, refreshtokentest.NewFakeRepository(), membershiptest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, policyNow).
-		WithArgonGate(saturatedGate(t))
-	for _, pw := range []string{"weak", "Brand-New-Passphrase-9!", strings.Repeat("Ab1!", 600)} {
-		err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: "no-such-token", NewPassword: pw})
-		if !errors.Is(err, command.ErrResetTokenInvalid) {
-			t.Fatalf("password %.8q with a bad token: %v, want ErrResetTokenInvalid", pw, err)
-		}
-	}
-}
-
-func TestConfirmPasswordReset_PolicyIsCheckedBeforeHashing(t *testing.T) {
-	t.Parallel()
-	addr, _ := email.New("alice@example.test")
-	p := newPersonWithPassword(t, "current-pw")
-	repo := newResettableRepo(t, p)
-	if err := command.NewRequestPasswordResetHandler(repo, policyNow).Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
-		t.Fatal(err)
-	}
-	h := command.NewConfirmPasswordResetHandler(repo, refreshtokentest.NewFakeRepository(), membershiptest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, policyNow).
-		WithArgonGate(saturatedGate(t))
-	err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: repo.emailRequestedToken(t), NewPassword: strings.Repeat("Ab1!", 600)})
-	requireViolation(t, err, tenant.PasswordRuleMaxLength)
 }

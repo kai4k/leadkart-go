@@ -16,8 +16,6 @@
 package command_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"sync"
 	"testing"
@@ -45,7 +43,6 @@ type sessionRig struct {
 	persons  *adapters.PersonRepository
 	families *adapters.RefreshTokenFamilyRepository
 	change   command.ChangePasswordHandler
-	confirm  command.ConfirmPasswordResetHandler
 	email    email.Address
 	personID person.ID
 }
@@ -77,7 +74,6 @@ func newSessionRig(t *testing.T) sessionRig {
 	return sessionRig{
 		app: app, persons: persons, families: families,
 		change:   newChangePasswordHandler(app.pool, persons, families, tx, now),
-		confirm:  newConfirmPasswordResetHandler(app.pool, persons, families, tx, now),
 		email:    addr,
 		personID: reg.PersonID,
 	}
@@ -179,35 +175,6 @@ func TestPasswordChange_RefreshOfARevokedFamilyKeepsTheRevokeReason(t *testing.T
 	}
 	if f := r.familyOf(t, s.RefreshTokenPlain); f.RevokeReason() != "password_changed" {
 		t.Fatalf("revoke reason = %q; want password_changed", f.RevokeReason())
-	}
-}
-
-// The anonymous reset path ends every session too, in the same transaction.
-func TestPasswordResetConfirm_EndsEveryRefreshFamilyWithoutAWorker(t *testing.T) {
-	t.Parallel()
-	r := newSessionRig(t)
-	a := r.login(t, rigOldPassword)
-	b := r.login(t, rigOldPassword)
-
-	const rawToken = "reset-token-plaintext-0123456789abcdef"
-	sum := sha256.Sum256([]byte(rawToken))
-	hash, err := person.NewPasswordResetTokenHash(hex.EncodeToString(sum[:]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.persons.UpdateByID(t.Context(), r.personID, func(p *person.Person) (bool, error) {
-		return true, p.RequestPasswordReset(rawToken, hash, time.Hour, time.Now().UTC())
-	}); err != nil {
-		t.Fatalf("request reset: %v", err)
-	}
-	if err := r.confirm.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: rawToken, NewPassword: rigNewPassword}); err != nil {
-		t.Fatalf("confirm reset: %v", err)
-	}
-
-	for name, plain := range map[string]string{"first": a.RefreshTokenPlain, "second": b.RefreshTokenPlain} {
-		if _, err := r.app.refresh.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: plain}); !errors.Is(err, command.ErrRefreshRejected) {
-			t.Errorf("%s session refreshed after the reset: err = %v; want ErrRefreshRejected", name, err)
-		}
 	}
 }
 

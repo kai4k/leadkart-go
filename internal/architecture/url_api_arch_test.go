@@ -263,32 +263,29 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"docs":          true,
 
 		// Action / verb endpoints.
-		"audit":                  true,
-		"history":                true, // uncountable sub-resource: the version history of one policy (ADR 0070)
-		"bulk-assign":            true, // verb-as-resource: the bulk transfer of leads (ADR 0076 L6, section 5.2), like reset-password
-		"bulk-reassign":          true, // verb-as-resource: the bulk transfer of a leaver's tasks, the twin of bulk-assign (ADR 0076 L6, section 5.2)
-		"handover-summary":       true, // uncountable read: what a leaver holds, per member (ADR 0076 section 5.2)
-		"reporting-history":      true, // uncountable sub-resource: a member's manager-change history (ADR 0076 L12), the path the ADR names
-		"search":                 true,
-		"login":                  true,
-		"logout":                 true,
-		"refresh":                true,
-		"register":               true,
-		"reset-password":         true,
-		"request-password-reset": true,
-		"confirm-email-change":   true,
-		"request-email-change":   true,
-		"change-password":        true,
-		"activate":               true,
-		"deactivate":             true,
-		"suspend":                true,
-		"reactivate":             true,
-		"verify":                 true,
-		"reject":                 true,
-		"approve":                true,
-		"cancel":                 true,
-		"deny":                   true,
-		"sent":                   true, // CRM Reminder mark-sent state-transition sub-action (ADR 0060 + BRD §4.6)
+		"audit":             true,
+		"history":           true, // uncountable sub-resource: the version history of one policy (ADR 0070)
+		"bulk-assign":       true, // verb-as-resource: the bulk transfer of leads (ADR 0076 L6, section 5.2), like change-password
+		"bulk-reassign":     true, // verb-as-resource: the bulk transfer of a leaver's tasks, the twin of bulk-assign (ADR 0076 L6, section 5.2)
+		"handover-summary":  true, // uncountable read: what a leaver holds, per member (ADR 0076 section 5.2)
+		"reporting-history": true, // uncountable sub-resource: a member's manager-change history (ADR 0076 L12), the path the ADR names
+		"email":             true, // singleton sub-resource: a person's one sign-in email, replaced by PUT (ADR 0078), like /manager
+		"search":            true,
+		"login":             true,
+		"logout":            true,
+		"refresh":           true,
+		"register":          true,
+		"change-password":   true,
+		"activate":          true,
+		"deactivate":        true,
+		"suspend":           true,
+		"reactivate":        true,
+		"verify":            true,
+		"reject":            true,
+		"approve":           true,
+		"cancel":            true,
+		"deny":              true,
+		"sent":              true, // CRM Reminder mark-sent state-transition sub-action (ADR 0060 + BRD §4.6)
 		// CRM lead-aggregate state-transition sub-actions per Stripe canon
 		// (POST /charges/{id}/capture). ADR 0060 + URL design rule (Wave 8):
 		// state transitions are POSTs to a verb-segment under the parent.

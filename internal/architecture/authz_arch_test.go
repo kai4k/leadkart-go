@@ -8,23 +8,19 @@ import (
 )
 
 // selfServiceRoutes is the PINNED list of routes with no permission gate: they
-// are public (credential exchange, emailed-token flows, health/docs), act
+// are public (credential exchange, health/docs), act
 // solely on the caller's own Person / session / inbox, or carry handler-inline
 // authorisation mandated by an ADR. It is asserted EXACTLY: a route without an
 // authorising gate that is not listed fails, and an entry that is not
 // registered, or that does carry an authorising gate, fails. Additions are a
 // deliberate, reviewed decision with a reason.
 var selfServiceRoutes = map[string]string{
-	// Public: credential exchange and emailed-token flows (ADR 0011, ADR 0053).
-	"POST /api/v1/auth/login":                  "public: credential exchange",
-	"POST /api/v1/auth/refresh":                "public: refresh-token exchange",
-	"POST /api/v1/auth/logout":                 "public: revokes the presented refresh family",
-	"POST /api/v1/auth/request-password-reset": "public: emailed-token flow",
-	"POST /api/v1/auth/reset-password":         "public: emailed-token flow",
-	"POST /api/v1/auth/confirm-email-change":   "public: emailed-token flow",
+	// Public: credential exchange (ADR 0011, ADR 0053).
+	"POST /api/v1/auth/login":   "public: credential exchange",
+	"POST /api/v1/auth/refresh": "public: refresh-token exchange",
+	"POST /api/v1/auth/logout":  "public: revokes the presented refresh family",
 	// Self-service identity: the caller's own credential, sessions, activity.
 	"POST /api/v1/auth/change-password":       "self: own credential (ADR 0053)",
-	"POST /api/v1/auth/request-email-change":  "self: own email",
 	"GET /api/v1/auth/sessions":               "self: own refresh families",
 	"DELETE /api/v1/auth/sessions/{familyId}": "self: own refresh family (owner-checked in command)",
 	"DELETE /api/v1/auth/sessions":            "self: own refresh families",
@@ -40,6 +36,13 @@ var selfServiceRoutes = map[string]string{
 	"POST /api/v1/permission-requests/{requestId}/approve": "ADR 0069 A6: decided by authority.MayApprove / MayDeny inside the command",
 	"POST /api/v1/permission-requests/{requestId}/deny":    "ADR 0069 A6: decided by authority.MayApprove / MayDeny inside the command",
 	"POST /api/v1/permission-requests/{requestId}/cancel":  "ADR 0055 §8: handler-inline requester-only",
+	// Email-change requests (REJECT scope): ADR 0078, handler-inline credential authority.
+	"POST /api/v1/email-change-requests":                     "ADR 0078: the caller's own request (the requester is the token's membership)",
+	"GET /api/v1/email-change-requests":                      "ADR 0078: own requests; the approver queue is filtered through authority.MayManageCredentials",
+	"GET /api/v1/email-change-requests/{requestId}":          "ADR 0078: the requester and anyone who may decide it, decided by authority.MayManageCredentials in the handler",
+	"POST /api/v1/email-change-requests/{requestId}/approve": "ADR 0078: decided by authority.MayManageCredentials inside the command, under the tenant lock",
+	"POST /api/v1/email-change-requests/{requestId}/deny":    "ADR 0078: decided by authority.MayManageCredentials inside the command, under the tenant lock",
+	"POST /api/v1/email-change-requests/{requestId}/cancel":  "ADR 0078: handler-inline requester-only",
 	// The Home (REJECT scope): every member's landing page (web review RW1-I1, controller ruling).
 	"GET /api/v1/home/summary": "handler-inline authority: each widget is gated by its own app's permission (authn.Satisfies) and absent otherwise; a member who may see none gets 200 with no widget",
 	// Infrastructure served by cmd/api: no tenant data.

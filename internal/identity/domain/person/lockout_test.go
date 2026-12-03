@@ -293,37 +293,6 @@ func TestPerson_ChangePassword_ClearsMustChangePassword(t *testing.T) {
 	}
 }
 
-func TestPerson_ConfirmPasswordReset_ClearsMustChangePassword(t *testing.T) {
-	t.Parallel()
-
-	p, err := person.NewWithMustChangePassword(newID(t), mustEmail(t, "r@s.io"), "R", "S", mustHash(t), testNow)
-	if err != nil {
-		t.Fatalf("NewWithMustChangePassword: %v", err)
-	}
-	tokenHash := mustResetHash(t, validResetHash)
-	if err := p.RequestPasswordReset("plaintext", tokenHash, time.Hour, testNow); err != nil {
-		t.Fatalf("RequestPasswordReset: %v", err)
-	}
-	_ = p.PullEvents()
-
-	if !p.MustChangePassword() {
-		t.Fatal("setup: flag should be true before confirm")
-	}
-
-	newHash, err := person.NewPasswordHash(
-		"$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdHNhbHRzYWx0$bmV3aGFzaG5ld2hhc2huZXc",
-	)
-	if err != nil {
-		t.Fatalf("NewPasswordHash: %v", err)
-	}
-	if err := p.ConfirmPasswordReset(tokenHash, newHash, testNow); err != nil {
-		t.Fatalf("ConfirmPasswordReset: %v", err)
-	}
-	if p.MustChangePassword() {
-		t.Error("ConfirmPasswordReset should clear MustChangePassword")
-	}
-}
-
 func TestPerson_MarkPasswordChanged_ClearsFlag_NoEvent(t *testing.T) {
 	t.Parallel()
 

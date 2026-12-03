@@ -8,18 +8,13 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -151,59 +146,6 @@ func TestE2E_PasswordPolicy_ChangesApplyAtTheNextPasswordSet(t *testing.T) {
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", pair.AccessToken,
 		ports.ChangePasswordRequest{CurrentPassword: lenientPw, NewPassword: "abcdefgh12"})
 	f.requirePolicyViolation(t, r, "new_password", []string{"min_length", "requires_uppercase", "requires_symbol"})
-}
-
-func (f e2eFixture) seedResetToken(t *testing.T, personID string) string {
-	t.Helper()
-	raw := "reset-" + ids.NewV7().String()
-	sum := sha256.Sum256([]byte(raw))
-	hash, err := person.NewPasswordResetTokenHash(hex.EncodeToString(sum[:]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.persons.UpdateByID(t.Context(), person.ID(personID), func(p *person.Person) (bool, error) {
-		return true, p.RequestPasswordReset(raw, hash, time.Hour, time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC))
-	}); err != nil {
-		t.Fatalf("seed reset token: %v", err)
-	}
-	return raw
-}
-
-func TestE2E_PasswordPolicy_ResetPassword(t *testing.T) {
-	f := newE2EFixture(t)
-	owner := f.registerAndLogin(t, "pwreset")
-	token := f.seedResetToken(t, owner.PersonID)
-
-	// A weak password with a VALID token: 422 with the rule codes, and the token is not spent.
-	f.requirePolicyViolation(t, f.postJSON(t, "/api/v1/auth/reset-password",
-		ports.ResetPasswordRequest{Token: token, NewPassword: weakPw}), "new_password", weakRules)
-
-	// A weak and a strong password with an INVALID token answer alike: the policy
-	// answer is reachable only by someone who holds a valid token.
-	for _, pw := range []string{weakPw, strongPw} {
-		r := f.postJSON(t, "/api/v1/auth/reset-password", ports.ResetPasswordRequest{Token: "not-a-token", NewPassword: pw})
-		if r.status != http.StatusBadRequest || decodeError(t, r.body).Error != "reset_token_invalid" {
-			t.Fatalf("invalid token with %q: %d %s", pw, r.status, r.body)
-		}
-	}
-
-	// The same token still works with a compliant password.
-	if r := f.postJSON(t, "/api/v1/auth/reset-password",
-		ports.ResetPasswordRequest{Token: token, NewPassword: "Reset-Pass-2026!ok"}); r.status != http.StatusNoContent {
-		t.Fatalf("compliant reset: %d %s", r.status, r.body)
-	}
-}
-
-// A reset applies the policy of the tenant of the person's active membership.
-func TestE2E_PasswordPolicy_ResetUsesTheActiveMembershipsTenant(t *testing.T) {
-	f := newE2EFixture(t)
-	owner := f.registerAndLogin(t, "pwresetlen")
-	f.setPolicy(t, owner, 8, false)
-	token := f.seedResetToken(t, owner.PersonID)
-	if r := f.postJSON(t, "/api/v1/auth/reset-password",
-		ports.ResetPasswordRequest{Token: token, NewPassword: lenientPw}); r.status != http.StatusNoContent {
-		t.Fatalf("length-only policy: %d %s", r.status, r.body)
-	}
 }
 
 func (f e2eFixture) capabilitiesPolicy(t *testing.T, token string, headers map[string]string) ports.PasswordRulesDto {

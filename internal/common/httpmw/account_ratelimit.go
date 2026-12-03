@@ -33,7 +33,7 @@ type AccountKeyer func(r *http.Request) string
 type AccountRateLimits map[string]LimiterConfig
 
 // JSONEmailAccount is the [AccountKeyer] of a route whose JSON body names the account in
-// its "email" field (POST /auth/login, POST /auth/request-password-reset). The key is
+// its "email" field (POST /auth/login). The key is
 // the hex of [email.Pseudonymizer.OfInput]: the stand-in of the address's canonical form
 // (the one the handler signs in with) when the input parses, otherwise of the trimmed,
 // lowercased input. Spellings of one address are one person, and the limit treats unknown accounts,

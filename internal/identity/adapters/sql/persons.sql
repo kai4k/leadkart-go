@@ -1,38 +1,30 @@
 -- Person queries — identity.persons is non-RLS (global identity).
 -- Email is globally unique; lookup by email is the entry point for login
--- + password-reset + email-change flows per multi-tenancy.md "Identity model".
+-- + the email-change uniqueness checks per multi-tenancy.md "Identity model".
 
 -- name: InsertPerson :exec
 INSERT INTO identity.persons (
     id, email, first_name, last_name, password_hash, security_stamp,
     is_active, created_at,
     is_globally_suspended, global_suspension_reason, globally_suspended_at,
-    password_reset_token_hash, password_reset_expires_at,
-    pending_email_change_new_email, pending_email_change_token_hash,
-    pending_email_change_expires_at,
     created_by_person_id,
     must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    password_reset_failed_attempts, password_reset_requested_at, current_session_id
+    current_session_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11,
-    $12, $13,
-    $14, $15, $16,
-    $17,
-    $18, $19, $20, $21,
-    $22, $23, $24
+    $12,
+    $13, $14, $15, $16,
+    $17
 );
 
 -- name: GetPersonByID :one
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1;
 
@@ -46,12 +38,9 @@ WHERE  id = $1;
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -70,12 +59,9 @@ FOR NO KEY UPDATE;
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE;
@@ -87,12 +73,9 @@ FOR SHARE;
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
@@ -100,12 +83,9 @@ WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
        created_by_person_id,
        must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
+       current_session_id
 FROM   identity.persons
 WHERE  email = $1;
 
@@ -138,18 +118,11 @@ SELECT p.id                              AS person_id,
        p.is_globally_suspended,
        p.global_suspension_reason,
        p.globally_suspended_at,
-       p.password_reset_token_hash,
-       p.password_reset_expires_at,
-       p.pending_email_change_new_email,
-       p.pending_email_change_token_hash,
-       p.pending_email_change_expires_at,
        p.created_by_person_id,
        p.must_change_password,
        p.failed_login_count,
        p.locked_until,
        p.last_failed_login_at,
-       p.password_reset_failed_attempts,
-       p.password_reset_requested_at,
        p.current_session_id,
        m.id                             AS membership_id,
        m.tenant_id,
@@ -166,42 +139,11 @@ LEFT   JOIN identity.tenant_memberships m
        ON  m.person_id = p.id AND m.status = 'active'
 WHERE  p.email = $1;
 
--- name: GetPersonByPasswordResetTokenHash :one
--- Hash-only lookup for the confirm-password-reset flow.
--- Caller hashes the plaintext + queries here; UNIQUE index makes this
--- a single-row lookup.
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
-       is_active, created_at,
-       is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
-       created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
-FROM   identity.persons
-WHERE  password_reset_token_hash = $1;
-
--- name: GetPersonByEmailChangeTokenHash :one
--- Hash-only lookup for the confirm-email-change flow.
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
-       is_active, created_at,
-       is_globally_suspended, global_suspension_reason, globally_suspended_at,
-       password_reset_token_hash, password_reset_expires_at,
-       pending_email_change_new_email, pending_email_change_token_hash,
-       pending_email_change_expires_at,
-       created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       password_reset_failed_attempts, password_reset_requested_at, current_session_id
-FROM   identity.persons
-WHERE  pending_email_change_token_hash = $1;
-
 -- name: UpdatePerson :exec
--- General-purpose update covering ChangePassword + global
--- suspension / lift + password-reset request/confirm/cancel + email-
--- change request/confirm/cancel + lockout-state transitions on the
--- self-contained Login success path + future mutations. Repository
--- writes whatever the aggregate currently says.
+-- General-purpose update covering ChangePassword, the admin reset, an email
+-- change, global suspension / lift and the lockout-state transitions on the
+-- self-contained Login success path. Repository writes whatever the aggregate
+-- currently says.
 UPDATE identity.persons
 SET    email                            = $2,
        first_name                       = $3,
@@ -212,18 +154,11 @@ SET    email                            = $2,
        is_globally_suspended            = $8,
        global_suspension_reason         = $9,
        globally_suspended_at            = $10,
-       password_reset_token_hash        = $11,
-       password_reset_expires_at        = $12,
-       pending_email_change_new_email   = $13,
-       pending_email_change_token_hash  = $14,
-       pending_email_change_expires_at  = $15,
-       must_change_password             = $16,
-       failed_login_count               = $17,
-       locked_until                     = $18,
-       last_failed_login_at             = $19,
-       password_reset_failed_attempts   = $20,
-       password_reset_requested_at      = $21,
-       current_session_id               = $22
+       must_change_password             = $11,
+       failed_login_count               = $12,
+       locked_until                     = $13,
+       last_failed_login_at             = $14,
+       current_session_id               = $15
 WHERE  id = $1;
 
 -- name: RegisterPersonSuccessfulLogin :one

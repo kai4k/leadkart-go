@@ -834,6 +834,27 @@ The person sign-in sections were 4ab to 4ae on their branch; they are **4ac to 4
 | `GET /notifications` (internal) — GOR-I5 | The default list reads a partial index of the live notifications (`20261203010003`); no wire change. Nothing is purged. | Nothing. |
 | Purchase bill links (internal) — GOR-M10, M17 | A bill's receipt links are one statement; `purchase.bill_receipts` is write-once for the application role (`20261203010005`). | Nothing. |
 
+## 5l. Account recovery without email ([ADR 0078](adr/0078-account-recovery-without-email.md), branch `feat/account-recovery`; owner decisions 2026-11-29, design `account-recovery-design.md`)
+
+**LeadKart sends no email.** A forgotten password is reset by an admin (a temporary password shown once); a sign-in email changes by an admin's edit or an approved request. **Recreate the development database**: `20261203020001` drops the person's pending-reset and pending-email-change columns (pre-launch, nothing kept).
+
+Who may act on a member's sign-in (every route below except the requester's own): a member of the SAME company holding `identity.users.update` who strictly outranks the member, never on themself, never an impersonation session, never under a foreign `X-Tenant-Id`. A company owner, a super-admin member, and a person who belongs (or belonged) to another company too are LeadKart staff's: the company routes answer `403 not_allowed_cross_company` and staff use the platform routes (`platform.users.manage`).
+
+| Where | What changed | Web must do |
+|---|---|---|
+| `POST /auth/request-password-reset`, `POST /auth/reset-password`, `POST /auth/request-email-change`, `POST /auth/confirm-email-change` | **Removed** (404). Their DTOs and codes are gone: `reset_token_invalid`, `email_change_token_invalid` and the reset rate limits. | Remove the forgot-password and reset-password pages and the email-confirm route; the sign-in page says "Forgot your password? Ask your company admin." |
+| `POST /users/{userId}/password-resets` (new) | `201 {temporary_password, must_change_password: true}`, `Cache-Control: no-store`, shown ONCE (never stored, logged or replayed; `X-Command-Id` is ignored). The member must change it at the next sign-in; every session of theirs ends at once. Refusals: `403 forbidden` / `insufficient_rank` / `self_modification_forbidden` / `not_allowed_cross_company` / `impersonation_not_allowed` / `tenant_scope_not_supported`, `409 user_inactive`, `404 user_not_found`, `429` with `Retry-After` (per acting admin: 1 every 5 minutes, burst 5), `503 service_busy`. | A "Reset password" action on the member (Users app, behind `identity.users.update`; hide it for the caller themself, owners and super-admins). Show the password once in a dialog with copy, warn it is not shown again; never put it in a URL, a toast, a log or a cache. |
+| `PUT /users/{userId}/email` (new) | Body `{email}`. `200` = the user as `GET /users/{userId}` (`204` when the caller may not read users). `409 email_taken` (`errors.email`), `422 email_same`, `400 invalid_email` (`errors.email`), and the 403/409 codes of the reset. Every session of the member ends; their pending request is cancelled (`email_changed`); they are told in their inbox. | "Change sign-in email" on the member, a `FormDialog` with the address; map the codes to the field. |
+| `POST /email-change-requests` (new) | The caller's own: `{new_email, reason}` (reason 1 to 500 characters). `201` = the request as its GET. `approver` is `company` or `platform` (owner, super-admin, multi-company person). A pending one of the caller in this company is superseded (`cancel_cause: superseded`); one in another company is `409 email_change_pending`. `409 email_taken`, `422 email_same`, `400 invalid_email` (`errors.new_email`), `422 email_change_request_invalid` (`errors.reason`, `invalid_characters` too). Refused to an impersonation session. | Account page: "Change my sign-in email" form (new address, reason); show the pending request and its approver ("your admin" or "LeadKart support") with a Withdraw action. |
+| `GET /email-change-requests?role=requester\|approver`, `GET /email-change-requests/{requestId}` (new) | `requester` (default): the caller's own, newest first, every state. `approver`: the company's pending requests the caller may decide, oldest first (a page may be short while `has_more`). The single read: the requester's, or one the caller may decide; else `404 email_change_request_not_found`. `400 invalid_email_change_request_id`. | An approver queue beside the permission requests (Team app), for callers with `identity.users.update`. |
+| `POST /email-change-requests/{requestId}/approve` \| `/deny` \| `/cancel` (new) | Approve: no body. Deny: `{decision_reason}` required (400 `invalid_body` without a body; `422 email_change_request_invalid`). Cancel: requester only (anyone else 404). `200` = the request as its GET (`204` when the caller may no longer read it). `409 email_change_request_not_pending`; `403` as the reset, and `self_modification_forbidden` for one's own; a request whose `approver` is `platform` answers `403 not_allowed_cross_company`. Approving changes the email at once (re-checked: `409 email_taken`) and ends every session of the requester. | Approve / Deny (reason) in the queue; the answer is the new row: no refetch. |
+| `GET /platform/email-change-requests`, `POST /platform/email-change-requests/{requestId}/approve` \| `/deny` (new) | Staff (`platform.users.manage`): every company's `approver: platform` pending requests, oldest first; staff may decide any pending request. `decided_by_staff: true` on what they decide (the staff member is never named to the company). | Operator app: the queue and the two actions. |
+| `POST /platform/persons/{personId}/password-resets`, `PUT /platform/persons/{personId}/email` (new) | Staff routes of the reset and the edit, for any person (not their own; another staff member's: super users only, `403 insufficient_rank`). Same answers (`200` = the person as `GET /platform/persons/{personId}`). | Operator app: on the person page. |
+| `EmailChangeRequestDto` (new) | `id`, `tenant_id`, `requester_membership_id`, `person_id`, `current_email`, `new_email`, `reason`, `approver` (`company` \| `platform`), `state` (`pending` \| `approved` \| `denied` \| `cancelled`), `decided_by_membership_id` (absent for staff, pending, cancelled), `decided_by_staff`, `decided_at` (absent while pending), `decision_reason` (a deny's), `cancel_cause` (`withdrawn` \| `superseded` \| `requester_left` \| `email_changed`), `created_at`, `updated_at`. | Zod schema from the generated types. |
+| Notifications: category `email_change`, target kind `account` (new) | The member is told "Your sign-in email was changed" (an admin's edit or their approved request; the body names the new address) and "Your email change was not approved" (the body is the deny reason). `target: {kind: "account"}`, no id. | Map `account` to the member's own account page; an icon for `email_change`. |
+| Deactivation (`POST /users/{userId}/deactivate`) | Also cancels the leaver's pending email-change request (`requester_left`). | Nothing. |
+| `TooManyRequests` text, `PasswordPolicyViolation` text | The reset routes and their limits are gone from the descriptions. | Nothing. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
@@ -895,11 +916,7 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `POST /api/v1/auth/login` | public (no token) | n/a |
 | `POST /api/v1/auth/refresh` | public (no token) | n/a |
 | `POST /api/v1/auth/logout` | public (no token) | n/a |
-| `POST /api/v1/auth/request-password-reset` | public (no token) | n/a |
-| `POST /api/v1/auth/reset-password` | public (no token) | n/a |
-| `POST /api/v1/auth/confirm-email-change` | public (no token) | n/a |
 | `POST /api/v1/auth/change-password` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
-| `POST /api/v1/auth/request-email-change` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/auth/sessions` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/auth/me/capabilities` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/auth/me/preferences` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
@@ -934,6 +951,8 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `DELETE /api/v1/users/{userId}/manager` | `identity.users.update` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/reports/transfer` | `identity.users.update` | honoured; writes allowed |
 | `POST /api/v1/users` | `identity.users.create` | honoured; writes allowed |
+| `POST /api/v1/users/{userId}/password-resets` | `identity.users.update` | not supported (403 `tenant_scope_not_supported`) |
+| `PUT /api/v1/users/{userId}/email` | `identity.users.update` | not supported (403 `tenant_scope_not_supported`) |
 | `GET /api/v1/roles` | `identity.roles.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/roles/{roleId}` | `identity.roles.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `POST /api/v1/roles` | `identity.roles.create` | honoured; writes allowed |
@@ -951,6 +970,11 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `PATCH /api/v1/platform/persons/{personId}/profile` | platform operator and `platform.users.manage`; not on yourself | ignored: the header is never read, the route is always the caller's own |
 | `POST /api/v1/platform/persons/{personId}/global-suspend` | platform operator and `platform.users.manage`; not on yourself | ignored: the header is never read, the route is always the caller's own |
 | `POST /api/v1/platform/persons/{personId}/lift-global-suspension` | platform operator and `platform.users.manage`; not on yourself | ignored: the header is never read, the route is always the caller's own |
+| `POST /api/v1/platform/persons/{personId}/password-resets` | platform operator and `platform.users.manage`; not on yourself | ignored: the header is never read, the route is always the caller's own |
+| `PUT /api/v1/platform/persons/{personId}/email` | platform operator and `platform.users.manage`; not on yourself | ignored: the header is never read, the route is always the caller's own |
+| `GET /api/v1/platform/email-change-requests` | platform operator and `platform.users.manage` | ignored: the header is never read, the route is always the caller's own |
+| `POST /api/v1/platform/email-change-requests/{requestId}/approve` | platform operator and `platform.users.manage` | ignored: the header is never read, the route is always the caller's own |
+| `POST /api/v1/platform/email-change-requests/{requestId}/deny` | platform operator and `platform.users.manage` | ignored: the header is never read, the route is always the caller's own |
 | `POST /api/v1/platform/impersonation/sessions` | platform operator and `platform.impersonation.manage` | ignored: the header is never read, the route is always the caller's own |
 | `DELETE /api/v1/platform/impersonation/sessions/{sessionId}` | platform operator | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/platform/impersonation/sessions` | platform operator and `platform.impersonation.manage` | ignored: the header is never read, the route is always the caller's own |
@@ -963,6 +987,12 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `POST /api/v1/permission-requests/{requestId}/approve` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
 | `POST /api/v1/permission-requests/{requestId}/deny` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
 | `POST /api/v1/permission-requests/{requestId}/cancel` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
+| `POST /api/v1/email-change-requests` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
+| `GET /api/v1/email-change-requests` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
+| `GET /api/v1/email-change-requests/{requestId}` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
+| `POST /api/v1/email-change-requests/{requestId}/approve` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
+| `POST /api/v1/email-change-requests/{requestId}/deny` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
+| `POST /api/v1/email-change-requests/{requestId}/cancel` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
 | `GET /api/v1/auth/me/activity` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/tenants/{tenantId}/audit/events` | `identity.tenants.view` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 <!-- route-gates:end -->

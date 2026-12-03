@@ -55,7 +55,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
-	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
@@ -135,10 +134,6 @@ const (
 	routerCloseTimeout = 25 * time.Second
 	// healthcheckTimeout caps the distroless self-probe HTTP call.
 	healthcheckTimeout = 3 * time.Second
-	// defaultEmailLinkBaseURL is the base URL the email subscriber
-	// uses for reset / confirmation links. v0.2 default pending real
-	// frontend deploy. v0.3 wires LEADKART_EMAIL__APP_URL via config.
-	defaultEmailLinkBaseURL = "https://app.leadkart.example"
 )
 
 func main() {
@@ -489,13 +484,10 @@ func run(ctx context.Context, stdout *os.File) error {
 		return fmt.Errorf("messaging event processor: %w", err)
 	}
 
-	// Gather every module's typed handlers. buildEmailSender panics on a
-	// malformed no-reply address — string literal, init-time only, so
-	// fail-fast at boot is the right shape (CLAUDE.md "MustNewX init-time
-	// only"). CRM consumes the Platform lead-purchased event + its own
-	// call-logged event (callback reminders); Platform consumes the
-	// Identity tenant-registered event.
-	cqrsHandlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, buildEmailSender(logger), logger, time.Now)
+	// Gather every module's typed handlers. CRM consumes the Platform
+	// lead-purchased event + its own call-logged event (callback reminders);
+	// Platform consumes the Identity tenant-registered event.
+	cqrsHandlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, logger, time.Now)
 	cqrsHandlers = append(cqrsHandlers, subscribers.HandoverResultHandlers(handover.Results)...)
 	cqrsHandlers = append(cqrsHandlers, crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover.CRM)...)
 	cqrsHandlers = append(cqrsHandlers, platformsubscribers.Handlers(platformTenantRegistered)...)
@@ -506,7 +498,8 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, purchasesubscribers.Handlers(purchasePolicyChangedSub)...)
-	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
+		notificationssubscribers.NewEmailChangeSubscriber(notificationsCreate, logger))...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
 	for _, h := range cqrsHandlers {
@@ -722,25 +715,6 @@ type subscriberWiring struct {
 	Persons    *adapters.PersonRepository
 	Families   *adapters.RefreshTokenFamilyRepository
 	StampCache *adapters.SecurityStampCache
-}
-
-// buildEmailSender wires the ADR 0057 email-dispatch subscriber. v0.2
-// stays Recorder-backed in dev/integration — production (v0.3+) swaps
-// in a real provider via the same email.Gateway interface (composition-
-// root change only). The from-address + frontend URL live HERE, not in
-// cmd/api, because the SUBSCRIBER (not the command handler) is the
-// boundary that actually builds the outbound message.
-//
-// Panics on malformed no-reply literal — init-time only, per CLAUDE.md
-// "MustNewX init-time + tests only" canon. A malformed compile-time
-// literal is a programmer error, not a runtime condition.
-func buildEmailSender(logger *slog.Logger) *subscribers.EmailSender {
-	noReplyAddress, err := email.New("no-reply@leadkart.local")
-	if err != nil {
-		panic(fmt.Sprintf("worker: no-reply email address: %v", err))
-	}
-	gateway := email.NewRecorder(time.Now)
-	return subscribers.NewEmailSender(gateway, noReplyAddress, defaultEmailLinkBaseURL, logger)
 }
 
 // buildSubscriberWiring constructs the minimal wiring set the

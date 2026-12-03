@@ -5,7 +5,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -69,38 +68,6 @@ func TestDefaultPassword_ChangePassword_EightIsAcceptedSevenIsRefused(t *testing
 			p := newPersonWithPassword(t, current)
 			h := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), defaultTenantRepo(t), fakeUoW{}, passwordpolicy.Noop{}, policyNow)
 			err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), TenantID: strictID, CurrentPassword: current, NewPassword: tc.newPw})
-			if tc.ok {
-				if err != nil {
-					t.Fatalf("8 characters with four classes = %v, want accepted", err)
-				}
-				return
-			}
-			requireViolation(t, err, tenant.PasswordRuleMinLength)
-		})
-	}
-}
-
-func TestDefaultPassword_ConfirmPasswordReset_EightIsAcceptedSevenIsRefused(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		newPw string
-		ok    bool
-	}{
-		{"seven refused", passwordSevenFourClasses, false},
-		{"eight accepted", passwordEightFourClasses, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			addr, _ := email.New("alice@example.test")
-			p := newPersonWithPassword(t, "current-pw")
-			repo := newResettableRepo(t, p)
-			if err := command.NewRequestPasswordResetHandler(repo, policyNow).Handle(t.Context(), command.RequestPasswordResetCommand{Email: addr}); err != nil {
-				t.Fatal(err)
-			}
-			raw := repo.emailRequestedToken(t)
-			h := command.NewConfirmPasswordResetHandler(repo, refreshtokentest.NewFakeRepository(), membershiptest.NewFakeRepository(), defaultTenantRepo(t), fakeUoW{}, passwordpolicy.Noop{}, policyNow)
-			err := h.Handle(t.Context(), command.ConfirmPasswordResetCommand{RawToken: raw, NewPassword: tc.newPw})
 			if tc.ok {
 				if err != nil {
 					t.Fatalf("8 characters with four classes = %v, want accepted", err)

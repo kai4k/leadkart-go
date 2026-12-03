@@ -264,12 +264,11 @@ func TestValidate_TrustedProxies(t *testing.T) {
 func TestValidate_RateLimitRoutesNeedPositiveRateAndBurst(t *testing.T) {
 	t.Parallel()
 	set := map[string]func(*config.RateLimitConfig, config.RouteLimit){
-		"login":                  func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
-		"refresh":                func(r *config.RateLimitConfig, l config.RouteLimit) { r.Refresh = l },
-		"password_reset_request": func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordResetRequest = l },
-		"password_reset":         func(r *config.RateLimitConfig, l config.RouteLimit) { r.PasswordReset = l },
-		"email_change_confirm":   func(r *config.RateLimitConfig, l config.RouteLimit) { r.EmailChangeConfirm = l },
-		"tenant_registration":    func(r *config.RateLimitConfig, l config.RouteLimit) { r.TenantRegistration = l },
+		"login":                func(r *config.RateLimitConfig, l config.RouteLimit) { r.Login = l },
+		"refresh":              func(r *config.RateLimitConfig, l config.RouteLimit) { r.Refresh = l },
+		"tenant_registration":  func(r *config.RateLimitConfig, l config.RouteLimit) { r.TenantRegistration = l },
+		"change_password":      func(r *config.RateLimitConfig, l config.RouteLimit) { r.ChangePassword = l },
+		"admin_password_reset": func(r *config.RateLimitConfig, l config.RouteLimit) { r.AdminPasswordReset = l },
 	}
 	for name, apply := range set {
 		for _, bad := range []config.RouteLimit{{PerMinute: 0, Burst: 5}, {PerMinute: 5, Burst: 0}, {PerMinute: -1, Burst: 5}} {
