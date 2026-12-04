@@ -13,9 +13,9 @@
 //   canon + TDL Wild Workouts canon.
 //
 // arch-test:no-synctest — subscriber tests exercise the Watermill router
-// goroutine against a real Postgres testcontainer; the polled families
-// row signals subscriber commit across the SQL driver boundary, which is
-// opaque to testing/synctest's virtual clock.
+// goroutine against a real Postgres testcontainer, across the SQL driver
+// boundary, which is opaque to testing/synctest's virtual clock. They
+// wait for the subscribers' ack (publishEvent), never for wall-clock time.
 
 package subscribers_test
 
@@ -235,8 +235,27 @@ func runRouter(t *testing.T, r *messaging.Router) func() {
 	}
 }
 
-// publishEvent serialises evt as the V1 wire payload + sets the
-// canonical metadata headers. Returns the message UUID.
+// newAckingPubSub returns the in-process pubsub the tests publish on. Publish blocks
+// until every subscriber of the topic has acked the message, and the router acks only
+// after the whole handler stack returned: the handler's transaction committed, the
+// audit and inbox rows are written, or the dead-letter consumer took a poisoned
+// message. So when publishEvent returns, the outcome is in the database and a test
+// asserts it at once, however slow the machine is.
+func newAckingPubSub(t *testing.T) *gochannel.GoChannel {
+	t.Helper()
+	pubsub := gochannel.NewGoChannel(gochannel.Config{BlockPublishUntilSubscriberAck: true}, watermill.NewSlogLogger(silentLog()))
+	t.Cleanup(func() { _ = pubsub.Close() })
+	return pubsub
+}
+
+// hangGuard bounds how long publishEvent waits for the subscribers' ack. It is not a
+// speed requirement (the tests assert outcomes, not durations): it turns a subscriber
+// that never acks into a failure that names the event instead of a package timeout.
+const hangGuard = 2 * time.Minute
+
+// publishEvent serialises evt as the V1 wire payload + sets the canonical metadata
+// headers, publishes it and returns once every subscriber has handled it (see
+// [newAckingPubSub]). Returns the message UUID.
 func publishEvent(t *testing.T, pubsub *gochannel.GoChannel, evt integrationevents.Event, tenantID uuid.UUID) string {
 	t.Helper()
 	payload, err := json.Marshal(evt)
@@ -248,16 +267,22 @@ func publishEvent(t *testing.T, pubsub *gochannel.GoChannel, evt integrationeven
 	msg.Metadata.Set(messaging.HeaderEventType, evt.Topic())
 	msg.Metadata.Set(messaging.HeaderTenantID, tenantID.String())
 	msg.Metadata.Set(messaging.HeaderOccurredAt, evt.OccurredAt().UTC().Format(time.RFC3339Nano))
-	if err := pubsub.Publish(integrationevents.Topic, msg); err != nil {
-		t.Fatalf("publish: %v", err)
+	handled := make(chan error, 1)
+	go func() { handled <- pubsub.Publish(integrationevents.Topic, msg) }()
+	select {
+	case err := <-handled:
+		if err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatalf("%s: no ack from the subscribers after %s (a handler hung)", evt.Topic(), hangGuard)
 	}
 	return msgID
 }
 
 func wireRouter(t *testing.T, fx *fixture) (*gochannel.GoChannel, *messaging.Router, func()) {
 	t.Helper()
-	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
-	t.Cleanup(func() { _ = pubsub.Close() })
+	pubsub := newAckingPubSub(t)
 
 	receiver := messaging.NewIdempotentReceiver(fx.pool)
 	auditW := audit.NewWriter(fx.pool, silentLog(), time.Now)
@@ -298,19 +323,6 @@ func registerIdentityHandlers(t *testing.T, router *messaging.Router, sub messag
 			t.Fatalf("AddCqrsHandler: %v", err)
 		}
 	}
-}
-
-// waitFor polls cond until true or timeout.
-func waitFor(t *testing.T, cond func() bool, timeout time.Duration, msg string) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond) // arch-test:wait-justified - async event-driven test wait
-	}
-	t.Fatal(msg)
 }
 
 // TestRevokeFamilies_PersonLevelCascade is the consolidated cascade
@@ -403,13 +415,14 @@ func TestRevokeFamilies_PersonLevelCascade(t *testing.T) {
 			pidUUID, _ := uuid.Parse(p.ID().String())
 			publishEvent(t, pubsub, tc.event(pidUUID), uuid.Nil)
 
-			waitFor(t, func() bool {
-				got, err := fx.families.GetByID(t.Context(), f.ID())
-				if err != nil {
-					return false
-				}
-				return got.IsRevoked() && got.RevokeReason() == tc.wantReason
-			}, 3*time.Second, "subscriber did not revoke family with reason="+tc.wantReason)
+			got, err := fx.families.GetByID(t.Context(), f.ID())
+			if err != nil {
+				t.Fatalf("GetByID: %v", err)
+			}
+			if !got.IsRevoked() || got.RevokeReason() != tc.wantReason {
+				t.Fatalf("after the event was handled: revoked=%v reason=%q, want revoked with reason=%s",
+					got.IsRevoked(), got.RevokeReason(), tc.wantReason)
+			}
 		})
 	}
 }
@@ -436,13 +449,13 @@ func TestRevokeFamilies_PasswordChanged_RevokesAllPersonFamilies(t *testing.T) {
 		OccurredAtUTC: time.Now().UTC(),
 	}, uuid.Nil)
 
-	waitFor(t, func() bool {
-		actives, err := fx.families.ListActiveForPerson(t.Context(), p.ID())
-		if err != nil {
-			return false
-		}
-		return len(actives) == 0
-	}, 3*time.Second, "subscriber did not revoke all families within 3s")
+	actives, err := fx.families.ListActiveForPerson(t.Context(), p.ID())
+	if err != nil {
+		t.Fatalf("ListActiveForPerson: %v", err)
+	}
+	if len(actives) != 0 {
+		t.Fatalf("%d families still active after the event was handled, want 0", len(actives))
+	}
 
 	for _, fid := range []refreshtoken.FamilyID{f1.ID(), f2.ID()} {
 		got, err := fx.families.GetByID(t.Context(), fid)
@@ -482,13 +495,14 @@ func TestRevokeFamilies_OnMembershipDeactivated_NarrowsToTenantScope(t *testing.
 	}, tnAUUID)
 
 	// Family A → revoked; Family B → still active.
-	waitFor(t, func() bool {
-		got, err := fx.families.GetByID(t.Context(), famA.ID())
-		if err != nil {
-			return false
-		}
-		return got.IsRevoked() && got.RevokeReason() == "membership_deactivated"
-	}, 3*time.Second, "tenant-A family not revoked on membership deactivation")
+	gotA, err := fx.families.GetByID(t.Context(), famA.ID())
+	if err != nil {
+		t.Fatalf("GetByID famA: %v", err)
+	}
+	if !gotA.IsRevoked() || gotA.RevokeReason() != "membership_deactivated" {
+		t.Fatalf("tenant-A family after the event was handled: revoked=%v reason=%q, want revoked with reason=membership_deactivated",
+			gotA.IsRevoked(), gotA.RevokeReason())
+	}
 
 	gotB, err := fx.families.GetByID(t.Context(), famB.ID())
 	if err != nil {
@@ -538,8 +552,9 @@ func TestRevokeFamilies_NoActiveFamilies_NoOp(t *testing.T) {
 	}, uuid.Nil)
 
 	// SQL-contract part 1: subscriber-ran observable.
-	waitFor(t, audittest.HasAtLeastOneByAction(t, fx.pool, "identity.person_password_changed.v1"),
-		3*time.Second, "subscriber audit row not written")
+	if !audittest.HasAtLeastOneByAction(t, fx.pool, "identity.person_password_changed.v1")() {
+		t.Fatal("subscriber audit row not written although the event was handled")
+	}
 
 	// SQL-contract part 2: no spurious mutation — the sentinel family
 	// for the unrelated Person must remain Active. A missing predicate
@@ -563,8 +578,7 @@ func TestReuseDetectedSIEM_LogsOnReuseRevocation(t *testing.T) {
 	buf := &safeBuffer{}
 	siemLog := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
-	t.Cleanup(func() { _ = pubsub.Close() })
+	pubsub := newAckingPubSub(t)
 	receiver := messaging.NewIdempotentReceiver(fx.pool)
 	auditW := audit.NewWriter(fx.pool, silentLog(), time.Now)
 	router, err := messaging.NewRouter(messaging.Deps{
@@ -594,9 +608,9 @@ func TestReuseDetectedSIEM_LogsOnReuseRevocation(t *testing.T) {
 		OccurredAtUTC: time.Now().UTC(),
 	}, uuid.New())
 
-	waitFor(t, func() bool {
-		return bytes.Contains(buf.Bytes(), []byte("reuse detected"))
-	}, 3*time.Second, "SIEM WARN log not emitted")
+	if !bytes.Contains(buf.Bytes(), []byte("reuse detected")) {
+		t.Fatalf("SIEM WARN log not emitted although the event was handled: %s", buf.String())
+	}
 }
 
 func TestReuseDetectedSIEM_IgnoresNonReuseRevocations(t *testing.T) {
@@ -606,8 +620,7 @@ func TestReuseDetectedSIEM_IgnoresNonReuseRevocations(t *testing.T) {
 	buf := &safeBuffer{}
 	siemLog := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
-	t.Cleanup(func() { _ = pubsub.Close() })
+	pubsub := newAckingPubSub(t)
 	receiver := messaging.NewIdempotentReceiver(fx.pool)
 	auditW := audit.NewWriter(fx.pool, silentLog(), time.Now)
 	router, err := messaging.NewRouter(messaging.Deps{
@@ -637,8 +650,7 @@ func TestReuseDetectedSIEM_IgnoresNonReuseRevocations(t *testing.T) {
 		OccurredAtUTC: time.Now().UTC(),
 	}, uuid.New())
 
-	// Wait for processing to settle, then assert no SIEM log.
-	time.Sleep(800 * time.Millisecond) // arch-test:wait-justified - async event-driven test wait
+	// The event was handled (publishEvent returned on the ack): no SIEM log may exist.
 	if bytes.Contains(buf.Bytes(), []byte("reuse detected")) {
 		t.Fatalf("SIEM log emitted for non-reuse revocation: %s", buf.String())
 	}
