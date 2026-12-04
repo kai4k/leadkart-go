@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -74,7 +75,7 @@ func awTenantRepo(t *testing.T) *tenanttest.FakeRepository {
 func (w *authzWorld) createUserHandler(t *testing.T) (command.CreateUserHandler, *persontest.FakeRepository) {
 	t.Helper()
 	persons := persontest.NewFakeRepository()
-	h := command.NewCreateUserHandler(fakeUoW{}, createUserPersons{persons}, w.members, awTenantRepo(t), awClock, testNewPersonID, testNewMembershipID).
+	h := command.NewCreateUserHandler(fakeUoW{}, createUserPersons{persons}, w.members, awTenantRepo(t), refreshtokentest.NewFakeRepository(), awClock, testNewPersonID, testNewMembershipID).
 		WithAuthority(w.lock, w.roles).WithReportingHistory(w.history).WithBreachChecker(passwordpolicy.Noop{})
 	return h, persons
 }
@@ -213,6 +214,6 @@ func operatorActor(t *testing.T, perms ...string) authority.Actor {
 // users, who are not re-read).
 func newCreateUserHandlerT(uow pg.UnitOfWork, persons person.Repository, members membership.Repository, tenants tenant.Repository,
 	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID) command.CreateUserHandler {
-	return command.NewCreateUserHandler(uow, persons, members, tenants, now, newPersonID, newMembershipID).
+	return command.NewCreateUserHandler(uow, persons, members, tenants, refreshtokentest.NewFakeRepository(), now, newPersonID, newMembershipID).
 		WithAuthority(&fakeAuthorityLock{}, roletest.NewFakeRepository()).WithBreachChecker(passwordpolicy.Noop{})
 }

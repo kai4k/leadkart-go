@@ -588,7 +588,7 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 // per-acting-person admin password-reset and email-change budgets (ADR 0078) the
 // handlers spend.
 type tokenAttemptLimiters struct {
-	refresh, adminPasswordReset, emailChange *httpmw.KeyedLimiter
+	refresh, adminPasswordReset, emailChange, createUser *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -603,6 +603,7 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		refresh:            httpmw.NewKeyedLimiter(perSecond(orDefault(rl.Refresh, defaults.Refresh))),
 		adminPasswordReset: httpmw.NewKeyedLimiter(perSecond(orDefault(rl.AdminPasswordReset, defaults.AdminPasswordReset))),
 		emailChange:        httpmw.NewKeyedLimiter(perSecond(orDefault(rl.EmailChange, defaults.EmailChange))),
+		createUser:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CreateUser, defaults.CreateUser))),
 	}
 }
 
@@ -912,8 +913,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		Persons:        persons,
 		App: app.Application{
 			Commands: app.Commands{
-				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
-					WithJoiningCredentials(families, cfg.Identity.TemporaryPasswordTTL),
+				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
+					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				Login:             command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
 				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey).WithAttemptLimiter(tokenAttempts.refresh),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
@@ -930,19 +931,21 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				SuspendTenant:                  command.NewSuspendTenantHandler(tenants, memberships, now),
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
-				UpdateUserProfile:              command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
-				DeactivateUser:                 deactivateUser,
-				RetryHandover:                  retryHandover,
-				ReactivateUser:                 command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, now),
-				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
+				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
+				DeactivateUser:    deactivateUser,
+				RetryHandover:     retryHandover,
+				// A reactivation issues a fresh temporary password, on the reset budget (ADR 0078, RR2-C1).
+				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, families, tenants, now).
+					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now).WithEmailChangeRequests(emailChanges.Rerouter),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				ReplaceUserPermissionOverrides: command.NewReplaceUserPermissionOverridesHandler(tx, authorityLock, memberships, roles, persons, now),
 				AssignUserManager:              command.NewAssignUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				RemoveUserManager:              command.NewRemoveUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				TransferReports:                command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
 				// A returning person's credential becomes this company's initial password (ADR 0078, RR-C1).
-				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
-					WithJoiningCredentials(families, cfg.Identity.TemporaryPasswordTTL),
+				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, families, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
+					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL).WithAttemptLimiter(tokenAttempts.createUser),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
 				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, now),

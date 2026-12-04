@@ -33,6 +33,28 @@ func (e EmailChangeRequestedV1) OccurredAt() time.Time { return e.OccurredAtUTC 
 // TenantID satisfies [TenantScoped].
 func (e EmailChangeRequestedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// EmailChangeRequestReroutedV1 — a pending company request became LeadKart staff's: its
+// requester came to hold a rank only staff decide (a company owner or a super-admin member).
+// Staff are told it waits (re-review 2 RR2-M5).
+type EmailChangeRequestReroutedV1 struct {
+	RequestID             uuid.UUID `json:"request_id"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	RequesterMembershipID uuid.UUID `json:"requester_membership_id"`
+	PersonID              uuid.UUID `json:"person_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (EmailChangeRequestReroutedV1) Topic() string {
+	return "identity.email_change_request_rerouted.v1"
+}
+
+// OccurredAt returns the domain timestamp.
+func (e EmailChangeRequestReroutedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e EmailChangeRequestReroutedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // EmailChangeRequestApprovedV1 — the request was approved; the email changed with it.
 type EmailChangeRequestApprovedV1 struct {
 	RequestID           uuid.UUID `json:"request_id"`
@@ -100,11 +122,13 @@ func (e EmailChangeRequestCancelledV1) TenantID() uuid.UUID { return e.TenantIDC
 // Compile-time assertions and registration.
 var (
 	_ TenantScoped = EmailChangeRequestedV1{}
+	_ TenantScoped = EmailChangeRequestReroutedV1{}
 	_ TenantScoped = EmailChangeRequestApprovedV1{}
 	_ TenantScoped = EmailChangeRequestDeniedV1{}
 	_ TenantScoped = EmailChangeRequestCancelledV1{}
 
 	_ = register(EmailChangeRequestedV1{})
+	_ = register(EmailChangeRequestReroutedV1{})
 	_ = register(EmailChangeRequestApprovedV1{})
 	_ = register(EmailChangeRequestDeniedV1{})
 	_ = register(EmailChangeRequestCancelledV1{})

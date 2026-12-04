@@ -47,13 +47,15 @@ func TestE2E_UserWrites_WithoutViewPermission_Answer204(t *testing.T) {
 
 	// users.view revoked: every write on ANOTHER user commits and answers no body.
 	_, tok := f.writerWith(t, owner, "vgwriter",
-		[]string{p.Users.Deactivate, p.Users.Reactivate, p.Users.Update, p.Roles.Assign, p.Roles.Revoke}, []string{p.Users.View})
+		[]string{p.Users.Deactivate, p.Users.Update, p.Roles.Assign, p.Roles.Revoke}, []string{p.Users.View})
 	f.want204(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/deactivate", tok,
 		ports.DeactivateUserRequest{Reason: "left the company"}))
 	if got := f.userDto(t, owner.AccessToken, target.membershipID).Status; got != "inactive" {
 		t.Errorf("the 204 write did not commit: status = %q", got)
 	}
-	f.want204(t, "reactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/reactivate", tok, nil))
+	// Reactivation answers a temporary password, never the user, and is the Administrator tier's
+	// (re-review 2 RR2-C1): the owner puts the target back for the writes below.
+	f.wantStatus(t, "reactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/reactivate", owner.AccessToken, nil), http.StatusCreated)
 	f.want204(t, "profile of another", f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+target.membershipID+"/profile", tok,
 		ports.UpdateUserProfileRequest{Designation: "Rep", Department: "Sales", StatusMessage: "hi"}))
 	// a role whose every permission the Sales Manager writer holds (ADR 0069 grant authority): the

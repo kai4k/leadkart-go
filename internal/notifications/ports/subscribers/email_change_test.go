@@ -100,6 +100,29 @@ func TestEmailChange_NewRequestTellsTheApprovers(t *testing.T) {
 	require.Empty(t, noneRepo.Store)
 }
 
+// Re-review 2 RR2-M5: a company request that became staff's (its requester was made an owner or
+// a super-admin member) is announced to staff exactly as a request that was staff's from the
+// start: once, opening the staff view of the request.
+func TestEmailChange_ARequestMovedToStaffTellsStaff(t *testing.T) {
+	t.Parallel()
+	tid, requester, reqID, staffTenant := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	s1 := membership.ID(uuid.NewString())
+	approvers := &fakeEmailChangeApprovers{staffTenant: tenant.ID(staffTenant.String()), staff: []membership.ID{s1}}
+	sub, repo := newEmailChangeSubWith(t, approvers)
+	evt := &identityevents.EmailChangeRequestReroutedV1{RequestID: reqID, TenantIDClaim: tid, RequesterMembershipID: requester,
+		PersonID: uuid.New(), OccurredAtUTC: emailChangeAt}
+	require.NoError(t, sub.HandleRerouted(t.Context(), evt))
+	require.NoError(t, sub.HandleRerouted(t.Context(), evt)) // redelivered
+	require.Equal(t, tenant.ID(tid.String()), approvers.askedTenant)
+	require.Equal(t, membership.ID(requester.String()), approvers.askedExcludes)
+	got := inbox(t, repo, staffTenant, s1)
+	require.Len(t, got, 1)
+	require.Equal(t, notification.CategoryApprovalRequested, got[0].Category())
+	target, ok := got[0].Target()
+	require.True(t, ok)
+	require.Equal(t, notification.Target{Kind: notification.TargetStaffEmailChangeRequest, ID: reqID.String()}, target)
+}
+
 // ADR 0078: the member whose sign-in email changed is told in their inbox, once per change
 // (a redelivery is the same notice), with the page the web opens; a change with no inbox
 // named (nobody to tell) writes nothing.

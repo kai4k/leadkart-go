@@ -9,9 +9,11 @@
 //	                     the requester left the company, or the email was changed
 //	                     directly by an admin)
 //
-// Who decides is fixed when the request is made ([Approver]): the company (an admin who
+// Who decides is set when the request is made ([Approver]): the company (an admin who
 // outranks the requester) or LeadKart staff (the requester is a company owner or a
-// super-admin member, or their person is active in more than one company). The email itself
+// super-admin member, or their person is active in more than one company). A pending
+// company request moves to staff when its requester comes to hold such a rank
+// ([Request.RouteToStaff]); it never moves back. The email itself
 // lives on the person (person.Person.ChangeEmail); this aggregate is the request and its
 // audit trail.
 //
@@ -247,6 +249,20 @@ func (r *Request) Cancel(cause CancelCause, by membership.ID, now time.Time) err
 	r.close(StateCancelled, Decider{}, "", cause, now)
 	r.events = append(r.events, CancelledEvent{RequestID: r.id, TenantID: r.tenantID, PersonID: r.personID, Cause: cause, By: by, At: r.updatedAt})
 	return nil
+}
+
+// RouteToStaff makes a pending company request LeadKart staff's: its requester came to hold a
+// rank only staff decide (a company owner or a super-admin member) after asking (re-review 2
+// RR2-M5). It reports whether the request moved; one that is already staff's, or decided, stays.
+func (r *Request) RouteToStaff(now time.Time) bool {
+	if r.state != StatePending || r.approver != ApproverCompany {
+		return false
+	}
+	r.approver, r.updatedAt = ApproverPlatform, now.UTC()
+	r.events = append(r.events, ReroutedEvent{
+		RequestID: r.id, TenantID: r.tenantID, RequesterMembershipID: r.requester, PersonID: r.personID, At: r.updatedAt,
+	})
+	return true
 }
 
 func (r *Request) close(s State, by Decider, reason string, cause CancelCause, now time.Time) {

@@ -99,9 +99,9 @@ func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
 				t.Fatalf("round %d: approve answered %d, request approved=%v, grant landed %d times: a grant must exist exactly when the approval did", round, res[0].status, approved, grantCount())
 			}
 			w.denyIfPending(t, id)
-			if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/users/"+exec2+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusOK {
-				t.Fatalf("round %d: reactivate: %d %s", round, r.status, r.body)
-			}
+			// a reactivation issues a fresh temporary password (and spends the acting person's reset
+			// budget, so a fresh operator brings exec2 back each round): the next relogin uses it
+			w.who["exec2"].password = w.f.staffReactivate(t, w.owner.TenantID, exec2)
 			w.resetGrants(t, "exec2")
 			w.checkInvariants(t, "approve vs deactivate")
 		}
@@ -249,18 +249,16 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 			t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 		}
 		for round := range raceRounds {
-			res := w.raceOnce(t,
-				w.call(http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil),
-				w.call(http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/reactivate", w.victim.AccessToken, nil))
+			res := w.raceOnce(t, w.staffReactivates(t, w.owner.TenantID, m.membershipID), w.staffReactivates(t, w.victim.TenantID, cu.MembershipID))
 			wins := 0
 			for _, r := range res {
 				// the loser is a 409 person_active_elsewhere (the unique index uq_memberships_person_active
 				// holds the invariant); exactly one winner, one active membership.
-				onlyStatuses(t, "reactivate", r, http.StatusOK, http.StatusConflict)
+				onlyStatuses(t, "reactivate", r, http.StatusCreated, http.StatusConflict)
 				if r.status == http.StatusConflict && errCodeOf(r) != "person_active_elsewhere" {
-					t.Errorf("the loser answered %s, want person_active_elsewhere", r.body)
+					t.Errorf("the loser answered %d %s, want person_active_elsewhere", r.status, errCodeOf(r))
 				}
-				if r.status == http.StatusOK {
+				if r.status == http.StatusCreated {
 					wins++
 				}
 			}
@@ -303,11 +301,12 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 			for round := range raceRounds {
 				verb := "/global-suspend"
 				var body any = ports.GlobalSuspendPersonRequest{Reason: "race"}
+				// an owner's reactivation is LeadKart staff's (re-review 2 RR2-C1): a fresh operator races
 				res := w.raceOnce(t,
 					w.call(http.MethodPost, "/api/v1/platform/persons/"+zOwner.PersonID+verb, op, body),
-					w.call(http.MethodPost, "/api/v1/users/"+q.membershipID+"/reactivate", zOwner.AccessToken, nil))
+					w.staffReactivates(t, zOwner.TenantID, q.membershipID))
 				onlyStatuses(t, kind, res[0], http.StatusOK, http.StatusConflict)
-				onlyStatuses(t, "reactivate", res[1], http.StatusOK, http.StatusForbidden, http.StatusUnauthorized, http.StatusConflict)
+				onlyStatuses(t, "reactivate", res[1], http.StatusCreated, http.StatusConflict)
 				// the tenant must keep an active owner whose person can still act
 				users := w.listUsersAs(t, op, zOwner.TenantID)
 				ownerRole := ownerRoleOf2(w, zOwner.TenantID, op, t)
@@ -385,8 +384,8 @@ func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusOK {
-		t.Fatalf("reactivate in T: %d %s", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusCreated {
+		t.Fatalf("reactivate in T: %d %s", r.status, errCodeOf(r))
 	}
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/reactivate", w.victim.AccessToken, nil); r.status != http.StatusConflict || errCodeOf(r) != "person_active_elsewhere" {
 		t.Errorf("reactivate in V while active in T: %d %s, want 409 person_active_elsewhere", r.status, r.body)

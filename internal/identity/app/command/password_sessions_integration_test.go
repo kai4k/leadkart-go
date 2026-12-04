@@ -53,7 +53,7 @@ func newSessionRig(t *testing.T) sessionRig {
 	tx := pg.NewTransactor(app.pool)
 	persons := adapters.NewPersonRepository(app.pool, tx)
 	families := adapters.NewRefreshTokenFamilyRepository(app.pool, tx)
-	now := func() time.Time { return time.Now().UTC() }
+	now := app.now // the registration's clock: the owner's initial password lives on it
 
 	suffix := ids.NewV7().String()
 	sl, err := slug.New("pws-" + suffix[len(suffix)-10:])

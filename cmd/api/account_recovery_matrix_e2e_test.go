@@ -511,6 +511,21 @@ func TestE2E_AccountRecovery_StaffAreToldOnlyOfTheRequestsTheyMayDecide(t *testi
 		t.Fatalf("%d notices to platform members who may not decide", n)
 	}
 
+	// Re-review 2 RR2-M5: a company request whose requester is then made a Company Owner moves to
+	// staff, and staff are told it waits, through the same pipeline.
+	member := f.createMember(t, company, "acrpromoted")
+	promoted := f.askEmailChange(t, f.loginToken(t, member.email, member.password), freshAddress("promoted"))
+	if promoted.Approver != "company" {
+		t.Fatalf("the member's request approver %s, want company", promoted.Approver)
+	}
+	f.assignRole(t, company.AccessToken, member.membershipID, f.roleIDByName(t, company.AccessToken, role.SystemRoles.Tenant.CompanyOwner))
+	wantDesk := []string{staffLink(ownerReq.ID), staffLink(promoted.ID)}
+	slices.Sort(wantDesk)
+	waitFor(t, "the desk is told of the promoted member's request", func() bool { return len(asked(deskTok)) == len(wantDesk) })
+	if got := asked(deskTok); !slices.Equal(got, wantDesk) {
+		t.Fatalf("the support desk's notices %v, want %v", got, wantDesk)
+	}
+
 	// The staff single read: the desk reads the request the notice links to.
 	one := "/api/v1/platform/email-change-requests/"
 	r := f.authedJSON(t, http.MethodGet, one+ownerReq.ID, deskTok, nil)
@@ -692,29 +707,27 @@ func TestE2E_AccountRecovery_HomeCountsTheDecidableRequests(t *testing.T) {
 		t.Fatalf("a Manager-tier holder of users.update counts %d email changes, want none", a.Count)
 	}
 
-	// The operator's platform stats count exactly what the staff queue shows by default, every
-	// pending request a staff member may decide (re-review RR-M1): the owner's (approver
-	// platform), the executive's (the company's), and a company request whose requester has
-	// since become an owner (only staff decide it now).
+	// The operator's platform stats count what needs staff, exactly the staff queue's
+	// ?approver=platform (re-review 2 RR2-M5): the owner's request (staff's from the start) and a
+	// company request whose requester has since become an owner (moved to staff on the role
+	// change); never the executive's, which their company decides.
 	promoted := f.askEmailChange(t, w.exec2Tok, freshAddress("promoted"))
 	f.assignRole(t, w.owner.AccessToken, w.exec2.membershipID, f.roleIDByName(t, w.owner.AccessToken, role.SystemRoles.Tenant.CompanyOwner))
 	own := f.askEmailChange(t, w.owner.AccessToken, freshAddress("ownerstat"))
 	op := f.mintPlatformToken(t, "")
-	queue := f.authedJSON(t, http.MethodGet, "/api/v1/platform/email-change-requests", op, nil)
+	queue := f.authedJSON(t, http.MethodGet, "/api/v1/platform/email-change-requests?approver=platform", op, nil)
 	f.wantStatus(t, "the staff queue", queue, http.StatusOK)
 	listed := []string{}
 	for _, q := range decodeInto[ports.ListEmailChangeRequestsResponse](t, queue.body).Requests {
 		listed = append(listed, q.ID)
 	}
-	for _, id := range []string{req.ID, promoted.ID, own.ID} {
-		if !slices.Contains(listed, id) {
-			t.Fatalf("the staff queue %v lacks pending request %s", listed, id)
-		}
+	if !slices.Contains(listed, promoted.ID) || !slices.Contains(listed, own.ID) || slices.Contains(listed, req.ID) {
+		t.Fatalf("the staff's own queue %v, want the promoted requester's %s and the owner's %s, not the company's %s", listed, promoted.ID, own.ID, req.ID)
 	}
 	r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/stats", op, nil)
 	f.wantStatus(t, "platform stats", r, http.StatusOK)
-	if got := decodeInto[ports.PlatformStatsResponse](t, r.body).EmailChangeRequestsPending; got != len(listed) || got != 3 {
-		t.Fatalf("email_change_requests_pending = %d, want the staff queue's %d (3)", got, len(listed))
+	if got := decodeInto[ports.PlatformStatsResponse](t, r.body).EmailChangeRequestsPending; got != len(listed) || got != 2 {
+		t.Fatalf("email_change_requests_pending = %d, want the staff queue's %d (2)", got, len(listed))
 	}
 }
 

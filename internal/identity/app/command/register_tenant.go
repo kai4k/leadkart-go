@@ -44,6 +44,9 @@ type RegisterTenantCommand struct {
 	AdminPassword  string
 	AdminFirstName string
 	AdminLastName  string
+	// IssuedBy is the person behind the call (the operator registering the company), named on
+	// the audit event when a returning owner's credential is replaced (re-review 2 RR2-M2).
+	IssuedBy person.ID
 }
 
 // RegisterTenantResult carries the IDs of the three aggregates created
@@ -95,13 +98,11 @@ type RegisterTenantHandler struct {
 	joining         joiningCredentials
 }
 
-// WithJoiningCredentials wires the step that gives a returning person (an existing person
-// active in no company) who becomes the new company's owner its onboarding password (ADR
-// 0078, re-review OOS-1): their refresh families, ended in the same transaction, and the
-// temporary-password lifetime (zero keeps [DefaultTemporaryPasswordTTL]). Required to reuse
-// an existing person: without it that registration is refused.
-func (h RegisterTenantHandler) WithJoiningCredentials(families refreshtoken.Repository, ttl time.Duration) RegisterTenantHandler {
-	h.joining = joiningCredentials{families: families, ttl: ttl}
+// WithTemporaryPasswordTTL sets the lifetime of the owner's onboarding password, a brand-new
+// person's and a returning person's (re-review 2 RR2-M6; config
+// identity.temporary_password_ttl; zero keeps [DefaultTemporaryPasswordTTL]).
+func (h RegisterTenantHandler) WithTemporaryPasswordTTL(ttl time.Duration) RegisterTenantHandler {
+	h.joining.ttl = ttl
 	return h
 }
 
@@ -126,17 +127,24 @@ func (h RegisterTenantHandler) WithBreachChecker(c passwordpolicy.Checker) Regis
 // Production passes
 // `func() <T>.ID { return <T>.ID(ids.NewV7().String()) }`; tests
 // inject deterministic counters so the minted IDs are pinnable.
+//
+// families are the refresh families a returning owner's sessions end in (re-review 2 RR2-M3:
+// a constructor dependency, so a build that could not end them never starts).
 func NewRegisterTenantHandler(
 	uow pg.UnitOfWork,
 	tenants tenant.Repository,
 	persons person.Repository,
 	memberships membership.Repository,
 	roles role.Repository,
+	families refreshtoken.Repository,
 	now func() time.Time,
 	newTenantID func() tenant.ID,
 	newPersonID func() person.ID,
 	newMembershipID func() membership.ID,
 ) RegisterTenantHandler {
+	if families == nil {
+		panic("command: NewRegisterTenantHandler families required")
+	}
 	if newTenantID == nil {
 		panic("command: NewRegisterTenantHandler newTenantID required")
 	}
@@ -159,6 +167,7 @@ func NewRegisterTenantHandler(
 		newTenantID:     newTenantID,
 		newPersonID:     newPersonID,
 		newMembershipID: newMembershipID,
+		joining:         joiningCredentials{families: families},
 	}
 }
 
@@ -201,7 +210,21 @@ func (h RegisterTenantHandler) Handle(
 	if err != nil {
 		return RegisterTenantResult{}, err
 	}
+	now := h.now()
+	result, err := joinRetrying(func() (RegisterTenantResult, error) { return h.register(ctx, cmd, pwd, now) })
+	if err != nil {
+		return RegisterTenantResult{}, err
+	}
+	if err := h.seedRolesAndAssignOwner(ctx, result, now); err != nil {
+		return RegisterTenantResult{}, err
+	}
+	return result, nil
+}
 
+// register looks the owner's address up and persists the company, its owner and the owner's
+// membership in one transaction; an owner who moved away from the address under their row lock
+// restarts it ([joinRetrying]).
+func (h RegisterTenantHandler) register(ctx context.Context, cmd RegisterTenantCommand, pwd person.PasswordHash, now time.Time) (RegisterTenantResult, error) {
 	// Pre-tx existence check: lookup Person by email, then guard the
 	// single-Active-Membership invariant. nil-existing = create-fresh
 	// path inside the tx.
@@ -218,15 +241,7 @@ func (h RegisterTenantHandler) Handle(
 		}
 	}
 
-	now := h.now()
-	result, err := h.persistAggregatesInTx(ctx, cmd, existing, pwd, now)
-	if err != nil {
-		return RegisterTenantResult{}, err
-	}
-	if err := h.seedRolesAndAssignOwner(ctx, result, now); err != nil {
-		return RegisterTenantResult{}, err
-	}
-	return result, nil
+	return h.persistAggregatesInTx(ctx, cmd, existing, pwd, now)
 }
 
 // hashAdminPassword runs Argon2id outside the DB tx — pure CPU +
@@ -282,6 +297,14 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 ) (RegisterTenantResult, error) {
 	var result RegisterTenantResult
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if existing != nil {
+			// Re-review 2 RR2-M4: the returning owner's person row first (one lock order for
+			// every return to a company), read again under it.
+			var lerr error
+			if existing, lerr = lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail); lerr != nil {
+				return lerr
+			}
+		}
 		t, terr := tenant.New(
 			h.newTenantID(),
 			cmd.Slug, cmd.LegalName, cmd.DisplayName, cmd.AdminEmail,
@@ -316,8 +339,8 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 		if existing != nil {
 			// A returning person owns the new company with ITS onboarding password, never
 			// with a credential last set under another company's authority (ADR 0078,
-			// re-review OOS-1). No person is named: the command carries no caller.
-			issue := person.InitialPasswordIssue{TenantID: t.ID().String(), MembershipID: m.ID().String()}
+			// re-review OOS-1), issued by the operator registering the company (RR2-M2).
+			issue := person.InitialPasswordIssue{TenantID: t.ID().String(), MembershipID: m.ID().String(), By: cmd.IssuedBy}
 			if err := h.joining.issue(ctx, h.persons, p.ID(), pwd, issue, now); err != nil {
 				return fmt.Errorf("register tenant: %w", err)
 			}
@@ -355,10 +378,11 @@ func (h RegisterTenantHandler) findOrCreatePerson(
 	// The admin chose this initial password during tenant onboarding;
 	// force the new admin Person through the change-password flow on
 	// first login. Cleared on self-change / self-reset paths.
+	// Re-review 2 RR2-M6: it lives the temporary-password lifetime.
 	p, err := person.NewWithMustChangePassword(
 		h.newPersonID(),
 		cmd.AdminEmail, cmd.AdminFirstName, cmd.AdminLastName, pwd,
-		now,
+		temporaryPasswordExpiry(h.joining.ttl, now), now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("construct person: %w", err)

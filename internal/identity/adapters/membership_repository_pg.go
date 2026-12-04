@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -57,7 +56,8 @@ func NewMembershipRepository(pool *pgxpool.Pool, tx *pg.Transactor) *MembershipR
 // Add satisfies [membership.Repository]. Joins an ambient UoW tx when
 // present; otherwise opens a tenant-scoped tx (caller must bind tenancy
 // on ctx). Surfaces the partial-unique-index violation as
-// [membership.ErrAlreadyActive].
+// [membership.ErrAlreadyActive] and a second membership in the same tenant as
+// [membership.ErrAlreadyMember].
 func (r *MembershipRepository) Add(ctx context.Context, m *membership.Membership) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, m)
@@ -713,6 +713,9 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		if isMembershipActiveCollision(err) {
 			return membership.ErrAlreadyActive
 		}
+		if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
+			return membership.ErrAlreadyMember
+		}
 		return fmt.Errorf("membership repo: insert: %w", err)
 	}
 	return nil
@@ -941,18 +944,15 @@ func parseTenantIDForMembership(id tenant.ID) (uuid.UUID, error) {
 // Any rename must update this constant.
 const constraintMembershipsPersonActive = "uq_memberships_person_active"
 
+// constraintMembershipsPersonTenant is the unique index (migration 20260505000002) allowing ONE
+// membership per person per tenant, whatever its status. Any rename must update this constant.
+const constraintMembershipsPersonTenant = "uq_memberships_person_tenant"
+
 // isMembershipActiveCollision reports whether err is the partial-unique-index
 // violation on the single-Active-Membership invariant. Other unique violations
 // bubble as-is.
 func isMembershipActiveCollision(err error) bool {
-	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	if !ok {
-		return false
-	}
-	if pgErr.Code != pg.SQLStateUniqueViolation {
-		return false
-	}
-	return pgErr.ConstraintName == constraintMembershipsPersonActive
+	return isUniqueViolationOf(err, constraintMembershipsPersonActive)
 }
 
 // ListForTenantPageByStatus satisfies [membership.Repository]. Active is the

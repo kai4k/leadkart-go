@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -67,6 +69,7 @@ func TestE2E_Login_ProductionLimitsLetWrongPasswordsReachTheLockout(t *testing.T
 func TestE2E_Login_FortyAtOnceFromOneAddress(t *testing.T) {
 	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.RateLimit = config.Defaults().RateLimit
+		c.RateLimit.CreateUser = generousCreateUser // the setup adds the forty reps as one owner
 		c.Argon2 = config.Defaults().Argon2
 	})
 	owner := f.registerAndLogin(t, "office")
@@ -100,6 +103,37 @@ func TestE2E_Login_FortyAtOnceFromOneAddress(t *testing.T) {
 			t.Errorf("rep %d of %d behind one address = %d, want 200 (or 401), never 429 or 503 (all: %v)", i+1, reps, s, statuses)
 		}
 	}
+}
+
+// generousCreateUser is the add-member budget of a test whose setup adds dozens of members as one
+// owner; the production budget is TestE2E_CreateUser_TheBudgetIsTheActingPersons's.
+var generousCreateUser = config.RouteLimit{PerMinute: 60000, Burst: 1000}
+
+// Re-review 2 OOS-C: adding members is budgeted per acting person. One owner over the budget
+// answers 429 with Retry-After and nothing is added, while another company's owner adds a member.
+func TestE2E_CreateUser_TheBudgetIsTheActingPersons(t *testing.T) {
+	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
+		c.RateLimit.CreateUser = config.RouteLimit{PerMinute: 0.01, Burst: 2}
+	})
+	owner := f.registerAndLogin(t, "addbudget")
+	other := f.registerAndLogin(t, "addbudget-other")
+	for i := range 2 {
+		f.createMember(t, owner, fmt.Sprintf("within%d", i))
+	}
+	addr := "over-" + ids.NewV7().String()[24:] + "@budget.test"
+	over := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
+		ports.CreateUserRequest{Email: addr, Password: "Over-Budget-2026!" + ids.NewV7().String()[24:], FirstName: "Over", LastName: "Budget"})
+	if over.status != http.StatusTooManyRequests || decodeError(t, over.body).Error != ports.ErrCodeRateLimited || retryAfter429(t, over) < 1 {
+		t.Fatalf("the owner's third add = %d (Retry-After %q), want 429 rate_limited with Retry-After", over.status, over.header.Get("Retry-After"))
+	}
+	refused, err := email.New(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.persons.GetByEmail(t.Context(), refused); !errors.Is(err, person.ErrNotFound) {
+		t.Fatalf("the refused add left a person with its email (err %v), want none", err)
+	}
+	f.createMember(t, other, "elsewhere")
 }
 
 // Refresh meets no per-address limit (owner decision 2026-11-29): its budget is the

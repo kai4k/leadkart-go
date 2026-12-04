@@ -98,19 +98,20 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 		}
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
-	t.Run("reactivate: an Administrator cannot reactivate an owner", func(t *testing.T) {
+	// A reactivation issues the sign-in like a reset (RR2-C1): an owner's is LeadKart staff's alone.
+	t.Run("reactivate: only LeadKart staff reactivate an owner", func(t *testing.T) {
 		if r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/deactivate"), owner.AccessToken,
 			ports.DeactivateUserRequest{Reason: "setup for the reactivate rank test"}); r.status != http.StatusOK {
 			t.Fatalf("owner deactivates owner2: %d %s", r.status, r.body)
 		}
-		r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/reactivate"), adminTok, nil)
-		f.wantForbidden(t, "admin reactivates an owner", r, http.StatusForbidden, insufficient)
+		for who, tok := range map[string]string{"admin": adminTok, "owner": owner.AccessToken} {
+			r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/reactivate"), tok, nil)
+			f.wantForbidden(t, who+" reactivates an owner", r, http.StatusForbidden, ports.ErrCodeStaffAuthorityRequired)
+		}
 		if u := f.getUser(t, owner.AccessToken, owner2.membershipID); u.Status == "active" {
-			t.Errorf("owner2 reactivated by an Administrator")
+			t.Errorf("owner2 reactivated by a company member")
 		}
-		if r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/reactivate"), owner.AccessToken, nil); r.status != http.StatusOK {
-			t.Fatalf("owner reactivates owner2: %d %s", r.status, r.body)
-		}
+		f.staffReactivate(t, owner.TenantID, owner2.membershipID)
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("set manager: a Manager cannot appoint themselves over an Administrator", func(t *testing.T) {

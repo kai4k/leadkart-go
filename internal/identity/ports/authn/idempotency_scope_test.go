@@ -145,6 +145,9 @@ func TestIdempotencyCallerKeyer_PasswordResetsAreIneligible(t *testing.T) {
 		"/api/v1/users/0190f1e2-0000-7000-8000-000000000001/password-resets",
 		"/api/v1/platform/persons/0190f1e2-0000-7000-8000-000000000002/password-resets",
 		"/api/v1/users/0190f1e2-0000-7000-8000-000000000001/password-resets/",
+		// Re-review 2 RR2-C1: a reactivation answers a fresh temporary password too.
+		"/api/v1/users/0190f1e2-0000-7000-8000-000000000001/reactivate",
+		"/api/v1/users/0190f1e2-0000-7000-8000-000000000001/reactivate/",
 	} {
 		if got := scopeOf(t, k, "POST", path, "a1", "127.0.0.1:1", ""); got != idempotency.Ineligible {
 			t.Errorf("%s: scope %q, want Ineligible", path, got)
@@ -152,6 +155,9 @@ func TestIdempotencyCallerKeyer_PasswordResetsAreIneligible(t *testing.T) {
 	}
 	if got := scopeOf(t, k, "PUT", "/api/v1/users/0190f1e2-0000-7000-8000-000000000001/email", "a1", "127.0.0.1:1", ""); got == idempotency.Ineligible {
 		t.Error("the email edit answers no secret: it stays eligible")
+	}
+	if got := scopeOf(t, k, "POST", "/api/v1/roles/0190f1e2-0000-7000-8000-000000000003/reactivate", "a1", "127.0.0.1:1", ""); got == idempotency.Ineligible {
+		t.Error("a role's reactivation answers no secret: it stays eligible")
 	}
 }
 

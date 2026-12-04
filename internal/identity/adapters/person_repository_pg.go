@@ -331,9 +331,11 @@ func (r *PersonRepository) UpdateAfterFailedLogin(ctx context.Context, id person
 	return out, nil
 }
 
-// GetByEmail satisfies [person.Repository]. Looks up by globally-unique email.
+// GetByEmail satisfies [person.Repository]. Looks up by globally-unique email, on the ambient
+// transaction when there is one (a guarded email change holds the tenant lock and the person row
+// while it asks; a second pooled connection could wait on them).
 func (r *PersonRepository) GetByEmail(ctx context.Context, e email.Address) (*person.Person, error) {
-	row, err := r.q.GetPersonByEmail(ctx, e.String())
+	row, err := r.reader(ctx).GetPersonByEmail(ctx, e.String())
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, person.ErrNotFound

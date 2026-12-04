@@ -234,6 +234,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
 	"POST /api/v1/users/{userId}/password-resets",
+	"POST /api/v1/users/{userId}/reactivate",
 	"PUT /api/v1/auth/me/preferences",
 	"PUT /api/v1/users/{userId}/email",
 }

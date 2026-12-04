@@ -83,6 +83,13 @@ const (
 	// `tenant_not_active`; its members sign in again once the company is active. Only given for a refresh token the caller already holds.
 	RefreshReasonTenantNotActive = "tenant_not_active"
 
+	// RefreshReasonTemporaryPasswordExpired is the `reason` of a refresh_rejected answer for a
+	// must-change session whose temporary password reached its lifetime (re-review 2 RR2-M7):
+	// the session cannot outlive the password it signed in with; the family is revoked as
+	// `temporary_password_expired`. The web says the temporary password expired and the admin
+	// issues a new one. Only given for a refresh token the caller already holds.
+	RefreshReasonTemporaryPasswordExpired = "temporary_password_expired"
+
 	// ErrCodeTenantSuspended — login with the CORRECT password for a member of a
 	// suspended company (403). It is only ever answered after the password was
 	// verified, so a wrong password or an unknown email still answers
@@ -343,6 +350,15 @@ const (
 	// already active in another company (a person is active in at most one).
 	// 409 surface.
 	ErrCodePersonActiveElsewhere = "person_active_elsewhere"
+
+	// ErrCodeUserAlreadyActive — reactivating a member who is already active (re-review 2
+	// RR2-C1: a reactivation issues a temporary password, so it is never a silent no-op).
+	// 409 surface.
+	ErrCodeUserAlreadyActive = "user_already_active"
+
+	// ErrCodeUserAlreadyMember — adding a person who already has a membership in this company,
+	// an inactive one (re-review 2 OOS-A): reactivate them instead. 409 surface.
+	ErrCodeUserAlreadyMember = "user_already_member"
 
 	// ErrCodeOverridesChanged — a replace-permission-overrides save carried an
 	// overrides_version that is not the version of the member's live overrides:

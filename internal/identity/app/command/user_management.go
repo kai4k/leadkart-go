@@ -19,10 +19,12 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -300,46 +302,139 @@ type ReactivateUserCommand struct {
 // person_active_elsewhere.
 var ErrPersonActiveElsewhere = errors.New("reactivate_user: the person already has an active membership in another company")
 
-// ReactivateUserHandler runs the reactivate flow.
-type ReactivateUserHandler struct{ w authorityWriter }
+// ErrMemberAlreadyActive means the member to reactivate is active already: nothing is
+// reactivated and no temporary password is issued (an admin resets one instead). Wire
+// shape: 409 user_already_active.
+var ErrMemberAlreadyActive = errors.New("reactivate_user: the member is already active")
 
-// NewReactivateUserHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
-func NewReactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) ReactivateUserHandler {
-	return ReactivateUserHandler{w: newAuthorityWriter("NewReactivateUserHandler", uow, lock, m, r, p, now)}
+// ReactivateUserHandler runs the reactivate flow.
+//
+// A reactivation gives a person back a company, and accounts are admin-managed (ADR 0078,
+// re-review 2 RR2-C1): whatever credential the person last held may have been chosen or seen
+// under another company's authority while they were away (a reset redeemed by that company's
+// admin, then a password of the admin's choosing at the forced change), so it never signs in
+// again. The reactivating admin is handed a fresh temporary password, exactly as by a reset:
+// shown once, stored only as its Argon2id hash, must be changed, living the temporary-password
+// lifetime; the stamp rotates and every refresh family ends, in the reactivation's
+// transaction ([joiningCredentials], the one step of every return to a company). It is decided
+// like a reset ([authority.Actor.MayReturnMember]) and spends the same per-acting-person budget.
+type ReactivateUserHandler struct {
+	w        authorityWriter
+	temp     temporaryPasswords
+	families refreshtoken.Repository
 }
 
-// Handle decides [authority.Actor.MayReactivate] (MayActOn, plus the ownership
-// gate when the target is an owner) under the tenant lock and dispatches to
-// [Membership.Reactivate]. Idempotent — already-Active
-// returns nil without an event.
-func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCommand) error {
+// NewReactivateUserHandler wires the handler. families (ended with the old credential) and
+// tenants (the company's password policy) are required: without them no temporary password
+// could be issued, so the handler is never built. `now` nil → time.Now.
+func NewReactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository,
+	families refreshtoken.Repository, tenants tenant.Repository, now func() time.Time,
+) ReactivateUserHandler {
+	if families == nil || tenants == nil {
+		panic("command: NewReactivateUserHandler families and tenants required")
+	}
+	return ReactivateUserHandler{w: newAuthorityWriter("NewReactivateUserHandler", uow, lock, m, r, p, now),
+		temp: temporaryPasswords{tenants: tenants}, families: families}
+}
+
+// WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
+func (h ReactivateUserHandler) WithArgonGate(g *argon2.Gate) ReactivateUserHandler {
+	h.temp.gate = g
+	return h
+}
+
+// WithAttemptLimiter bounds the reactivations per acting person: the admin password reset's
+// budget (config admin_password_reset), shared with the resets. Nil = unlimited (tests only).
+func (h ReactivateUserHandler) WithAttemptLimiter(l AttemptLimiter) ReactivateUserHandler {
+	h.temp.attempts = l
+	return h
+}
+
+// WithTemporaryPasswordTTL sets how long the temporary password signs in (config
+// identity.temporary_password_ttl); zero keeps [DefaultTemporaryPasswordTTL].
+func (h ReactivateUserHandler) WithTemporaryPasswordTTL(d time.Duration) ReactivateUserHandler {
+	h.temp.ttl = d
+	return h
+}
+
+// Handle decides [authority.Actor.MayReturnMember] on the token's actor before an attempt is
+// spent or a password hashed (the target-free half before the member is even read), then, under
+// the tenant lock, on the fresh actor and the member as committed, and dispatches to
+// [Membership.Reactivate] and [joiningCredentials.issue]. Answers the temporary password. An
+// active member is [ErrMemberAlreadyActive]: no password is issued.
+func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCommand) (string, error) {
 	if cmd.TenantID.IsZero() {
-		return errors.New("reactivate_user: tenant id required")
+		return "", errors.New("reactivate_user: tenant id required")
 	}
 	if cmd.MembershipID.IsZero() {
-		return errors.New("reactivate_user: membership id required")
+		return "", errors.New("reactivate_user: membership id required")
 	}
 	if !cmd.Actor.Valid() {
-		return authority.ErrNoAuthority
+		return "", authority.ErrNoAuthority
+	}
+	if err := cmd.Actor.MayReturnMembersIn(cmd.TenantID); err != nil {
+		return "", fmt.Errorf("reactivate_user: %w", err)
 	}
 	now := h.w.now()
-	err := h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
-		if err := actor.MayReactivate(target); err != nil {
+	if err := h.precheck(ctx, cmd, now); err != nil {
+		return "", err
+	}
+	if err := h.temp.spend(cmd.Actor); err != nil {
+		return "", err
+	}
+	policy, err := h.temp.policy(ctx, cmd.TenantID)
+	if err != nil {
+		return "", err
+	}
+	temp, hash, err := h.temp.issue(ctx, policy)
+	if err != nil {
+		return "", err
+	}
+	joining := joiningCredentials{families: h.families, ttl: h.temp.ttl}
+	err = h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
+		if err := mayReturn(actor, m, target); err != nil {
 			return err
 		}
 		if err := m.Reactivate(now); err != nil {
 			return err
 		}
-		// The stamp rotation takes the person row (FOR NO KEY UPDATE) before this
-		// transaction can commit: the same row a person-level change holds from its
-		// membership check to its write (PersonChangeGuard), so a reactivation
-		// cannot commit in between. Removing the rotation reopens that race
-		// (TestE2E_PersonChangeGuard_ReactivationCannotCommit...).
-		return h.w.rotateStampIfChanged(ctx, m, "reactivated", now)
+		// The credential step takes the person row (FOR NO KEY UPDATE) before the status is
+		// written and before this transaction can commit: the row a person-level change holds
+		// from its membership check to its write (PersonChangeGuard), and the one lock order
+		// of every return to a company (person row, then the active-membership index entry;
+		// re-review 2 RR2-M4), so a reactivation neither commits inside a guarded change nor
+		// deadlocks with a join (TestE2E_PersonChangeGuard_ReactivationCannotCommit...).
+		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: actor.OperatorPersonID()}
+		return joining.issue(ctx, h.w.facts.persons, m.PersonID(), hash, issue, now)
 	})
 	if errors.Is(err, membership.ErrAlreadyActive) {
-		return ErrPersonActiveElsewhere
+		return "", ErrPersonActiveElsewhere
 	}
-	return translateAuthorityWrite("reactivate_user", err)
+	if err != nil {
+		return "", translateAuthorityWrite("reactivate_user", err)
+	}
+	return temp, nil
+}
+
+// precheck decides the reactivation on the token's actor and the member as read now, before
+// any attempt is spent or password hashed: a caller learns that the member is active only once
+// they could reactivate them.
+func (h ReactivateUserHandler) precheck(ctx context.Context, cmd ReactivateUserCommand, now time.Time) error {
+	m, target, err := h.w.facts.memberByID(ctx, cmd.TenantID, cmd.MembershipID, now)
+	if err != nil {
+		return translateAuthorityWrite("reactivate_user", err)
+	}
+	return translateAuthorityWrite("reactivate_user", mayReturn(cmd.Actor, m, target))
+}
+
+// mayReturn is the reactivation decision on actor and member m: [authority.Actor.MayReturnMember],
+// then [ErrMemberAlreadyActive] for a member who is active.
+func mayReturn(actor authority.Actor, m *membership.Membership, target authority.Member) error {
+	if err := actor.MayReturnMember(target, m.PersonID()); err != nil {
+		return err
+	}
+	if m.Status() == membership.StatusActive {
+		return ErrMemberAlreadyActive
+	}
+	return nil
 }

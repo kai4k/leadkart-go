@@ -606,7 +606,7 @@ type PlatformStatsResponse struct {
 	TenantsSuspended           int                  `json:"tenants_suspended"`
 	PersonsTotal               int                  `json:"persons_total"`
 	MembershipsActive          int                  `json:"memberships_active"`
-	EmailChangeRequestsPending int                  `json:"email_change_requests_pending"` // every pending request: the staff queue's default (ADR 0078)
+	EmailChangeRequestsPending int                  `json:"email_change_requests_pending"` // the pending requests only staff decide: the staff queue's ?approver=platform (ADR 0078)
 	Deltas                     *PlatformStatsDeltas `json:"deltas,omitzero"`
 }
 

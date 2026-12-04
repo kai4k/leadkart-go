@@ -104,6 +104,96 @@ func TestMayManageCredentials_DecisionTable(t *testing.T) {
 	}
 }
 
+// Re-review 2 RR2-C1: reactivating a member hands them a fresh temporary password, so it is
+// decided like a password reset. From inside the company: the Administrator tier holding
+// users.update, strictly above the member, never self, never an owner or super-admin member,
+// never an impersonation session. As LeadKart staff (an operator scope into another company, or
+// the platform tenant itself): platform.users.manage (or a super user), never the operator's own
+// person, a platform-tenant member only by a super user; the reactivation rule (the ownership
+// gate) still applies.
+func TestMayReturnMember_DecidedLikeAReset(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	ownerR := mkRole(1, tA, role.SystemRoles.Tenant.CompanyOwner, true, 0, false, p.Meta.TenantAdmin)
+	adminR := mkRole(2, tA, role.SystemRoles.Tenant.Administrator, false, 10, false, p.Meta.TenantAdmin)
+	mgrR := mkRole(3, tA, role.SystemRoles.Tenant.SalesManager, false, 20, false, p.Users.Update)
+	userR := mkRole(5, tA, role.SystemRoles.Tenant.SalesExecutive, false, 50, false)
+	userRB := mkRole(25, tB, role.SystemRoles.Tenant.SalesExecutive, false, 50, false)
+	staffUserR := mkRole(35, tP, role.SystemRoles.Tenant.SalesExecutive, false, 50, false)
+
+	owner2 := mkMember(t, 12, tA, false, "", ownerR)
+	admin := mkMember(t, 13, tA, true, "", adminR)
+	admin2 := mkMember(t, 14, tA, false, "", adminR)
+	mgr := mkMember(t, 15, tA, false, "", mgrR)
+	user := mkMember(t, 18, tA, false, "", userR)
+	foreign := mkMember(t, 22, tB, false, "", userRB)
+	staffColleague := mkMember(t, 38, tP, false, "", staffUserR)
+	target := person.ID(uid(700))
+	opPerson := person.ID(uid(701))
+
+	aOwner := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(11)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankOwner), EffectivePermissions: adminEffective(), OperatorPersonID: person.ID(uid(702))})
+	aAdmin := mkActor(t, authority.ActorInput{MembershipID: admin.ID(), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), EffectivePermissions: adminEffective(), OperatorPersonID: person.ID(uid(703))})
+	aMgr := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(16)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankManager), EffectivePermissions: []string{p.Users.Update, p.Users.Reactivate}})
+	aImp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(93)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankOwner), IsImpersonation: true, EffectivePermissions: adminEffective()})
+	aOp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
+		EffectivePermissions: []string{p.Platform.UsersManage}, OperatorPersonID: opPerson})
+	aOpOwnership := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(92)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
+		EffectivePermissions: []string{p.Platform.UsersManage, p.Platform.TenantsOwnership}, OperatorPersonID: opPerson})
+	aOpRoles := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(94)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
+		EffectivePermissions: []string{p.Platform.RolesManage}, OperatorPersonID: opPerson})
+	aSuper := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(90)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankOwner), IsSuperUser: true, OperatorPersonID: person.ID(uid(704))})
+	var zero authority.Actor
+
+	cases := []struct {
+		name string
+		got  error
+		want error
+	}{
+		{"zero actor", zero.MayReturnMember(user, target), authority.ErrNoAuthority},
+		{"owner on user", aOwner.MayReturnMember(user, target), nil},
+		{"admin on manager", aAdmin.MayReturnMember(mgr, target), nil},
+		{"manager holding users.update and users.reactivate", aMgr.MayReturnMember(user, target), authority.ErrAdminTierOnly},
+		{"admin on admin (lateral)", aAdmin.MayReturnMember(admin2, target), authority.ErrInsufficientRank},
+		{"self", aAdmin.MayReturnMember(admin, target), authority.ErrSelfTarget},
+		{"owner on another owner: staff only", aOwner.MayReturnMember(owner2, target), authority.ErrCredentialsStaffOnly},
+		{"impersonation", aImp.MayReturnMember(user, target), authority.ErrImpersonationNotAllowed},
+		{"company admin on another company's member", aAdmin.MayReturnMember(foreign, target), authority.ErrNoAuthority},
+		{"operator scope (users.manage) on a member", aOp.MayReturnMember(user, target), nil},
+		{"operator scope on an owner without tenants.ownership", aOp.MayReturnMember(owner2, target), authority.ErrOwnershipAuthorityRequired},
+		{"operator scope on an owner with tenants.ownership", aOpOwnership.MayReturnMember(owner2, target), nil},
+		{"operator scope without users.manage", aOpRoles.MayReturnMember(user, target), authority.ErrNoAuthority},
+		{"operator on their own person", aOp.MayReturnMember(user, opPerson), authority.ErrSelfTarget},
+		{"operator on a staff colleague", aOp.MayReturnMember(staffColleague, target), authority.ErrInsufficientRank},
+		{"super user on a staff colleague", aSuper.MayReturnMember(staffColleague, target), nil},
+		{"super user in a company", aSuper.MayReturnMember(owner2, target), nil},
+	}
+	for _, c := range cases {
+		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {
+			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)
+		}
+	}
+
+	// The target-free half, asked before the member is read, a password spent or hashed.
+	pre := []struct {
+		name string
+		got  error
+		want error
+	}{
+		{"admin in own company", aAdmin.MayReturnMembersIn(tA), nil},
+		{"manager holding users.update", aMgr.MayReturnMembersIn(tA), authority.ErrAdminTierOnly},
+		{"impersonation", aImp.MayReturnMembersIn(tA), authority.ErrImpersonationNotAllowed},
+		{"operator scope with users.manage", aOp.MayReturnMembersIn(tA), nil},
+		{"operator scope without users.manage", aOpRoles.MayReturnMembersIn(tA), authority.ErrNoAuthority},
+		{"company admin into another company", aAdmin.MayReturnMembersIn(tB), authority.ErrNoAuthority},
+		{"zero", zero.MayReturnMembersIn(tA), authority.ErrNoAuthority},
+	}
+	for _, c := range pre {
+		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {
+			t.Errorf("MayReturnMembersIn %s: got %v, want %v", c.name, c.got, c.want)
+		}
+	}
+}
+
 // ACR-M7: the person behind the call is canonical, and the staff rule fails closed without one.
 func TestActor_OperatorPersonIDIsCanonical(t *testing.T) {
 	t.Parallel()
@@ -154,6 +244,34 @@ func TestMayManageCredentialsAsStaff_DecisionTable(t *testing.T) {
 		{"super user on staff", aSuper.MayManageCredentialsAsStaff(target, true), nil},
 		{"impersonation", aImp.MayManageCredentialsAsStaff(target, false), authority.ErrImpersonationNotAllowed},
 		{"company admin", aAdmin.MayManageCredentialsAsStaff(target, false), authority.ErrNoAuthority},
+	}
+	for _, c := range cases {
+		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {
+			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)
+		}
+	}
+}
+
+// Re-review 2 RR2-M1: a returning person's credential is replaced on join by the admin side
+// (the company's administrator, or staff through an operator scope), never in an impersonation
+// session.
+func TestMayGiveCredentialOnJoin(t *testing.T) {
+	t.Parallel()
+	r := authority.RankAdmin.Int()
+	in := authority.ActorInput{MembershipID: membership.ID("0190a000-0000-7000-8000-000000000301"), TenantID: tA, Rank: &r}
+	imp := in
+	imp.IsImpersonation = true
+	op := in
+	op.TenantID, op.IsPlatformOperator = tB, true
+	cases := []struct {
+		name string
+		got  error
+		want error
+	}{
+		{"the company's own member", mkActor(t, in).MayGiveCredentialOnJoin(), nil},
+		{"an operator scope", mkActor(t, op).MayGiveCredentialOnJoin(), nil},
+		{"an impersonation session", mkActor(t, imp).MayGiveCredentialOnJoin(), authority.ErrImpersonationNotAllowed},
+		{"the zero actor", authority.Actor{}.MayGiveCredentialOnJoin(), authority.ErrNoAuthority},
 	}
 	for _, c := range cases {
 		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {

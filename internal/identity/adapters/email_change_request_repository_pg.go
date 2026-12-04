@@ -244,7 +244,7 @@ func persistEmailChangeDecision(ctx context.Context, q *db.Queries, id pgtype.UU
 		return err
 	}
 	err = q.UpdateEmailChangeRequestDecision(ctx, db.UpdateEmailChangeRequestDecisionParams{
-		ID: id, State: string(req.State()), DecidedByMembershipID: byMember, DecidedByOperatorID: byOperator,
+		ID: id, State: string(req.State()), Approver: string(req.Approver()), DecidedByMembershipID: byMember, DecidedByOperatorID: byOperator,
 		DecidedAt: pgconv.PgTimestamp(req.DecidedAt()), DecisionReason: pgconv.ZeroToNil(req.DecisionReason()),
 		CancelCause: pgconv.ZeroToNil(string(req.CancelCause())), UpdatedAt: pgconv.PgRequiredTimestamp(req.UpdatedAt()),
 	})

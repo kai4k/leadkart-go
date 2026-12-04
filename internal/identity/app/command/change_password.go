@@ -219,8 +219,11 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 		return revokeFamilies(ctx, h.families, cmd.PersonID, "", "password_changed", now)
 	})
 	if err != nil {
-		if errors.Is(err, ErrIncorrectCurrentPassword) {
+		switch {
+		case errors.Is(err, ErrIncorrectCurrentPassword):
 			return ErrIncorrectCurrentPassword
+		case errors.Is(err, ErrTemporaryPasswordExpired):
+			return ErrTemporaryPasswordExpired
 		}
 		return fmt.Errorf("change_password: persist: %w", err)
 	}
@@ -232,9 +235,15 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 // current password was verified against, a reset or another change committed in the
 // gap, the proof the caller gave is for a credential that no longer exists, and
 // writing now would let a stale session overwrite the victim's recovery.
+//
+// A temporary password past its lifetime is not changed either (re-review 2 RR2-M7): the
+// session that signed in with it cannot outlive it, as sign-in and refresh refuse it.
 func applyPasswordChange(p *person.Person, verified, newHash person.PasswordHash, now time.Time) error {
 	if p.PasswordHash() != verified {
 		return ErrIncorrectCurrentPassword
+	}
+	if p.TemporaryPasswordExpired(now) {
+		return ErrTemporaryPasswordExpired
 	}
 	return p.ChangePassword(newHash, now)
 }

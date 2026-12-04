@@ -37,6 +37,17 @@ func (w *attackWorld) call(method, path, tok string, body any) reqFn {
 	return func(ctx context.Context) (httpResp, error) { return w.f.tryDo(ctx, method, path, tok, body, nil) }
 }
 
+// staffReactivates builds a racer that reactivates a member through a fresh LeadKart operator's
+// scope on the company (the operator is minted now, the request fires with the race). A
+// reactivation spends the acting person's reset budget, so a race of many rounds never reuses one.
+func (w *attackWorld) staffReactivates(t *testing.T, tenantID, membershipID string) reqFn {
+	t.Helper()
+	op := w.f.staffOperator(t)
+	return func(ctx context.Context) (httpResp, error) {
+		return w.f.tryDo(ctx, http.MethodPost, "/api/v1/users/"+membershipID+"/reactivate", op, nil, scopeHdr(tenantID))
+	}
+}
+
 // raceOnce fires every racer at the same instant and returns the responses in order.
 func (w *attackWorld) raceOnce(t *testing.T, racers ...reqFn) []httpResp {
 	t.Helper()
@@ -195,11 +206,11 @@ func TestAttack_Races_OwnersRemovingEachOtherAcrossCommands(t *testing.T) {
 		case healthy(ua) && healthy(ub):
 		case healthy(ua):
 			w.relogin(t, "owner")
-			w.repairOwner(t, w.owner.AccessToken, ub, ownerRole)
+			w.repairOwner(t, w.owner.AccessToken, "owner2", ub, ownerRole)
 			w.relogin(t, "owner2")
 		case healthy(ub):
 			w.relogin(t, "owner2")
-			w.repairOwner(t, w.tok(t, "owner2"), ua, ownerRole)
+			w.repairOwner(t, w.tok(t, "owner2"), "owner", ua, ownerRole)
 			w.relogin(t, "owner")
 		default:
 			t.Fatalf("round %d: no healthy owner left", round)
@@ -207,12 +218,17 @@ func TestAttack_Races_OwnersRemovingEachOtherAcrossCommands(t *testing.T) {
 	}
 }
 
-// repairOwner puts an owner back to active with the Company Owner role.
-func (w *attackWorld) repairOwner(t *testing.T, healthyTok string, u ports.UserDto, ownerRole string) {
+// repairOwner puts an owner (the persona key) back to active with the Company Owner role. An
+// owner's reactivation is LeadKart staff's and issues a fresh temporary password (re-review 2
+// RR2-C1): the persona's next relogin uses it.
+func (w *attackWorld) repairOwner(t *testing.T, healthyTok, key string, u ports.UserDto, ownerRole string) {
 	t.Helper()
 	if u.Status != "active" {
-		if r := w.f.authedJSON(t, http.MethodPost, "/api/v1/users/"+u.MembershipID+"/reactivate", healthyTok, nil); r.status != http.StatusOK {
-			t.Fatalf("repair: reactivate: %d %s", r.status, r.body)
+		temp := w.f.staffReactivate(t, w.owner.TenantID, u.MembershipID)
+		if key == "owner" {
+			w.owner.Password = temp
+		} else {
+			w.who[key].password = temp
 		}
 	}
 	if !slices.Contains(u.RoleIDs, ownerRole) {
@@ -241,7 +257,8 @@ func TestAttack_Races_ProfileEditCannotUndoAnAuthorityCommand(t *testing.T) {
 	}
 	cmds := []command{
 		{"deactivate", w.call(http.MethodPost, base+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "profile race"}),
-			func() { f.authedJSON(t, http.MethodPost, base+"/reactivate", ownTok, nil) },
+			// a reactivation spends the acting person's reset budget: a fresh operator undoes each round
+			func() { f.staffReactivate(t, w.owner.TenantID, tgt.membershipID) },
 			func(u ports.UserDto, _ string) bool { return u.Status == "inactive" }},
 		{"revoke the role", w.call(http.MethodDelete, base+"/roles/"+execRole, ownTok, nil),
 			func() { f.assignRole(t, ownTok, tgt.membershipID, execRole) },

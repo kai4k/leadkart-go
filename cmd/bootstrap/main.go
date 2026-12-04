@@ -18,6 +18,13 @@
 // or `docker compose run --rm` can call this on every deploy
 // without harm.
 //
+// An existing person is attached only when they already are the
+// platform SuperAdmin (a re-run; their credential is never replaced).
+// A person who merely has the configured address, e.g. the
+// SuperAdmin's old email after an email change, now a company
+// member's, is refused and nothing is written (re-review 2 RR2-I1):
+// keep LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email.
+//
 // Required env (skipped with WARN if absent):
 //
 //	LEADKART_POSTGRES__DSN              postgres connection string
@@ -187,7 +194,8 @@ func checkSuperAdminPassword(password string, about ...string) error {
 
 // seedSuperAdmin runs the five idempotent INSERTs in the order
 // required by the FK graph: tenant → person → role → membership →
-// role_assignment.
+// role_assignment. The person is new, or already the platform
+// SuperAdmin ([superAdminPerson]); anyone else is refused.
 func seedSuperAdmin(ctx context.Context, tx *sql.Tx, email, password, firstName, lastName string, logger *slog.Logger) error {
 	now := time.Now().UTC()
 
@@ -208,22 +216,9 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, email, password, firstName,
 	}
 
 	// 2. SuperAdmin Person.
-	hash, err := argon2.Hash(password)
+	personID, err := superAdminPerson(ctx, tx, tenantID, email, password, firstName, lastName, now)
 	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
-	}
-	personID := ids.NewV7().String()
-	stamp := ids.NewV7().String()
-	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO identity.persons (
-		    id, email, first_name, last_name,
-		    password_hash, security_stamp, is_active, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, true, $7)
-		ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
-		RETURNING id
-	`, personID, email, firstName, lastName, hash, stamp, now).
-		Scan(&personID); err != nil {
-		return fmt.Errorf("upsert person: %w", err)
+		return err
 	}
 
 	// 3. SuperAdmin Role under platform tenant.
@@ -285,6 +280,53 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, email, password, firstName,
 		"email", email,
 	)
 	return nil
+}
+
+// superAdminPerson answers the SuperAdmin's person: a new one with the configured password, or
+// the person who has the address when they already are the platform SuperAdmin (a re-run; their
+// credential is theirs, never replaced). A person who has the address and is not the SuperAdmin
+// (the SuperAdmin's old email, freed by an email change and given to a company's member with a
+// password someone else chose) is refused, and nothing is written (re-review 2 RR2-I1): the
+// operator points LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email or a new address.
+// The person row is held (FOR UPDATE) until the transaction ends.
+func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, email, password, firstName, lastName string, now time.Time) (string, error) {
+	var existing string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM identity.persons WHERE email = $1 FOR UPDATE`, email).Scan(&existing)
+	switch {
+	case err == nil:
+		var isSuperAdmin bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+			    SELECT 1
+			    FROM   identity.tenant_memberships m
+			    JOIN   identity.role_assignments ra ON ra.membership_id = m.id
+			    JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = m.tenant_id
+			    WHERE  m.person_id = $1 AND m.tenant_id = $2 AND r.is_super_admin
+			)
+		`, existing, platformTenantID).Scan(&isSuperAdmin); err != nil {
+			return "", fmt.Errorf("check the existing person: %w", err)
+		}
+		if !isSuperAdmin {
+			return "", fmt.Errorf("%s names an existing person who is not the platform SuperAdmin; bootstrap attaches nobody: set it to the SuperAdmin's current email or to a new address", envSuperAdminEmail)
+		}
+		return existing, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", fmt.Errorf("look up person: %w", err)
+	}
+	hash, err := argon2.Hash(password)
+	if err != nil {
+		return "", fmt.Errorf("hash password: %w", err)
+	}
+	personID := ids.NewV7().String()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO identity.persons (
+		    id, email, first_name, last_name,
+		    password_hash, security_stamp, is_active, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, true, $7)
+	`, personID, email, firstName, lastName, hash, ids.NewV7().String(), now); err != nil {
+		return "", fmt.Errorf("insert person: %w", err)
+	}
+	return personID, nil
 }
 
 // reportStatus runs read-only queries to confirm whether the

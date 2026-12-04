@@ -337,12 +337,14 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
+		// Re-review 2 RR2-C1: the reactivation issues a fresh temporary password, answered
+		// once like a reset (201, no-store).
+		temp, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeTemporaryPassword(w, log, r, temp, err)
 	})
 }
 
@@ -636,6 +638,10 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrEmailHasActiveMembership):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
 				"this email already has an active membership in another tenant")
+			return
+		case errors.Is(err, command.ErrUserAlreadyMember):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyMember,
+				"this person is already a member of this company; reactivate them")
 			return
 		case errors.Is(err, membership.ErrInvalid), errors.Is(err, person.ErrInvalid):
 			// person.ErrInvalid: the new member's first or last name (the route's own code)

@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
@@ -18,6 +20,7 @@ const (
 	HandlerEmailChanged          = "notifications.subscribers.EmailChanged"
 	HandlerEmailChangeDenied     = "notifications.subscribers.EmailChangeDenied"
 	HandlerEmailChangeRequested  = "notifications.subscribers.EmailChangeRequested"
+	HandlerEmailChangeRerouted   = "notifications.subscribers.EmailChangeRerouted"
 	emailChangeDeepLinkAccount   = "/account"
 	emailChangeDeepLinkCompany   = "/approvals/queue/email-changes/"
 	emailChangeDeepLinkStaff     = "/operator/email-change-requests/"
@@ -55,21 +58,43 @@ func NewEmailChangeSubscriber(create command.CreateNotificationHandler, approver
 // [maxEmailChangeApproverNotice]). A request nobody may decide is logged and acknowledged:
 // retrying cannot make an approver appear.
 func (h *EmailChangeSubscriber) HandleRequested(ctx context.Context, evt *identityevents.EmailChangeRequestedV1) error {
-	inbox, link, kind := tenant.ID(evt.TenantIDClaim.String()), emailChangeDeepLinkCompany, SourceEmailChangeRequested
+	return h.tellApprovers(ctx, approverNotice{tenantID: evt.TenantIDClaim, requester: evt.RequesterMembershipID, requestID: evt.RequestID,
+		approver: evt.Approver, rank: evt.RequesterRank})
+}
+
+// HandleRerouted is the typed cqrs handler for identity.email_change_request_rerouted.v1
+// (re-review 2 RR2-M5): a company request whose requester came to hold a rank only staff decide
+// is now staff's, and staff are told it waits exactly as for a request that was theirs from the
+// start (the same notice, so a redelivery is the same notice too).
+func (h *EmailChangeSubscriber) HandleRerouted(ctx context.Context, evt *identityevents.EmailChangeRequestReroutedV1) error {
+	return h.tellApprovers(ctx, approverNotice{tenantID: evt.TenantIDClaim, requester: evt.RequesterMembershipID, requestID: evt.RequestID,
+		approver: emailChangeApproverPlatform})
+}
+
+// approverNotice is what telling a request's deciders needs.
+type approverNotice struct {
+	tenantID, requester, requestID uuid.UUID
+	approver                       string
+	rank                           int
+}
+
+// tellApprovers tells everyone who may decide the request that it waits.
+func (h *EmailChangeSubscriber) tellApprovers(ctx context.Context, n approverNotice) error {
+	inbox, link, kind := tenant.ID(n.tenantID.String()), emailChangeDeepLinkCompany, SourceEmailChangeRequested
 	var to []membership.ID
 	var err error
-	if evt.Approver == emailChangeApproverPlatform {
+	if n.approver == emailChangeApproverPlatform {
 		link, kind = emailChangeDeepLinkStaff, SourceStaffEmailChangeRequested
-		inbox, to, err = h.approvers.StaffEmailChangeApprovers(ctx, inbox, membership.ID(evt.RequesterMembershipID.String()))
+		inbox, to, err = h.approvers.StaffEmailChangeApprovers(ctx, inbox, membership.ID(n.requester.String()))
 	} else {
-		to, err = h.approvers.CompanyEmailChangeApprovers(ctx, inbox, membership.ID(evt.RequesterMembershipID.String()), evt.RequesterRank)
+		to, err = h.approvers.CompanyEmailChangeApprovers(ctx, inbox, membership.ID(n.requester.String()), n.rank)
 	}
 	if err != nil {
 		return fmt.Errorf("notifications email-change-requested: approvers: %w", err)
 	}
 	if len(to) == 0 {
 		h.log.WarnContext(ctx, "notifications: an email-change request has nobody who may decide it",
-			"tenant_id", evt.TenantIDClaim.String(), "request_id", evt.RequestID.String(), "approver", evt.Approver)
+			"tenant_id", n.tenantID.String(), "request_id", n.requestID.String(), "approver", n.approver)
 		return nil
 	}
 	for _, m := range to[:min(len(to), maxEmailChangeApproverNotice)] {
@@ -80,8 +105,8 @@ func (h *EmailChangeSubscriber) HandleRequested(ctx context.Context, evt *identi
 			Body:             "A member asks to change the email they sign in with. Open it to approve or deny.",
 			SourceModule:     "identity",
 			SourceEntityType: kind,
-			SourceEntityID:   evt.RequestID.String(),
-			DeepLink:         link + evt.RequestID.String(),
+			SourceEntityID:   n.requestID.String(),
+			DeepLink:         link + n.requestID.String(),
 		})
 		if err != nil {
 			return fmt.Errorf("notifications email-change-requested: %w", err)

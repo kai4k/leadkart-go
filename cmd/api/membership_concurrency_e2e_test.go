@@ -64,18 +64,23 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 	adminM := f.createMember(t, first, "observer")
 	f.assignRole(t, first.AccessToken, adminM.membershipID, f.roleIDByName(t, first.AccessToken, role.SystemRoles.Tenant.Administrator))
 	observer := f.loginToken(t, adminM.email, adminM.password)
-	secondTok := f.loginToken(t, second.email, second.password)
+	// The owners' sessions: an owner put back by a reactivation signs in again with the temporary
+	// password it was given (RR2-C1), so the next round fires with that session.
+	owners := [2]struct{ tok, personID, email string }{
+		{first.AccessToken, first.PersonID, first.Email},
+		{f.loginToken(t, second.email, second.password), second.personID, second.email},
+	}
 
 	const rounds = 12
 	type result struct{ status int }
-	race := func(t *testing.T, name string, fire func(tok, targetID string) httpResp, restore func(winnerTok, loserID string)) {
+	race := func(t *testing.T, name string, fire func(tok, targetID string) httpResp, restore func(winner, loser int, loserID string)) {
 		for i := range rounds {
 			var wg sync.WaitGroup
 			var res [2]result
 			start := make(chan struct{})
 			actors := [2]struct{ tok, self, other string }{
-				{first.AccessToken, first.MembershipID, second.membershipID},
-				{secondTok, second.membershipID, first.MembershipID},
+				{owners[0].tok, first.MembershipID, second.membershipID},
+				{owners[1].tok, second.membershipID, first.MembershipID},
 			}
 			for k := range actors {
 				wg.Add(1)
@@ -103,9 +108,9 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 			// requester is the survivor and puts the loser back for the next round.
 			switch {
 			case res[0].status == http.StatusOK:
-				restore(actors[0].tok, actors[1].self)
+				restore(0, 1, actors[1].self)
 			case res[1].status == http.StatusOK:
-				restore(actors[1].tok, actors[0].self)
+				restore(1, 0, actors[0].self)
 			}
 		}
 	}
@@ -116,10 +121,10 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 			func(tok, targetID string) httpResp {
 				return f.authedJSON(t, http.MethodPost, "/api/v1/users/"+targetID+"/deactivate", tok, ports.DeactivateUserRequest{Reason: "owner race"})
 			},
-			func(winnerTok, loserID string) {
-				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+loserID+"/reactivate", winnerTok, nil); r.status != http.StatusOK {
-					t.Fatalf("restore: reactivate %s: %d %s", loserID, r.status, r.body)
-				}
+			func(_, loser int, loserID string) {
+				// An owner's reactivation is LeadKart staff's (RR2-C1).
+				temp := f.staffReactivate(t, first.TenantID, loserID)
+				owners[loser].tok = f.signInAfterReactivation(t, owners[loser].personID, owners[loser].email, temp)
 			})
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
@@ -128,8 +133,8 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 			func(tok, targetID string) httpResp {
 				return f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+targetID+"/roles/"+ownerRole, tok, nil)
 			},
-			func(winnerTok, loserID string) {
-				f.assignRole(t, winnerTok, loserID, ownerRole)
+			func(winner, _ int, loserID string) {
+				f.assignRole(t, owners[winner].tok, loserID, ownerRole)
 			})
 	})
 }

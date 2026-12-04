@@ -177,3 +177,16 @@ func GetRoleHierarchyLevel(t testing.TB, ctx context.Context, db *sql.DB, roleID
 	}
 	return level
 }
+
+// InsertPerson stores a person with the address and password hash, as the api would have made
+// one (a company's member who is nobody's SuperAdmin).
+func InsertPerson(t testing.TB, ctx context.Context, db *sql.DB, id, email, passwordHash string) {
+	t.Helper()
+	const q = `
+		INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, is_active, created_at)
+		VALUES ($1, $2, 'Company', 'Member', $3, gen_random_uuid(), true, now())
+	`
+	if _, err := db.ExecContext(ctx, q, id, email, passwordHash); err != nil {
+		t.Fatalf("seedtest.InsertPerson(%s): %v", email, err)
+	}
+}

@@ -67,6 +67,9 @@ type wiredApp struct {
 	logout   command.LogoutHandler
 	issuer   *jwt.Issuer
 	stamps   *adapters.SecurityStampValidator
+	// now is the clock every handler above runs on: a handler a test adds uses it too, so an
+	// initial password's lifetime is measured on one clock.
+	now func() time.Time
 }
 
 func newWiredApp(t *testing.T) wiredApp {
@@ -114,7 +117,7 @@ func newWiredApp(t *testing.T) wiredApp {
 
 	permResolver := permissions.NewResolver(memberships, roles, now)
 	register := command.NewRegisterTenantHandler(
-		tx, tenants, persons, memberships, roles, now,
+		tx, tenants, persons, memberships, roles, families, now,
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) },
@@ -137,6 +140,7 @@ func newWiredApp(t *testing.T) wiredApp {
 		logout:   logout,
 		issuer:   issuer,
 		stamps:   stamps,
+		now:      now,
 	}
 }
 

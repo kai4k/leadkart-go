@@ -253,8 +253,15 @@ func TestAuthorityCommands_RotateTheTargetsStampOnlyWhenSomethingChanged(t *test
 	step("revoke again (idempotent)", h.revoke.Handle(ctx, command.RevokeUserRoleCommand{TenantID: awTenant, MembershipID: target.ID(), RoleID: w.exec.ID(), Actor: admin}))
 	step("deactivate", h.deact.Handle(ctx, command.DeactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "rotation test", Actor: admin}), "deactivated")
 	step("deactivate again (idempotent)", h.deact.Handle(ctx, command.DeactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "rotation test", Actor: admin}))
-	step("reactivate", h.react.Handle(ctx, command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: admin}), "reactivated")
-	step("reactivate again (idempotent)", h.react.Handle(ctx, command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: admin}))
+	// A reactivation replaces the credential (re-review 2 RR2-C1): the stamp rotates with the
+	// issued password, not as a separate rotation (reactivate_user_credentials_test.go).
+	step("reactivate", h.react.Handle(ctx, command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: admin}))
+	if err := h.react.Handle(ctx, command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: admin}); !errors.Is(err, command.ErrMemberAlreadyActive) {
+		t.Fatalf("reactivate again: %v, want ErrMemberAlreadyActive", err)
+	}
+	if len(w.rotations) != 0 {
+		t.Fatalf("a refused reactivation rotated stamps: %v", w.rotations)
+	}
 }
 
 // TestApprove_RotatesTheRequestersStamp: an approval writes an override, so the

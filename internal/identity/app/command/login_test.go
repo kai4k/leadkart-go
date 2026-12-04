@@ -521,7 +521,7 @@ func TestLogin_HappyPath_PropagatesMustChangePassword(t *testing.T) {
 	addr, _ := email.New("invited@acme.test")
 	p, err := person.NewWithMustChangePassword(
 		person.ID(ids.NewV7().String()),
-		addr, "Invited", "User", hash, testNow,
+		addr, "Invited", "User", hash, testNow.Add(time.Hour), testNow,
 	)
 	if err != nil {
 		t.Fatalf("NewWithMustChangePassword: %v", err)

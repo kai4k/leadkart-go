@@ -474,6 +474,15 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 
+	case emailchange.ReroutedEvent:
+		return EmailChangeRequestReroutedV1{
+			RequestID:             mustParseUUID(e.RequestID.String()),
+			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
+			RequesterMembershipID: mustParseUUID(e.RequesterMembershipID.String()),
+			PersonID:              mustParseUUID(e.PersonID.String()),
+			OccurredAtUTC:         e.At.UTC(),
+		}, nil
+
 	case emailchange.ApprovedEvent:
 		byM, byP := deciderUUIDs(e.DecidedBy)
 		return EmailChangeRequestApprovedV1{

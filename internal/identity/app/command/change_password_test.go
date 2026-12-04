@@ -308,6 +308,36 @@ func TestChangePassword_PerPersonAttemptBudget(t *testing.T) {
 	}
 }
 
+// Re-review 2 RR2-M7: a temporary password past its lifetime is not changed from a session
+// that signed in with it (the session cannot outlive it): the right password answers
+// ErrTemporaryPasswordExpired and nothing changes.
+func TestChangePassword_RefusesAnExpiredTemporaryPassword(t *testing.T) {
+	t.Parallel()
+	const temp = "Temporary-Pass-42x"
+	hashStr, err := argon2.Hash(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := person.NewPasswordHash(hashStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, _ := email.New("expired-temp@example.test")
+	p, err := person.NewWithMustChangePassword(person.ID("p-expired-temp"), addr, "Exp", "Temp", hash, testNow.Add(time.Hour), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := seedPersonRepo(t, p)
+	families := refreshtokentest.NewFakeRepository()
+	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow.Add(time.Hour) })
+	if err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: temp, NewPassword: "A-New-Strong-Passphrase-1"}); !errors.Is(err, command.ErrTemporaryPasswordExpired) {
+		t.Fatalf("err = %v, want ErrTemporaryPasswordExpired", err)
+	}
+	if got, _ := repo.GetByID(t.Context(), p.ID()); got.PasswordHash() != hash || !got.MustChangePassword() {
+		t.Fatal("the expired temporary password was changed")
+	}
+}
+
 // An invalid command spends no attempt (it never reaches the password check).
 func TestChangePassword_InvalidCommandsSpendNoAttempt(t *testing.T) {
 	t.Parallel()

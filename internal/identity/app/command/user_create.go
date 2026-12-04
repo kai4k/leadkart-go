@@ -89,15 +89,27 @@ type CreateUserHandler struct {
 	history         membership.ReportingHistory
 	breachChecker   passwordpolicy.Checker
 	joining         joiningCredentials
+	attempts        AttemptLimiter
 }
 
-// WithJoiningCredentials wires the step that gives a returning person (an existing person
-// active in no company) this company's initial password (ADR 0078, re-review RR-C1): their
-// refresh families, ended in the same transaction, and the temporary-password lifetime
-// (config identity.temporary_password_ttl; zero keeps [DefaultTemporaryPasswordTTL]).
-// Required to attach an existing person: without it that create is refused.
-func (h CreateUserHandler) WithJoiningCredentials(families refreshtoken.Repository, ttl time.Duration) CreateUserHandler {
-	h.joining = joiningCredentials{families: families, ttl: ttl}
+// ErrUserAlreadyMember means the person already has a membership in the company, an inactive
+// one (re-review 2 OOS-A): the way back is a reactivation, never a second membership.
+var ErrUserAlreadyMember = errors.New("create user: the person is already a member of this company; reactivate them")
+
+// WithTemporaryPasswordTTL sets the lifetime of every initial password the handler issues, a
+// brand-new person's and a returning person's (re-review 2 RR2-M6; config
+// identity.temporary_password_ttl; zero keeps [DefaultTemporaryPasswordTTL]).
+func (h CreateUserHandler) WithTemporaryPasswordTTL(ttl time.Duration) CreateUserHandler {
+	h.joining.ttl = ttl
+	return h
+}
+
+// WithAttemptLimiter budgets adding members per acting person (re-review 2 OOS-C; config
+// rate_limit.create_user): an add can tell whether an address belongs to a person active
+// elsewhere, so it is not unlimited. Over the budget the handler answers
+// [TooManyAttemptsError] before anything is read. Without it adds are unbudgeted (tests).
+func (h CreateUserHandler) WithAttemptLimiter(l AttemptLimiter) CreateUserHandler {
+	h.attempts = l
 	return h
 }
 
@@ -119,16 +131,20 @@ func (h CreateUserHandler) WithBreachChecker(c passwordpolicy.Checker) CreateUse
 // HIDDEN INPUTS unless injected). Production wiring passes
 // `func() <T>.ID { return <T>.ID(ids.NewV7().String()) }`; tests pin
 // deterministic values.
+//
+// families are the refresh families a returning person's sessions end in (re-review 2 RR2-M3:
+// a constructor dependency, so a build that could not end them never starts).
 func NewCreateUserHandler(
 	uow pg.UnitOfWork,
 	persons person.Repository,
 	memberships membership.Repository,
 	tenants tenant.Repository,
+	families refreshtoken.Repository,
 	now func() time.Time,
 	newPersonID func() person.ID,
 	newMembershipID func() membership.ID,
 ) CreateUserHandler {
-	if uow == nil || persons == nil || memberships == nil || tenants == nil {
+	if uow == nil || persons == nil || memberships == nil || tenants == nil || families == nil {
 		panic("command: NewCreateUserHandler all dependencies required")
 	}
 	if newPersonID == nil {
@@ -148,6 +164,7 @@ func NewCreateUserHandler(
 		now:             now,
 		newPersonID:     newPersonID,
 		newMembershipID: newMembershipID,
+		joining:         joiningCredentials{families: families},
 	}
 }
 
@@ -189,6 +206,11 @@ func (h CreateUserHandler) Handle(
 	if h.lock == nil || h.roles == nil {
 		return CreateUserResult{}, errors.New("create user: authority dependencies not wired")
 	}
+	// Re-review 2 OOS-C: the acting person's budget, spent once they may add members and
+	// before the tenant is read, the password hashed or the address looked up.
+	if err := spendAttempt(h.attempts, actingKey(cmd.Actor)); err != nil {
+		return CreateUserResult{}, err
+	}
 	tn, err := h.tenants.GetByID(ctx, cmd.TenantID)
 	if err != nil {
 		return CreateUserResult{}, fmt.Errorf("create user: load tenant: %w", err)
@@ -203,7 +225,12 @@ func (h CreateUserHandler) Handle(
 	if err != nil {
 		return CreateUserResult{}, err
 	}
+	return joinRetrying(func() (CreateUserResult, error) { return h.create(ctx, cmd, pwd) })
+}
 
+// create looks the address up and adds the member in one transaction; a person who moved away
+// from the address under their row lock restarts it ([joinRetrying]).
+func (h CreateUserHandler) create(ctx context.Context, cmd CreateUserCommand, pwd person.PasswordHash) (CreateUserResult, error) {
 	existing, err := h.persons.GetByEmail(ctx, cmd.Email)
 	switch {
 	case errors.Is(err, person.ErrNotFound):
@@ -221,6 +248,11 @@ func (h CreateUserHandler) Handle(
 		case active != nil:
 			return CreateUserResult{}, ErrEmailHasActiveMembership
 		}
+		// Re-review 2 RR2-M1: a returning person's credential is never replaced in an
+		// impersonation session.
+		if err := cmd.Actor.MayGiveCredentialOnJoin(); err != nil {
+			return CreateUserResult{}, err
+		}
 	}
 
 	now := h.now()
@@ -237,12 +269,17 @@ func (h CreateUserHandler) Handle(
 }
 
 // createInTx is the transactional body of [CreateUserHandler.Handle]: authorise under the tenant
-// lock, decide everything (including the optional manager), then write the person, the membership
-// and the first reporting-line history row.
+// lock, lock and re-read a returning person, decide everything (including the optional manager),
+// then write the person, the membership and the first reporting-line history row.
 func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand, existing *person.Person, pwd person.PasswordHash, now time.Time) (CreateUserResult, error) {
 	actor, err := h.authorise(ctx, cmd, now)
 	if err != nil {
 		return CreateUserResult{}, err
+	}
+	if existing != nil {
+		if existing, err = lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email); err != nil {
+			return CreateUserResult{}, err
+		}
 	}
 	p, err := h.buildPerson(cmd, existing, pwd, now)
 	if err != nil {
@@ -378,8 +415,10 @@ func (h CreateUserHandler) buildPerson(
 	// BRD line 241 + ADR 0053 — admin-provisioned credential. The
 	// inviting admin chose this initial password; force the new
 	// Person through the change-password flow on first login.
+	// Re-review 2 RR2-M6: it lives the temporary-password lifetime, like every password an
+	// admin types for someone else.
 	p, err := person.NewWithMustChangePassword(h.newPersonID(),
-		cmd.Email, cmd.FirstName, cmd.LastName, pwd, now)
+		cmd.Email, cmd.FirstName, cmd.LastName, pwd, temporaryPasswordExpiry(h.joining.ttl, now), now)
 	if err != nil {
 		return nil, fmt.Errorf("create user: construct person: %w", err)
 	}
@@ -414,8 +453,11 @@ func (h CreateUserHandler) newMembership(
 
 func (h CreateUserHandler) addMembership(ctx context.Context, m *membership.Membership) error {
 	if err := h.memberships.Add(ctx, m); err != nil {
-		if errors.Is(err, membership.ErrAlreadyActive) {
+		switch {
+		case errors.Is(err, membership.ErrAlreadyActive):
 			return ErrEmailHasActiveMembership
+		case errors.Is(err, membership.ErrAlreadyMember):
+			return ErrUserAlreadyMember
 		}
 		return fmt.Errorf("create user: persist membership: %w", err)
 	}

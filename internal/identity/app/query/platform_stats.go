@@ -17,8 +17,8 @@ type PlatformStatsView struct {
 	TenantsSuspended  int
 	PersonsTotal      int
 	MembershipsActive int
-	// EmailChangeRequestsPending counts the pending email-change requests: what the staff
-	// queue shows by default, since staff may decide any (ADR 0078, re-review RR-M1).
+	// EmailChangeRequestsPending counts the pending email-change requests only staff decide:
+	// the staff queue's ?approver=platform (ADR 0078, re-review 2 RR2-M5).
 	EmailChangeRequestsPending int
 	// Deltas is non-nil only when PlatformStatsQuery.Window > 0.
 	Deltas *PlatformStatsDeltas

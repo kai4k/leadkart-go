@@ -20,6 +20,21 @@ const authRoutePrefix = "/api/v1/auth/"
 // its 201 carries the temporary password, which must never be stored.
 const passwordResetSuffix = "/password-resets"
 
+// userReactivation brackets a member's reactivation (/api/v1/users/{userId}/reactivate;
+// re-review 2 RR2-C1): its 201 carries a fresh temporary password, which must never be stored.
+const (
+	usersRoutePrefix   = "/api/v1/users/"
+	reactivationSuffix = "/reactivate"
+)
+
+// answersATemporaryPassword reports whether path is a route whose 2xx carries a temporary
+// password: an admin's password reset or a member's reactivation.
+func answersATemporaryPassword(path string) bool {
+	p := strings.TrimSuffix(path, "/")
+	return strings.HasSuffix(p, passwordResetSuffix) ||
+		(strings.HasPrefix(p, usersRoutePrefix) && strings.HasSuffix(p, reactivationSuffix))
+}
+
 // Markers the scope hash records for an X-Tenant-Id the scope middleware will
 // refuse. They are constants on purpose: every malformed value shares ONE scope,
 // which always ends in a 4xx that is never stored, so a caller cannot mint
@@ -73,7 +88,9 @@ const (
 //     refresh tokens, and the stored hash of a body containing a password has no
 //     business in a table; these are credential exchanges, not commands to replay;
 //   - an admin's password reset (a path ending in /password-resets, ADR 0078): its
-//     201 carries the one-time temporary password, which must never be stored;
+//     201 carries the one-time temporary password, which must never be stored; a
+//     member's reactivation (/users/{userId}/reactivate, re-review 2 RR2-C1) for the same
+//     reason;
 //   - every anonymous request (no verifiable bearer token): there is no caller to
 //     scope to, and replaying one client's answer to another that sent the same
 //     key is exactly the cross-caller leak the scope exists to prevent.
@@ -84,8 +101,7 @@ func IdempotencyCallerKeyer(verifier Verifier) idempotency.CallerKeyer {
 		panic("authn: IdempotencyCallerKeyer verifier required")
 	}
 	return func(r *http.Request) string {
-		if strings.HasPrefix(r.URL.Path, authRoutePrefix) ||
-			strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), passwordResetSuffix) {
+		if strings.HasPrefix(r.URL.Path, authRoutePrefix) || answersATemporaryPassword(r.URL.Path) {
 			return idempotency.Ineligible
 		}
 		token := extractBearer(r.Header)

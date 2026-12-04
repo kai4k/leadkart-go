@@ -137,17 +137,18 @@ func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testi
 	var wg sync.WaitGroup
 	wg.Go(func() { slowProfileUpdate(t, f, o2.TenantID, o1.membershipID, loaded, sequenceDone) })
 	<-loaded
-	// O2 reactivates O1, then O1 (now active, fresh login) deactivates O2.
-	reactivate := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o1.membershipID+"/reactivate", o2.AccessToken, nil)
+	// LeadKart staff reactivate O1 (an owner's reactivation is theirs, RR2-C1), then O1 (now
+	// active, signed in with the temporary password) deactivates O2.
+	reactivate := f.staffReactivation(t, o2.TenantID, o1.membershipID)
 	var deactivate httpResp
-	if reactivate.status == http.StatusOK {
-		o1Tok := f.loginToken(t, o1.email, o1.password)
+	if reactivate.status == http.StatusCreated {
+		o1Tok := f.signInAfterReactivation(t, o1.personID, o1.email, decodeInto[ports.TemporaryPasswordResponse](t, reactivate.body).TemporaryPassword)
 		deactivate = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.MembershipID+"/deactivate", o1Tok,
 			ports.DeactivateUserRequest{Reason: "owner swap"})
 	}
 	close(sequenceDone)
 	wg.Wait()
-	if reactivate.status != http.StatusOK {
+	if reactivate.status != http.StatusCreated {
 		t.Fatalf("reactivate O1: %d %s", reactivate.status, reactivate.body)
 	}
 	if deactivate.status != http.StatusOK {
@@ -270,11 +271,11 @@ func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChan
 		}
 	})
 	<-inChange
-	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", q.AccessToken, nil)
+	r := f.staffReactivation(t, q.TenantID, p.membershipID) // an owner's reactivation is staff's (RR2-C1)
 	close(reactivated)
 	wg.Wait()
-	if r.status != http.StatusOK {
-		t.Fatalf("reactivate P: %d %s, want 200(it may only wait for the guarded change, not fail)", r.status, r.body)
+	if r.status != http.StatusCreated {
+		t.Fatalf("reactivate P: %d %s, want 201 (it may only wait for the guarded change, not fail)", r.status, r.body)
 	}
 	if activeDuringChange {
 		t.Fatal("a reactivation committed while the guard was applying a person-level change it had checked against a membership set without it")

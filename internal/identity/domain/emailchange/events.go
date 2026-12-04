@@ -55,7 +55,18 @@ type CancelledEvent struct {
 	At        time.Time
 }
 
+// ReroutedEvent records that a pending company request became LeadKart staff's: the requester
+// came to hold a rank only staff decide. Staff are told it waits.
+type ReroutedEvent struct {
+	RequestID             ID
+	TenantID              tenant.ID
+	RequesterMembershipID membership.ID
+	PersonID              person.ID
+	At                    time.Time
+}
+
 func (RequestedEvent) isEmailChangeEvent() {}
+func (ReroutedEvent) isEmailChangeEvent()  {}
 func (ApprovedEvent) isEmailChangeEvent()  {}
 func (DeniedEvent) isEmailChangeEvent()    {}
 func (CancelledEvent) isEmailChangeEvent() {}

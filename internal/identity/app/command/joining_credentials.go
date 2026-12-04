@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
@@ -29,15 +31,62 @@ type joiningCredentials struct {
 	ttl      time.Duration
 }
 
-// issue replaces the credential of person id with hash, issued as issue says, at now.
-// Without the families wired it refuses (fail closed: a session of the old credential would
-// outlive it).
+// errJoiningPersonChanged means the person found by the typed address no longer has it under
+// their row lock (a staff email edit committed in between): the join looks the address up again.
+var errJoiningPersonChanged = errors.New("joining credentials: the person no longer has the typed address")
+
+// lockReturning is the first write of every join of an existing person (re-review 2 RR2-M4):
+// the person row lock, taken before the membership is inserted (a reactivation takes it before
+// it writes the status: one lock order for every return to a company), and the person read again
+// under it, on the caller's transaction. One whose address is no longer addr is not attached
+// ([errJoiningPersonChanged]); one active in a company by now is [ErrEmailHasActiveMembership]
+// (the unique index refuses a racing insert either way).
+func lockReturning(ctx context.Context, persons person.Repository, memberships membership.Repository, id person.ID, addr email.Address) (*person.Person, error) {
+	var fresh *person.Person
+	err := persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
+		if !p.Email().Equal(addr) {
+			return false, errJoiningPersonChanged
+		}
+		fresh = p
+		return false, nil
+	})
+	switch {
+	case errors.Is(err, person.ErrNotFound):
+		return nil, errJoiningPersonChanged
+	case err != nil:
+		return nil, fmt.Errorf("joining credentials: lock the person: %w", err)
+	}
+	active, err := memberships.GetActiveForPerson(ctx, id)
+	switch {
+	case errors.Is(err, membership.ErrNotFound):
+		return fresh, nil
+	case err != nil:
+		return nil, fmt.Errorf("joining credentials: check active membership: %w", err)
+	case active != nil:
+		return nil, ErrEmailHasActiveMembership
+	}
+	return fresh, nil
+}
+
+// joinRetrying runs a join (lookup and transaction) again while the person it found moved
+// away from the typed address, at most [maxGuardAttempts] times, then
+// [ErrPersonMembershipsChanging].
+func joinRetrying[T any](join func() (T, error)) (T, error) {
+	for range maxGuardAttempts {
+		out, err := join()
+		if !errors.Is(err, errJoiningPersonChanged) {
+			return out, err
+		}
+	}
+	var zero T
+	return zero, ErrPersonMembershipsChanging
+}
+
+// issue replaces the credential of person id with hash, issued as issue says, at now. The
+// families are a constructor dependency of every caller (re-review 2 RR2-M3).
 func (j joiningCredentials) issue(ctx context.Context, persons person.Repository, id person.ID, hash person.PasswordHash,
 	issue person.InitialPasswordIssue, now time.Time,
 ) error {
-	if j.families == nil {
-		return errors.New("joining credentials: refresh families not wired")
-	}
 	expires := temporaryPasswordExpiry(j.ttl, now)
 	err := persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
 		return true, p.IssueInitialPassword(hash, issue, expires, now)

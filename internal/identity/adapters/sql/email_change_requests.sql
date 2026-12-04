@@ -38,8 +38,11 @@ FROM   identity.email_change_requests
 WHERE  person_id = $1 AND state = 'pending';
 
 -- name: UpdateEmailChangeRequestDecision :exec
+-- The decision, and the approver: a pending company request moves to staff when its requester
+-- comes to hold a rank only staff decide (re-review 2 RR2-M5).
 UPDATE identity.email_change_requests
 SET    state                    = sqlc.arg('state'),
+       approver                 = sqlc.arg('approver'),
        decided_by_membership_id = sqlc.narg('decided_by_membership_id'),
        decided_by_operator_id   = sqlc.narg('decided_by_operator_id'),
        decided_at               = sqlc.narg('decided_at'),

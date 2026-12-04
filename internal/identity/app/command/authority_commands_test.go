@@ -17,9 +17,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 const awTenant = tenant.ID("33333333-3333-3333-3333-333333333333")
@@ -211,7 +213,16 @@ type handlers struct {
 	setMgr   command.AssignUserManagerHandler
 	clearMgr command.RemoveUserManagerHandler
 	deact    command.DeactivateUserHandler
-	react    command.ReactivateUserHandler
+	react    reactivateOnly
+}
+
+// reactivateOnly is the reactivation in the error-only shape of the other authority commands
+// (the temporary password it answers is asserted in reactivate_user_credentials_test.go).
+type reactivateOnly struct{ h command.ReactivateUserHandler }
+
+func (r reactivateOnly) Handle(ctx context.Context, cmd command.ReactivateUserCommand) error {
+	_, err := r.h.Handle(ctx, cmd)
+	return err
 }
 
 func (w *authzWorld) handlersAt(now func() time.Time) handlers {
@@ -224,7 +235,7 @@ func (w *authzWorld) handlersAt(now func() time.Time) handlers {
 		setMgr:   command.NewAssignUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
 		clearMgr: command.NewRemoveUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
 		deact:    command.NewDeactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, now),
-		react:    command.NewReactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, now),
+		react:    reactivateOnly{command.NewReactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), now)},
 	}
 }
 
@@ -418,10 +429,12 @@ func TestReactivateUser_Rank(t *testing.T) {
 	adminM := w.member(t, w.admin)
 	admin := actorAs(t, adminM.ID(), authority.RankAdmin, tenantAdminEffective()...)
 	h := w.handlers().react
-	if err := h.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: owner.ID(), Actor: admin}); !errors.Is(err, authority.ErrInsufficientRank) {
+	// Reactivation issues a fresh temporary password (re-review 2 RR2-C1): an owner's sign-in
+	// is LeadKart staff's.
+	if err := h.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: owner.ID(), Actor: admin}); !errors.Is(err, authority.ErrCredentialsStaffOnly) {
 		t.Fatalf("admin reactivates owner: %v", err)
 	}
-	if err := h.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: owner.ID(), Actor: superActor(t)}); err != nil {
+	if err := h.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: owner.ID(), Actor: staffActor(t, true, person.ID(awID(9601)))}); err != nil {
 		t.Fatalf("super reactivates owner: %v", err)
 	}
 }

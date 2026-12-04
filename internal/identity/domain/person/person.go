@@ -153,14 +153,22 @@ func New(id ID, e email.Address, firstName, lastName string, passwordHash Passwo
 // was chosen by the inviting admin). ChangePassword clears the flag;
 // ResetPasswordByAdmin sets it again.
 //
+// The initial password lives until expiresAt, like every password an admin issues (ADR
+// 0078, re-review 2 RR2-M6: one rule whether or not the person existed); one without a
+// lifetime is refused with [ErrInvalid].
+//
 // Wraps [New] so all invariant validation flows through one path —
-// the only difference is the trailing flag.
-func NewWithMustChangePassword(id ID, e email.Address, firstName, lastName string, passwordHash PasswordHash, now time.Time) (*Person, error) {
+// the only difference is the trailing flag and the lifetime.
+func NewWithMustChangePassword(id ID, e email.Address, firstName, lastName string, passwordHash PasswordHash, expiresAt, now time.Time) (*Person, error) {
+	if !expiresAt.After(now) {
+		return nil, fmt.Errorf("%w: an initial password needs a lifetime", ErrInvalid)
+	}
 	p, err := New(id, e, firstName, lastName, passwordHash, now)
 	if err != nil {
 		return nil, err
 	}
 	p.mustChangePassword = true
+	p.temporaryPasswordExpiresAt = expiresAt.UTC()
 	return p, nil
 }
 

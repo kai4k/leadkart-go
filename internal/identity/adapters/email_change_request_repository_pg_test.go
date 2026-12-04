@@ -142,6 +142,31 @@ func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t
 	require.True(t, errors.Is(err, emailchange.ErrNotFound), "got %v", err)
 }
 
+// Re-review 2 RR2-M5: a request moved to staff is stored as staff's: it leaves the company's queue
+// and joins the staff queue (?approver=platform).
+func TestEmailChangeRequestRepository_RouteToStaffIsStored(t *testing.T) {
+	w := newECRWorld(t)
+	tn := seedTenant(t, w.tenants)
+	p, requester := w.member(t, tn.ID(), "ecr-route-"+ids.NewV7().String()+"@example.test")
+	r := w.file(t, tn.ID(), requester, p, "ecr-route-new-"+ids.NewV7().String()+"@example.test", emailchange.ApproverCompany, testNow)
+
+	require.NoError(t, w.requests.UpdateByID(t.Context(), tn.ID(), r.ID(), func(r *emailchange.Request) (bool, error) {
+		return r.RouteToStaff(testNow.Add(time.Minute)), nil
+	}))
+	got, err := w.requests.GetByID(t.Context(), tn.ID(), r.ID())
+	require.NoError(t, err)
+	require.Equal(t, emailchange.ApproverPlatform, got.Approver())
+	require.Equal(t, emailchange.StatePending, got.State())
+	require.True(t, got.UpdatedAt().Equal(testNow.Add(time.Minute)))
+
+	company, err := w.requests.ListPending(t.Context(), tn.ID(), emailchange.ApproverCompany, 50, pagination.Cursor{})
+	require.NoError(t, err)
+	require.NotContains(t, ecrIDs(company), r.ID())
+	staff, err := w.requests.ListPending(t.Context(), tn.ID(), emailchange.ApproverPlatform, 50, pagination.Cursor{})
+	require.NoError(t, err)
+	require.Contains(t, ecrIDs(staff), r.ID())
+}
+
 // Review ACR-M13: the table itself refuses a decided row with no decider or two, a deny
 // without its reason and a reason on anything else, and the application role may not
 // delete a request (ADR 0071).

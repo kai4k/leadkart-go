@@ -53,6 +53,7 @@ type EmailChangeRequestHandlers struct {
 	ListDecidable ListDecidableEmailChangeRequestsHandler
 	Authorize     AuthorizeEmailChangeRequestViewHandler
 	Leavers       EmailChangeLeavers
+	Rerouter      EmailChangeRerouter
 }
 
 // NewEmailChangeRequestHandlers wires the handlers. `now` nil → time.Now; newID mints a
@@ -74,7 +75,7 @@ func NewEmailChangeRequestHandlers(guard PersonChangeGuard, uow pg.UnitOfWork, l
 		Create: CreateEmailChangeRequestHandler{c: c, newID: newID}, Cancel: CancelEmailChangeRequestHandler{c: c},
 		Decide: DecideEmailChangeRequestHandler{c: c}, DecideAsStaff: StaffDecideEmailChangeRequestHandler{c: c},
 		ListDecidable: ListDecidableEmailChangeRequestsHandler{c: c}, Authorize: AuthorizeEmailChangeRequestViewHandler{c: c},
-		Leavers: EmailChangeLeavers{c: c},
+		Leavers: EmailChangeLeavers{c: c}, Rerouter: EmailChangeRerouter{c: c},
 	}
 }
 
@@ -356,6 +357,28 @@ func (h EmailChangeLeavers) CancelForLeaver(ctx context.Context, tenantID tenant
 	}
 	return h.c.requests.UpdateByID(ctx, tenantID, old.ID(), func(r *emailchange.Request) (bool, error) {
 		return true, r.Cancel(emailchange.CancelRequesterLeft, by, now)
+	})
+}
+
+// ----- Rerouter ----------------------------------------------------------------------
+
+// EmailChangeRerouter moves a pending company request to LeadKart staff when its requester
+// comes to hold a rank only staff decide (re-review 2 RR2-M5).
+type EmailChangeRerouter struct{ c emailChangeCore }
+
+// RouteToStaff moves the person's pending company request in tenantID to staff, inside the
+// rank change's transaction; the request's event tells staff it waits. No pending request, or
+// one already staff's, changes nothing.
+func (h EmailChangeRerouter) RouteToStaff(ctx context.Context, tenantID tenant.ID, personID person.ID, now time.Time) error {
+	pending, err := h.c.requests.GetPendingForPerson(ctx, tenantID, personID)
+	if errors.Is(err, emailchange.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("pending email change request: %w", err)
+	}
+	return h.c.requests.UpdateByID(ctx, tenantID, pending.ID(), func(r *emailchange.Request) (bool, error) {
+		return r.RouteToStaff(now), nil
 	})
 }
 

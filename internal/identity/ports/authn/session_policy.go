@@ -68,8 +68,9 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //     sessions, activity and saved look (preferences) of the synthetic membership an impersonation token
 //     carries, and the permission-request and email-change-request commands (an
 //     impersonation session cannot submit, approve, deny or cancel; the command
-//     refuses it too), an admin's reset of a member's password and edit of a
-//     member's sign-in email (ADR 0078: a person's sign-in is global), and the
+//     refuses it too), an admin's reset of a member's password, a member's
+//     reactivation (it issues a fresh temporary password, re-review 2 RR2-C1) and
+//     edit of a member's sign-in email (ADR 0078: a person's sign-in is global), and the
 //     discount and write-off approval decisions likewise; and the money requests:
 //     asking for a discount approval and posting a write-off (APR-M8). A session
 //     is Admin-equivalent with no rank, so where a company sets the default
@@ -108,6 +109,7 @@ var impersonationRefusedRoutes = []string{
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
 	"POST /api/v1/users/{userId}/password-resets",
+	"POST /api/v1/users/{userId}/reactivate",
 	"PUT /api/v1/auth/me/preferences",
 	"PUT /api/v1/users/{userId}/email",
 }

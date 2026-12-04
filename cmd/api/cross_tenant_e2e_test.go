@@ -158,6 +158,9 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 			SlidingTTL:  idle,
 			GraceWindow: grace,
 		},
+		// The e2e worlds add dozens of members as one owner; the add-member budget per acting
+		// person (re-review 2 OOS-C) is proven by TestE2E_CreateUser_TheBudgetIsTheActingPersons.
+		RateLimit: config.RateLimitConfig{CreateUser: generousCreateUser},
 	}
 	hybrid := newTestHybridCache(t)
 	wiring, err := buildIdentityApp(pool, hybrid, cfg, now)

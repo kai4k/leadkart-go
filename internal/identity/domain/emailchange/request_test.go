@@ -82,6 +82,38 @@ func TestNew_Refusals(t *testing.T) {
 	}
 }
 
+// Re-review 2 RR2-M5: a requester who comes to hold a rank only staff decide (a company owner, a
+// super-admin member) after asking has their pending company request moved to staff, once,
+// with the event staff are told by; a staff request or a decided one stays as it is.
+func TestRouteToStaff(t *testing.T) {
+	t.Parallel()
+	r := pending(t)
+	r.PullEvents()
+	if !r.RouteToStaff(t0.Add(time.Minute)) {
+		t.Fatal("a pending company request was not moved to staff")
+	}
+	if r.Approver() != emailchange.ApproverPlatform || !r.UpdatedAt().Equal(t0.Add(time.Minute)) || r.State() != emailchange.StatePending {
+		t.Fatalf("got approver %s, updated %v, state %s", r.Approver(), r.UpdatedAt(), r.State())
+	}
+	evs := r.PullEvents()
+	ev, ok := evs[0].(emailchange.ReroutedEvent)
+	if len(evs) != 1 || !ok || ev.RequestID != r.ID() || ev.TenantID != tA || ev.RequesterMembershipID != requester || ev.PersonID != who || !ev.At.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("events %#v", evs)
+	}
+	if r.RouteToStaff(t0.Add(time.Hour)) || len(r.PullEvents()) != 0 {
+		t.Fatal("a staff request moved again")
+	}
+
+	decided := pending(t)
+	if err := decided.Deny(emailchange.Decider{Membership: admin}, "no", t0); err != nil {
+		t.Fatal(err)
+	}
+	decided.PullEvents()
+	if decided.RouteToStaff(t0) || decided.Approver() != emailchange.ApproverCompany || len(decided.PullEvents()) != 0 {
+		t.Fatal("a decided request moved to staff")
+	}
+}
+
 func TestDecisions(t *testing.T) {
 	t.Parallel()
 	t.Run("approve by a company admin", func(t *testing.T) {

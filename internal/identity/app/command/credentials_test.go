@@ -912,16 +912,48 @@ func TestDeactivateUser_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *t
 	}
 }
 
-// joiningAdmin is a super user acting with a known person behind the call.
-func joiningAdmin(t *testing.T) authority.Actor {
-	t.Helper()
-	r := authority.RankOwner.Int()
-	a, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9999)), TenantID: tenant.ID(awID(9998)), Rank: &r,
-		IsSuperUser: true, MayManageRoles: true, OperatorPersonID: person.ID(awID(9997))})
+// Re-review 2 RR2-M5: a member whose pending request their company decides is made a Company
+// Owner: the request moves to staff in the assignment's transaction (its event tells staff).
+// A role below that rank moves nothing.
+func TestAssignUserRole_APromotedRequesterSendsTheRequestToStaff(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	owner := w.member(t, w.owner)
+	admin := w.member(t, w.admin)
+	personFor(t, w.persons, owner.PersonID())
+	personFor(t, w.persons, admin.PersonID())
+	wf := w.workflow()
+	id, err := wf.Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: admin.ID(),
+		NewEmail: mustAddr(t, "promoted@example.com"), Reason: "reason", Actor: w.adminOf(t, admin)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a
+	assign := command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), awClock).WithEmailChangeRequests(wf.Rerouter)
+	ownerActor := credActor(t, owner, authority.RankOwner, tenantAdminEffective()...)
+	approver := func() emailchange.Approver {
+		r, _ := w.requests.GetByID(t.Context(), awTenant, id)
+		return r.Approver()
+	}
+
+	if err := assign.Handle(t.Context(), command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: admin.ID(), RoleID: w.manager.ID(), Actor: ownerActor}); err != nil {
+		t.Fatal(err)
+	}
+	if approver() != emailchange.ApproverCompany {
+		t.Fatal("a role below the staff rank moved the request")
+	}
+	w.requests.Events = nil
+	if err := assign.Handle(t.Context(), command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: admin.ID(), RoleID: w.owner.ID(), Actor: ownerActor}); err != nil {
+		t.Fatal(err)
+	}
+	if approver() != emailchange.ApproverPlatform {
+		t.Fatal("the new owner's request is still the company's")
+	}
+	if len(w.requests.Events) != 1 {
+		t.Fatalf("events %#v, want the one rerouted event", w.requests.Events)
+	}
+	if _, ok := w.requests.Events[0].(emailchange.ReroutedEvent); !ok {
+		t.Fatalf("event %#v, want ReroutedEvent", w.requests.Events[0])
+	}
 }
 
 // wantInitialPassword asserts the person's credential is now plain's hash, issued by the
@@ -975,6 +1007,7 @@ func TestCreateUser_ReturningPersonsCredentialIsTheJoiningCompanys(t *testing.T)
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			w := newJoinWorld(t)
 			addr := mustAddr(t, "returning@example.test")
 			existing := newPersonWithEmail(t, addr.String(), "Returning", "Member")
 			switch {
@@ -987,37 +1020,17 @@ func TestCreateUser_ReturningPersonsCredentialIsTheJoiningCompanys(t *testing.T)
 			}
 			existing.PullEvents()
 			before := existing.SecurityStamp()
-			persons := seedPersonRepo(t, existing)
-			families := refreshtokentest.NewFakeRepository()
-			fam := seedActiveFamily(t, families, existing.ID())
-			h := newCreateUserHandlerT(fakeUoW{}, persons, newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID).
-				WithJoiningCredentials(families, 2*time.Hour)
-			tid := tenant.ID("11111111-1111-1111-1111-111111111111")
-			res, err := h.Handle(t.Context(), command.CreateUserCommand{Actor: joiningAdmin(t), TenantID: tid,
+			if err := w.persons.Add(t.Context(), existing); err != nil {
+				t.Fatal(err)
+			}
+			fam := seedActiveFamily(t, w.families, existing.ID())
+			res, err := w.create(t).WithTemporaryPasswordTTL(2*time.Hour).Handle(t.Context(), command.CreateUserCommand{Actor: w.admin, TenantID: awTenant,
 				Email: addr, Password: initial, FirstName: "Returning", LastName: "Member"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := persons.GetByID(t.Context(), existing.ID())
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantInitialPassword(t, got, before, initial, 2*time.Hour, families, fam, tid, res.MembershipID, person.ID(awID(9997)))
+			wantInitialPassword(t, w.got(t, existing.ID()), before, initial, 2*time.Hour, w.families, fam, awTenant, res.MembershipID, w.adminPerson)
 		})
-	}
-}
-
-// The returning-person step fails closed: without the refresh families wired, nobody is
-// attached (a session of the old credential would outlive it).
-func TestCreateUser_ReturningPersonNeedsTheFamiliesWired(t *testing.T) {
-	t.Parallel()
-	addr := mustAddr(t, "returning@example.test")
-	persons := seedPersonRepo(t, newPersonWithEmail(t, addr.String(), "Returning", "Member"))
-	members := newFakeMembershipRepo()
-	h := newCreateUserHandlerT(fakeUoW{}, persons, members, defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	if _, err := h.Handle(t.Context(), command.CreateUserCommand{Actor: joiningAdmin(t), TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"),
-		Email: addr, Password: "Tr0ub4dor&3-strong", FirstName: "Returning", LastName: "Member"}); err == nil {
-		t.Fatal("a returning person was attached without their sessions being ended")
 	}
 }
 
@@ -1038,7 +1051,8 @@ func TestRegisterTenant_ReturningOwnersCredentialIsTheNewCompanys(t *testing.T) 
 	}
 	families := refreshtokentest.NewFakeRepository()
 	fam := seedActiveFamily(t, families, existing.ID())
-	out, err := b2NewRegisterHandler(deps).WithJoiningCredentials(families, 3*time.Hour).Handle(t.Context(), cmd)
+	deps.families = families
+	out, err := b2NewRegisterHandler(deps).WithTemporaryPasswordTTL(3*time.Hour).Handle(t.Context(), cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1047,14 +1061,4 @@ func TestRegisterTenant_ReturningOwnersCredentialIsTheNewCompanys(t *testing.T) 
 		t.Fatal(err)
 	}
 	wantInitialPassword(t, got, before, cmd.AdminPassword, 3*time.Hour, families, fam, out.TenantID, out.MembershipID, "")
-
-	// Fail closed without the families.
-	deps2 := b2NewRegisterDeps()
-	cmd2 := b2RegisterCmd(t)
-	if err := deps2.persons.Add(t.Context(), b2PrebuiltPerson(t, cmd2.AdminEmail, person.ID(awID(7102)))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b2NewRegisterHandler(deps2).Handle(t.Context(), cmd2); err == nil {
-		t.Fatal("a returning owner was attached without their sessions being ended")
-	}
 }

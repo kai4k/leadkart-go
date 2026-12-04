@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -19,6 +20,28 @@ import (
 // post-mapping mutations surface in equality assertions.
 func fixedTime() time.Time {
 	return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC)
+}
+
+// Re-review 2 RR2-M5: a request that became staff's is told to staff on its own topic, tenant-scoped.
+func TestFromDomainEvent_EmailChangeRequestRerouted(t *testing.T) {
+	t.Parallel()
+	rid, tid, mid, pid := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
+	got, err := integrationevents.FromDomainEvent(emailchange.ReroutedEvent{
+		RequestID: emailchange.ID(rid), TenantID: tenant.ID(tid), RequesterMembershipID: membership.ID(mid), PersonID: person.ID(pid), At: fixedTime(),
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	v1, ok := got.(integrationevents.EmailChangeRequestReroutedV1)
+	if !ok {
+		t.Fatalf("type: got %T", got)
+	}
+	if v1.RequestID.String() != rid || v1.TenantID().String() != tid || v1.RequesterMembershipID.String() != mid || v1.PersonID.String() != pid || !v1.OccurredAt().Equal(fixedTime()) {
+		t.Fatalf("got %+v", v1)
+	}
+	if v1.Topic() != "identity.email_change_request_rerouted.v1" {
+		t.Fatalf("topic: %q", v1.Topic())
+	}
 }
 
 func TestFromDomainEvent_TenantRegistered_RoundTrip(t *testing.T) {

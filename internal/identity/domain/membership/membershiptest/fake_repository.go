@@ -78,8 +78,15 @@ var _ membership.Repository = (*FakeRepository)(nil)
 // Membership (mirrors the SQL adapter's translation of SQLSTATE 23505
 // from the partial unique index uq_memberships_person_active —
 // `WHERE status='active' AND NOT is_deleted`).
+//
+// A second membership of one person in one tenant, in any status, is
+// [membership.ErrAlreadyMember] (uq_memberships_person_tenant).
 func (f *FakeRepository) Add(_ context.Context, m *membership.Membership) error {
-
+	for _, existing := range f.rows {
+		if existing.PersonID() == m.PersonID() && existing.TenantID() == m.TenantID() {
+			return membership.ErrAlreadyMember
+		}
+	}
 	if m.Status() == membership.StatusActive {
 		for _, existing := range f.rows {
 			if existing.PersonID() == m.PersonID() && existing.Status() == membership.StatusActive {

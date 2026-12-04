@@ -7,6 +7,8 @@
 // G2 (ADR 0074, mutations return the updated resource): every user
 // write answers 200 (create: 201) with the SAME UserDto GET /users/{id} returns
 // to that caller, the permission_overrides field included under the same gate.
+// Reactivation is the exception: it answers the fresh temporary password, as a
+// reset does (re-review 2 RR2-C1).
 
 package main
 
@@ -103,8 +105,14 @@ func TestE2E_UserMutations_AnswerTheUpdatedUser(t *testing.T) {
 	if got.Status != "inactive" {
 		t.Errorf("deactivate: status = %q", got.Status)
 	}
-	got = f.wantUserBody(t, "reactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+id+"/reactivate", tok, nil), http.StatusOK, tok, id)
-	if got.Status != "active" {
-		t.Errorf("reactivate: status = %q", got.Status)
+	// reactivation answers what a reset answers, the fresh temporary password, shown once
+	// (re-review 2 RR2-C1); the user is active again.
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+id+"/reactivate", tok, nil)
+	f.wantStatus(t, "reactivate", r, http.StatusCreated)
+	if tp := decodeInto[ports.TemporaryPasswordResponse](t, r.body); tp.TemporaryPassword == "" || !tp.MustChangePassword {
+		t.Errorf("reactivate: want a temporary password that must be changed")
+	}
+	if got := f.userDto(t, tok, id).Status; got != "active" {
+		t.Errorf("reactivate: status = %q", got)
 	}
 }

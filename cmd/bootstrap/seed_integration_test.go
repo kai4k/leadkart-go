@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/leadkart/leadkart-go/cmd/bootstrap/seedtest"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 )
 
@@ -103,6 +105,39 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
 	if assigned := seedtest.CountRoleAssignmentsForMembershipAndRole(t, ctx, db, membershipID, thirdID); assigned != 1 {
 		t.Errorf("assignments on the new active role = %d, want 1", assigned)
+	}
+}
+
+// Re-review 2 RR2-I1: bootstrap attaches an existing person only when they are already the
+// platform SuperAdmin. A person who merely has the configured address (the SuperAdmin's old
+// email, now a company member's, with a password someone else chose) is refused loudly, and
+// nothing is written: no platform membership, no role, their credential untouched.
+func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.T) {
+	const (
+		email    = "former-superadmin@bootstrap.test"
+		password = "BootstrapTestPassword!2026"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	theirs, err := argon2.Hash("Chosen-By-A-Company-Admin!2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), email, theirs)
+
+	err = runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
+		t.Fatalf("bootstrap over a person who is not the SuperAdmin: %v, want a refusal naming %s", err, envSuperAdminEmail)
+	}
+	if n := seedtest.CountAllMemberships(t, ctx, db); n != 0 {
+		t.Fatalf("%d memberships after the refusal, want none", n)
+	}
+	if n := seedtest.CountAllRoleAssignments(t, ctx, db); n != 0 {
+		t.Fatalf("%d role assignments after the refusal, want none", n)
+	}
+	if _, _, hash, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email); hash != theirs {
+		t.Fatal("the refused bootstrap changed the person's credential")
 	}
 }
 

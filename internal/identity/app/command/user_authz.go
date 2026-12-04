@@ -41,12 +41,32 @@ type AssignUserRoleCommand struct {
 }
 
 // AssignUserRoleHandler runs the assignment.
-type AssignUserRoleHandler struct{ w authorityWriter }
+type AssignUserRoleHandler struct {
+	w            authorityWriter
+	emailChanges *EmailChangeRerouter
+}
 
 // NewAssignUserRoleHandler wires the handler. `now` is the explicit
 // time source per the clock-injection refactor. Nil → time.Now.
 func NewAssignUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) AssignUserRoleHandler {
 	return AssignUserRoleHandler{w: newAuthorityWriter("NewAssignUserRoleHandler", uow, lock, m, r, p, now)}
+}
+
+// WithEmailChangeRequests returns the handler moving the member's pending company email-change
+// request to staff in the assignment's transaction when the role makes them a company owner or a
+// super-admin member (ADR 0078, re-review 2 RR2-M5). The composition root always wires it.
+func (h AssignUserRoleHandler) WithEmailChangeRequests(r EmailChangeRerouter) AssignUserRoleHandler {
+	h.emailChanges = &r
+	return h
+}
+
+// rerouteEmailChange moves the member's pending request to staff when r is a rank only staff
+// decide a credential of.
+func (h AssignUserRoleHandler) rerouteEmailChange(ctx context.Context, tenantID tenant.ID, r *role.Role, personID person.ID, now time.Time) error {
+	if h.emailChanges == nil || (!r.IsCompanyOwner() && !r.IsSuperAdmin()) {
+		return nil
+	}
+	return h.emailChanges.RouteToStaff(ctx, tenantID, personID, now)
 }
 
 // Handle decides [authority.Actor.MayAssignRole] under the tenant lock, then
@@ -70,7 +90,8 @@ func (h AssignUserRoleHandler) Handle(ctx context.Context, cmd AssignUserRoleCom
 		if err != nil {
 			return err
 		}
-		return h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, cmd.MembershipID, func(m *membership.Membership) (bool, error) {
+		var assignee person.ID
+		err = h.w.facts.memberships.UpdateByID(ctx, cmd.TenantID, cmd.MembershipID, func(m *membership.Membership) (bool, error) {
 			target, err := h.w.facts.member(ctx, cmd.TenantID, m, now)
 			if err != nil {
 				return false, err
@@ -83,8 +104,13 @@ func (h AssignUserRoleHandler) Handle(ctx context.Context, cmd AssignUserRoleCom
 			if err := m.AssignRole(cmd.RoleID, now); err != nil {
 				return false, err
 			}
+			assignee = m.PersonID()
 			return true, h.w.rotateStampIfChanged(ctx, m, "role_assigned", now)
 		})
+		if err != nil {
+			return err
+		}
+		return h.rerouteEmailChange(ctx, cmd.TenantID, r, assignee, now)
 	})
 	return translateAuthorityWrite("assign_user_role", err)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
@@ -43,6 +44,7 @@ type b2RegisterDeps struct {
 	persons     person.Repository
 	memberships membership.Repository
 	roles       role.Repository
+	families    refreshtoken.Repository
 }
 
 func b2NewRegisterDeps() b2RegisterDeps {
@@ -52,12 +54,13 @@ func b2NewRegisterDeps() b2RegisterDeps {
 		persons:     persontest.NewFakeRepository(),
 		memberships: membershiptest.NewFakeRepository(),
 		roles:       roletest.NewFakeRepository(),
+		families:    refreshtokentest.NewFakeRepository(),
 	}
 }
 
 func b2NewRegisterHandler(d b2RegisterDeps) command.RegisterTenantHandler {
 	return command.NewRegisterTenantHandler(
-		d.uow, d.tenants, d.persons, d.memberships, d.roles,
+		d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families,
 		func() time.Time { return testNow },
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
@@ -283,7 +286,7 @@ func TestRegisterTenant_HappyPath_ReusesExistingPersonWithoutActiveMembership(t 
 	if err := deps.persons.Add(t.Context(), existing); err != nil {
 		t.Fatalf("seed existing: %v", err)
 	}
-	h := b2NewRegisterHandler(deps).WithJoiningCredentials(refreshtokentest.NewFakeRepository(), 0)
+	h := b2NewRegisterHandler(deps)
 
 	out, err := h.Handle(t.Context(), cmd)
 	if err != nil {
@@ -522,7 +525,7 @@ func TestNewRegisterTenantHandler_PanicsOnNilFactories(t *testing.T) {
 				fM = nil
 			}
 			_ = command.NewRegisterTenantHandler( // arch-test:ignore-err - panic-on-construct test
-				deps.uow, deps.tenants, deps.persons, deps.memberships, deps.roles,
+				deps.uow, deps.tenants, deps.persons, deps.memberships, deps.roles, deps.families,
 				func() time.Time { return testNow }, fT, fP, fM,
 			)
 		})

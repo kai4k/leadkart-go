@@ -372,6 +372,10 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 }
 
 // refreshReplaced is the refusal of a session a sign-in on another device ended.
+// revokeReasonTemporaryPasswordExpired is the revocation reason of a must-change session
+// refused at refresh because its temporary password's lifetime ended (re-review 2 RR2-M7).
+const revokeReasonTemporaryPasswordExpired = "temporary_password_expired"
+
 func refreshReplaced() error {
 	return fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrSessionReplaced)
 }
@@ -395,6 +399,14 @@ func (h RefreshHandler) personForSession(ctx context.Context, family *refreshtok
 			return true, f.Revoke("person-no-longer-active", now)
 		})
 		return nil, ErrRefreshRejected
+	}
+	if p.TemporaryPasswordExpired(now) {
+		// Re-review 2 RR2-M7: a must-change session cannot outlive the temporary password it
+		// signed in with; the person signs in again with a new one.
+		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
+			return true, f.Revoke(revokeReasonTemporaryPasswordExpired, now)
+		})
+		return nil, fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrTemporaryPasswordExpired)
 	}
 	if p.CurrentSession() != person.SessionID(family.ID()) {
 		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {

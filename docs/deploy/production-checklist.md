@@ -74,12 +74,26 @@ their inbox, and the deciders of a request in theirs.
   default 0.2, and `__BURST`, default 5) is per ACTING person; raise it only for a company
   that onboards many members at once. Pending the owner's confirmation (ADR 0069 item 64).
 - [ ] **The temporary password's lifetime** (`LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL`,
-  default `24h`, at most `168h`): after it the sign-in answers `temporary_password_expired`
-  and the admin resets again. Pending the owner's confirmation (ADR 0069 item 64).
+  default `24h`, at most `168h`) applies to EVERY password the admin side issues: a reset, a
+  reactivation, and every initial password (`POST /users`, `POST /tenants`, a brand-new person's
+  too; re-review 2 RR2-M6). After it the sign-in answers `temporary_password_expired`, a
+  must-change session ends at its next refresh, and the admin resets again. Tell admins the
+  password they type for a new member works for 24 hours. Pending the owner's confirmation
+  (ADR 0069 item 64).
 - [ ] **The email-change limit** (`LEADKART_RATE_LIMIT__EMAIL_CHANGE__PER_MINUTE`, default 1,
   and `__BURST`, default 5) is per ACTING person, on a member's own requests and on an admin's
   or staff's email edits; it keeps `email_taken` from being an unlimited address oracle.
   Pending the owner's confirmation (ADR 0069 item 64).
+- [ ] **The add-member limit** (`LEADKART_RATE_LIMIT__CREATE_USER__PER_MINUTE`, default 2, and
+  `__BURST`, default 20) is per ACTING person on `POST /users`, whose `409
+  email_has_active_membership` and `person_existed` name a used address (re-review 2 OOS-C);
+  raise the burst for a company onboarding a large team at once. Pending the owner's
+  confirmation (ADR 0069 item 64).
+- [ ] **`LEADKART_SUPERADMIN__EMAIL` follows the SuperAdmin's email.** `cmd/bootstrap`
+  attaches an existing person only when that person already is the platform SuperAdmin; if
+  the SuperAdmin's sign-in email was changed and the variable still names the old address
+  (now perhaps a company member's), bootstrap refuses with an error naming the variable and
+  writes nothing (re-review 2 RR2-I1). Update the variable when the SuperAdmin's email changes.
 
 ## Before the deploy
 

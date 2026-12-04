@@ -11,8 +11,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 // newFakeMembershipRepo aliases the co-located membershiptest fake.
@@ -118,8 +120,8 @@ func TestReactivateUser_RoundTrip(t *testing.T) {
 	m.PullEvents()
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err - test fixture setup
 
-	h := command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.ReactivateUserCommand{Actor: seedAdmin(t, repo, roles),
+	h := newReactivateHandler(repo, roles)
+	if _, err := h.Handle(t.Context(), command.ReactivateUserCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID: tenant.ID("33333333-3333-3333-3333-333333333333"), MembershipID: m.ID()}); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
@@ -132,8 +134,8 @@ func TestReactivateUser_NotFound(t *testing.T) {
 	t.Parallel()
 	repo := newFakeMembershipRepo()
 	roles := roletest.NewFakeRepository()
-	h := command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.ReactivateUserCommand{Actor: seedAdmin(t, repo, roles),
+	h := newReactivateHandler(repo, roles)
+	_, err := h.Handle(t.Context(), command.ReactivateUserCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID:     tenant.ID("33333333-3333-3333-3333-333333333333"),
 		MembershipID: membership.ID("99999999-9999-9999-9999-999999999999"),
 	})
@@ -155,7 +157,7 @@ func TestNewHandlers_PanicOnNilRepo(t *testing.T) {
 			_ = command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
 		{"ReactivateUser", func() {
-			_ = command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
 	}
 	for _, c := range cases {
@@ -200,12 +202,14 @@ func TestUserManagementHandlers_InputRejections(t *testing.T) {
 				t.Context(), command.DeactivateUserCommand{Actor: testAdminActor(t), TenantID: someTID, MembershipID: zeroMID, Reason: "x"})
 		}},
 		{"ReactivateUser zero tenant", func() error {
-			return command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
+			_, err := newReactivateHandler(newFakeMembershipRepo(), roletest.NewFakeRepository()).Handle(
 				t.Context(), command.ReactivateUserCommand{Actor: testAdminActor(t), TenantID: zeroTID, MembershipID: someMID})
+			return err
 		}},
 		{"ReactivateUser zero membership", func() error {
-			return command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
+			_, err := newReactivateHandler(newFakeMembershipRepo(), roletest.NewFakeRepository()).Handle(
 				t.Context(), command.ReactivateUserCommand{Actor: testAdminActor(t), TenantID: someTID, MembershipID: zeroMID})
+			return err
 		}},
 	}
 	for _, c := range cases {
@@ -248,9 +252,16 @@ func TestDeactivateUser_AlreadyInactive_Idempotent(t *testing.T) {
 	}
 }
 
-// TestReactivateUser_AlreadyActive_Idempotent — Reactivate on an already-Active
-// Membership returns nil and emits no event.
-func TestReactivateUser_AlreadyActive_Idempotent(t *testing.T) {
+// newReactivateHandler is the reactivation over repo and roles, every person synthesised.
+func newReactivateHandler(repo *membershiptest.FakeRepository, roles *roletest.FakeRepository) command.ReactivateUserHandler {
+	return command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(),
+		func() time.Time { return testNow })
+}
+
+// TestReactivateUser_AlreadyActive_Refused — Reactivate on an already-Active Membership is
+// refused (re-review 2 RR2-C1: a reactivation issues a temporary password, so it is never a
+// silent no-op) and emits no event.
+func TestReactivateUser_AlreadyActive_Refused(t *testing.T) {
 	t.Parallel()
 	repo := newFakeMembershipRepo()
 	roles := roletest.NewFakeRepository()
@@ -258,12 +269,12 @@ func TestReactivateUser_AlreadyActive_Idempotent(t *testing.T) {
 	_ = m.PullEvents()
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err
 
-	h := command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.ReactivateUserCommand{Actor: seedAdmin(t, repo, roles),
+	h := newReactivateHandler(repo, roles)
+	if _, err := h.Handle(t.Context(), command.ReactivateUserCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID:     tenant.ID("33333333-3333-3333-3333-333333333333"),
 		MembershipID: m.ID(),
-	}); err != nil {
-		t.Fatalf("Handle: %v", err)
+	}); !errors.Is(err, command.ErrMemberAlreadyActive) {
+		t.Fatalf("Handle: %v, want ErrMemberAlreadyActive", err)
 	}
 	if m.Status() != membership.StatusActive {
 		t.Errorf("Status = %v, want Active (unchanged)", m.Status())

@@ -98,7 +98,7 @@ func TestPasswordSets_RefuseAPasswordBuiltOnThePersonsOwnNameOrEmail(t *testing.
 func TestPasswordSets_WithoutABreachCheckerRefuse(t *testing.T) {
 	t.Parallel()
 	addr, _ := email.New("recruit@example.test")
-	create := command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), policyNow, testNewPersonID, testNewMembershipID).
+	create := command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), policyNow, testNewPersonID, testNewMembershipID).
 		WithAuthority(&fakeAuthorityLock{}, roletest.NewFakeRepository())
 	_, err := create.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
 		TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"), Email: addr, Password: "Tr0ub4dor&3-fresh-passphrase", FirstName: "R", LastName: "T",
@@ -107,7 +107,7 @@ func TestPasswordSets_WithoutABreachCheckerRefuse(t *testing.T) {
 		t.Fatalf("create user without a breach checker: %v, want a wiring refusal", err)
 	}
 	d := b2NewRegisterDeps()
-	register := command.NewRegisterTenantHandler(d.uow, d.tenants, d.persons, d.memberships, d.roles, policyNow,
+	register := command.NewRegisterTenantHandler(d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families, policyNow,
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) })

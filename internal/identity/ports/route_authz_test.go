@@ -27,9 +27,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -142,7 +144,13 @@ func TestRouteAuthz_IdentityRoutesRequirePermissions(t *testing.T) {
 				}
 				return
 			}
-			if rec := azServe(t, azClaims(rt.perm), rt.method, rt.path, "{}"); !gatePassed(rec.Code) {
+			// A reactivation issues a temporary password (re-review 2 RR2-C1): past the route's
+			// gate the command asks identity.users.update too, as for a reset.
+			holder := []string{rt.perm}
+			if strings.HasSuffix(rt.path, "/reactivate") && rt.perm == p.Users.Reactivate {
+				holder = append(holder, p.Users.Update)
+			}
+			if rec := azServe(t, azClaims(holder...), rt.method, rt.path, "{}"); !gatePassed(rec.Code) {
 				t.Errorf("holder of %s: status %d, want gate pass (body %s)", rt.perm, rec.Code, rec.Body.String())
 			}
 			if rec := azServe(t, azClaims(p.Meta.TenantAdmin), rt.method, rt.path, "{}"); !gatePassed(rec.Code) {
@@ -245,7 +253,7 @@ func selfTargetApp(t *testing.T) app.Application {
 	now := func() time.Time { return bodyNow }
 	var a app.Application
 	a.Commands.DeactivateUser = command.NewDeactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
-	a.Commands.ReactivateUser = command.NewReactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
+	a.Commands.ReactivateUser = command.NewReactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), now)
 	a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
 	a.Commands.RevokeUserRole = command.NewRevokeUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
 	a.Commands.ReplaceUserPermissionOverrides = command.NewReplaceUserPermissionOverridesHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)

@@ -399,6 +399,9 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			AdminPassword:  req.AdminPassword,
 			AdminFirstName: req.AdminFirstName,
 			AdminLastName:  req.AdminLastName,
+			// Re-review 2 RR2-M2: the operator is named when a returning owner's
+			// credential is replaced.
+			IssuedBy: authn.AuthorityFrom(r.Context()).OperatorPersonID(),
 		})
 		switch {
 		case writePasswordPolicyError(w, "admin_password", err):
@@ -408,6 +411,10 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrEmailHasActiveMembership):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
 				"this email already has an active membership in another tenant")
+			return
+		case errors.Is(err, command.ErrPersonMembershipsChanging):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging,
+				"the owner's account changed while the company was registered; retry")
 			return
 		case registerFieldRefusal(err):
 			writeRegisterInvalid(w, err)
@@ -678,6 +685,9 @@ func handleRefresh(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrTenantNotActive):
 			writeRefreshRejected(w, RefreshReasonTenantNotActive)
 			return
+		case errors.Is(err, command.ErrTemporaryPasswordExpired):
+			writeRefreshRejected(w, RefreshReasonTemporaryPasswordExpired)
+			return
 		case errors.Is(err, command.ErrRefreshRejected):
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeRefreshRejected, "")
 			return
@@ -770,6 +780,12 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrPasswordSameAsCurrent):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePasswordSameAsCurrent,
 				"new password must differ from current password")
+			return
+		case errors.Is(err, command.ErrTemporaryPasswordExpired):
+			// Re-review 2 RR2-M7: the right temporary password, past its lifetime; the admin
+			// issues a new one (the same answer as sign-in).
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTemporaryPasswordExpired,
+				"the temporary password has expired; ask your administrator for a new one")
 			return
 		case errors.Is(err, command.ErrNewPasswordRequired) || errors.Is(err, command.ErrPersonIDRequired):
 			// Domain-layer shape rejections — 400. PersonID-required

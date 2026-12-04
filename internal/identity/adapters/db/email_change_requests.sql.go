@@ -346,17 +346,19 @@ func (q *Queries) ListPendingEmailChangeRequestsInTenantPage(ctx context.Context
 const updateEmailChangeRequestDecision = `-- name: UpdateEmailChangeRequestDecision :exec
 UPDATE identity.email_change_requests
 SET    state                    = $1,
-       decided_by_membership_id = $2,
-       decided_by_operator_id   = $3,
-       decided_at               = $4,
-       decision_reason          = $5,
-       cancel_cause             = $6,
-       updated_at               = $7
-WHERE  id = $8
+       approver                 = $2,
+       decided_by_membership_id = $3,
+       decided_by_operator_id   = $4,
+       decided_at               = $5,
+       decision_reason          = $6,
+       cancel_cause             = $7,
+       updated_at               = $8
+WHERE  id = $9
 `
 
 type UpdateEmailChangeRequestDecisionParams struct {
 	State                 string
+	Approver              string
 	DecidedByMembershipID pgtype.UUID
 	DecidedByOperatorID   pgtype.UUID
 	DecidedAt             pgtype.Timestamptz
@@ -366,9 +368,12 @@ type UpdateEmailChangeRequestDecisionParams struct {
 	ID                    pgtype.UUID
 }
 
+// The decision, and the approver: a pending company request moves to staff when its requester
+// comes to hold a rank only staff decide (re-review 2 RR2-M5).
 func (q *Queries) UpdateEmailChangeRequestDecision(ctx context.Context, arg UpdateEmailChangeRequestDecisionParams) error {
 	_, err := q.db.Exec(ctx, updateEmailChangeRequestDecision,
 		arg.State,
+		arg.Approver,
 		arg.DecidedByMembershipID,
 		arg.DecidedByOperatorID,
 		arg.DecidedAt,

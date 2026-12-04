@@ -354,7 +354,7 @@ func TestE2E_C4_UsersListStatusFilter(t *testing.T) {
 		t.Errorf("the other company sees %d users, counts %+v", len(v.Users), v.StatusCounts)
 	}
 	// the point of the filter: the member can be found and reactivated, then listed as active
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/reactivate", own, nil); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/reactivate", own, nil); r.status != http.StatusCreated {
 		t.Fatalf("reactivate: %d %s", r.status, r.body)
 	}
 	inact, _ = list(own, "?status=inactive&page_size=200")

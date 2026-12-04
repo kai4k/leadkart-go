@@ -76,7 +76,17 @@ func TestAttack_Members_NobodyActsOnAPeerASeniorOrThemselves(t *testing.T) {
 			add("revoke role", http.MethodDelete, base+"/roles/"+execRole, nil)
 			add("replace overrides", http.MethodPatch, base+"/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}})
 			add("deactivate", http.MethodPost, base+"/deactivate", ports.DeactivateUserRequest{Reason: "attack"})
-			add("reactivate", http.MethodPost, base+"/reactivate", nil)
+			// a reactivation is decided like a reset (re-review 2 RR2-C1): below the Administrator
+			// tier the tier answers first, and an owner's reactivation is LeadKart staff's
+			reactivate := attack{who: actor, what: "reactivate -> " + target, method: http.MethodPost, path: base + "/reactivate", status: status, code: code}
+			switch {
+			case actor == "adminRO":
+			case w.rank(actor) > 10: // below the Administrator tier (owner2, admin, office)
+				reactivate.code = "admin_tier_required"
+			case !selfTarget && w.targetRank(target) == 0:
+				reactivate.code = "staff_authority_required"
+			}
+			rows = append(rows, reactivate)
 			mgr := w.mid(t, actor) // self-appointment: the actor makes themselves the target's manager
 			if selfTarget {
 				mgr = w.mid(t, "owner") // appointing oneself manager of oneself is a different (422) rule

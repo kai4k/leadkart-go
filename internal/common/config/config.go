@@ -241,6 +241,11 @@ type RateLimitConfig struct {
 	// sign-in, so it is never an unlimited oracle (review ACR-I1).
 	EmailChange RouteLimit `koanf:"email_change"`
 
+	// CreateUser is the per-ACTING-person budget of POST /api/v1/users (re-review 2 OOS-C):
+	// its 409 email_has_active_membership and person_existed say whether an address is
+	// someone's sign-in, so adding members is never an unlimited oracle.
+	CreateUser RouteLimit `koanf:"create_user"`
+
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
 	// person, not the client address).
@@ -300,7 +305,9 @@ func Defaults() AppConfig {
 		// resets at most 5 passwords in a row, then one every 5 minutes (ADR 0078: a
 		// helpdesk morning, never a sweep; pending owner sign-off, ADR 0069). A person
 		// changes an email (their request, or an admin's edit) 5 times in a row, then once
-		// a minute (pending owner sign-off, ADR 0069 item 64).
+		// a minute (pending owner sign-off, ADR 0069 item 64). An admin adds 20 members in a
+		// row, then 2 a minute (a team's onboarding, never a sweep of addresses; re-review 2
+		// OOS-C, pending owner sign-off, ADR 0069 item 64).
 		RateLimit: RateLimitConfig{
 			Login:              RouteLimit{PerMinute: 6, Burst: MinLoginBurst},
 			Refresh:            RouteLimit{PerMinute: 30, Burst: 20},
@@ -308,6 +315,7 @@ func Defaults() AppConfig {
 			ChangePassword:     RouteLimit{PerMinute: 5, Burst: 5},
 			AdminPasswordReset: RouteLimit{PerMinute: 0.2, Burst: 5},
 			EmailChange:        RouteLimit{PerMinute: 1, Burst: 5},
+			CreateUser:         RouteLimit{PerMinute: 2, Burst: 20},
 		},
 		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
@@ -415,6 +423,7 @@ func structToMap(cfg AppConfig) map[string]any {
 			"change_password":      rl(cfg.RateLimit.ChangePassword),
 			"admin_password_reset": rl(cfg.RateLimit.AdminPasswordReset),
 			"email_change":         rl(cfg.RateLimit.EmailChange),
+			"create_user":          rl(cfg.RateLimit.CreateUser),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,

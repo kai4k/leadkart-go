@@ -79,19 +79,19 @@ func TestNewCreateUserHandler_PanicsOnNilDeps(t *testing.T) {
 		{
 			name: "nil uow",
 			fn: func() {
-				_ = command.NewCreateUserHandler(nil, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(nil, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil persons",
 			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, nil, newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(fakeUoW{}, nil, newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil memberships",
 			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), nil, defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), nil, defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 	}
@@ -368,14 +368,13 @@ func TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports(t *t
 	if err != nil {
 		t.Fatalf("email.New: %v", err)
 	}
-	existing := newPersonWithEmail(t, addr.String(), "Recruit", "Returning")
-	persons := seedPersonRepo(t, existing)
-	members := newFakeMembershipRepo() // no Active Memberships seeded
+	// A returning person is attached only by the company's own administrator (re-review 2
+	// RR2-M1).
+	w := newJoinWorld(t)
+	existing := w.returning(t, addr.String())
 
-	h := newCreateUserHandlerT(fakeUoW{}, persons, members, defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID).
-		WithJoiningCredentials(refreshtokentest.NewFakeRepository(), 0)
-	res, err := h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID:  tenant.ID("11111111-1111-1111-1111-111111111111"),
+	res, err := w.create(t).Handle(t.Context(), command.CreateUserCommand{Actor: w.admin,
+		TenantID:  awTenant,
 		Email:     addr,
 		Password:  "Tr0ub4dor&3-strong",
 		FirstName: "Recruit",

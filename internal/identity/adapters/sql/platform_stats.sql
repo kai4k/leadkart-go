@@ -13,10 +13,11 @@ SELECT
     (SELECT count(*) FROM identity.tenants WHERE status = 'suspended')               AS tenants_suspended,
     (SELECT count(*) FROM identity.persons)                                          AS persons_total,
     (SELECT count(*) FROM identity.tenant_memberships WHERE status = 'active')        AS memberships_active,
-    -- Exactly what the staff queue shows by default (GET /platform/email-change-requests):
-    -- every pending request, since staff may decide any (ADR 0078, re-review RR-M1).
+    -- What needs staff, exactly the staff queue's ?approver=platform: the pending requests only
+    -- staff decide, a company request included once its requester became an owner or a
+    -- super-admin member (it moves to staff then; ADR 0078, re-review 2 RR2-M5).
     (SELECT count(*) FROM identity.email_change_requests
-        WHERE state = 'pending')                                                     AS email_change_requests_pending;
+        WHERE state = 'pending' AND approver = 'platform')                           AS email_change_requests_pending;
 
 -- name: PlatformStatsDeltas :one
 -- "new rows in interval" rollup. window is a Postgres interval string

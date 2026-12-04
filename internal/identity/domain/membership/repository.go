@@ -22,6 +22,12 @@ var ErrNotFound = errs.New(errs.KindNotFound, "membership", "membership not foun
 // surfaces from the SQLSTATE 23505 constraint violation.
 var ErrAlreadyActive = errs.New(errs.KindConflict, "membership", "person already has active membership")
 
+// ErrAlreadyMember is returned when a caller attempts to create a Membership for a Person
+// who already has one in that tenant, in any status (re-review 2 OOS-A): the way back for a
+// former member is a reactivation. The unique index uq_memberships_person_tenant is the
+// authoritative enforcement; the adapter surfaces its violation as this error.
+var ErrAlreadyMember = errs.New(errs.KindConflict, "membership", "person already has a membership in this tenant")
+
 // ActiveRef names one active Membership of a Person: its id and its tenant.
 type ActiveRef struct {
 	ID       ID

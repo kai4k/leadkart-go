@@ -21,6 +21,8 @@
 //     and the partial-index slot is RELEASED when the row flips out of
 //     'active' (Deactivate frees the slot for a new Active in another
 //     tenant).
+//   - SQLSTATE 23505 from the unique index uq_memberships_person_tenant
+//     (a second membership in the same tenant, any status) → ErrAlreadyMember.
 //   - RLS policy enforcement — cross-tenant GetByID returns ErrNotFound.
 //   - GetActiveForPerson runs under BYPASSRLS (platform scope, no
 //     tenant GUC bound) so the login flow can resolve a person's active
@@ -123,6 +125,36 @@ func TestMembershipRepository_Add_SecondActive_ReturnsErrAlreadyActive(t *testin
 	err := memberships.Add(ctxB, mB)
 	if !errors.Is(err, membership.ErrAlreadyActive) {
 		t.Fatalf("expected ErrAlreadyActive, got %v", err)
+	}
+}
+
+// SQL-contract: SQLSTATE 23505 from uq_memberships_person_tenant (one membership per person
+// per tenant, whatever its status) → ErrAlreadyMember, the conflict a caller answers 409 with,
+// never a 500 (re-review 2 OOS-A).
+func TestMembershipRepository_Add_SecondInTheSameTenant_ReturnsErrAlreadyMember(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	tx := pg.NewTransactor(pool)
+	tenants := adapters.NewTenantRepository(pool, tx)
+	persons := adapters.NewPersonRepository(pool, tx)
+	memberships := adapters.NewMembershipRepository(pool, tx)
+
+	tn := seedTenant(t, tenants)
+	p := seedPerson(t, persons, "again-"+ids.NewV7().String()+"@example.test")
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
+	first, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+	if err := memberships.Add(ctx, first); err != nil {
+		t.Fatalf("first Add: %v", err)
+	}
+	if err := memberships.UpdateByID(ctx, tn.ID(), first.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.Deactivate("left", testNow)
+	}); err != nil {
+		t.Fatalf("Deactivate: %v", err)
+	}
+
+	second, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+	if err := memberships.Add(ctx, second); !errors.Is(err, membership.ErrAlreadyMember) {
+		t.Fatalf("a second membership in the same tenant: got %v, want ErrAlreadyMember", err)
 	}
 }
 

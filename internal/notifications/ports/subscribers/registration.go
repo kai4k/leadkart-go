@@ -38,7 +38,9 @@ func Handlers(
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChangeDenied, emailChange.HandleDenied)),
 			// Not replay-safe: "a request waits for you" is a claim about now. A late one for a
 			// request decided since would send an approver to nothing to do.
-			cqrs.NewEventHandler(HandlerEmailChangeRequested, emailChange.HandleRequested))
+			cqrs.NewEventHandler(HandlerEmailChangeRequested, emailChange.HandleRequested),
+			// Not replay-safe, for the same reason: a request that became staff's (RR2-M5).
+			cqrs.NewEventHandler(HandlerEmailChangeRerouted, emailChange.HandleRerouted))
 	}
 	if memberHandover != nil {
 		// Replay-safe like the others: a digest says a handover finished, which does not un-happen.

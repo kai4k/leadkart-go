@@ -320,7 +320,7 @@ func TestRefresh_MustChangePassword_SurvivesRefreshAndClearsAfterChange(t *testi
 		t.Fatalf("NewPasswordHash: %v", err)
 	}
 	addr, _ := email.New("invited-refresh@acme.test")
-	p, err := person.NewWithMustChangePassword(person.ID(ids.NewV7().String()), addr, "Invited", "User", hash, testNow)
+	p, err := person.NewWithMustChangePassword(person.ID(ids.NewV7().String()), addr, "Invited", "User", hash, testNow.Add(time.Hour), testNow)
 	if err != nil {
 		t.Fatalf("NewWithMustChangePassword: %v", err)
 	}
@@ -368,6 +368,53 @@ func TestRefresh_MustChangePassword_SurvivesRefreshAndClearsAfterChange(t *testi
 	}
 	if res.MustChangePassword || claims.MustChangePassword {
 		t.Fatalf("after change: result=%v claim=%v, want both false", res.MustChangePassword, claims.MustChangePassword)
+	}
+}
+
+// Re-review 2 RR2-M7: a must-change session cannot outlive the temporary password it signed
+// in with. Within the lifetime the refresh mints; from its end it is refused with
+// ErrTemporaryPasswordExpired (alongside ErrRefreshRejected) and the family is revoked.
+func TestRefresh_MustChangeSessionEndsWithTheTemporaryPassword(t *testing.T) {
+	t.Parallel()
+	clock := testNow
+	rig := newRefreshRigGrace(t, 0, &clock)
+	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, _ := email.New("temporary-refresh@acme.test")
+	p, err := person.NewWithMustChangePassword(person.ID(ids.NewV7().String()), addr, "Temp", "User", hash, testNow.Add(time.Hour), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.persons.Add(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	tn := newTenantWithSlug(t, "refresh-temporary")
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.memberships.Add(t.Context(), activeMembership(t, p, tn)); err != nil {
+		t.Fatal(err)
+	}
+	plain := seedFamilyForPerson(t, rig, p, tn)
+
+	clock = testNow.Add(59 * time.Minute)
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: plain})
+	if err != nil {
+		t.Fatalf("within the lifetime: %v", err)
+	}
+	clock = testNow.Add(time.Hour)
+	_, err = rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: res.RefreshTokenPlain})
+	if !errors.Is(err, command.ErrRefreshRejected) || !errors.Is(err, command.ErrTemporaryPasswordExpired) {
+		t.Fatalf("past the lifetime: %v, want ErrRefreshRejected and ErrTemporaryPasswordExpired", err)
+	}
+	fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fams) != 0 {
+		t.Fatalf("%d families still active past the temporary password's lifetime", len(fams))
 	}
 }
 

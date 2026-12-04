@@ -102,8 +102,8 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 		if u := f.getUser(t, b.AccessToken, second.membershipID); u.Status != "inactive" {
 			t.Errorf("the refused reactivation left the owner %q, want inactive", u.Status)
 		}
-		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), withOwnership, nil, hdr); r.status != http.StatusOK {
-			t.Fatalf("reactivate an owner with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), withOwnership, nil, hdr); r.status != http.StatusCreated {
+			t.Fatalf("reactivate an owner with platform.tenants.ownership: %d, want 201", r.status)
 		}
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
@@ -119,8 +119,8 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/deactivate"), usersOnly, ports.DeactivateUserRequest{Reason: "day-to-day repair"}, hdr); r.status != http.StatusOK {
 			t.Errorf("deactivate a non-owner without ownership: %d %s, want 200", r.status, r.body)
 		}
-		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/reactivate"), usersOnly, nil, hdr); r.status != http.StatusOK {
-			t.Errorf("reactivate a non-owner without ownership: %d %s, want 200", r.status, r.body)
+		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/reactivate"), usersOnly, nil, hdr); r.status != http.StatusCreated {
+			t.Errorf("reactivate a non-owner without ownership: %d, want 201", r.status)
 		}
 	})
 }
