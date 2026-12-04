@@ -13,6 +13,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
+// LockTenantAuthoritySQL is the statement behind the tenant authority lock ($1 = the tenant's
+// uuid), for a caller that holds a database/sql transaction instead of a pgx one (cmd/bootstrap).
+// It must equal the LockTenantAuthority query in sql/authority_lock.sql, the one every authority
+// command takes; TestLockTenantAuthoritySQL_MatchesTheSqlcQuery pins that.
+const LockTenantAuthoritySQL = `SELECT pg_advisory_xact_lock(hashtextextended('identity.authority:' || $1::uuid::text, 0))`
+
 // AuthorityLockPG implements command.AuthorityLocker (ADR 0069) with
 // pg_advisory_xact_lock: released automatically at commit or rollback. It MUST
 // run inside a pg.UnitOfWork transaction; a lock taken outside one would be

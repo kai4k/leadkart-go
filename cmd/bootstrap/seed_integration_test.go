@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:no-synctest — the revoke-race test waits on a real Postgres advisory lock held by
+// another transaction; no virtual clock reaches it.
+
 package main
 
 import (
@@ -90,6 +93,15 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	// it was is no longer adopted (re-review 3 N2: bootstrap never restores access), so a new
 	// address seeds the new role.
 	seedtest.DeactivateRole(t, ctx, db, firstID)
+	// Re-review 4 R2: the role half of the live-SuperAdmin rule (AND r.is_active): the same
+	// address, whose only SuperAdmin role is now inactive, is refused and nothing is written.
+	// Removing that condition from the adoption query adopts them again, and fails here.
+	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err == nil || !strings.Contains(err.Error(), "deactivated") {
+		t.Fatalf("bootstrap over a SuperAdmin whose role is inactive: %v, want a refusal naming the deactivation", err)
+	}
+	if n := seedtest.CountSuperAdminRoles(t, ctx, db); n != 0 {
+		t.Fatalf("%d active super-admin roles after the refusal, want none (nothing written)", n)
+	}
 	const next = "platform-admin-next@bootstrap.test"
 	if err := runOnce(ctx, db, next, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("seed with inactive same-name role: %v", err)
@@ -172,6 +184,88 @@ func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
 	}
 	if n := seedtest.CountAllPersons(t, ctx, db); n != 1 {
 		t.Fatalf("%d persons after the refusal, want the 1 there was", n)
+	}
+}
+
+// Re-review 4 R1: the "live SuperAdmin" rule includes the person: one who is globally suspended
+// cannot sign in, so bootstrap does not report success for them. It refuses loudly, names the
+// suspension, and writes nothing.
+func TestSeedSuperAdmin_RefusesAGloballySuspendedSuperAdmin(t *testing.T) {
+	const (
+		email    = "platform-admin@bootstrap.test"
+		password = "BootstrapTestPassword!2026"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+		t.Fatalf("first seed: %v", err)
+	}
+	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
+	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
+	seedtest.SuspendPerson(t, ctx, db, personID)
+
+	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "suspended") {
+		t.Fatalf("bootstrap over a globally suspended SuperAdmin: %v, want a refusal naming %s and the suspension", err, envSuperAdminEmail)
+	}
+	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "active" {
+		t.Fatalf("the refused bootstrap changed the membership to %q", status)
+	}
+	if n := seedtest.CountAllPersons(t, ctx, db); n != 1 {
+		t.Fatalf("%d persons after the refusal, want the 1 there was", n)
+	}
+}
+
+// Re-review 4 R3: bootstrap takes the platform tenant's authority lock before the person row, in
+// the order every authority command uses, so a revoke that holds the lock cannot interleave with
+// the check and the grant. Here a revoke holds the lock and deactivates the SuperAdmin's
+// membership; bootstrap must wait for it (it does not decide first), then see the revocation and
+// refuse, instead of granting the assignment back.
+func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
+	const (
+		email    = "platform-admin@bootstrap.test"
+		password = "BootstrapTestPassword!2026"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+		t.Fatalf("first seed: %v", err)
+	}
+	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
+	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
+	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
+
+	revoke, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = revoke.Rollback() }()
+	seedtest.LockTenantAuthority(t, ctx, revoke, tenantID)
+
+	done := make(chan error, 1)
+	go func() { done <- runOnce(ctx, db, email, password, "Boot", "Strap", true) }()
+	select {
+	case err := <-done:
+		t.Fatalf("bootstrap finished (%v) while a revoke held the platform authority lock: it decided before the revoke, and could undo it", err)
+	case <-time.After(2 * time.Second):
+	}
+
+	seedtest.DeactivateMembership(t, ctx, revoke, membershipID)
+	if err := revoke.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "deactivated") {
+			t.Fatalf("bootstrap after the revoke committed: %v, want a refusal naming the deactivation", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("bootstrap still waiting after the revoke committed")
+	}
+	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "inactive" {
+		t.Fatalf("membership %q after the race, want the revoke to stand (inactive)", status)
 	}
 }
 

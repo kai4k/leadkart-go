@@ -45,8 +45,13 @@ type emailChangeCore struct {
 
 // EmailChangeRequestHandlers are the email-change request use cases, wired once over the
 // same repositories: the composition root registers each on its own.
+//
+// The caller's own request is not in the bundle: it spends an attempt budget, so it is built by
+// [EmailChangeRequestHandlers.NewCreate], which cannot be given none (re-review 4 R4); a
+// composition that only reads or decides (Home's approver queue) has no budget to give.
 type EmailChangeRequestHandlers struct {
-	Create        CreateEmailChangeRequestHandler
+	newID         func() emailchange.ID
+	c             emailChangeCore
 	Cancel        CancelEmailChangeRequestHandler
 	Decide        DecideEmailChangeRequestHandler
 	DecideAsStaff StaffDecideEmailChangeRequestHandler
@@ -72,7 +77,7 @@ func NewEmailChangeRequestHandlers(guard PersonChangeGuard, uow pg.UnitOfWork, l
 		requests: requests,
 	}
 	return EmailChangeRequestHandlers{
-		Create: CreateEmailChangeRequestHandler{c: c, newID: newID}, Cancel: CancelEmailChangeRequestHandler{c: c},
+		newID: newID, c: c, Cancel: CancelEmailChangeRequestHandler{c: c},
 		Decide: DecideEmailChangeRequestHandler{c: c}, DecideAsStaff: StaffDecideEmailChangeRequestHandler{c: c},
 		ListDecidable: ListDecidableEmailChangeRequestsHandler{c: c}, Authorize: AuthorizeEmailChangeRequestViewHandler{c: c},
 		Leavers: EmailChangeLeavers{c: c}, Rerouter: EmailChangeRerouter{c: c},
@@ -150,12 +155,16 @@ type CreateEmailChangeRequestHandler struct {
 	attempts AttemptLimiter
 }
 
-// WithAttemptLimiter bounds the requests per acting person (config email_change): the
-// answer email_taken says an address is someone's sign-in, so it is never an unlimited
-// oracle (review ACR-I1). Nil = unlimited (tests only).
-func (h CreateEmailChangeRequestHandler) WithAttemptLimiter(l AttemptLimiter) CreateEmailChangeRequestHandler {
-	h.attempts = l
-	return h
+// NewCreate builds the handler making the caller's request, bounded per acting person by
+// attempts (config email_change): the answer email_taken says an address is someone's sign-in,
+// so it is never an unlimited oracle (review ACR-I1). attempts is required: without a budget the
+// handler is never built, so a dropped limiter is a start-up panic, not an open oracle
+// (re-review 4 R4).
+func (h EmailChangeRequestHandlers) NewCreate(attempts AttemptLimiter) CreateEmailChangeRequestHandler {
+	if attempts == nil {
+		panic("command: EmailChangeRequestHandlers.NewCreate the attempt budget required")
+	}
+	return CreateEmailChangeRequestHandler{c: h.c, newID: h.newID, attempts: attempts}
 }
 
 // Handle makes the caller's request and answers its id. An attempt is spent first; the

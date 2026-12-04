@@ -979,14 +979,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, persons, families, tenants, now).
 					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				PlatformResetPassword: command.NewPlatformResetPasswordHandler(personChangeGuard, memberships, persons, families, tenants, now).
-					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).
+				PlatformResetPassword: command.NewPlatformResetPasswordHandler(personChangeGuard, memberships, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+					WithArgonGate(argonGate).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				ChangeUserEmail: command.NewChangeUserEmailHandler(personChangeGuard, persons, families, emailChangeRequests, now).
-					WithAttemptLimiter(tokenAttempts.emailChange),
-				ChangePersonEmail: command.NewChangePersonEmailHandler(personChangeGuard, memberships, persons, families, emailChangeRequests, now).
-					WithAttemptLimiter(tokenAttempts.emailChange),
-				CreateEmailChangeRequest:         emailChanges.Create.WithAttemptLimiter(tokenAttempts.emailChange),
+				ChangeUserEmail:                  command.NewChangeUserEmailHandler(personChangeGuard, persons, families, emailChangeRequests, tokenAttempts.emailChange, now),
+				ChangePersonEmail:                command.NewChangePersonEmailHandler(personChangeGuard, memberships, persons, families, emailChangeRequests, tokenAttempts.emailChange, now),
+				CreateEmailChangeRequest:         emailChanges.NewCreate(tokenAttempts.emailChange),
 				CancelEmailChangeRequest:         emailChanges.Cancel,
 				DecideEmailChangeRequest:         emailChanges.Decide,
 				StaffDecideEmailChangeRequest:    emailChanges.DecideAsStaff,

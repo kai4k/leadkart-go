@@ -19,14 +19,16 @@
 // without harm.
 //
 // An existing person is attached only when they already are the
-// platform SuperAdmin, active (a re-run; their credential is never
+// platform SuperAdmin and can sign in: an active platform membership, an
+// active SuperAdmin role, and a person not globally suspended (a re-run; their credential is never
 // replaced). A person who merely has the configured address, e.g. the
 // SuperAdmin's old email after an email change, now a company
 // member's, is refused and nothing is written (re-review 2 RR2-I1):
 // keep LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email.
 // A SuperAdmin whose platform membership or SuperAdmin role was
-// deactivated is refused too (re-review 3 N2): bootstrap never restores
-// access. The address is canonicalised as the API stores it (trimmed,
+// deactivated, or who is globally suspended, is refused too (re-review 3
+// N2, re-review 4 R1): bootstrap never restores access. It takes the
+// platform tenant's authority lock before the person row (R3). The address is canonicalised as the API stores it (trimmed,
 // lower case).
 //
 // Required env (skipped with WARN if absent):
@@ -200,7 +202,7 @@ func checkSuperAdminPassword(password string, about ...string) error {
 // seedSuperAdmin runs the five idempotent INSERTs in the order
 // required by the FK graph: tenant → person → role → membership →
 // role_assignment. The person is new, or already the platform
-// SuperAdmin, active ([superAdminPerson]); anyone else is refused.
+// SuperAdmin who can sign in ([superAdminPerson]); anyone else is refused.
 // rawAddress is canonicalised as the domain does ([email.New]: trimmed,
 // lower case), so a differently cased address finds the person who has it.
 func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, firstName, lastName string, logger *slog.Logger) error {
@@ -302,10 +304,20 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 // operator points LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email or a new address.
 // A SuperAdmin whose platform membership or SuperAdmin role was deactivated is refused with its own
 // message (re-review 3 N2): bootstrap never restores access; that is a staff decision through the
-// API. The person row is held (FOR UPDATE) until the transaction ends.
+// API. A SuperAdmin who is globally suspended cannot sign in either and is refused the same way
+// (re-review 4 R1). The platform tenant's authority lock is taken first, then the person row
+// (FOR UPDATE), both held until the transaction ends: the order every authority command uses
+// (tenant lock, membership, person), so a revoke or deactivation cannot commit between this
+// check and step 5's grant, and the two cannot deadlock (re-review 4 R3).
 func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address, password, firstName, lastName string, now time.Time) (string, error) {
-	var existing string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM identity.persons WHERE email = $1 FOR UPDATE`, address).Scan(&existing)
+	if _, err := tx.ExecContext(ctx, adapters.LockTenantAuthoritySQL, platformTenantID); err != nil {
+		return "", fmt.Errorf("lock the platform tenant's authority: %w", err)
+	}
+	var (
+		existing  string
+		suspended bool
+	)
+	err := tx.QueryRowContext(ctx, `SELECT id, is_globally_suspended FROM identity.persons WHERE email = $1 FOR UPDATE`, address).Scan(&existing, &suspended)
 	switch {
 	case err == nil:
 		var wasSuperAdmin, isSuperAdmin bool
@@ -324,6 +336,8 @@ func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address
 			return "", fmt.Errorf("%s names an existing person who is not the platform SuperAdmin; bootstrap attaches nobody: set it to the SuperAdmin's current email or to a new address", envSuperAdminEmail)
 		case !isSuperAdmin:
 			return "", fmt.Errorf("%s names the platform SuperAdmin, deactivated (their platform membership or SuperAdmin role); bootstrap never restores access: reactivate them through the API or set it to a new address", envSuperAdminEmail)
+		case suspended:
+			return "", fmt.Errorf("%s names the platform SuperAdmin, globally suspended (they cannot sign in); bootstrap never restores access: lift the suspension through the API or set it to a new address", envSuperAdminEmail)
 		}
 		return existing, nil
 	case !errors.Is(err, sql.ErrNoRows):

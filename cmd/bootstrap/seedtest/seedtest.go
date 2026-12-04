@@ -19,6 +19,8 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
 
 // GetTenantBySlug returns the tenant row identified by slug. Used
@@ -194,10 +196,36 @@ func InsertPerson(t testing.TB, ctx context.Context, db *sql.DB, id, email, pass
 // DeactivateMembership marks the membership inactive (a leaver: memberships go inactive, never
 // deleted), keeping its role assignments. Used to prove bootstrap never adopts a deactivated
 // SuperAdmin.
-func DeactivateMembership(t testing.TB, ctx context.Context, db *sql.DB, membershipID string) {
+func DeactivateMembership(t testing.TB, ctx context.Context, db Execer, membershipID string) {
 	t.Helper()
 	const q = `UPDATE identity.tenant_memberships SET status = 'inactive', left_at = now() WHERE id = $1`
 	if _, err := db.ExecContext(ctx, q, membershipID); err != nil {
 		t.Fatalf("seedtest.DeactivateMembership(%s): %v", membershipID, err)
+	}
+}
+
+// Execer is what a *sql.DB and a *sql.Tx both are: the helpers that change state run on either,
+// so a test can make the change inside a transaction it holds open.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// SuspendPerson sets the person's global suspension (persons are never deleted, ADR 0071); the
+// person's memberships and roles are untouched. Used to prove bootstrap never adopts a
+// SuperAdmin who cannot sign in.
+func SuspendPerson(t testing.TB, ctx context.Context, db Execer, personID string) {
+	t.Helper()
+	if _, err := db.ExecContext(ctx, `UPDATE identity.persons SET is_globally_suspended = true WHERE id = $1`, personID); err != nil {
+		t.Fatalf("seedtest.SuspendPerson(%s): %v", personID, err)
+	}
+}
+
+// LockTenantAuthority takes the tenant's authority advisory lock on tx, as every authority
+// command (revoke, deactivate, reactivate) does first: the statement is the one
+// cmd/bootstrap uses ([adapters.LockTenantAuthoritySQL]).
+func LockTenantAuthority(t testing.TB, ctx context.Context, tx *sql.Tx, tenantID string) {
+	t.Helper()
+	if _, err := tx.ExecContext(ctx, adapters.LockTenantAuthoritySQL, tenantID); err != nil {
+		t.Fatalf("seedtest.LockTenantAuthority(%s): %v", tenantID, err)
 	}
 }

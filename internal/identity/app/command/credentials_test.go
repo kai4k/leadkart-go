@@ -172,24 +172,46 @@ func (w *credWorld) resetter() command.AdminResetPasswordHandler {
 	return command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), awClock)
 }
 
+// The helpers below are the handlers on a budget that allows every attempt (a test that is not
+// about the budget); the Within variants take the budget under test (re-review 4 R4: the budget
+// is a required constructor argument).
 func (w *credWorld) staffResetter() command.PlatformResetPasswordHandler {
-	return command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), awClock)
+	return w.staffResetterWithin(unlimitedAttempts{})
+}
+
+func (w *credWorld) staffResetterWithin(attempts command.AttemptLimiter) command.PlatformResetPasswordHandler {
+	return command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), attempts, awClock)
 }
 
 func (w *credWorld) emailEditor() command.ChangeUserEmailHandler {
-	return command.NewChangeUserEmailHandler(w.guard, w.personsRepo(), w.families, w.requestsRepo(), awClock)
+	return w.emailEditorWithin(unlimitedAttempts{})
+}
+
+func (w *credWorld) emailEditorWithin(attempts command.AttemptLimiter) command.ChangeUserEmailHandler {
+	return command.NewChangeUserEmailHandler(w.guard, w.personsRepo(), w.families, w.requestsRepo(), attempts, awClock)
 }
 
 func (w *credWorld) staffEmailEditor() command.ChangePersonEmailHandler {
-	return command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), w.families, w.requestsRepo(), awClock)
+	return w.staffEmailEditorWithin(unlimitedAttempts{})
 }
 
-func (w *credWorld) workflow() command.EmailChangeRequestHandlers {
-	return command.NewEmailChangeRequestHandlers(w.guard, fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, w.requestsRepo(), awClock,
+func (w *credWorld) staffEmailEditorWithin(attempts command.AttemptLimiter) command.ChangePersonEmailHandler {
+	return command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), w.families, w.requestsRepo(), attempts, awClock)
+}
+
+// workflowRig is the email-change workflow with the caller's request on an unlimited budget.
+type workflowRig struct {
+	command.EmailChangeRequestHandlers
+	Create command.CreateEmailChangeRequestHandler
+}
+
+func (w *credWorld) workflow() workflowRig {
+	wf := command.NewEmailChangeRequestHandlers(w.guard, fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, w.requestsRepo(), awClock,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
+	return workflowRig{EmailChangeRequestHandlers: wf, Create: wf.NewCreate(unlimitedAttempts{})}
 }
 
-func listDecidable(t *testing.T, wf command.EmailChangeRequestHandlers, a authority.Actor) []*emailchange.Request {
+func listDecidable(t *testing.T, wf workflowRig, a authority.Actor) []*emailchange.Request {
 	t.Helper()
 	res, err := wf.ListDecidable.Handle(t.Context(), command.ListDecidableEmailChangeRequestsQuery{TenantID: awTenant, Actor: a, PageSize: 50})
 	if err != nil {
@@ -198,7 +220,7 @@ func listDecidable(t *testing.T, wf command.EmailChangeRequestHandlers, a author
 	return res.Page.Items
 }
 
-func authorizeView(t *testing.T, wf command.EmailChangeRequestHandlers, id emailchange.ID, a authority.Actor) error {
+func authorizeView(t *testing.T, wf workflowRig, id emailchange.ID, a authority.Actor) error {
 	t.Helper()
 	return wf.Authorize.Handle(t.Context(), command.AuthorizeEmailChangeRequestViewCommand{TenantID: awTenant, RequestID: id, Actor: a})
 }
@@ -462,7 +484,7 @@ func TestPlatformResetPassword_StaffResetsAnyoneButStaffOnlyBySuperUsers(t *test
 		t.Fatalf("own person: %v, want ErrSelfTarget", err)
 	}
 	limiter := &budget{allow: 5}
-	if _, err := h.WithAttemptLimiter(limiter).WithArgonGate(saturatedGate(t)).Handle(t.Context(),
+	if _, err := w.staffResetterWithin(limiter).WithArgonGate(saturatedGate(t)).Handle(t.Context(),
 		command.PlatformResetPasswordCommand{PersonID: staffer.PersonID(), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) || len(limiter.keys) != 0 {
 		t.Fatalf("a refused staff reset: %v, %d attempts spent", err, len(limiter.keys))
 	}
@@ -523,12 +545,12 @@ func TestStaffCredentialChanges_DecideTheTargetIsStaffUnderThePersonLock(t *test
 	op := staffActor(t, false, person.ID(awID(9002)))
 
 	resetStore := newBecomesStaff(w.members, platform)
-	reset := command.NewPlatformResetPasswordHandler(guardOver(resetStore), resetStore, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), awClock)
+	reset := command.NewPlatformResetPasswordHandler(guardOver(resetStore), resetStore, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
 	if _, err := reset.Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: exec.PersonID(), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("reset: %v, want ErrInsufficientRank", err)
 	}
 	editStore := newBecomesStaff(w.members, platform)
-	edit := command.NewChangePersonEmailHandler(guardOver(editStore), editStore, w.personsRepo(), w.families, w.requestsRepo(), awClock)
+	edit := command.NewChangePersonEmailHandler(guardOver(editStore), editStore, w.personsRepo(), w.families, w.requestsRepo(), unlimitedAttempts{}, awClock)
 	if err := edit.Handle(t.Context(), command.ChangePersonEmailCommand{PersonID: exec.PersonID(), Email: mustAddr(t, "edited@example.com"), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("edit: %v, want ErrInsufficientRank", err)
 	}
@@ -613,7 +635,7 @@ func TestChangeUserEmail_BudgetAndRefusals(t *testing.T) {
 		personFor(t, w.persons, m.PersonID())
 	}
 	limiter := &budget{allow: 1}
-	h := w.emailEditor().WithAttemptLimiter(limiter)
+	h := w.emailEditorWithin(limiter)
 	edit := func(m membership.ID, a authority.Actor, addr string) error {
 		return h.Handle(t.Context(), command.ChangeUserEmailCommand{TenantID: awTenant, MembershipID: m, Email: mustAddr(t, addr), Actor: a})
 	}
@@ -634,7 +656,7 @@ func TestChangeUserEmail_BudgetAndRefusals(t *testing.T) {
 		t.Fatalf("second edit: %v, want TooManyAttemptsError", err)
 	}
 	staffLimiter := &budget{allow: 0}
-	err := w.staffEmailEditor().WithAttemptLimiter(staffLimiter).Handle(t.Context(), command.ChangePersonEmailCommand{
+	err := w.staffEmailEditorWithin(staffLimiter).Handle(t.Context(), command.ChangePersonEmailCommand{
 		PersonID: exec.PersonID(), Email: mustAddr(t, "three@example.com"), Actor: staffActor(t, false, person.ID(awID(9002)))})
 	if !errors.As(err, &tooMany) || staffLimiter.keys[0] != awID(9002) {
 		t.Fatalf("staff edit over budget: %v %v", err, staffLimiter.keys)
@@ -866,7 +888,7 @@ func TestEmailChangeRequests_CreateIsBudgetedPerActingPerson(t *testing.T) {
 	personFor(t, w.persons, exec.PersonID())
 	taken := personFor(t, w.persons, other.PersonID())
 	limiter := &budget{allow: 1}
-	h := w.workflow().Create.WithAttemptLimiter(limiter) // command.CreateEmailChangeRequestHandler
+	h := w.workflow().NewCreate(limiter) // command.CreateEmailChangeRequestHandler
 	cmd := command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(), NewEmail: taken.Email(), Reason: "probe", Actor: credActor(t, exec, authority.RankUser)}
 	if _, err := h.Handle(t.Context(), cmd); !errors.Is(err, command.ErrEmailTaken) {
 		t.Fatalf("first: %v", err)

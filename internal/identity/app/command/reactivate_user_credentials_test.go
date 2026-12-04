@@ -237,3 +237,36 @@ func TestNewReactivateUserHandler_RequiresFamiliesTenantsAndTheBudget(t *testing
 		})
 	}
 }
+
+// Re-review 4 R4: the attempt budget is a required constructor argument of the staff reset, the
+// two email edits and the caller's email-change request, as of the reactivation: a handler with
+// none would be an unbudgeted temporary-password mint or an unlimited email_taken oracle, so it
+// is never built (a start-up panic, not a 429 that silently never comes).
+func TestAttemptBudgetedHandlers_AreNeverBuiltWithoutTheirBudget(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	for name, build := range map[string]func(){
+		"PlatformResetPassword": func() {
+			_ = command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"ChangeUserEmail": func() {
+			_ = command.NewChangeUserEmailHandler(w.guard, w.personsRepo(), w.families, w.requestsRepo(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"ChangePersonEmail": func() {
+			_ = command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), w.families, w.requestsRepo(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"CreateEmailChangeRequest": func() {
+			_ = w.workflow().NewCreate(nil) // arch-test:ignore-err - constructor panics, return unused
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s built without its attempt budget", name)
+				}
+			}()
+			build()
+		})
+	}
+}

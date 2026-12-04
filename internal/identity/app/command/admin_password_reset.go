@@ -174,29 +174,25 @@ type PlatformResetPasswordHandler struct {
 	now   func() time.Time
 }
 
-// NewPlatformResetPasswordHandler wires the handler. `now` nil → time.Now.
+// NewPlatformResetPasswordHandler wires the handler. attempts bounds the resets per acting person
+// (config admin_password_reset, shared with the company admin's) and is required (re-review 4
+// R4): an unbudgeted reset would mint temporary passwords without limit. `now` nil → time.Now.
 func NewPlatformResetPasswordHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, families refreshtoken.Repository,
-	tenants tenant.Repository, now func() time.Time,
+	tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) PlatformResetPasswordHandler {
-	if memberships == nil || persons == nil || families == nil || tenants == nil {
-		panic("command: NewPlatformResetPasswordHandler memberships, persons, families and tenants required")
+	if memberships == nil || persons == nil || families == nil || tenants == nil || attempts == nil {
+		panic("command: NewPlatformResetPasswordHandler memberships, persons, families, tenants and the attempt budget required")
 	}
 	if now == nil {
 		now = time.Now
 	}
 	return PlatformResetPasswordHandler{staff: staffScope{memberships: memberships, guard: guard},
-		store: newCredentialStore(persons, families, nil), temp: temporaryPasswords{tenants: tenants}, now: now}
+		store: newCredentialStore(persons, families, nil), temp: temporaryPasswords{tenants: tenants, attempts: attempts}, now: now}
 }
 
 // WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
 func (h PlatformResetPasswordHandler) WithArgonGate(g *argon2.Gate) PlatformResetPasswordHandler {
 	h.temp.gate = g
-	return h
-}
-
-// WithAttemptLimiter bounds the resets per acting person. Nil = unlimited (tests only).
-func (h PlatformResetPasswordHandler) WithAttemptLimiter(l AttemptLimiter) PlatformResetPasswordHandler {
-	h.temp.attempts = l
 	return h
 }
 

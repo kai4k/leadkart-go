@@ -45,24 +45,19 @@ type ChangeUserEmailHandler struct {
 	now      func() time.Time
 }
 
-// NewChangeUserEmailHandler wires the handler. `now` nil → time.Now.
+// NewChangeUserEmailHandler wires the handler. attempts bounds the edits per acting person
+// (config email_change) and is required (re-review 4 R4): without it `email_taken` would be an
+// unlimited address oracle, so the handler is never built. `now` nil → time.Now.
 func NewChangeUserEmailHandler(guard PersonChangeGuard, persons person.Repository, families refreshtoken.Repository,
-	requests emailchange.Repository, now func() time.Time,
+	requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ChangeUserEmailHandler {
-	if persons == nil || families == nil || requests == nil {
-		panic("command: NewChangeUserEmailHandler persons, families and requests required")
+	if persons == nil || families == nil || requests == nil || attempts == nil {
+		panic("command: NewChangeUserEmailHandler persons, families, requests and the attempt budget required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ChangeUserEmailHandler{guard: guard, store: newCredentialStore(persons, families, requests), now: now}
-}
-
-// WithAttemptLimiter bounds the edits per acting person (config email_change). Nil =
-// unlimited (tests only).
-func (h ChangeUserEmailHandler) WithAttemptLimiter(l AttemptLimiter) ChangeUserEmailHandler {
-	h.attempts = l
-	return h
+	return ChangeUserEmailHandler{guard: guard, store: newCredentialStore(persons, families, requests), attempts: attempts, now: now}
 }
 
 // Handle changes the member's email.
@@ -104,24 +99,19 @@ type ChangePersonEmailHandler struct {
 	now      func() time.Time
 }
 
-// NewChangePersonEmailHandler wires the handler. `now` nil → time.Now.
+// NewChangePersonEmailHandler wires the handler. attempts bounds the edits per acting person and
+// is required (re-review 4 R4), as for [NewChangeUserEmailHandler]. `now` nil → time.Now.
 func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, families refreshtoken.Repository,
-	requests emailchange.Repository, now func() time.Time,
+	requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ChangePersonEmailHandler {
-	if memberships == nil || persons == nil || families == nil || requests == nil {
-		panic("command: NewChangePersonEmailHandler memberships, persons, families and requests required")
+	if memberships == nil || persons == nil || families == nil || requests == nil || attempts == nil {
+		panic("command: NewChangePersonEmailHandler memberships, persons, families, requests and the attempt budget required")
 	}
 	if now == nil {
 		now = time.Now
 	}
 	return ChangePersonEmailHandler{staff: staffScope{memberships: memberships, guard: guard},
-		store: newCredentialStore(persons, families, requests), now: now}
-}
-
-// WithAttemptLimiter bounds the edits per acting person. Nil = unlimited (tests only).
-func (h ChangePersonEmailHandler) WithAttemptLimiter(l AttemptLimiter) ChangePersonEmailHandler {
-	h.attempts = l
-	return h
+		store: newCredentialStore(persons, families, requests), attempts: attempts, now: now}
 }
 
 // Handle changes the person's email.
