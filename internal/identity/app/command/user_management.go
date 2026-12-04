@@ -326,27 +326,23 @@ type ReactivateUserHandler struct {
 
 // NewReactivateUserHandler wires the handler. families (ended with the old credential) and
 // tenants (the company's password policy) are required: without them no temporary password
-// could be issued, so the handler is never built. `now` nil → time.Now.
+// could be issued, so the handler is never built. attempts is the per-acting-person budget, the
+// admin password reset's (config admin_password_reset, the same instance as the resets'), and is
+// required too (re-review 3 N5): an unbudgeted reactivation would mint temporary passwords and
+// probe person_active_elsewhere without limit. `now` nil → time.Now.
 func NewReactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository,
-	families refreshtoken.Repository, tenants tenant.Repository, now func() time.Time,
+	families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ReactivateUserHandler {
-	if families == nil || tenants == nil {
-		panic("command: NewReactivateUserHandler families and tenants required")
+	if families == nil || tenants == nil || attempts == nil {
+		panic("command: NewReactivateUserHandler families, tenants and the attempt budget required")
 	}
 	return ReactivateUserHandler{w: newAuthorityWriter("NewReactivateUserHandler", uow, lock, m, r, p, now),
-		temp: temporaryPasswords{tenants: tenants}, families: families}
+		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, families: families}
 }
 
 // WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
 func (h ReactivateUserHandler) WithArgonGate(g *argon2.Gate) ReactivateUserHandler {
 	h.temp.gate = g
-	return h
-}
-
-// WithAttemptLimiter bounds the reactivations per acting person: the admin password reset's
-// budget (config admin_password_reset), shared with the resets. Nil = unlimited (tests only).
-func (h ReactivateUserHandler) WithAttemptLimiter(l AttemptLimiter) ReactivateUserHandler {
-	h.temp.attempts = l
 	return h
 }
 

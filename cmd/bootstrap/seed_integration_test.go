@@ -86,9 +86,12 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	}
 	assertRowCounts(t, ctx, db, 1)
 
-	// Deactivate it: the name is free again among active roles.
+	// Deactivate it: the name is free again among active roles. The person whose SuperAdmin role
+	// it was is no longer adopted (re-review 3 N2: bootstrap never restores access), so a new
+	// address seeds the new role.
 	seedtest.DeactivateRole(t, ctx, db, firstID)
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	const next = "platform-admin-next@bootstrap.test"
+	if err := runOnce(ctx, db, next, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("seed with inactive same-name role: %v", err)
 	}
 	thirdID, _, isSuper, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
@@ -101,7 +104,7 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	if n := seedtest.CountSuperAdminRoles(t, ctx, db); n != 1 {
 		t.Errorf("active super-admin roles = %d, want 1", n)
 	}
-	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
+	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, next)
 	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
 	if assigned := seedtest.CountRoleAssignmentsForMembershipAndRole(t, ctx, db, membershipID, thirdID); assigned != 1 {
 		t.Errorf("assignments on the new active role = %d, want 1", assigned)
@@ -138,6 +141,59 @@ func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.
 	}
 	if _, _, hash, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email); hash != theirs {
 		t.Fatal("the refused bootstrap changed the person's credential")
+	}
+}
+
+// Re-review 3 N2: a SuperAdmin whose platform membership was deactivated is not adopted (the
+// role assignment row remains): bootstrap never restores access, so a re-run refuses loudly,
+// names the deactivation, and writes nothing.
+func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
+	const (
+		email    = "platform-admin@bootstrap.test"
+		password = "BootstrapTestPassword!2026"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+		t.Fatalf("first seed: %v", err)
+	}
+	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
+	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
+	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
+	seedtest.DeactivateMembership(t, ctx, db, membershipID)
+
+	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "deactivated") {
+		t.Fatalf("bootstrap over a deactivated SuperAdmin: %v, want a refusal naming %s and the deactivation", err, envSuperAdminEmail)
+	}
+	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "inactive" {
+		t.Fatalf("the refused bootstrap left the membership %q, want inactive", status)
+	}
+	if n := seedtest.CountAllPersons(t, ctx, db); n != 1 {
+		t.Fatalf("%d persons after the refusal, want the 1 there was", n)
+	}
+}
+
+// Re-review 3 N2: the configured address is canonicalised as the domain does (trimmed, lower
+// case), so a differently cased address finds the person who has it: a company member there is
+// refused, and no second person differing only by case is created.
+func TestSeedSuperAdmin_CanonicalisesTheConfiguredAddress(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	theirs, err := argon2.Hash("Chosen-By-A-Company-Admin!2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), "founder@bootstrap.test", theirs)
+
+	err = runOnce(ctx, db, " Founder@Bootstrap.TEST ", "BootstrapTestPassword!2026", "Boot", "Strap", true)
+	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
+		t.Fatalf("bootstrap at a differently cased address of a company member: %v, want a refusal naming %s", err, envSuperAdminEmail)
+	}
+	if n := seedtest.CountAllPersons(t, ctx, db); n != 1 {
+		t.Fatalf("%d persons after the refusal, want the 1 there was (no case-variant duplicate)", n)
 	}
 }
 

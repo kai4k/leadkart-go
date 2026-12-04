@@ -82,7 +82,8 @@ ORDER  BY joined_at;
 -- The person's ACTIVE memberships in every tenant, id and tenant only. Run by
 -- MembershipRepository.ListActiveRefsForPersonInTx inside a savepoint that sets
 -- the platform scope and is rolled back, on the caller's transaction: the person
--- change guard's re-read under the tenant authority lock and the person row.
+-- change guard's re-read under the tenant authority lock and the person row, and
+-- the join's re-check of an existing person under the same locks.
 SELECT id, tenant_id
 FROM   identity.tenant_memberships
 WHERE  person_id = $1

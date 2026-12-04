@@ -934,9 +934,10 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
 				DeactivateUser:    deactivateUser,
 				RetryHandover:     retryHandover,
-				// A reactivation issues a fresh temporary password, on the reset budget (ADR 0078, RR2-C1).
-				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, families, tenants, now).
-					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+				// A reactivation issues a fresh temporary password, on the reset budget (ADR 0078, RR2-C1;
+				// the budget is required, re-review 3 N5).
+				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now).WithEmailChangeRequests(emailChanges.Rerouter),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				ReplaceUserPermissionOverrides: command.NewReplaceUserPermissionOverridesHandler(tx, authorityLock, memberships, roles, persons, now),

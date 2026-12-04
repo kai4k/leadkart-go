@@ -157,7 +157,7 @@ func TestNewHandlers_PanicOnNilRepo(t *testing.T) {
 			_ = command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
 		{"ReactivateUser", func() {
-			_ = command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
 	}
 	for _, c := range cases {
@@ -255,7 +255,7 @@ func TestDeactivateUser_AlreadyInactive_Idempotent(t *testing.T) {
 // newReactivateHandler is the reactivation over repo and roles, every person synthesised.
 func newReactivateHandler(repo *membershiptest.FakeRepository, roles *roletest.FakeRepository) command.ReactivateUserHandler {
 	return command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(),
-		func() time.Time { return testNow })
+		unlimitedAttempts{}, func() time.Time { return testNow })
 }
 
 // TestReactivateUser_AlreadyActive_Refused — Reactivate on an already-Active Membership is

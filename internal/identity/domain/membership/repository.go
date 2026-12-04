@@ -140,12 +140,13 @@ type Repository interface {
 	// of work has (one tenant's, or the platform's), it has the same scope when
 	// this returns.
 	//
-	// It exists for ONE caller, the person change guard: the guard re-reads the
-	// person's memberships while it holds a tenant authority lock and the person
-	// row, and a read that asked the pool for a second connection there stalls
-	// the API for every tenant once the pool's other connections are held by
-	// requests waiting on those locks. A fitness test pins that nothing else
-	// calls it; every other cross-tenant read uses [Repository.ListAllForPerson].
+	// It exists for TWO callers, the person change guard and the join of an
+	// existing person (re-review 3 N1): each re-reads the person's memberships
+	// while it holds a tenant authority lock and the person row, and a read that
+	// asked the pool for a second connection there stalls the API for every
+	// tenant once the pool's other connections are held by requests waiting on
+	// those locks. A fitness test pins that nothing else calls it; every other
+	// cross-tenant read uses [Repository.ListAllForPerson].
 	ListActiveRefsForPersonInTx(ctx context.Context, personID person.ID) ([]ActiveRef, error)
 
 	// HasActiveSuperAdmin reports whether the supplied tenant has any

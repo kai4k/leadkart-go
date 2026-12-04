@@ -22,8 +22,18 @@ import (
 // change, a temporary one that admin knows) never signs in again.
 
 func (w *credWorld) reactivator() command.ReactivateUserHandler {
-	return command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), awClock)
+	return w.reactivatorWithin(unlimitedAttempts{})
 }
+
+// reactivatorWithin is the reactivation on the budget attempts.
+func (w *credWorld) reactivatorWithin(attempts command.AttemptLimiter) command.ReactivateUserHandler {
+	return command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), attempts, awClock)
+}
+
+// unlimitedAttempts is the budget of a test that is not about the budget: every attempt allowed.
+type unlimitedAttempts struct{}
+
+func (unlimitedAttempts) Allow(string) (bool, time.Duration) { return true, 0 }
 
 // inactiveExec is an inactive Sales Executive whose person holds a password of their own
 // (one another company's admin could have chosen) and one live refresh session.
@@ -96,7 +106,7 @@ func TestReactivateUser_Refusals(t *testing.T) {
 	}
 	p := permission.IdentityPermissions
 	limiter := &budget{allow: 100}
-	h := w.reactivator().WithArgonGate(saturatedGate(t)).WithAttemptLimiter(limiter)
+	h := w.reactivatorWithin(limiter).WithArgonGate(saturatedGate(t))
 	reactivate := func(m membership.ID, a authority.Actor) error {
 		_, err := h.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: m, Actor: a})
 		return err
@@ -141,7 +151,7 @@ func TestReactivateUser_SpendsTheResetBudget(t *testing.T) {
 	admin := w.member(t, w.admin)
 	personFor(t, w.persons, admin.PersonID())
 	exec, _ := w.inactiveExec(t)
-	_, err := w.reactivator().WithAttemptLimiter(&budget{allow: 0}).Handle(t.Context(), command.ReactivateUserCommand{
+	_, err := w.reactivatorWithin(&budget{allow: 0}).Handle(t.Context(), command.ReactivateUserCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
 	var tooMany *command.TooManyAttemptsError
 	if !errors.As(err, &tooMany) {
@@ -200,15 +210,20 @@ func TestReactivateUser_StaffReactivation(t *testing.T) {
 }
 
 // The handler cannot be built without what the temporary password needs.
-func TestNewReactivateUserHandler_RequiresFamiliesAndTenants(t *testing.T) {
+// Re-review 3 N5: the budget is a constructor dependency too: a reactivation without one would be
+// an unbudgeted temporary-password mint and person_active_elsewhere probe, so it is never built.
+func TestNewReactivateUserHandler_RequiresFamiliesTenantsAndTheBudget(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	for name, build := range map[string]func(){
 		"families": func() {
-			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), nil, tenanttest.NewFakeRepository(), awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), nil, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"tenants": func() {
-			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, nil, unlimitedAttempts{}, awClock) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"the budget": func() {
+			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

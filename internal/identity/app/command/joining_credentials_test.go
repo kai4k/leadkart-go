@@ -216,6 +216,49 @@ func TestCreateUser_ReturningPersonIsReadAgainUnderTheLock(t *testing.T) {
 	}
 }
 
+// staleActiveCheck answers the join's first look at the person's memberships (outside its
+// transaction) from before the person became active in another company; the re-check under the
+// person row lock reads what is there now. It counts the membership inserts tried.
+type staleActiveCheck struct {
+	*membershiptest.FakeRepository
+	adds *int
+}
+
+func (staleActiveCheck) GetActiveForPerson(context.Context, person.ID) (*membership.Membership, error) {
+	return nil, membership.ErrNotFound
+}
+
+func (s staleActiveCheck) Add(ctx context.Context, m *membership.Membership) error {
+	*s.adds++
+	return s.FakeRepository.Add(ctx, m)
+}
+
+// Re-review 3 N1: a person who became active in another company between the join's first look and
+// its person row lock is refused by the re-check under the lock (the in-transaction read), before
+// any membership insert, and keeps their credential.
+func TestCreateUser_ReturningPersonActiveElsewhereByNowIsRefusedUnderTheLock(t *testing.T) {
+	t.Parallel()
+	w := newJoinWorld(t)
+	existing := w.returning(t, "elsewhere@example.test")
+	before := existing.PasswordHash()
+	elsewhere := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(9501)), PersonID: existing.ID(), TenantID: tenant.ID(awID(9502)),
+		Status: membership.StatusActive, JoinedAt: testNow})
+	if err := w.members.Add(t.Context(), elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	adds := 0
+	_, err := w.handler(t, w.persons, staleActiveCheck{w.members, &adds}).Handle(t.Context(), joinCmd(t, "elsewhere@example.test", w.admin))
+	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
+		t.Fatalf("a person active elsewhere by now: %v, want ErrEmailHasActiveMembership", err)
+	}
+	if adds != 0 {
+		t.Fatalf("%d membership insert(s) tried; the re-check under the lock must refuse first", adds)
+	}
+	if got := w.got(t, existing.ID()); got.PasswordHash() != before || got.MustChangePassword() {
+		t.Fatal("the refused join replaced the credential of a person active elsewhere")
+	}
+}
+
 // Re-review 2 OOS-A: a person who already has a membership in the company (an inactive one: the
 // way back is a reactivation) is refused with a typed conflict, never a server error, and keeps
 // their credential.

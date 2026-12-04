@@ -38,9 +38,15 @@ var errJoiningPersonChanged = errors.New("joining credentials: the person no lon
 // lockReturning is the first write of every join of an existing person (re-review 2 RR2-M4):
 // the person row lock, taken before the membership is inserted (a reactivation takes it before
 // it writes the status: one lock order for every return to a company), and the person read again
-// under it, on the caller's transaction. One whose address is no longer addr is not attached
-// ([errJoiningPersonChanged]); one active in a company by now is [ErrEmailHasActiveMembership]
-// (the unique index refuses a racing insert either way).
+// under it. One whose address is no longer addr is not attached ([errJoiningPersonChanged]); one
+// active in a company by now is [ErrEmailHasActiveMembership] (the unique index refuses a racing
+// insert either way).
+//
+// Both reads run ON THE CALLER'S TRANSACTION (re-review 3 N1): the join holds the tenant
+// authority lock (POST /users) and the person row, so a read that asked the pool for a second
+// connection would wait for one the requests queued on those locks hold, and the API would stall
+// for every tenant (the person change guard's rule). The active memberships are read across
+// tenants inside the transaction by the repository's one in-transaction read.
 func lockReturning(ctx context.Context, persons person.Repository, memberships membership.Repository, id person.ID, addr email.Address) (*person.Person, error) {
 	var fresh *person.Person
 	err := persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
@@ -56,13 +62,11 @@ func lockReturning(ctx context.Context, persons person.Repository, memberships m
 	case err != nil:
 		return nil, fmt.Errorf("joining credentials: lock the person: %w", err)
 	}
-	active, err := memberships.GetActiveForPerson(ctx, id)
+	active, err := memberships.ListActiveRefsForPersonInTx(ctx, id)
 	switch {
-	case errors.Is(err, membership.ErrNotFound):
-		return fresh, nil
 	case err != nil:
 		return nil, fmt.Errorf("joining credentials: check active membership: %w", err)
-	case active != nil:
+	case len(active) > 0:
 		return nil, ErrEmailHasActiveMembership
 	}
 	return fresh, nil

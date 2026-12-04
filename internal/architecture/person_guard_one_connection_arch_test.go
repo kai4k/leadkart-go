@@ -1,21 +1,25 @@
 // Fitness function for identity fix round 2, I2: the person change guard never
 // waits for a second pooled connection, and the one read that makes that
-// possible stays the guard's alone.
+// possible stays the guard's (and, since re-review 3 N1, the join's) alone.
 //
 // The guard (global suspension) holds a tenant authority lock and
 // the person row while it re-reads the person's memberships across tenants. That
 // read runs on the guard's own transaction: membership.Repository's
 // ListActiveRefsForPersonInTx opens a savepoint, turns the platform scope on,
 // reads, and rolls the savepoint back, which puts the scope back. A transaction
-// that can be made platform-wide from the inside is a sharp tool, so it has ONE
-// caller, and nothing else switches the scope of a live transaction.
+// that can be made platform-wide from the inside is a sharp tool, so it has TWO
+// callers, and nothing else switches the scope of a live transaction. The second
+// (re-review 3 N1) is the join of an existing person, lockReturning: it holds the
+// tenant authority lock and the person row while it re-checks that the person is
+// active in no company, the guard's situation exactly.
 //
 // What the scan pins, on production sources:
 //
 //  1. ListActiveRefsForPersonInTx is selected (called, or taken as a method
-//     value) in exactly one place: PersonChangeGuard.lockVerifyAndChange. It
-//     must be selected there: a guard that went back to a read which opens its
-//     own connection fails this test as well as the pool tests.
+//     value) only in PersonChangeGuard.lockVerifyAndChange and in the join's
+//     lockReturning. It must be selected in the guard: a guard that went back to
+//     a read which opens its own connection fails this test as well as the pool
+//     tests (the join's is pinned by its one-connection integration test).
 //  2. Inside the guard, ListAllForPerson (the read that opens its own
 //     connection) is selected only in activeMemberships, and activeMemberships
 //     is called only from runOnce and never inside a function literal: the
@@ -49,6 +53,8 @@ const (
 	membershipPGPath  = "internal/identity/adapters/membership_repository_pg.go"
 	transactorPath    = "internal/common/pg/transactor.go"
 	guardOnTxReadHome = guardFilePath + ":lockVerifyAndChange"
+	// joinOnTxReadHome is the second caller (re-review 3 N1): the join of an existing person.
+	joinOnTxReadHome = "internal/identity/app/command/joining_credentials.go:lockReturning"
 )
 
 // identUse is one use of a name: where it is, and whether it sits inside a
@@ -109,11 +115,13 @@ func onTxPlatformReadOffences(t *testing.T, sources map[string][]byte) []string 
 	for _, file := range slices.Sorted(maps.Keys(sources)) {
 		src := sources[file]
 		for _, u := range usesOf(t, file, src, onTxReadMethod) {
-			if u.at() != guardOnTxReadHome {
-				offences = append(offences, u.at()+" uses "+onTxReadMethod+": only "+guardOnTxReadHome+" may (it turns the platform scope on inside a live transaction)")
-				continue
+			switch u.at() {
+			case guardOnTxReadHome:
+				guardReads++
+			case joinOnTxReadHome:
+			default:
+				offences = append(offences, u.at()+" uses "+onTxReadMethod+": only "+guardOnTxReadHome+" and "+joinOnTxReadHome+" may (it turns the platform scope on inside a live transaction)")
 			}
-			guardReads++
 		}
 		for _, u := range usesOf(t, file, src, "readAsPlatformOnTx") {
 			if u.at() != membershipPGPath+":"+onTxReadMethod {

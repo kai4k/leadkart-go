@@ -400,7 +400,7 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			AdminFirstName: req.AdminFirstName,
 			AdminLastName:  req.AdminLastName,
 			// Re-review 2 RR2-M2: the operator is named when a returning owner's
-			// credential is replaced.
+			// credential is replaced (pinned end to end by re-review 3 N4's e2e).
 			IssuedBy: authn.AuthorityFrom(r.Context()).OperatorPersonID(),
 		})
 		switch {

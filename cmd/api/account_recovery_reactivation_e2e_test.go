@@ -8,11 +8,14 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
@@ -68,6 +71,11 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 		t.Fatalf("P's session from before the reactivation refreshes: %d, want 401", s)
 	}
 	f.wantMustChange(t, "the reactivation's temporary password", p.email, got.TemporaryPassword)
+	// Re-review 3 N4: the reactivation's audit names the admin who issued the password (the last
+	// initial password issued to P; C's join issued the one before).
+	if issuers := initialPasswordIssuers(t, f, p.personID); len(issuers) == 0 || issuers[len(issuers)-1] != b.PersonID {
+		t.Fatalf("issued_by of P's initial passwords: %v, want the last to be B's owner %s", issuers, b.PersonID)
+	}
 
 	// A reactivation is never a silent no-op: an active member is refused, nothing issued.
 	again := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", b.AccessToken, nil)
@@ -111,6 +119,52 @@ func TestE2E_AccountRecovery_AFormerMemberIsReactivatedNotAddedAgain(t *testing.
 		t.Fatalf("the refused add left the former member %q, want inactive", u.Status)
 	}
 	f.wantSignInRefused(t, "the former member", m.email, m.password)
+}
+
+// Re-review 3 N4: the registration route names the operator behind it, so the audit of a
+// returning owner's replaced credential (identity.person_initial_password_issued.v1) carries the
+// operator's person as issued_by, end to end.
+func TestE2E_AccountRecovery_ARegistrationForAReturningOwnerNamesTheOperator(t *testing.T) {
+	f := newE2EFixture(t)
+	a := f.registerAndLogin(t, "rr3reg")
+	returning := f.createMember(t, a, "returning")
+	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+returning.membershipID+"/deactivate", a.AccessToken,
+		ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+
+	operatorID := ids.NewV7().String()
+	op := mintOperatorJWT(t, f.Issuer, f.persons, operatorID, []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
+	suffix := ids.NewV7().String()[24:]
+	reg := f.authedJSON(t, http.MethodPost, "/api/v1/tenants", op, ports.RegisterTenantRequest{
+		Slug: "rr3-returning-" + suffix, LegalName: "Returning Owner Pharma Pvt Ltd", DisplayName: "Returning Owner",
+		AdminEmail: returning.email, AdminPassword: "Owner-Again-2026!" + suffix, AdminFirstName: "Returning", AdminLastName: "Owner",
+	})
+	f.wantStatus(t, "register a company for the returning owner", reg, http.StatusCreated)
+	if got := initialPasswordIssuers(t, f, returning.personID); len(got) != 1 || got[0] != operatorID {
+		t.Fatalf("issued_by of the returning owner's initial password: %v, want exactly the operator %s", got, operatorID)
+	}
+}
+
+// initialPasswordIssuers lists issued_by of every identity.person_initial_password_issued.v1 the
+// outbox holds for the person (empty when no person was behind the call).
+func initialPasswordIssuers(t *testing.T, f e2eFixture, personID string) []string {
+	t.Helper()
+	var out []string
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, f.Pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != "identity.person_initial_password_issued.v1" {
+			continue
+		}
+		var e struct {
+			PersonID string `json:"person_id"`
+			IssuedBy string `json:"issued_by"`
+		}
+		if err := json.Unmarshal(row.Message.Payload, &e); err != nil {
+			t.Fatalf("decode the initial-password event: %v", err)
+		}
+		if e.PersonID == personID {
+			out = append(out, e.IssuedBy)
+		}
+	}
+	return out
 }
 
 // staffReactivate reactivates a member through a LeadKart operator's scope on the company (an

@@ -57,6 +57,11 @@ type bodyLock struct{}
 
 func (bodyLock) LockTenantAuthority(context.Context, tenant.ID) error { return nil }
 
+// everyAttempt is the attempt budget of a test that is not about budgets: every attempt allowed.
+type everyAttempt struct{}
+
+func (everyAttempt) Allow(string) (bool, time.Duration) { return true, 0 }
+
 // bodyPersons answers GetByID with an active person for any id.
 type bodyPersons struct{ person.Repository }
 

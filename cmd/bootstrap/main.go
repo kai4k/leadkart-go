@@ -19,11 +19,15 @@
 // without harm.
 //
 // An existing person is attached only when they already are the
-// platform SuperAdmin (a re-run; their credential is never replaced).
-// A person who merely has the configured address, e.g. the
+// platform SuperAdmin, active (a re-run; their credential is never
+// replaced). A person who merely has the configured address, e.g. the
 // SuperAdmin's old email after an email change, now a company
 // member's, is refused and nothing is written (re-review 2 RR2-I1):
 // keep LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email.
+// A SuperAdmin whose platform membership or SuperAdmin role was
+// deactivated is refused too (re-review 3 N2): bootstrap never restores
+// access. The address is canonicalised as the API stores it (trimmed,
+// lower case).
 //
 // Required env (skipped with WARN if absent):
 //
@@ -63,6 +67,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
@@ -128,9 +133,9 @@ func run(ctx context.Context) error {
 		return reportStatus(ctx, db, logger)
 	}
 
-	email := strings.TrimSpace(os.Getenv(envSuperAdminEmail))
+	address := strings.TrimSpace(os.Getenv(envSuperAdminEmail))
 	password := os.Getenv(envSuperAdminPassword)
-	if email == "" || password == "" {
+	if address == "" || password == "" {
 		logger.WarnContext(ctx, "bootstrap skipped: SuperAdmin env vars not set",
 			"required", []string{envSuperAdminEmail, envSuperAdminPassword},
 		)
@@ -146,7 +151,7 @@ func run(ctx context.Context) error {
 		lastName = "SuperAdmin"
 	}
 
-	if err := checkSuperAdminPassword(password, email, firstName, lastName); err != nil {
+	if err := checkSuperAdminPassword(password, address, firstName, lastName); err != nil {
 		return err
 	}
 
@@ -161,7 +166,7 @@ func run(ctx context.Context) error {
 		}
 	}()
 
-	if err := seedSuperAdmin(ctx, tx, email, password, firstName, lastName, logger); err != nil {
+	if err := seedSuperAdmin(ctx, tx, address, password, firstName, lastName, logger); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -195,9 +200,16 @@ func checkSuperAdminPassword(password string, about ...string) error {
 // seedSuperAdmin runs the five idempotent INSERTs in the order
 // required by the FK graph: tenant → person → role → membership →
 // role_assignment. The person is new, or already the platform
-// SuperAdmin ([superAdminPerson]); anyone else is refused.
-func seedSuperAdmin(ctx context.Context, tx *sql.Tx, email, password, firstName, lastName string, logger *slog.Logger) error {
+// SuperAdmin, active ([superAdminPerson]); anyone else is refused.
+// rawAddress is canonicalised as the domain does ([email.New]: trimmed,
+// lower case), so a differently cased address finds the person who has it.
+func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, firstName, lastName string, logger *slog.Logger) error {
 	now := time.Now().UTC()
+	addr, err := email.New(rawAddress)
+	if err != nil {
+		return fmt.Errorf("%s is not a valid email address: %w", envSuperAdminEmail, err)
+	}
+	address := addr.String()
 
 	// 1. Platform tenant. admin_email column was dropped in migration
 	// 20260507000008 — current admin email is derived at read time
@@ -216,7 +228,7 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, email, password, firstName,
 	}
 
 	// 2. SuperAdmin Person.
-	personID, err := superAdminPerson(ctx, tx, tenantID, email, password, firstName, lastName, now)
+	personID, err := superAdminPerson(ctx, tx, tenantID, address, password, firstName, lastName, now)
 	if err != nil {
 		return err
 	}
@@ -277,7 +289,7 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, email, password, firstName,
 		"person_id", personID,
 		"membership_id", membershipID,
 		"role_id", roleID,
-		"email", email,
+		"email", address,
 	)
 	return nil
 }
@@ -288,26 +300,30 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, email, password, firstName,
 // (the SuperAdmin's old email, freed by an email change and given to a company's member with a
 // password someone else chose) is refused, and nothing is written (re-review 2 RR2-I1): the
 // operator points LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email or a new address.
-// The person row is held (FOR UPDATE) until the transaction ends.
-func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, email, password, firstName, lastName string, now time.Time) (string, error) {
+// A SuperAdmin whose platform membership or SuperAdmin role was deactivated is refused with its own
+// message (re-review 3 N2): bootstrap never restores access; that is a staff decision through the
+// API. The person row is held (FOR UPDATE) until the transaction ends.
+func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address, password, firstName, lastName string, now time.Time) (string, error) {
 	var existing string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM identity.persons WHERE email = $1 FOR UPDATE`, email).Scan(&existing)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM identity.persons WHERE email = $1 FOR UPDATE`, address).Scan(&existing)
 	switch {
 	case err == nil:
-		var isSuperAdmin bool
+		var wasSuperAdmin, isSuperAdmin bool
 		if err := tx.QueryRowContext(ctx, `
-			SELECT EXISTS (
-			    SELECT 1
-			    FROM   identity.tenant_memberships m
-			    JOIN   identity.role_assignments ra ON ra.membership_id = m.id
-			    JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = m.tenant_id
-			    WHERE  m.person_id = $1 AND m.tenant_id = $2 AND r.is_super_admin
-			)
-		`, existing, platformTenantID).Scan(&isSuperAdmin); err != nil {
+			SELECT count(*) > 0,
+			       COALESCE(bool_or(m.status = 'active' AND r.is_active), false)
+			FROM   identity.tenant_memberships m
+			JOIN   identity.role_assignments ra ON ra.membership_id = m.id
+			JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = m.tenant_id
+			WHERE  m.person_id = $1 AND m.tenant_id = $2 AND r.is_super_admin
+		`, existing, platformTenantID).Scan(&wasSuperAdmin, &isSuperAdmin); err != nil {
 			return "", fmt.Errorf("check the existing person: %w", err)
 		}
-		if !isSuperAdmin {
+		switch {
+		case !wasSuperAdmin:
 			return "", fmt.Errorf("%s names an existing person who is not the platform SuperAdmin; bootstrap attaches nobody: set it to the SuperAdmin's current email or to a new address", envSuperAdminEmail)
+		case !isSuperAdmin:
+			return "", fmt.Errorf("%s names the platform SuperAdmin, deactivated (their platform membership or SuperAdmin role); bootstrap never restores access: reactivate them through the API or set it to a new address", envSuperAdminEmail)
 		}
 		return existing, nil
 	case !errors.Is(err, sql.ErrNoRows):
@@ -323,7 +339,7 @@ func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, email, 
 		    id, email, first_name, last_name,
 		    password_hash, security_stamp, is_active, created_at
 		) VALUES ($1, $2, $3, $4, $5, $6, true, $7)
-	`, personID, email, firstName, lastName, hash, ids.NewV7().String(), now); err != nil {
+	`, personID, address, firstName, lastName, hash, ids.NewV7().String(), now); err != nil {
 		return "", fmt.Errorf("insert person: %w", err)
 	}
 	return personID, nil
@@ -352,11 +368,10 @@ func reportStatus(ctx context.Context, db *sql.DB, logger *slog.Logger) error {
 			WHERE  tenant_id = $1 AND name = $2 AND is_active
 		`, tenantID.String, superAdminRoleName).Scan(&roleID)
 	}
-	email := strings.TrimSpace(os.Getenv(envSuperAdminEmail))
-	if email != "" {
+	if addr, err := email.New(os.Getenv(envSuperAdminEmail)); err == nil {
 		_ = db.QueryRowContext(ctx, `
 			SELECT id FROM identity.persons WHERE email = $1
-		`, email).Scan(&personID)
+		`, addr.String()).Scan(&personID)
 	}
 	if tenantID.Valid && personID.Valid {
 		_ = db.QueryRowContext(ctx, `

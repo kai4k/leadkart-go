@@ -654,6 +654,19 @@ func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testi
 		t.Fatal("a 429 without Retry-After")
 	}
 
+	// Re-review 3 N5: a reactivation spends the same budget, through the production wiring: the
+	// admin who spent it on resets is refused a reactivation (429, Retry-After), nothing issued.
+	f.wantStatus(t, "deactivate exec2", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/deactivate", w.adminTok,
+		ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	react := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/reactivate", w.adminTok, nil)
+	f.wantForbidden(t, "a reactivation over the reset budget", react, http.StatusTooManyRequests, ports.ErrCodeRateLimited)
+	if react.header.Get("Retry-After") == "" {
+		t.Fatal("a reactivation's 429 without Retry-After")
+	}
+	if u := f.getUser(t, w.adminTok, w.exec2.membershipID); u.Status != "inactive" {
+		t.Fatalf("the member after the refused reactivation: %q, want inactive", u.Status)
+	}
+
 	// Nothing the resets wrote to the outbox (the audit) carries a temporary password: every
 	// Identity event the forwarder relays is read once all five reset events have arrived.
 	resetsOf := func() int {
