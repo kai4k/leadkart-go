@@ -11,7 +11,6 @@ package adapters_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -32,8 +31,8 @@ const lockHangGuard = 30 * time.Second
 
 // SQL contract: advisory xact lock serialises same-tenant writers. Each verdict rests on a fact,
 // never on how fast the machine is: Postgres reports the second same-tenant transaction waiting on
-// the lock, the other tenant's transaction commits while the holder is open, and the queued one
-// gets the lock once the holder commits.
+// the holder's lock (by the holder's pid), the other tenant's transaction commits while the holder
+// is open, and the queued one gets the lock once the holder commits.
 func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
 	pool := repoFixture(t)
 	uow := pg.NewTransactor(pool)
@@ -51,25 +50,18 @@ func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
 	}
 
 	queued := make(chan error, 1)
+	queuedDone := make(chan struct{})
 	err := uow.WithinTx(tenancy.WithID(t.Context(), tenancy.ID(tA.String())), pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := lock.LockTenantAuthority(ctx, tA); err != nil {
 			return err
 		}
-		go func() { queued <- attempt(tA) }()
-		blocked := make(chan error, 1)
+		holder, _ := pg.TxFromContext(ctx)
 		go func() {
-			blocked <- pgtest.WaitUntilBlocked(t.Context(), sharedPG.OwnerDSN(), "%identity.authority:%")
+			defer close(queuedDone)
+			queued <- attempt(tA)
 		}()
-		select {
-		case err := <-queued:
-			if err == nil {
-				return errors.New("a second transaction of tenant A took the lock while the first held it")
-			}
-			return fmt.Errorf("a second transaction of tenant A ended while the first held its lock: %w", err)
-		case err := <-blocked:
-			if err != nil {
-				return fmt.Errorf("the second transaction of tenant A never queued behind the first's lock: %w", err)
-			}
+		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%identity.authority:%", holder.Conn().PgConn().PID(), queuedDone); err != nil {
+			return fmt.Errorf("a second transaction of tenant A must queue behind the first's lock: %w", err)
 		}
 		if err := attempt(tB); err != nil {
 			return fmt.Errorf("tenant B's lock blocked by tenant A's holder: %w", err)

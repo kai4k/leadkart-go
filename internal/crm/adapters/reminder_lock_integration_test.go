@@ -105,13 +105,20 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	assignee, heir := uuid.NewString(), uuid.NewString()
 	rem := f.reminder(t, ctx, f.lead(t, ctx), assignee)
 
+	// The first writer joins a transaction the test can name (its backend pid), so the lock proof is
+	// about this holder and no other writer of the same statement.
 	firstIn, release := make(chan struct{}), make(chan struct{})
+	holder := make(chan uint32, 1)
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- f.reminders.UpdateByID(ctx, f.tid, rem.ID(), func(r *reminder.Reminder) (bool, error) {
-			close(firstIn)
-			<-release
-			return true, r.MarkSent(assignee, f.now)
+		firstDone <- f.tx.WithinTenantTx(ctx, f.tid.String(), func(ctx context.Context) error {
+			tx, _ := pg.TxFromContext(ctx)
+			holder <- tx.Conn().PgConn().PID()
+			return f.reminders.UpdateByID(ctx, f.tid, rem.ID(), func(r *reminder.Reminder) (bool, error) {
+				close(firstIn)
+				<-release
+				return true, r.MarkSent(assignee, f.now)
+			})
 		})
 	}()
 	<-firstIn
@@ -124,17 +131,10 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 		})
 	}()
 	// Deterministic, no timing window: either the second writer reads the row (no lock: fail at once) or
-	// pg_stat_activity shows its load statement queued on a lock held by the first.
-	blocked := make(chan error, 1)
-	go func() {
-		blocked <- pgtest.WaitUntilBlocked(t.Context(), sharedPG.OwnerDSN(), "%crm.reminders%FOR UPDATE%")
-	}()
-	select {
-	case <-secondRead:
+	// Postgres shows its load statement queued on the first writer's lock.
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%crm.reminders%FOR UPDATE%", <-holder, secondRead); err != nil {
 		close(release)
-		t.Fatal("the second writer read the reminder while the first held it: UpdateByID does not lock the row")
-	case err := <-blocked:
-		require.NoError(t, err, "the second writer never queued behind the first's row lock")
+		t.Fatalf("the second writer must queue behind the first's row lock (UpdateByID locks the row): %v", err)
 	}
 	close(release)
 	require.NoError(t, <-firstDone)

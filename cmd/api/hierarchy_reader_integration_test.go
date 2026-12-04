@@ -521,24 +521,21 @@ func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *test
 		t.Fatalf("first write: %v", err)
 	}
 	second := make(chan error, 1)
+	secondDone := make(chan struct{})
 	go func() {
+		defer close(secondDone)
 		_, err := tx2.Exec(t.Context(), set, b, a) // b -> a would close the cycle once tx1 commits
 		second <- err
 	}()
 	// Deterministic, no timing window: either the second write completes while the first is open (the
-	// trigger does not serialise: fail) or pg_stat_activity shows it queued on the authority lock.
-	blocked := make(chan error, 1)
-	go func() {
-		blocked <- pgtest.WaitUntilBlocked(t.Context(), dsn.(string), "UPDATE identity.tenant_memberships SET reports_to%")
-	}()
-	select {
-	case err := <-second:
-		t.Errorf("the second write ran while the first was open (err %v): the trigger does not serialise writers", err)
-		require.NoError(t, tx2.Rollback(t.Context()))
+	// trigger does not serialise: fail) or Postgres shows it queued on the first one's authority lock.
+	if err := pgtest.RequireQueued(t.Context(), dsn.(string), "UPDATE identity.tenant_memberships SET reports_to%",
+		tx1.Conn().PgConn().PID(), secondDone); err != nil {
+		t.Errorf("the second write must queue behind the first's authority lock (the trigger serialises writers): %v", err)
 		require.NoError(t, tx1.Rollback(t.Context()))
+		<-secondDone
+		require.NoError(t, tx2.Rollback(t.Context()))
 		return
-	case err := <-blocked:
-		require.NoError(t, err, "the second write never queued behind the first's authority lock")
 	}
 	if err := tx1.Commit(t.Context()); err != nil {
 		t.Fatalf("commit first: %v", err)

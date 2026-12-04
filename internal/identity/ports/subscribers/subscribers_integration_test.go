@@ -46,6 +46,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -207,6 +208,12 @@ func (b *safeBuffer) String() string {
 	return b.buf.String()
 }
 
+// hangGuard bounds how long a test waits for the router to start or stop, or for the
+// subscribers' ack. It is not a speed requirement (the tests assert outcomes, not
+// durations): it turns a router or a subscriber that hangs into a failure that names
+// it instead of a package timeout.
+const hangGuard = 2 * time.Minute
+
 // runRouter starts a router goroutine + returns a stop fn.
 func runRouter(t *testing.T, r *messaging.Router) func() {
 	t.Helper()
@@ -220,43 +227,40 @@ func runRouter(t *testing.T, r *messaging.Router) func() {
 	}()
 	select {
 	case <-r.Running():
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		cancel()
 		<-done
-		t.Fatal("router did not start within 2s")
+		t.Fatalf("router not running after %s (it hung starting)", hangGuard)
 	}
 	return func() {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("router did not stop within 5s")
+		case <-time.After(hangGuard):
+			t.Errorf("router still running %s after its context ended (it hung stopping)", hangGuard)
 		}
 	}
 }
 
-// newAckingPubSub returns the in-process pubsub the tests publish on. Publish blocks
-// until every subscriber of the topic has acked the message, and the router acks only
-// after the whole handler stack returned: the handler's transaction committed, the
-// audit and inbox rows are written, or the dead-letter consumer took a poisoned
-// message. So when publishEvent returns, the outcome is in the database and a test
-// asserts it at once, however slow the machine is.
-func newAckingPubSub(t *testing.T) *gochannel.GoChannel {
+// newPubSub returns the production in-process bus ([messaging.NewPubSub]). Its Publish
+// blocks until every subscriber of the topic has acked the message, and the router
+// acks only after the whole handler stack returned: the handler's transaction
+// committed, the audit and inbox rows are written, or the dead-letter consumer took a
+// poisoned message. So when publishEvent returns, the outcome is in the database and
+// a test asserts it at once, however slow the machine is.
+func newPubSub(t *testing.T) *gochannel.GoChannel {
 	t.Helper()
-	pubsub := gochannel.NewGoChannel(gochannel.Config{BlockPublishUntilSubscriberAck: true}, watermill.NewSlogLogger(silentLog()))
+	pubsub := messaging.NewPubSub(watermill.NewSlogLogger(silentLog()))
 	t.Cleanup(func() { _ = pubsub.Close() })
 	return pubsub
 }
 
-// hangGuard bounds how long publishEvent waits for the subscribers' ack. It is not a
-// speed requirement (the tests assert outcomes, not durations): it turns a subscriber
-// that never acks into a failure that names the event instead of a package timeout.
-const hangGuard = 2 * time.Minute
-
 // publishEvent serialises evt as the V1 wire payload + sets the canonical metadata
 // headers, publishes it and returns once every subscriber has handled it (see
-// [newAckingPubSub]). Returns the message UUID.
-func publishEvent(t *testing.T, pubsub *gochannel.GoChannel, evt integrationevents.Event, tenantID uuid.UUID) string {
+// [newPubSub]). A message some handler dead-lettered (it failed or ran past its
+// attempt timeout on every attempt) fails here, naming the handlers, so a slow or
+// failing handler never reads as a wrong outcome. Returns the message UUID.
+func publishEvent(t *testing.T, fx *fixture, pubsub *gochannel.GoChannel, evt integrationevents.Event, tenantID uuid.UUID) string {
 	t.Helper()
 	payload, err := json.Marshal(evt)
 	if err != nil {
@@ -277,12 +281,17 @@ func publishEvent(t *testing.T, pubsub *gochannel.GoChannel, evt integrationeven
 	case <-time.After(hangGuard):
 		t.Fatalf("%s: no ack from the subscribers after %s (a handler hung)", evt.Topic(), hangGuard)
 	}
+	if handlers := messagingtest.DeadLetterHandlersOf(t.Context(), t, fx.pool, msgID); len(handlers) > 0 {
+		t.Fatalf("%s was dead-lettered by %v: the handler failed or timed out on every attempt", evt.Topic(), handlers)
+	}
 	return msgID
 }
 
-func wireRouter(t *testing.T, fx *fixture) (*gochannel.GoChannel, *messaging.Router, func()) {
+// wireRouter runs a router with every identity handler on a fresh bus; log is the
+// handlers' logger (the SIEM tests read it).
+func wireRouter(t *testing.T, fx *fixture, log *slog.Logger) (*gochannel.GoChannel, *messaging.Router, func()) {
 	t.Helper()
-	pubsub := newAckingPubSub(t)
+	pubsub := newPubSub(t)
 
 	receiver := messaging.NewIdempotentReceiver(fx.pool)
 	auditW := audit.NewWriter(fx.pool, silentLog(), time.Now)
@@ -304,7 +313,7 @@ func wireRouter(t *testing.T, fx *fixture) (*gochannel.GoChannel, *messaging.Rou
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
-	registerIdentityHandlers(t, router, pubsub, fx, nil, silentLog())
+	registerIdentityHandlers(t, router, pubsub, fx, nil, log)
 	stop := runRouter(t, router)
 	return pubsub, router, stop
 }
@@ -346,7 +355,7 @@ func registerIdentityHandlers(t *testing.T, router *messaging.Router, sub messag
 func TestRevokeFamilies_PersonLevelCascade(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	pubsub, _, stop := wireRouter(t, fx)
+	pubsub, _, stop := wireRouter(t, fx, silentLog())
 	// t.Cleanup (not defer) — defer fires when the parent's body
 	// returns, which happens BEFORE parallel subtests execute (parent's
 	// t.Parallel + child's t.Parallel queue children for after-parent).
@@ -413,7 +422,7 @@ func TestRevokeFamilies_PersonLevelCascade(t *testing.T) {
 			f := fx.seedFamily(t, p, tn)
 
 			pidUUID, _ := uuid.Parse(p.ID().String())
-			publishEvent(t, pubsub, tc.event(pidUUID), uuid.Nil)
+			publishEvent(t, fx, pubsub, tc.event(pidUUID), uuid.Nil)
 
 			got, err := fx.families.GetByID(t.Context(), f.ID())
 			if err != nil {
@@ -435,7 +444,7 @@ func TestRevokeFamilies_PersonLevelCascade(t *testing.T) {
 func TestRevokeFamilies_PasswordChanged_RevokesAllPersonFamilies(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	pubsub, _, stop := wireRouter(t, fx)
+	pubsub, _, stop := wireRouter(t, fx, silentLog())
 	defer stop()
 
 	p := fx.seedPerson(t, "multi-device@flow.test")
@@ -444,7 +453,7 @@ func TestRevokeFamilies_PasswordChanged_RevokesAllPersonFamilies(t *testing.T) {
 	f2 := fx.seedFamily(t, p, tn)
 
 	pidUUID, _ := uuid.Parse(p.ID().String())
-	publishEvent(t, pubsub, integrationevents.PersonPasswordChangedV1{
+	publishEvent(t, fx, pubsub, integrationevents.PersonPasswordChangedV1{
 		PersonID:      pidUUID,
 		OccurredAtUTC: time.Now().UTC(),
 	}, uuid.Nil)
@@ -475,7 +484,7 @@ func TestRevokeFamilies_OnMembershipDeactivated_NarrowsToTenantScope(t *testing.
 	// events: ONLY families bound to that (PersonID, TenantID) tuple
 	// die. Other-tenant families for the same Person stay alive.
 	fx := newFixture(t)
-	pubsub, _, stop := wireRouter(t, fx)
+	pubsub, _, stop := wireRouter(t, fx, silentLog())
 	defer stop()
 
 	p := fx.seedPerson(t, "multi-tenant@flow.test")
@@ -486,7 +495,7 @@ func TestRevokeFamilies_OnMembershipDeactivated_NarrowsToTenantScope(t *testing.
 
 	pidUUID, _ := uuid.Parse(p.ID().String())
 	tnAUUID, _ := uuid.Parse(tnA.ID().String())
-	publishEvent(t, pubsub, integrationevents.MembershipDeactivatedV1{
+	publishEvent(t, fx, pubsub, integrationevents.MembershipDeactivatedV1{
 		MembershipID:  uuid.New(),
 		PersonID:      pidUUID,
 		TenantIDClaim: tnAUUID,
@@ -534,7 +543,7 @@ func TestRevokeFamilies_OnMembershipDeactivated_NarrowsToTenantScope(t *testing.
 func TestRevokeFamilies_NoActiveFamilies_NoOp(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	pubsub, _, stop := wireRouter(t, fx)
+	pubsub, _, stop := wireRouter(t, fx, silentLog())
 	defer stop()
 
 	// Sentinel family for an UNRELATED Person — must stay Active after
@@ -546,7 +555,7 @@ func TestRevokeFamilies_NoActiveFamilies_NoOp(t *testing.T) {
 	p := fx.seedPerson(t, "noop@flow.test")
 	pidUUID, _ := uuid.Parse(p.ID().String())
 
-	publishEvent(t, pubsub, integrationevents.PersonPasswordChangedV1{
+	publishEvent(t, fx, pubsub, integrationevents.PersonPasswordChangedV1{
 		PersonID:      pidUUID,
 		OccurredAtUTC: time.Now().UTC(),
 	}, uuid.Nil)
@@ -578,29 +587,10 @@ func TestReuseDetectedSIEM_LogsOnReuseRevocation(t *testing.T) {
 	buf := &safeBuffer{}
 	siemLog := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	pubsub := newAckingPubSub(t)
-	receiver := messaging.NewIdempotentReceiver(fx.pool)
-	auditW := audit.NewWriter(fx.pool, silentLog(), time.Now)
-	router, err := messaging.NewRouter(messaging.Deps{
-		Subscriber:       pubsub,
-		Publisher:        pubsub,
-		Logger:           silentLog(),
-		IdempotencyInbox: receiver,
-		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(fx.pool, silentLog(), time.Now),
-		Retry: messaging.RetryConfig{
-			MaxRetries: 1, InitialInterval: 10 * time.Millisecond,
-			MaxInterval: 50 * time.Millisecond, Multiplier: 2,
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
-	}
-	registerIdentityHandlers(t, router, pubsub, fx, nil, siemLog)
-	stop := runRouter(t, router)
+	pubsub, _, stop := wireRouter(t, fx, siemLog)
 	defer stop()
 
-	publishEvent(t, pubsub, integrationevents.RefreshTokenFamilyRevokedV1{
+	publishEvent(t, fx, pubsub, integrationevents.RefreshTokenFamilyRevokedV1{
 		FamilyID:      uuid.New(),
 		PersonID:      uuid.New(),
 		TenantIDClaim: uuid.New(),
@@ -620,29 +610,10 @@ func TestReuseDetectedSIEM_IgnoresNonReuseRevocations(t *testing.T) {
 	buf := &safeBuffer{}
 	siemLog := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	pubsub := newAckingPubSub(t)
-	receiver := messaging.NewIdempotentReceiver(fx.pool)
-	auditW := audit.NewWriter(fx.pool, silentLog(), time.Now)
-	router, err := messaging.NewRouter(messaging.Deps{
-		Subscriber:       pubsub,
-		Publisher:        pubsub,
-		Logger:           silentLog(),
-		IdempotencyInbox: receiver,
-		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(fx.pool, silentLog(), time.Now),
-		Retry: messaging.RetryConfig{
-			MaxRetries: 1, InitialInterval: 10 * time.Millisecond,
-			MaxInterval: 50 * time.Millisecond, Multiplier: 2,
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
-	}
-	registerIdentityHandlers(t, router, pubsub, fx, nil, siemLog)
-	stop := runRouter(t, router)
+	pubsub, _, stop := wireRouter(t, fx, siemLog)
 	defer stop()
 
-	publishEvent(t, pubsub, integrationevents.RefreshTokenFamilyRevokedV1{
+	msgID := publishEvent(t, fx, pubsub, integrationevents.RefreshTokenFamilyRevokedV1{
 		FamilyID:      uuid.New(),
 		PersonID:      uuid.New(),
 		TenantIDClaim: uuid.New(),
@@ -650,7 +621,11 @@ func TestReuseDetectedSIEM_IgnoresNonReuseRevocations(t *testing.T) {
 		OccurredAtUTC: time.Now().UTC(),
 	}, uuid.New())
 
-	// The event was handled (publishEvent returned on the ack): no SIEM log may exist.
+	// The SIEM handler ran to success on this message (the inbox row is written only
+	// then, before the ack): the absence below is its verdict, not a missing subscriber.
+	if n := messagingtest.InboxCountForMessage(t, fx.pool, msgID, subscribers.HandlerReuseDetectedSIEM); n != 1 {
+		t.Fatalf("the SIEM handler handled the revocation %d times, want 1: nothing below is its verdict", n)
+	}
 	if bytes.Contains(buf.Bytes(), []byte("reuse detected")) {
 		t.Fatalf("SIEM log emitted for non-reuse revocation: %s", buf.String())
 	}
