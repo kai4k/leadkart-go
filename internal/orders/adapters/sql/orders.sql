@@ -95,6 +95,10 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 -- Filters are off at their neutral value: state '' = every state; a NULL
 -- customer_lead_id / placed_from / placed_to = unbounded. created_at is the
 -- order's placed instant: created_at >= placed_from AND created_at < placed_to.
+-- The filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans):
+-- a custom plan folds the neutral arms and reads the filter's own index (the whole company, a placed range:
+-- idx_orders_orders_tenant_created; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
+-- EXPLAIN-gated per filter shape.
 SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
        invoice_id, consignment_note_id,
@@ -110,27 +114,6 @@ AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.n
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
 AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
-AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('row_limit');
-
--- name: ListOrdersPageUnfiltered :many
--- The order list as it opens (no filter, the whole company): ListOrdersPage without its catch-all
--- filters. Under a generic plan (pgx prepares, and plancache may switch after five executions) each
--- `$n IS NULL OR ...` arm is estimated at 0.5% of the rows, so the filtered statement's page is
--- estimated at one row and reading the company's orders through the tenant index and sorting them
--- prices under the ordered walk: every page would sort the company's history. This one walks
--- idx_orders_orders_tenant_created in order under either plan (EXPLAIN-gated).
-SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
-       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
-       invoice_id, consignment_note_id,
-       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
-       completed_at, cancelled_at, cancellation_reason,
-       created_at, created_by_membership_id, number_seq, seller_membership_id,
-       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
-FROM   orders.orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');

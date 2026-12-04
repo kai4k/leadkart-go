@@ -12,6 +12,16 @@ import (
 
 var fixedNow = time.Date(2026, 5, 30, 12, 0, 0, 0, time.UTC)
 
+// PgDateBeforeAll is -infinity, valid: an ascending (date, id) keyset's first page compares every
+// row greater than it.
+func TestPgDateBeforeAll(t *testing.T) {
+	t.Parallel()
+	got := pgconv.PgDateBeforeAll()
+	if !got.Valid || got.InfinityModifier.String() != "-infinity" {
+		t.Fatalf("PgDateBeforeAll() = %+v, want a valid -infinity", got)
+	}
+}
+
 // ParseUUID is the adapters' one "string id to a Valid pgtype.UUID" step; a malformed id is an
 // error naming what it was, never a silent NULL.
 func TestParseUUID(t *testing.T) {

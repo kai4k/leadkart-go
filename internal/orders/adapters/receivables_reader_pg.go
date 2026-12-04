@@ -67,54 +67,50 @@ func datePtr(t *time.Time) pgtype.Date {
 	return pgconv.PgDate(*t)
 }
 
-// ListOpen satisfies [query.ReceivableReader].
-func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) ([]query.ReceivableView, error) {
+// receivablesPageParams binds a receivables list read: every filter field, the keyset cursor and the
+// page size. An empty cursor binds the low sentinel (-infinity, the nil uuid), which every receivable
+// follows, so the keyset is a plain row comparison the walk of the open-due index starts from.
+func receivablesPageParams(tenantID tenant.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) (db.ListReceivablesPageParams, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
-		return nil, err
+		return db.ListReceivablesPageParams{}, err
 	}
 	lead := pgtype.UUID{}
 	if f.CustomerLeadID != "" {
 		if lead, err = parseUUID("customer lead id", f.CustomerLeadID); err != nil {
-			return nil, err
+			return db.ListReceivablesPageParams{}, err
 		}
 	}
 	leadIDs, err := pgconv.ParseUUIDs("orders receivables: scoped lead id", f.LeadIDs)
 	if err != nil {
-		return nil, err
+		return db.ListReceivablesPageParams{}, err
 	}
 	params := db.ListReceivablesPageParams{
 		TenantID: tid, RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs, CustomerLeadID: lead,
 		DueFrom: datePtr(f.DueFrom), DueTo: datePtr(f.DueTo),
+		CursorDueOn: pgconv.PgDateBeforeAll(), CursorID: pgconv.PgUUID(uuid.Nil),
 		//nolint:gosec // limit is a clamped page size + 1 (at most 201)
 		RowLimit: int32(limit),
 	}
 	if cursor.ID != "" {
-		params.HasCursor = true
 		params.CursorDueOn = pgconv.PgDate(cursor.SortValue)
 		if params.CursorID, err = parseUUID("cursor id", cursor.ID); err != nil {
-			return nil, err
+			return db.ListReceivablesPageParams{}, err
 		}
-	} else {
-		params.CursorID = pgconv.PgUUID(uuid.Nil)
-		params.CursorDueOn = pgconv.PgDate(time.Unix(0, 0))
+	}
+	return params, nil
+}
+
+// ListOpen satisfies [query.ReceivableReader]. The statement carries its filters as catch-all arms, so
+// it plans custom ([pg.Transactor.JoinTxPgxTenantCustomPlans]).
+func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) ([]query.ReceivableView, error) {
+	params, err := receivablesPageParams(tenantID, f, cursor, limit)
+	if err != nil {
+		return nil, err
 	}
 	out := []query.ReceivableView{}
-	err = s.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		var rows []db.ListReceivablesPageRow
-		var qerr error
-		if !f.RestrictToLeads && !lead.Valid && f.DueFrom == nil && f.DueTo == nil {
-			// the list as it opens has a statement of its own (see ListReceivablesPageUnfiltered)
-			var opening []db.ListReceivablesPageUnfilteredRow
-			opening, qerr = s.q.WithTx(tx).ListReceivablesPageUnfiltered(ctx, db.ListReceivablesPageUnfilteredParams{
-				TenantID: params.TenantID, HasCursor: params.HasCursor, CursorDueOn: params.CursorDueOn, CursorID: params.CursorID, RowLimit: params.RowLimit,
-			})
-			for _, r := range opening {
-				rows = append(rows, db.ListReceivablesPageRow(r))
-			}
-		} else {
-			rows, qerr = s.q.WithTx(tx).ListReceivablesPage(ctx, params)
-		}
+	err = s.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := s.q.WithTx(tx).ListReceivablesPage(ctx, params)
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: list: %w", qerr)
 		}

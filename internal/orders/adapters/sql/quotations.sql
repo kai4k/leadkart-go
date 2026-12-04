@@ -51,6 +51,7 @@ WHERE id = $1;
 -- 0038; same filter semantics as ListOrdersPage. The list shows only the CURRENT
 -- revision, so only the last element of the revision history leaves the database
 -- (a one-element array: the history of a long-negotiated quotation is never read here).
+-- Planned custom like ListOrdersPage, through the idx_orders_quotations_* indexes of the same shapes.
 SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
@@ -62,20 +63,6 @@ AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.n
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
 AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
-AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('row_limit');
-
--- name: ListQuotationsPageUnfiltered :many
--- The quotation list as it opens: ListQuotationsPage without its catch-all filters, so a generic plan
--- walks idx_orders_quotations_tenant_created in order instead of sorting the company's quotations
--- (the reason is on ListOrdersPageUnfiltered; EXPLAIN-gated).
-SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
-       approved_at, approved_by_membership_id,
-       rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq, credit_terms_days
-FROM   orders.quotations
-WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');

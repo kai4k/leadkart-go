@@ -9,7 +9,6 @@ package adapters_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +18,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -94,10 +92,9 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	require.ErrorIs(t, err, receivable.ErrNotFound)
 }
 
-// TestReceivablesList_UsesTheOpenDueIndex pins the plan of the shipped list statement under RLS
-// and a generic plan: the keyset page is served by the open-due partial index, no Sort, no Seq Scan.
+// TestReceivablesList_UsesTheOpenDueIndex pins the plans of the receivables list as the reader runs it
+// (custom, under RLS) for each filter shape; see the cases.
 func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
-	pool := ordersPool(t)
 	// Realistic statistics (60 companies, 1,000 receivables each, a third of them paid: one company is a
 	// small part of the table, as in production), seeded as the schema owner with the foreign keys off (the
 	// plan, not the invoice graph, is under test) and given back after. With five companies a company was a
@@ -119,31 +116,49 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	// only a warning, which leaves the plan to whatever statistics an earlier test left behind
 	_, err = owner.Exec(t.Context(), `ANALYZE orders.receivables`)
 	require.NoError(t, err)
-	var tid uuid.UUID
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5('rl1')::uuid`).Scan(&tid))
-	// The generic plan (what pgx may reach after five executions) of the shipped statement, with the
-	// tenant set for its transaction only; no planner switch is set: on realistic statistics the planner
-	// must choose the ordered walk of the open-due index itself. The list as it opens has a statement of
-	// its own: under a generic plan the filtered one's catch-all arms collapse its estimate to one row,
-	// and reading and sorting the company's open receivables then cost less than the walk (1295 measured).
-	// The filtered one only narrows the company's open receivables: it keeps the index, never a scan.
-	plan := func(name string, named map[string]any) string {
-		t.Helper()
-		tx, err := pool.Begin(t.Context())
-		require.NoError(t, err)
-		defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
-		rlstest.SetSessionTenant(t, t.Context(), tx, tid.String())
-		st := pgtest.ShippedStatement(t, "sql/receivables_list.sql", name)
-		got, err := st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...)
-		require.NoError(t, err)
-		return got
+	// the company rl1 (g % 60 = 1), its customers cl1, cl61, ... (g % 4000 for g = 1, 61, ...), and the seed's today
+	var tid string
+	var today time.Time
+	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5('rl1')::uuid::text, current_date`).Scan(&tid, &today))
+	rows, err := owner.Query(t.Context(), `SELECT md5('cl' || g)::uuid::text FROM unnest(ARRAY[1, 61, 121, 181, 241]) g`)
+	require.NoError(t, err)
+	customers, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	// due more than 60 days ago (an ageing bucket) and overdue: each matches many pages of the company's
+	// 667 open receivables (due over 400 days). A range that matches less than a page is read and sorted
+	// whole by the planner's own choice (a few dozen rows), so the gate does not pin it.
+	agedFrom, agedTo, yesterday := today.AddDate(0, 0, -300), today.AddDate(0, 0, -61), today.AddDate(0, 0, -1)
+
+	// The shipped statement as the reader runs it: bound with the values the reader binds, planned custom
+	// (the mode the reader sets). The company's open receivables, and a status or ageing range of them, walk
+	// the open-due index in order from the keyset (an index boundary; the first page binds the low sentinel):
+	// no Sort, no Seq Scan. One customer, or a rep's scope, reads the customer index and sorts that
+	// customer's or scope's open receivables (a handful each): the open-due index does not lead with the customer.
+	const keyset = "ROW(due_on, invoice_id) > ROW("
+	cases := []struct {
+		name   string
+		filter query.ReceivableFilter
+		cursor pagination.Cursor
+		index  string
+		sorts  bool
+	}{
+		{"the list as it opens", query.ReceivableFilter{}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false},
+		{"a later page", query.ReceivableFilter{}, pagination.Cursor{SortValue: today.AddDate(0, 0, -100), ID: uuid.NewString()}, "idx_orders_receivables_tenant_open_due", false},
+		{"an ageing bucket", query.ReceivableFilter{DueFrom: &agedFrom, DueTo: &agedTo}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false},
+		{"overdue", query.ReceivableFilter{DueTo: &yesterday}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false},
+		{"one customer", query.ReceivableFilter{CustomerLeadID: customers[0]}, pagination.Cursor{}, "idx_orders_receivables_customer", true},
+		{"a rep's scope", query.ReceivableFilter{RestrictToLeads: true, LeadIDs: customers}, pagination.Cursor{}, "idx_orders_receivables_customer", true},
 	}
-	keyset := map[string]any{"tenant_id": tid.String(), "has_cursor": false, "cursor_due_on": "1970-01-01", "cursor_id": uuid.Nil.String(), "row_limit": 51}
-	opening := plan("ListReceivablesPageUnfiltered", keyset)
-	require.True(t, strings.Contains(opening, "idx_orders_receivables_tenant_open_due"), "the opening page's plan does not use the open-due index:\n%s", opening)
-	require.False(t, strings.Contains(opening, `"Node Type": "Sort"`) || strings.Contains(opening, `"Node Type": "Seq Scan"`), "the opening page's plan sorts or seq-scans:\n%s", opening)
-	keyset["restrict_leads"], keyset["lead_ids"], keyset["due_to"] = false, []string{}, "2026-12-31"
-	filtered := plan("ListReceivablesPage", keyset)
-	require.True(t, strings.Contains(filtered, "idx_orders_receivables_tenant_open_due"), "the filtered page's plan leaves the open-due index:\n%s", filtered)
-	require.NotContains(t, filtered, `"Node Type": "Seq Scan"`, "the filtered page's plan scans the table")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { // arch-test:serial — shares one seeded table
+			params, err := adapters.ReceivablesPageParams(tenant.ID(tid), c.filter, c.cursor, 51)
+			require.NoError(t, err)
+			plan := listPlan(t, tenant.ID(tid), "sql/receivables_list.sql", "ListReceivablesPage", params)
+			bound := keyset
+			if c.sorts {
+				bound = "" // the customer index holds no due date: the keyset filters the customer's rows
+			}
+			requireIndexWalk(t, plan, c.index, bound, c.sorts)
+		})
+	}
 }

@@ -123,6 +123,17 @@ func (t *Transactor) WithinTxPgxTenant(
 	tenantID string,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
+	return t.withinTenantTx(ctx, tenantID, SetTenantOnTxExplicit, fn)
+}
+
+// withinTenantTx opens a transaction, binds it with bind (the tenant, and what else the entry point
+// sets for the transaction), runs fn and commits.
+func (t *Transactor) withinTenantTx(
+	ctx context.Context,
+	tenantID string,
+	bind func(ctx context.Context, tx pgx.Tx, tenantID string) error,
+	fn func(ctx context.Context, tx pgx.Tx) error,
+) error {
 	tx, err := t.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("pg: begin tx: %w", err)
@@ -134,7 +145,7 @@ func (t *Transactor) WithinTxPgxTenant(
 		}
 	}()
 
-	if err := SetTenantOnTxExplicit(ctx, tx, tenantID); err != nil {
+	if err := bind(ctx, tx, tenantID); err != nil {
 		return err
 	}
 
@@ -184,6 +195,36 @@ func (t *Transactor) JoinTxPgxTenant(
 		return fn(ctx, tx)
 	}
 	return t.WithinTxPgxTenant(ctx, tenantID, fn)
+}
+
+// JoinTxPgxTenantCustomPlans is [Transactor.JoinTxPgxTenant] for a list read whose statement
+// carries optional filters as catch-all arms (`$n IS NULL OR col = $n`, `NOT $flag OR ...`): it
+// also sets plan_cache_mode = force_custom_plan for the transaction only, in the same round trip
+// that binds the tenant (one more statement when it joins its caller's transaction).
+//
+// Why custom plans (ADR-lite, review of f4b6c432, owner ruling (a)): pgx prepares every statement,
+// and PostgreSQL may switch a prepared statement to its generic plan once the generic cost is at
+// most the average custom cost. A generic plan cannot fold a catch-all arm away: each is estimated
+// at 0.5% of the rows, the page collapses to an estimate of one row, and reading the company's rows
+// through the tenant index and sorting them prices under the ordered walk (measured on orders: 271
+// against 326). A custom plan sees the values, folds every neutral arm to a constant and uses the
+// filter's own index (state, customer, due date). Opt-in per reader, never global: a statement
+// without catch-all arms keeps the plan cache. Its plan gates plan the custom plan, the mode the
+// reader ships.
+func (t *Transactor) JoinTxPgxTenantCustomPlans(
+	ctx context.Context,
+	tenantID string,
+	fn func(ctx context.Context, tx pgx.Tx) error,
+) error {
+	if _, ok := TxFromContext(ctx); ok {
+		return t.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+			if err := SetCustomPlansOnTx(ctx, tx); err != nil {
+				return err
+			}
+			return fn(ctx, tx)
+		})
+	}
+	return t.withinTenantTx(ctx, tenantID, SetTenantAndCustomPlansOnTx, fn)
 }
 
 // TenantUnitOfWork is [UnitOfWork] for handlers that carry the tenant as an

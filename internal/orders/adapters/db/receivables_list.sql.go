@@ -192,10 +192,9 @@ AND    (NOT $2::boolean OR customer_lead_id = ANY($3::uuid[]))
 AND    ($4::uuid IS NULL OR customer_lead_id = $4::uuid)
 AND    ($5::date IS NULL OR due_on >= $5::date)
 AND    ($6::date   IS NULL OR due_on <= $6::date)
-AND    (NOT $7::boolean
-        OR (due_on, invoice_id) > ($8::date, $9::uuid))
+AND    (due_on, invoice_id) > ($7::date, $8::uuid)
 ORDER  BY due_on, invoice_id
-LIMIT  $10
+LIMIT  $9
 `
 
 type ListReceivablesPageParams struct {
@@ -205,7 +204,6 @@ type ListReceivablesPageParams struct {
 	CustomerLeadID pgtype.UUID
 	DueFrom        pgtype.Date
 	DueTo          pgtype.Date
-	HasCursor      bool
 	CursorDueOn    pgtype.Date
 	CursorID       pgtype.UUID
 	RowLimit       int32
@@ -233,8 +231,10 @@ type ListReceivablesPageRow struct {
 // due soon, due today, overdue) and the ageing bucket are derived in Go from due_on, so the
 // statement filters on a due-date RANGE the handler computed on the company's business day.
 // Open receivables (outstanding > 0), oldest due date first. Keyset on (due_on, invoice_id)
-// through idx_orders_receivables_tenant_open_due. The lead scope is bound as a uuid array
-// (restrict_leads false = the whole company).
+// through idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the
+// nil uuid), so the keyset is always a row comparison the walk starts from. The lead scope is bound as a
+// uuid array (restrict_leads false = the whole company). The filters are catch-all arms, so the reader
+// plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans; EXPLAIN-gated per filter shape).
 func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPageParams) ([]ListReceivablesPageRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesPage,
 		arg.TenantID,
@@ -243,7 +243,6 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 		arg.CustomerLeadID,
 		arg.DueFrom,
 		arg.DueTo,
-		arg.HasCursor,
 		arg.CursorDueOn,
 		arg.CursorID,
 		arg.RowLimit,
@@ -255,89 +254,6 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 	var items []ListReceivablesPageRow
 	for rows.Next() {
 		var i ListReceivablesPageRow
-		if err := rows.Scan(
-			&i.InvoiceID,
-			&i.OrderID,
-			&i.CustomerLeadID,
-			&i.InvoiceNumber,
-			&i.IssuedAt,
-			&i.DueOn,
-			&i.BilledPaise,
-			&i.ReceivedPaise,
-			&i.CreditedPaise,
-			&i.WrittenOffPaise,
-			&i.ChargesPaise,
-			&i.OutstandingPaise,
-			&i.InChequesPaise,
-			&i.LastRemindedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceivablesPageUnfiltered = `-- name: ListReceivablesPageUnfiltered :many
-SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
-       last_reminded_at
-FROM   orders.receivables
-WHERE  tenant_id         = $1
-AND    outstanding_paise >= 1
-AND    (NOT $2::boolean
-        OR (due_on, invoice_id) > ($3::date, $4::uuid))
-ORDER  BY due_on, invoice_id
-LIMIT  $5
-`
-
-type ListReceivablesPageUnfilteredParams struct {
-	TenantID    pgtype.UUID
-	HasCursor   bool
-	CursorDueOn pgtype.Date
-	CursorID    pgtype.UUID
-	RowLimit    int32
-}
-
-type ListReceivablesPageUnfilteredRow struct {
-	InvoiceID        pgtype.UUID
-	OrderID          pgtype.UUID
-	CustomerLeadID   pgtype.UUID
-	InvoiceNumber    string
-	IssuedAt         pgtype.Timestamptz
-	DueOn            pgtype.Date
-	BilledPaise      int64
-	ReceivedPaise    int64
-	CreditedPaise    int64
-	WrittenOffPaise  int64
-	ChargesPaise     int64
-	OutstandingPaise int64
-	InChequesPaise   int64
-	LastRemindedAt   pgtype.Timestamptz
-}
-
-// The receivables list as it opens (the whole company, no filter): ListReceivablesPage without its
-// catch-all filters. Under a generic plan those arms collapse the page's estimate to one row, and
-// reading and sorting the company's open receivables then prices under the ordered walk of
-// idx_orders_receivables_tenant_open_due; this one walks it under either plan (EXPLAIN-gated).
-func (q *Queries) ListReceivablesPageUnfiltered(ctx context.Context, arg ListReceivablesPageUnfilteredParams) ([]ListReceivablesPageUnfilteredRow, error) {
-	rows, err := q.db.Query(ctx, listReceivablesPageUnfiltered,
-		arg.TenantID,
-		arg.HasCursor,
-		arg.CursorDueOn,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceivablesPageUnfilteredRow
-	for rows.Next() {
-		var i ListReceivablesPageUnfilteredRow
 		if err := rows.Scan(
 			&i.InvoiceID,
 			&i.OrderID,

@@ -181,6 +181,7 @@ type ListQuotationsPageRow struct {
 // 0038; same filter semantics as ListOrdersPage. The list shows only the CURRENT
 // revision, so only the last element of the revision history leaves the database
 // (a one-element array: the history of a long-negotiated quotation is never read here).
+// Planned custom like ListOrdersPage, through the idx_orders_quotations_* indexes of the same shapes.
 func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPageParams) ([]ListQuotationsPageRow, error) {
 	rows, err := q.db.Query(ctx, listQuotationsPage,
 		arg.TenantID,
@@ -201,85 +202,6 @@ func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPage
 	var items []ListQuotationsPageRow
 	for rows.Next() {
 		var i ListQuotationsPageRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.CustomerLeadID,
-			&i.State,
-			&i.Revisions,
-			&i.ApprovedAt,
-			&i.ApprovedByMembershipID,
-			&i.RejectedAt,
-			&i.RejectedByMembershipID,
-			&i.RejectionReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.NumberSeq,
-			&i.CreditTermsDays,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listQuotationsPageUnfiltered = `-- name: ListQuotationsPageUnfiltered :many
-SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
-       approved_at, approved_by_membership_id,
-       rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq, credit_terms_days
-FROM   orders.quotations
-WHERE  tenant_id = $1
-AND    (created_at, id) < ($2::timestamptz, $3::uuid)
-ORDER  BY created_at DESC, id DESC
-LIMIT  $4
-`
-
-type ListQuotationsPageUnfilteredParams struct {
-	TenantID        pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
-}
-
-type ListQuotationsPageUnfilteredRow struct {
-	ID                     pgtype.UUID
-	TenantID               pgtype.UUID
-	CustomerLeadID         pgtype.UUID
-	State                  string
-	Revisions              []byte
-	ApprovedAt             pgtype.Timestamptz
-	ApprovedByMembershipID pgtype.UUID
-	RejectedAt             pgtype.Timestamptz
-	RejectedByMembershipID pgtype.UUID
-	RejectionReason        string
-	CreatedAt              pgtype.Timestamptz
-	CreatedByMembershipID  pgtype.UUID
-	NumberSeq              int64
-	CreditTermsDays        *int32
-}
-
-// The quotation list as it opens: ListQuotationsPage without its catch-all filters, so a generic plan
-// walks idx_orders_quotations_tenant_created in order instead of sorting the company's quotations
-// (the reason is on ListOrdersPageUnfiltered; EXPLAIN-gated).
-func (q *Queries) ListQuotationsPageUnfiltered(ctx context.Context, arg ListQuotationsPageUnfilteredParams) ([]ListQuotationsPageUnfilteredRow, error) {
-	rows, err := q.db.Query(ctx, listQuotationsPageUnfiltered,
-		arg.TenantID,
-		arg.CursorCreatedAt,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListQuotationsPageUnfilteredRow
-	for rows.Next() {
-		var i ListQuotationsPageUnfilteredRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
