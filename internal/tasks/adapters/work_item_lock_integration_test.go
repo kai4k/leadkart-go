@@ -77,7 +77,11 @@ func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
 			holder <- tx.Conn().PgConn().PID()
 			return repo.UpdateByID(ctx, tid, id, func(w *workitem.WorkItem) (bool, error) {
 				close(firstIn)
-				<-release // hold the transaction open
+				select { // hold the transaction open; a test that dies first cancels ctx, which rolls it back
+				case <-release:
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
 				return true, w.Complete(owner, now)
 			})
 		})

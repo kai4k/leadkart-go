@@ -28,9 +28,10 @@ var ErrWriterProceeded = errors.New("pgtest: the second writer went through whil
 // (pg_blocking_pids). holder is the first writer's backend pid: tx.Conn().PgConn().PID() of the
 // transaction that holds the lock.
 //
-// It fails with [ErrWriterProceeded] when proceeded closes first, and otherwise when ctx ends, or when nothing queued behind holder within [lockWaitLimit]. A writer of
-// another test that runs the same statement behind another holder never satisfies it. ownerDSN is
-// any connection allowed to read pg_stat_activity.
+// It fails with [ErrWriterProceeded] when proceeded closes first, and otherwise when ctx ends or
+// nothing queued behind holder within [lockWaitLimit]. A writer of another test that runs the same
+// statement behind another holder never satisfies it. ownerDSN is any connection allowed to read
+// pg_stat_activity.
 func RequireQueued(ctx context.Context, ownerDSN, queryLike string, holder uint32, proceeded <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, lockWaitLimit)
 	defer cancel()

@@ -67,10 +67,16 @@ func holdRowLock(t *testing.T, what string, run func(hold func(ctx context.Conte
 				return errors.New("no transaction in the context: the holder's pid is unknown")
 			}
 			pids <- tx.Conn().PgConn().PID()
-			<-h.release
-			return nil
+			// A test that dies before it releases the holder cancels ctx (t.Context()), so the
+			// holder rolls back and gives its connection back instead of hanging the pool's cleanup.
+			select {
+			case <-h.release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		})
-		if err != nil {
+		if err != nil && t.Context().Err() == nil { // an ended test already reported why
 			t.Errorf("%s: %v", what, err)
 		}
 	}()

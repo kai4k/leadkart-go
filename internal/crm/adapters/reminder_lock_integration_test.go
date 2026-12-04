@@ -116,7 +116,11 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 			holder <- tx.Conn().PgConn().PID()
 			return f.reminders.UpdateByID(ctx, f.tid, rem.ID(), func(r *reminder.Reminder) (bool, error) {
 				close(firstIn)
-				<-release
+				select { // hold the transaction open; a test that dies first cancels ctx, which rolls it back
+				case <-release:
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
 				return true, r.MarkSent(assignee, f.now)
 			})
 		})

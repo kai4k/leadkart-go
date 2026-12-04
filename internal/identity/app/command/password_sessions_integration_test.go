@@ -301,7 +301,11 @@ func TestFamilyUpdate_RotationAndRevocationSerialiseOnTheFamilyRow(t *testing.T)
 			holder <- tx.Conn().PgConn().PID()
 			return r.families.UpdateByID(ctx, fam.ID(), func(f *refreshtoken.Family) (bool, error) {
 				close(loaded)
-				<-release
+				select { // a test that dies before free() cancels ctx, which rolls the rotation back
+				case <-release:
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
 				return true, f.Rotate(presented, next.Hash, time.Hour, fam.CreatedAt().Add(time.Minute))
 			})
 		})
