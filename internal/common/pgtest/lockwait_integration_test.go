@@ -7,8 +7,8 @@ package pgtest_test
 
 import (
 	"context"
+	"errors"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,14 +27,19 @@ func lockTx(t *testing.T, key int64, marker string) pgx.Tx {
 	return tx
 }
 
-func beginOwnerTx(t *testing.T) pgx.Tx {
+func ownerConn(t *testing.T) *pgx.Conn {
 	t.Helper()
 	conn, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
 	if err != nil {
 		t.Fatalf("owner connect: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close(context.Background()) }) // arch-test:context-background — close after the test context is canceled
-	tx, err := conn.Begin(t.Context())
+	return conn
+}
+
+func beginOwnerTx(t *testing.T) pgx.Tx {
+	t.Helper()
+	tx, err := ownerConn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
@@ -48,6 +53,9 @@ func queueBehind(t *testing.T, key int64, marker string) <-chan struct{} {
 	t.Helper()
 	tx := beginOwnerTx(t)
 	proceeded := make(chan struct{})
+	// A failed test ends with the writer still queued: the canceled test context ends its wait, and
+	// its connection is rolled back and closed only after that (cleanups run last-first).
+	t.Cleanup(func() { <-proceeded })
 	go func() {
 		defer close(proceeded)
 		_, _ = tx.Exec(t.Context(), "SELECT /* "+marker+" */ pg_advisory_xact_lock($1)", key)
@@ -82,11 +90,14 @@ func TestRequireQueued_IgnoresAWriterQueuedBehindAnotherHolder(t *testing.T) {
 	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%"+marker+"%", pid(theirs), proceeded); err != nil {
 		t.Fatalf("the writer never queued behind its own holder: %v", err)
 	}
-	// A negative check: the deadline only ends the wait for a report that must never come.
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%"+marker+"%", pid(ours), proceeded); err == nil {
-		t.Fatal("a writer queued behind another holder was reported as queued behind ours")
+	// One look, no deadline: the writer is queued behind theirs (proved just above) and stays there
+	// until theirs commits, so both probes see the same moment, and the first shows the probe can see it.
+	watch := ownerConn(t)
+	if queued, err := pgtest.QueuedBehind(t.Context(), watch, "%"+marker+"%", pid(theirs)); err != nil || !queued {
+		t.Fatalf("one probe did not see the writer queued behind its own holder (queued %v): %v", queued, err)
+	}
+	if queued, err := pgtest.QueuedBehind(t.Context(), watch, "%"+marker+"%", pid(ours)); err != nil || queued {
+		t.Fatalf("a writer queued behind another holder was reported as queued behind ours (queued %v): %v", queued, err)
 	}
 	if err := theirs.Commit(t.Context()); err != nil {
 		t.Fatalf("commit: %v", err)
@@ -99,7 +110,7 @@ func TestRequireQueued_FailsWhenTheWriterProceeds(t *testing.T) {
 	marker := "rq-" + uuid.NewString()
 	holder := lockTx(t, 7_100_004, "rq-holder")
 	proceeded := queueBehind(t, 7_100_005, marker) // another key: nothing blocks it
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%"+marker+"%", pid(holder), proceeded); err == nil {
-		t.Fatal("a writer that took its lock at once was reported as queued")
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%"+marker+"%", pid(holder), proceeded); !errors.Is(err, pgtest.ErrWriterProceeded) {
+		t.Fatalf("a writer that took its lock at once: got %v, want %v", err, pgtest.ErrWriterProceeded)
 	}
 }

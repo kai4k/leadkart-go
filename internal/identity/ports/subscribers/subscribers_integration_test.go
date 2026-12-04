@@ -621,8 +621,11 @@ func TestReuseDetectedSIEM_IgnoresNonReuseRevocations(t *testing.T) {
 		OccurredAtUTC: time.Now().UTC(),
 	}, uuid.New())
 
-	// The SIEM handler ran to success on this message (the inbox row is written only
-	// then, before the ack): the absence below is its verdict, not a missing subscriber.
+	// The SIEM router handler received and acked this message (the inbox row is written
+	// only when its stack returns nil, before the ack): the absence below is not a missing
+	// subscriber. The row does not show the typed handler ran (an event of another type is
+	// acked too); its sister test TestReuseDetectedSIEM_LogsOnReuseRevocation proves the
+	// handler handles this event type.
 	if n := messagingtest.InboxCountForMessage(t, fx.pool, msgID, subscribers.HandlerReuseDetectedSIEM); n != 1 {
 		t.Fatalf("the SIEM handler handled the revocation %d times, want 1: nothing below is its verdict", n)
 	}
