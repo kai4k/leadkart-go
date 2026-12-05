@@ -210,6 +210,17 @@ type Execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+// BackendPID answers the Postgres backend pid of the connection tx runs on: the holder a lock
+// test names to pgtest.RequireQueued.
+func BackendPID(t testing.TB, ctx context.Context, tx *sql.Tx) uint32 {
+	t.Helper()
+	var pid int64
+	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatalf("seedtest.BackendPID: %v", err)
+	}
+	return uint32(pid) //nolint:gosec // a backend pid is a small positive integer
+}
+
 // SuspendPerson sets the person's global suspension (persons are never deleted, ADR 0071); the
 // person's memberships and roles are untouched. Used to prove bootstrap never adopts a
 // SuperAdmin who cannot sign in.
@@ -229,6 +240,10 @@ func DeactivatePerson(t testing.TB, ctx context.Context, db Execer, personID str
 		t.Fatalf("seedtest.DeactivatePerson(%s): %v", personID, err)
 	}
 }
+
+// PlatformTenantInsertLike is the LIKE pattern of bootstrap's platform-tenant insert, the
+// statement that waits behind another first run's uncommitted row (pgtest.RequireQueued).
+const PlatformTenantInsertLike = "%INSERT INTO identity.tenants%"
 
 // InsertPlatformTenant inserts the platform tenant row on db (a transaction the test holds open
 // to stand for another bootstrap's first run), with the columns bootstrap writes.

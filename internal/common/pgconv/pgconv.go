@@ -102,6 +102,12 @@ func PgDate(t time.Time) pgtype.Date {
 	return pgtype.Date{Time: t.UTC(), Valid: true}
 }
 
+// PgDateBeforeAll is the date -infinity, before every date: the low sentinel an ascending
+// (date, id) keyset binds on its first page, so the keyset stays a plain row comparison.
+func PgDateBeforeAll() pgtype.Date {
+	return pgtype.Date{InfinityModifier: pgtype.NegativeInfinity, Valid: true}
+}
+
 // UUIDFromPg unwraps a pgtype.UUID; NULL returns uuid.Nil. Callers needing
 // to distinguish NULL from the zero UUID test p.Valid before calling.
 func UUIDFromPg(p pgtype.UUID) uuid.UUID {

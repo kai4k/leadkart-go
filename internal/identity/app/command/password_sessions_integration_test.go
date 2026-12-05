@@ -16,6 +16,7 @@
 package command_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -256,26 +258,39 @@ func TestFamilyUpdate_RotationAndRevocationSerialiseOnTheFamilyRow(t *testing.T)
 	// A failed assertion must not leave the rotation parked on the channel: the pool
 	// would wait for its transaction forever and the run would hang instead of fail.
 	t.Cleanup(free)
+	// The rotation joins a transaction the test can name (its backend pid), so the lock proof below is
+	// about this holder and no other test's family write.
+	holder := make(chan uint32, 1)
 	rotated := make(chan error, 1)
 	go func() {
-		rotated <- r.families.UpdateByID(t.Context(), fam.ID(), func(f *refreshtoken.Family) (bool, error) {
-			close(loaded)
-			<-release
-			return true, f.Rotate(presented, next.Hash, time.Hour, fam.CreatedAt().Add(time.Minute))
+		rotated <- pg.NewTransactor(r.app.pool).WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+			tx, _ := pg.TxFromContext(ctx)
+			holder <- tx.Conn().PgConn().PID()
+			return r.families.UpdateByID(ctx, fam.ID(), func(f *refreshtoken.Family) (bool, error) {
+				close(loaded)
+				select { // a test that dies before free() cancels ctx, which rolls the rotation back
+				case <-release:
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+				return true, f.Rotate(presented, next.Hash, time.Hour, fam.CreatedAt().Add(time.Minute))
+			})
 		})
 	}()
 	<-loaded
 
+	revocationRead := make(chan struct{})
 	revoked := make(chan error, 1)
 	go func() {
 		revoked <- r.families.UpdateByID(t.Context(), fam.ID(), func(f *refreshtoken.Family) (bool, error) {
+			close(revocationRead)
 			return true, f.Revoke("password_changed", time.Now().UTC())
 		})
 	}()
-	select {
-	case err := <-revoked:
-		t.Fatalf("the revocation finished while a rotation held the family open (err %v): no row lock", err)
-	case <-time.After(500 * time.Millisecond):
+	// Deterministic, no timing window: either the revocation reads the family while the rotation holds
+	// it (no row lock: fail at once) or Postgres shows its load queued on the rotation's lock.
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%GetRefreshTokenFamilyByIDForUpdate%", <-holder, revocationRead); err != nil {
+		t.Fatalf("the revocation must queue behind the rotation's row lock: %v", err)
 	}
 	free()
 	if err := <-rotated; err != nil {

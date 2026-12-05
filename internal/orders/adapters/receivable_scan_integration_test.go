@@ -123,12 +123,9 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`) // give the seeded pages back: the Home's plan gates share the table
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	// the seeded rows and pages go back: the Home's plan gates share the table
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -147,7 +144,7 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		name      string
 		hasCursor bool
 	}{{"first page", false}, {"next page", true}} {
-		args := st.Args(nil, map[string]any{
+		args := st.Args(t, nil, map[string]any{
 			"tenant_id": tid.String(), "due_to": "2026-12-31", "has_cursor": tc.hasCursor,
 			"cursor_due_on": "2026-06-01", "cursor_id": uuid.NewString(), "row_limit": 500,
 		})

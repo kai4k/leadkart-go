@@ -20,6 +20,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -269,7 +270,7 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	db := startTestDB(t, ctx)
+	db, dsn := startTestDBWithDSN(t, ctx)
 	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
@@ -284,12 +285,9 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 	defer func() { _ = revoke.Rollback() }()
 	seedtest.LockTenantAuthority(t, ctx, revoke, tenantID)
 
-	done := make(chan error, 1)
-	go func() { done <- runOnce(ctx, db, email, password, "Boot", "Strap", true) }()
-	select {
-	case err := <-done:
-		t.Fatalf("bootstrap finished (%v) while a revoke held the platform authority lock: it decided before the revoke, and could undo it", err)
-	case <-time.After(2 * time.Second):
+	done, proceeded := runOnceInBackground(ctx, db, email, password)
+	if err := pgtest.RequireQueued(ctx, dsn, "%pg_advisory_xact_lock%", seedtest.BackendPID(t, ctx, revoke), proceeded); err != nil {
+		t.Fatalf("bootstrap must queue behind the revoke's platform authority lock (it decided before the revoke, and could undo it): %v", err)
 	}
 
 	seedtest.DeactivateMembership(t, ctx, revoke, membershipID)
@@ -320,7 +318,7 @@ func TestSeedSuperAdmin_FirstRunOverlappingAnotherFirstRun(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	db := startTestDB(t, ctx)
+	db, dsn := startTestDBWithDSN(t, ctx)
 	other, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -329,12 +327,9 @@ func TestSeedSuperAdmin_FirstRunOverlappingAnotherFirstRun(t *testing.T) {
 	otherTenant := ids.NewV7().String()
 	seedtest.InsertPlatformTenant(t, ctx, other, otherTenant)
 
-	done := make(chan error, 1)
-	go func() { done <- runOnce(ctx, db, email, password, "Boot", "Strap", true) }()
-	select {
-	case err := <-done:
-		t.Fatalf("bootstrap finished (%v) while another first run held the platform tenant uncommitted", err)
-	case <-time.After(2 * time.Second):
+	done, proceeded := runOnceInBackground(ctx, db, email, password)
+	if err := pgtest.RequireQueued(ctx, dsn, seedtest.PlatformTenantInsertLike, seedtest.BackendPID(t, ctx, other), proceeded); err != nil {
+		t.Fatalf("bootstrap must wait for the other first run's uncommitted platform tenant: %v", err)
 	}
 	if err := other.Commit(); err != nil {
 		t.Fatal(err)
@@ -367,11 +362,28 @@ type gatedLock struct {
 	held    chan struct{}
 	release chan struct{}
 	once    sync.Once
+	pid     uint32 // the holder's backend, set before held closes
+}
+
+// runOnceInBackground starts a bootstrap run on its own goroutine. The answer arrives on done;
+// proceeded closes when the run ends, so a lock test's pgtest.RequireQueued can tell a run that
+// went through (the lock under test is missing) from one that queued.
+func runOnceInBackground(ctx context.Context, db *sql.DB, email, password string) (done <-chan error, proceeded <-chan struct{}) {
+	result := make(chan error, 1)
+	ended := make(chan struct{})
+	go func() {
+		result <- runOnce(ctx, db, email, password, "Boot", "Strap", true)
+		close(ended)
+	}()
+	return result, ended
 }
 
 func (g *gatedLock) LockTenantAuthority(ctx context.Context, tenantID tenant.ID) error {
 	if err := g.inner.LockTenantAuthority(ctx, tenantID); err != nil {
 		return err
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		g.pid = tx.Conn().PgConn().PID()
 	}
 	g.once.Do(func() { close(g.held) })
 	select {
@@ -442,12 +454,9 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 		t.Fatal("the revoke never took the platform authority lock")
 	}
 
-	done := make(chan error, 1)
-	go func() { done <- runOnce(ctx, db, email, password, "Boot", "Strap", true) }()
-	select {
-	case err := <-done:
-		t.Fatalf("bootstrap finished (%v) while the API's revoke held the platform authority lock", err)
-	case <-time.After(2 * time.Second):
+	done, proceeded := runOnceInBackground(ctx, db, email, password)
+	if err := pgtest.RequireQueued(ctx, dsn, "%pg_advisory_xact_lock%", lock.pid, proceeded); err != nil {
+		t.Fatalf("bootstrap must queue behind the API's revoke holding the platform authority lock: %v", err)
 	}
 
 	close(lock.release)

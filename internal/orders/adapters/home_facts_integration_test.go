@@ -236,6 +236,14 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	// the rows, their pages and their statistics go back: a deleted row's page is still priced by the next plan gate
+	seeded := pgtest.Rows{Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)", Args: []any{tid.String()}}
+	var giveBack []pgtest.Rows
+	for _, table := range []string{"orders.receivables", "orders.sales_ledger", "orders.payments", "orders.invoices", "orders.orders"} {
+		seeded.Table = table
+		giveBack = append(giveBack, seeded)
+	}
+	sharedPG.GiveBack(t, giveBack...)
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
@@ -289,13 +297,6 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `SET session_replication_role = replica`)
-		for _, table := range []string{"orders.receivables", "orders.sales_ledger", "orders.payments", "orders.invoices", "orders.orders"} {
-			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`, tid.String())
-		}
-	})
 	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables", "orders.sales_ledger"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
@@ -319,10 +320,14 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	pool := ordersPool(t)
 	tid := tenant.ID(uuid.NewString())
 	seedRealisticOrders(t, tid)
-	conn, err := pool.Acquire(t.Context())
-	require.NoError(t, err)
-	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid.String())
+	// every read below runs in a transaction of its own, under the company's tenant for that transaction only
+	begin := func() pgx.Tx {
+		dbtx, err := pool.Begin(t.Context())
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, t.Context(), dbtx, tid.String())
+		return dbtx
+	}
+	reads := begin()
 
 	// The orders run from 2026-01-01 at 40 minutes apart; the Home reads "this month" (September),
 	// the last week, the thirty days of credit terms and the invoice ageing from the newest of them.
@@ -332,14 +337,15 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	repLeads := make([]string, 0, 40)
 	for k := range 40 {
 		var id string
-		require.NoError(t, conn.QueryRow(t.Context(), `SELECT md5('gl' || $1::int)::uuid::text`, k).Scan(&id))
+		require.NoError(t, reads.QueryRow(t.Context(), `SELECT md5('gl' || $1::int)::uuid::text`, k).Scan(&id))
 		repLeads = append(repLeads, id)
 	}
 	var someOrders []string
-	rows, err := conn.Query(t.Context(), `SELECT id::text FROM orders.orders WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 8`, tid.String())
+	rows, err := reads.Query(t.Context(), `SELECT id::text FROM orders.orders WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 8`, tid.String())
 	require.NoError(t, err)
 	someOrders, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
+	require.NoError(t, reads.Rollback(t.Context()))
 	named := func(restricted bool) map[string]any {
 		leads := []string{}
 		if restricted {
@@ -407,13 +413,12 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	} {
 		st := pgtest.ShippedStatement(t, file.path, file.name)
 		for _, restricted := range []bool{false, true} {
-			args := st.Args(nil, named(restricted))
+			args := st.Args(t, nil, named(restricted))
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
 				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, args...) },
 				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, args...) },
 			} {
-				dbtx, err := conn.Begin(t.Context())
-				require.NoError(t, err)
+				dbtx := begin()
 				got, err := plan(dbtx)
 				require.NoError(t, dbtx.Rollback(t.Context()))
 				require.NoError(t, err)
@@ -425,13 +430,12 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	for name, variants := range gates {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for _, g := range variants {
-			args := st.Args(nil, named(g.restricted))
+			args := st.Args(t, nil, named(g.restricted))
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
 				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, args...) },
 				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, args...) },
 			} {
-				dbtx, err := conn.Begin(t.Context())
-				require.NoError(t, err)
+				dbtx := begin()
 				got, err := plan(dbtx)
 				require.NoError(t, dbtx.Rollback(t.Context()))
 				require.NoError(t, err)

@@ -70,6 +70,27 @@ func SetTenantOnTxExplicit(ctx context.Context, tx pgx.Tx, tenantID string) erro
 	return nil
 }
 
+// SetTenantAndCustomPlansOnTx is [SetTenantOnTxExplicit] plus plan_cache_mode =
+// force_custom_plan, both transaction-local and in one round trip (see
+// [Transactor.JoinTxPgxTenantCustomPlans] for why a list read plans custom).
+func SetTenantAndCustomPlansOnTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if tenantID == "" {
+		return errors.New("pg: explicit tenantID required (use SetPlatformOnTx for cross-tenant flows)")
+	}
+	if _, err := tx.Exec(ctx, `SELECT set_config($1, $2, true), set_config('plan_cache_mode', 'force_custom_plan', true)`, GUCTenantID, tenantID); err != nil {
+		return fmt.Errorf("pg: bind tenant_id GUC and custom plans: %w", err)
+	}
+	return nil
+}
+
+// SetCustomPlansOnTx sets plan_cache_mode = force_custom_plan for the rest of the transaction.
+func SetCustomPlansOnTx(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('plan_cache_mode', 'force_custom_plan', true)`); err != nil {
+		return fmt.Errorf("pg: bind custom plans: %w", err)
+	}
+	return nil
+}
+
 // SetPlatformOnTx flips the platform-operator GUC for the duration of the
 // transaction, bypassing RLS on every tenant-scoped table. Reserved for:
 //

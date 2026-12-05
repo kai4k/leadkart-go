@@ -178,14 +178,9 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM orders.customer_accounts WHERE tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
-		_, _ = owner.Exec(done, `ANALYZE orders.customer_accounts`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	seeded := "tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)"
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: seeded}, pgtest.Rows{Table: "orders.customer_accounts", Where: seeded})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -207,7 +202,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ca1')::uuid::text`).Scan(&tid))
 
 	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "ListCustomerAccountsPage")
-	args := st.Args(nil, map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": false, "lead_ids": []string{},
+	args := st.Args(t, nil, map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": false, "lead_ids": []string{},
 		"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
@@ -328,20 +323,16 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 }
 
 // The shipped exposure statement reads each part through its own index under a custom and a generic
-// plan, with realistic statistics (5 companies, 12,000 receivables and 8,000 orders over 4,000 customers each).
+// plan, with realistic statistics (5 companies, 12,000 receivables and 8,000 orders over 4,000 customers each,
+// and the orders' payments).
 func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.receivables WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM orders.orders WHERE tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)`)
-		// give the seeded pages back: the Home's own plan gates share these tables
-		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.receivables`)
-		_, _ = owner.Exec(done, `VACUUM FULL ANALYZE orders.orders`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	seeded := "tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)"
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.payments", Where: seeded}, pgtest.Rows{Table: "orders.receivables", Where: seeded},
+		pgtest.Rows{Table: "orders.orders", Where: seeded})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -358,15 +349,22 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		       1000, 0, 1000, now(), gen_random_uuid(), g, gen_random_uuid(), '29', '29', false
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
+	// every order that was not cancelled was paid in full, once: the unbilled part reads an order's
+	// payments, and the statistics of that table are this test's own (a payments table an earlier test
+	// emptied and vacuumed makes a scan of it the cheapest plan)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
+		SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, now(), now(), gen_random_uuid()
+		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g) AND o.state <> 'cancelled'`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.orders`)
-	require.NoError(t, err)
+	for _, table := range []string{"orders.receivables", "orders.orders", "orders.payments"} {
+		_, err = owner.Exec(ctx, "ANALYZE "+table)
+		require.NoError(t, err)
+	}
 	var tid, lead uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ce1')::uuid, md5('cl1')::uuid`).Scan(&tid, &lead))
 
 	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "CustomerExposure")
-	args := st.Args(nil, map[string]any{"tenant_id": tid.String(), "customer_lead_id": lead.String(), "overdue_before": "2027-01-01"})
+	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "customer_lead_id": lead.String(), "overdue_before": "2027-01-01"})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },

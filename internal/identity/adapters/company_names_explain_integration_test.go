@@ -27,12 +27,8 @@ func TestListTenantNamesByIDs_IsAPrimaryKeyProbe(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenants WHERE slug LIKE 'tn-%'`)
-		_, _ = owner.Exec(done, `ANALYZE identity.tenants`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.tenants", Where: `slug LIKE 'tn-%'`})
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenants (id, slug, legal_name, display_name, status, created_at)
 		SELECT gen_random_uuid(), 'tn-' || md5(g::text), 'Legal ' || md5((g * 7)::text), 'Display ' || md5((g * 13)::text),
 		       'active', now() - (g || ' minutes')::interval
@@ -42,7 +38,7 @@ func TestListTenantNamesByIDs_IsAPrimaryKeyProbe(t *testing.T) {
 	require.NoError(t, err)
 
 	st := pgtest.ShippedStatement(t, "sql/tenants.sql", "ListTenantNamesByIDs")
-	args := st.Args(nil, map[string]any{"tenant_ids": []string{ids.NewV7().String(), ids.NewV7().String()}})
+	args := st.Args(t, nil, map[string]any{"tenant_ids": []string{ids.NewV7().String(), ids.NewV7().String()}})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

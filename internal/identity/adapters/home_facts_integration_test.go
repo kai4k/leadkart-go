@@ -98,18 +98,11 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		if err := pgtest.Purge(done, owner,
-			`DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('hm' || c.k || '-' || g)::uuid FROM
-			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`,
-			`DELETE FROM identity.persons WHERE email LIKE 'hp%@home.test'`); err != nil {
-			t.Error(err)
-		}
-		if err := pgtest.Settle(done, owner, "identity.persons", "identity.tenant_memberships"); err != nil {
-			t.Error(err)
-		}
-	})
+	// the rows, their pages, their B-tree heights and their statistics go back with the test
+	sharedPG.GiveBack(t,
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id::text IN (SELECT md5('hm' || c.k || '-' || g) FROM
+			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`},
+		pgtest.Rows{Table: "identity.persons", Where: "email LIKE 'hp%@home.test'"})
 	for _, table := range []string{"identity.persons", "identity.tenant_memberships"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
@@ -125,41 +118,41 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
 // realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
-// is set, and a sequential scan fails. The names are primary-key probes of the asked members and
-// their persons (uq_memberships_id_tenant, persons_pkey); the active count reads the company's
-// own members through idx_memberships_tenant (bounded by the company, never another company's)
-// and leaves the leavers out.
+// is set, and a sequential scan fails. The names are key probes of the asked members (every read of
+// the memberships is a probe of a unique key on the membership id, whichever one: APR-M7) and
+// primary-key probes of their persons (persons_pkey); the active count reads the company's own
+// members through idx_memberships_tenant (bounded by the company, never another company's) and
+// leaves the leavers out.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := repoFixture(t)
 	tid := ids.NewV7().String()
 	members := seedRealisticPeople(t, tid)
-	conn, err := pool.Acquire(t.Context())
-	require.NoError(t, err)
-	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
+	memberKeys := pgtest.UniqueKeysWith(t, pool, "identity.tenant_memberships", "id")
 
 	named := map[string]any{"tenant_id": tid, "ids": members}
-	for name, indexes := range map[string][]string{
-		// the membership probe is served by either unique index on its id: a tie in cost
-		"HomeMemberNames":   {"uq_memberships_id_tenant|tenant_memberships_pkey", "persons_pkey"},
-		"HomeActiveMembers": {"idx_memberships_tenant"},
+	for name, want := range map[string]struct {
+		indexes      []string
+		memberProbes bool
+	}{
+		"HomeMemberNames":   {indexes: []string{"persons_pkey"}, memberProbes: true},
+		"HomeActiveMembers": {indexes: []string{"idx_memberships_tenant"}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(nil, named)...) },
-			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(nil, named)...) },
+			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },
+			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...) },
 		} {
-			tx, berr := conn.Begin(t.Context())
+			tx, berr := pool.Begin(t.Context())
 			require.NoError(t, berr)
+			rlstest.SetSessionTenant(t, t.Context(), tx, tid)
 			got, perr := plan(tx)
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)
-			for _, index := range indexes {
-				usesOne := false
-				for _, alt := range strings.Split(index, "|") {
-					usesOne = usesOne || strings.Contains(got, `"Index Name": "`+alt+`"`)
-				}
-				require.True(t, usesOne, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+			for _, index := range want.indexes {
+				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+			}
+			if want.memberProbes {
+				memberKeys.RequireProbes(t, got, name+" ("+mode+")")
 			}
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}

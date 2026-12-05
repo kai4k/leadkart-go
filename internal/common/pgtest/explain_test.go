@@ -1,0 +1,204 @@
+//go:build integration
+
+// arch-test:no-synctest — pure unit tests of the plan-gate helpers; no goroutines, no time, no DB.
+// arch-test:no-timeout-needed — no I/O: the helpers run on fakes and literal EXPLAIN JSON.
+// arch-test:raw-sql-justified — unit tests of the SQL-text helpers: the statements are the input under
+// test, numbered or recorded by a fake, never run.
+
+package pgtest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// failures records what a helper reports instead of failing the test that runs it.
+type failures struct {
+	testing.TB
+	got []string
+}
+
+func (f *failures) Helper()                        {}
+func (f *failures) Errorf(format string, a ...any) { f.got = append(f.got, fmt.Sprintf(format, a...)) }
+func (f *failures) Fatalf(format string, a ...any) { f.Errorf(format, a...) }
+
+func TestStatementArgs_FailsWhenANotNullArgIsLeftOut(t *testing.T) {
+	st := numberPlaceholders(`SELECT id FROM t WHERE tenant_id = $1 AND without_lead = sqlc.arg('without_lead')
+		AND (sqlc.narg('cursor')::uuid IS NULL OR id > sqlc.narg('cursor')) LIMIT sqlc.arg('page_size')`)
+	f := &failures{TB: t}
+	st.Args(f, []any{"t1"}, map[string]any{"page_size": 51})
+	if len(f.got) != 1 || !strings.Contains(f.got[0], "without_lead") || strings.Contains(f.got[0], "cursor") {
+		t.Fatalf("Args without a sqlc.arg reported %q, want one failure naming without_lead only", f.got)
+	}
+}
+
+func TestStatementArgs_LeavesALeftOutNargNull(t *testing.T) {
+	st := numberPlaceholders(`SELECT id FROM t WHERE tenant_id = $1 AND (sqlc.narg('cursor')::uuid IS NULL OR id > sqlc.narg('cursor'))
+		LIMIT sqlc.arg('page_size')`)
+	f := &failures{TB: t}
+	got := st.Args(f, []any{"t1"}, map[string]any{"page_size": 51})
+	if len(f.got) != 0 {
+		t.Fatalf("Args reported %q for a left-out sqlc.narg", f.got)
+	}
+	if want := []any{"t1", nil, 51}; !slices.Equal(got, want) {
+		t.Fatalf("Args = %v, want %v", got, want)
+	}
+}
+
+// sqlc accepts a macro's name bare as well as quoted; both spellings of one name are one placeholder
+func TestShippedStatement_NumbersBareAndQuotedMacros(t *testing.T) {
+	st := numberPlaceholders(`SELECT id FROM t WHERE tenant_id = sqlc.arg(tenant_id)::uuid
+		AND (sqlc.narg('actor')::uuid IS NULL OR m.tenant_id = sqlc.arg('tenant_id')::uuid) LIMIT sqlc.arg(page_size)`)
+	if want := `SELECT id FROM t WHERE tenant_id = $1::uuid
+		AND ($2::uuid IS NULL OR m.tenant_id = $1::uuid) LIMIT $3`; st.SQL != want {
+		t.Fatalf("numbered\n%s\nwant\n%s", st.SQL, want)
+	}
+	f := &failures{TB: t}
+	if got, want := st.Args(f, nil, map[string]any{"tenant_id": "t1", "page_size": 51}), []any{"t1", nil, 51}; !slices.Equal(got, want) || len(f.got) != 0 {
+		t.Fatalf("Args = %v (failures %q), want %v", got, f.got, want)
+	}
+}
+
+// a plan of two reads of the memberships table: the first through keyAt, the second through the primary key
+func membershipsPlan(nodeType, keyAt, cond string) string {
+	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [
+		{"Node Type": "` + nodeType + `", "Relation Name": "tenant_memberships", "Index Name": "` + keyAt + `", "Index Cond": "` + cond + `"},
+		{"Node Type": "Index Scan", "Relation Name": "tenant_memberships", "Index Name": "tenant_memberships_pkey", "Index Cond": "(id = m.reports_to)"}
+	]}}]`
+}
+
+var membershipKeys = UniqueKeys{Table: "identity.tenant_memberships", Column: "id", Indexes: map[string][]string{
+	"tenant_memberships_pkey":  {"id"},
+	"uq_memberships_id_tenant": {"id", "tenant_id"},
+	"uq_memberships_tenant_id": {"tenant_id", "id"},
+}}
+
+func TestRequireProbes_AcceptsAProbeOfAnyUniqueKeyThatFixesTheColumn(t *testing.T) {
+	for name, plan := range map[string]string{
+		"the primary key":                    membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = $2)"),
+		"a key leading with the column":      membershipsPlan("Index Scan", "uq_memberships_id_tenant", "(id = ANY ($1))"),
+		"a key whose prefix is fixed before": membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = $1) AND (id = $2))"),
+	} {
+		f := &failures{TB: t}
+		membershipKeys.RequireProbes(f, plan, name)
+		if len(f.got) != 0 {
+			t.Errorf("%s: RequireProbes reported %q", name, f.got)
+		}
+	}
+}
+
+func TestRequireProbes_RefusesAnythingButAUniqueKeyProbe(t *testing.T) {
+	for name, plan := range map[string]string{
+		"a sequential scan":              membershipsPlan("Seq Scan", "", ""),
+		"a bitmap scan":                  membershipsPlan("Bitmap Heap Scan", "", "(id = $2)"),
+		"an index that is not a key":     membershipsPlan("Index Scan", "idx_memberships_tenant", "(tenant_id = $1)"),
+		"a key probe that misses the id": membershipsPlan("Index Scan", "uq_memberships_id_tenant", "(tenant_id = $1)"),
+		"a key whose prefix is open":     membershipsPlan("Index Scan", "uq_memberships_tenant_id", "(id = $2)"),
+		"a column that only ends in id":  membershipsPlan("Index Scan", "tenant_memberships_pkey", "(tenant_id = $2)"),
+		"no read of the table":           `[{"Plan": {"Node Type": "Result"}}]`,
+	} {
+		f := &failures{TB: t}
+		membershipKeys.RequireProbes(f, plan, name)
+		if len(f.got) == 0 {
+			t.Errorf("%s: RequireProbes accepted\n%s", name, plan)
+		}
+	}
+}
+
+// a plan that reads the roles of the company by a plain index and then probes one role by a key
+func rolesPlan(keyNode string) string {
+	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [
+		{"Node Type": "Index Scan", "Relation Name": "roles", "Index Name": "idx_roles_tenant", "Index Cond": "(tenant_id = $1)"},
+		` + keyNode + `
+	]}}]`
+}
+
+var roleKeys = UniqueKeys{Table: "identity.roles", Column: "id", Indexes: map[string][]string{
+	"roles_pkey":         {"id"},
+	"uq_roles_tenant_id": {"tenant_id", "id"},
+}}
+
+func TestRequireKeyReadsToProbe_JudgesOnlyTheReadsThroughAKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keyNode string
+		ok      bool
+	}{
+		"a probe of the primary key":         {`{"Node Type": "Index Scan", "Relation Name": "roles", "Index Name": "roles_pkey", "Index Cond": "(id = ra.role_id)"}`, true},
+		"a probe of the wider key":           {`{"Node Type": "Index Scan", "Relation Name": "roles", "Index Name": "uq_roles_tenant_id", "Index Cond": "((tenant_id = $1) AND (id = ra.role_id))"}`, true},
+		"the wider key walked by its tenant": {`{"Node Type": "Index Scan", "Relation Name": "roles", "Index Name": "uq_roles_tenant_id", "Index Cond": "(tenant_id = $1)"}`, false},
+		"a key read as a bitmap":             {`{"Node Type": "Bitmap Index Scan", "Index Name": "roles_pkey", "Index Cond": "(id = ra.role_id)"}`, false},
+		"no read through a key":              {`{"Node Type": "Result"}`, false},
+	} {
+		f := &failures{TB: t}
+		roleKeys.RequireKeyReadsToProbe(f, rolesPlan(tc.keyNode), name)
+		if (len(f.got) == 0) != tc.ok {
+			t.Errorf("%s: RequireKeyReadsToProbe reported %q, want ok=%v", name, f.got, tc.ok)
+		}
+	}
+}
+
+// execs records the statements a give-back runs, failing the ones named in fail.
+type execs struct {
+	ran  []string
+	fail map[string]bool
+	none map[string]bool // statements that remove no row; every other DELETE removes one
+}
+
+func (e *execs) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	e.ran = append(e.ran, sql)
+	if e.fail[sql] {
+		return pgconn.CommandTag{}, errors.New("boom")
+	}
+	if strings.HasPrefix(sql, "DELETE") && !e.none[sql] {
+		return pgconn.NewCommandTag("DELETE 1"), nil
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+func TestGiveBack_DeletesInOrderThenVacuumsEachTableOnce(t *testing.T) {
+	e := &execs{}
+	errs := giveBack(t.Context(), e, []Rows{
+		{Table: "orders.payments", Where: "tenant_id = $1", Args: []any{"t1"}},
+		{Table: "orders.orders", Where: "tenant_id = $1", Args: []any{"t1"}},
+		{Table: "orders.payments", Where: "id IS NULL"},
+	})
+	want := []string{
+		"SET session_replication_role = replica",
+		"DELETE FROM orders.payments WHERE tenant_id = $1",
+		"DELETE FROM orders.orders WHERE tenant_id = $1",
+		"DELETE FROM orders.payments WHERE id IS NULL",
+		"VACUUM FULL ANALYZE orders.payments",
+		"VACUUM FULL ANALYZE orders.orders",
+	}
+	if len(errs) != 0 || !slices.Equal(e.ran, want) {
+		t.Fatalf("giveBack ran %q (errors %v), want %q", e.ran, errs, want)
+	}
+}
+
+func TestGiveBack_ReportsEveryFailureAndStillGivesTheRestBack(t *testing.T) {
+	e := &execs{fail: map[string]bool{"DELETE FROM orders.orders WHERE true": true}}
+	errs := giveBack(t.Context(), e, []Rows{{Table: "orders.orders", Where: "true"}, {Table: "orders.quotations", Where: "true"}})
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "DELETE FROM orders.orders") {
+		t.Fatalf("giveBack errors = %v, want the failed DELETE named", errs)
+	}
+	if !slices.Contains(e.ran, "VACUUM FULL ANALYZE orders.quotations") || !slices.Contains(e.ran, "VACUUM FULL ANALYZE orders.orders") {
+		t.Fatalf("giveBack stopped at the first failure: ran %q", e.ran)
+	}
+}
+
+// A give-back whose DELETE matched nothing is reported (re-review 5 M5): the test has just seeded
+// those rows, so a predicate that matches none (uuid text with dashes against an undashed md5)
+// would leave the bulk load for every later gate, unnoticed.
+func TestGiveBack_ReportsADeleteThatRemovedNothing(t *testing.T) {
+	e := &execs{none: map[string]bool{"DELETE FROM orders.orders WHERE true": true}}
+	errs := giveBack(t.Context(), e, []Rows{{Table: "orders.orders", Where: "true"}})
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "removed no row") {
+		t.Fatalf("giveBack errors = %v, want the empty DELETE named", errs)
+	}
+}

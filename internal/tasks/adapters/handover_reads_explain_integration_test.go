@@ -33,13 +33,11 @@ func seedHandoverTasks(t *testing.T, seed string) (company, batch, leaver uuid.U
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		for _, table := range []string{"tasks.work_item_assignment_history", "tasks.lead_owner", "tasks.work_items"} {
-			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, seed)
-		}
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	seeded := `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_item_assignment_history", Where: seeded, Args: []any{seed}},
+		pgtest.Rows{Table: "tasks.lead_owner", Where: seeded, Args: []any{seed}},
+		pgtest.Rows{Table: "tasks.work_items", Where: seeded, Args: []any{seed}})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'batch')::uuid, md5($1::text || 'leaver')::uuid`, seed).Scan(&company, &batch, &leaver))
@@ -105,7 +103,7 @@ func TestHandoverTaskReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 	}
 	for name, want := range cases {
 		st := pgtest.ShippedStatement(t, "sql/handover.sql", name)
-		args := st.Args(nil, named)
+		args := st.Args(t, nil, named)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

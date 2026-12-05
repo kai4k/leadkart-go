@@ -135,21 +135,35 @@ func ReplayCount(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handlerN
 // dead-lettered.
 func DeadLetterMessageIDs(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handlerName string) []string {
 	t.Helper()
-	rows, err := pool.Query(ctx, `SELECT DISTINCT message_id FROM common.dead_letter WHERE handler_name = $1 ORDER BY message_id`, handlerName)
+	return deadLetterColumn(ctx, t, pool, `SELECT DISTINCT message_id FROM common.dead_letter WHERE handler_name = $1 ORDER BY message_id`, handlerName)
+}
+
+// DeadLetterHandlersOf returns the handlers that dead-lettered the message with the given id (its
+// handler failed every attempt, or ran past its attempt timeout on each), in name order. A test that
+// waits for a message to be handled reads it to tell "handled and failed" from a wrong outcome.
+func DeadLetterHandlersOf(ctx context.Context, t *testing.T, pool *pgxpool.Pool, messageID string) []string {
+	t.Helper()
+	return deadLetterColumn(ctx, t, pool, `SELECT DISTINCT handler_name FROM common.dead_letter WHERE message_id = $1 ORDER BY handler_name`, messageID)
+}
+
+// deadLetterColumn runs a one-column, one-argument read of common.dead_letter.
+func deadLetterColumn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, q, arg string) []string {
+	t.Helper()
+	rows, err := pool.Query(ctx, q, arg)
 	if err != nil {
-		t.Fatalf("messagingtest: dead letter message ids: %v", err)
+		t.Fatalf("messagingtest: read dead letters: %v", err)
 	}
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			t.Fatalf("messagingtest: scan message id: %v", err)
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatalf("messagingtest: scan dead letter: %v", err)
 		}
-		out = append(out, id)
+		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
-		t.Fatalf("messagingtest: dead letter message ids: %v", err)
+		t.Fatalf("messagingtest: read dead letters: %v", err)
 	}
 	return out
 }

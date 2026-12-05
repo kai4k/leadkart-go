@@ -12,6 +12,7 @@ package adapters_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,22 +37,16 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		if err := pgtest.Purge(done, owner,
-			`DELETE FROM identity.membership_permission_overrides WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`,
-			`DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`,
-			`DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`,
-			`DELETE FROM identity.roles WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`); err != nil {
-			t.Error(err)
-		}
-		if err := pgtest.Settle(done, owner, "identity.roles", "identity.role_assignments", "identity.tenant_memberships", "identity.membership_permission_overrides"); err != nil {
-			t.Error(err)
-		}
-	})
+	// the rows, their pages, their B-tree heights and their statistics go back with the test
+	companies := "tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)"
+	sharedPG.GiveBack(t,
+		pgtest.Rows{Table: "identity.membership_permission_overrides", Where: companies},
+		pgtest.Rows{Table: "identity.role_assignments", Where: companies},
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: companies},
+		pgtest.Rows{Table: "identity.roles", Where: companies})
 	// role 0 approves discounts at the team-lead level, role 1 is an administrator (tenant.admin), the rest neither
 	_, err = owner.Exec(ctx, `INSERT INTO identity.roles (id, tenant_id, name, hierarchy_level, permissions, created_at)
 		SELECT md5('rkr' || t || '-' || r)::uuid, md5('rk' || t)::uuid, 'Role ' || r,
@@ -113,8 +108,10 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 	require.Equal(t, 10, held[member(60)], "an administrator holds it through tenant.admin, whatever the revoke of the permission itself")
 	require.Equal(t, 30, held[member(960)], "a plain role holder holds it")
 
+	memberKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "identity.tenant_memberships", "id")
+	roleKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "identity.roles", "id")
 	st := pgtest.ShippedStatement(t, "sql/permission_holders.sql", "ListActiveHoldersWithRank")
-	args := st.Args(nil, map[string]any{"tenant_id": tenantID, "permissions": []string{"orders.discounts.approve", "tenant.admin"}, "now": time.Now().UTC()})
+	args := st.Args(t, nil, map[string]any{"tenant_id": tenantID, "permissions": []string{"orders.discounts.approve", "tenant.admin"}, "now": time.Now().UTC()})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -126,24 +123,32 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
 		require.NotContains(t, out, "Seq Scan", "%s plan scans a whole table:\n%s", mode, out)
-		require.Equal(t, rankedHoldersIndexes, pgtest.IndexNamesTied(out, membershipProbeIndexes), "%s plan reads other indexes:\n%s", mode, out)
+		others := slices.DeleteFunc(pgtest.IndexNames(out), func(name string) bool {
+			_, member := memberKeys.Indexes[name]
+			_, role := roleKeys.Indexes[name]
+			return member || role
+		})
+		require.Equal(t, rankedHoldersIndexes, others, "%s plan reads other indexes:\n%s", mode, out)
+		memberKeys.RequireProbes(t, out, mode+" plan")
+		roleKeys.RequireKeyReadsToProbe(t, out, mode+" plan's rank")
 	}
 }
 
-// rankedHoldersIndexes are the indexes the ranked-holders read uses, exactly: the company's roles
-// (idx_roles_tenant), the holding roles' assignments inside the company (idx_role_assignments_role
-// and idx_role_assignments_tenant), the company's grants of the permissions (idx_perm_overrides_granted),
-// each revoke probe (membership_permission_overrides_pkey), each candidate's own row
-// (uq_memberships_id_tenant), and for the rank the holder's assignments (role_assignments_pkey) and
-// each of their roles (uq_roles_tenant_id).
-// membershipProbeIndexes are the two unique indexes that serve a membership's one-row probe by id
-// (the primary key and uq_memberships_id_tenant): equal in cost, so the planner's pick between
-// them is not asserted (re-review 5 M5); the group is reported as its first name.
-var membershipProbeIndexes = []string{"uq_memberships_id_tenant", "tenant_memberships_pkey"}
-
+// rankedHoldersIndexes are the indexes the ranked-holders read uses besides the unique-key probes,
+// exactly: the company's roles (idx_roles_tenant), the holding roles' assignments inside the company
+// (idx_role_assignments_role and idx_role_assignments_tenant), the company's grants of the permissions
+// (idx_perm_overrides_granted), each revoke probe (membership_permission_overrides_pkey), and for the
+// rank the holder's assignments (role_assignments_pkey).
+//
+// Two reads are unique-key probes, judged by property and never pinned by name (APR-M7): each
+// candidate's own row (every read of tenant_memberships, by its id) and, for the rank, each of the
+// holder's roles (by its id, with the tenant). tenant_memberships_pkey (id) and uq_memberships_id_tenant
+// (id, tenant_id) serve the first equally well, roles_pkey (id) and uq_roles_tenant_id (tenant_id, id)
+// the second; the planner breaks each tie on the height of the two B-trees, which the rows of other
+// tests decide.
 var rankedHoldersIndexes = []string{
 	"idx_perm_overrides_granted", "idx_role_assignments_role", "idx_role_assignments_tenant", "idx_roles_tenant",
-	"membership_permission_overrides_pkey", "role_assignments_pkey", "uq_memberships_id_tenant", "uq_roles_tenant_id",
+	"membership_permission_overrides_pkey", "role_assignments_pkey",
 }
 
 // C4-1: the holder count is one grouped read inside the company: it counts active members only, and
@@ -152,22 +157,14 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	// The rows land in the package's shared tables, whose statistics every later plan gate reads: they go
-	// away with the test.
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		if err := pgtest.Purge(done, owner,
-			`DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`,
-			`DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`); err != nil {
-			t.Error(err)
-		}
-		if err := pgtest.Settle(done, owner, "identity.role_assignments", "identity.tenant_memberships"); err != nil {
-			t.Error(err)
-		}
-	})
+	// The rows land in the package's shared tables, whose pages, B-tree heights and statistics every later
+	// plan gate reads: they go back with the test.
+	companies := "tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)"
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.role_assignments", Where: companies},
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: companies})
 	// 60 companies x 600 members, two roles each; every 7th member has left
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 		SELECT md5('hm' || g)::uuid, md5('hp' || g)::uuid, md5('ht' || (g % 60))::uuid,
@@ -191,7 +188,7 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 	require.Len(t, got, 2, "only this company's roles are counted")
 
 	st := pgtest.ShippedStatement(t, "sql/roles.sql", "CountActiveHoldersByRole")
-	args := st.Args(nil, map[string]any{"tenant_id": tenantID})
+	args := st.Args(t, nil, map[string]any{"tenant_id": tenantID})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -212,7 +209,7 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 515, one, "the one-role count agrees with the grouped one")
 	single := pgtest.ShippedStatement(t, "sql/roles.sql", "CountActiveHoldersOfRole")
-	singleArgs := single.Args(nil, map[string]any{"tenant_id": tenantID, "role_id": roleID})
+	singleArgs := single.Args(t, nil, map[string]any{"tenant_id": tenantID, "role_id": roleID})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return single.Plan(ctx, tx, singleArgs...) },
 		"generic": func(tx pgx.Tx) (string, error) { return single.GenericPlan(ctx, tx, singleArgs...) },

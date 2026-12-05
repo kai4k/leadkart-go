@@ -33,12 +33,8 @@ func TestTenantsPageRead_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) 
 	require.NoError(t, err)
 	// The rows land in the package's shared table, whose statistics every later gate reads: they go away
 	// with the test and the statistics are gathered again without them (RG2-M9).
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenants WHERE slug LIKE 'tn-%'`)
-		_, _ = owner.Exec(done, `ANALYZE identity.tenants`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.tenants", Where: `slug LIKE 'tn-%'`})
 	// most companies active; one in 200 suspended (the operator's "suspended" view), one in 50 pending
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenants (id, slug, legal_name, display_name, status, created_at)
 		SELECT gen_random_uuid(), 'tn-' || md5(g::text), 'Legal ' || md5((g * 7)::text), 'Display ' || md5((g * 13)::text),
@@ -60,7 +56,7 @@ func TestTenantsPageRead_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) 
 		"by status": {"suspended", "", "idx_tenants_status_created_keyset"},
 		"by name":   {"", "%a3f9c1%", "idx_tenants_search_trgm"},
 	} {
-		args := st.Args(nil, map[string]any{
+		args := st.Args(t, nil, map[string]any{
 			"exclude_slug": "platform", "status": tc.status, "pattern": tc.pattern,
 			"before_created_at": pagination.FirstPageSortValue().Add(0 * time.Second), "before_id": uuid.Max, "row_limit": 51,
 		})

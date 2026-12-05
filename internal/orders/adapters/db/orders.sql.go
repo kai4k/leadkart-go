@@ -368,6 +368,10 @@ type ListOrdersPageParams struct {
 // Filters are off at their neutral value: state ” = every state; a NULL
 // customer_lead_id / placed_from / placed_to = unbounded. created_at is the
 // order's placed instant: created_at >= placed_from AND created_at < placed_to.
+// The filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans):
+// a custom plan folds the neutral arms and reads the filter's own index (the whole company, a placed range:
+// idx_orders_orders_tenant_created; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
+// EXPLAIN-gated per filter shape.
 func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) ([]OrdersOrder, error) {
 	rows, err := q.db.Query(ctx, listOrdersPage,
 		arg.TenantID,

@@ -27,12 +27,8 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.write_offs WHERE tenant_id IN (SELECT md5('wo' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.write_offs`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.write_offs", Where: "tenant_id IN (SELECT md5('wo' || g)::uuid FROM generate_series(0, 4) g)"})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.write_offs (id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
@@ -47,7 +43,7 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('wo0')::uuid, md5('wor5')::uuid`).Scan(&tid, &oid))
 
 	st := pgtest.ShippedStatement(t, "sql/write_offs.sql", "ListWriteOffsByOrder")
-	args := st.Args(nil, map[string]any{
+	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tid.String(), "order_id": oid.String(),
 		"cursor_issued_at": time.Time{}, "cursor_id": uuid.Nil.String(), "limit": 26,
 	})
@@ -79,12 +75,8 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.approval_requests WHERE tenant_id IN (SELECT md5('ap' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.approval_requests`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.approval_requests", Where: "tenant_id IN (SELECT md5('ap' || g)::uuid FROM generate_series(0, 4) g)"})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, quotation_id, revision_number,
@@ -155,7 +147,7 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		}, false},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/approval_requests.sql", tc.query)
-		args := st.Args(nil, tc.args)
+		args := st.Args(t, nil, tc.args)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },

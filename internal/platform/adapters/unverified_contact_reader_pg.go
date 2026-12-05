@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -51,12 +52,25 @@ func (r *UnverifiedContactReader) ListUnverifiedContactsPage(
 	clamped := int32Clamp(pageSize)
 	var out []query.UnverifiedContactView
 	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListUnverifiedContactsPage(ctx, db.ListUnverifiedContactsPageParams{
-			StateFilter: state,
-			CursorAt:    cursorAt,
-			CursorID:    cursorID,
-			PageSize:    clamped,
-		})
+		var rows []db.PlatformUnverifiedContact
+		var qerr error
+		if state != "" {
+			// one state's queue has a statement of its own (see ListUnverifiedContactsPageInState): the
+			// cursor is required there, the first page binds the maximum sentinel
+			if !cursorAt.Valid {
+				cursorAt, cursorID = pgconv.PgTimestamp(pagination.FirstPageSortValue()), pgconv.PgUUID(uuid.Max)
+			}
+			rows, qerr = r.q.WithTx(tx).ListUnverifiedContactsPageInState(ctx, db.ListUnverifiedContactsPageInStateParams{
+				State: state, CursorAt: cursorAt, CursorID: cursorID, PageSize: clamped,
+			})
+		} else {
+			rows, qerr = r.q.WithTx(tx).ListUnverifiedContactsPage(ctx, db.ListUnverifiedContactsPageParams{
+				StateFilter: state,
+				CursorAt:    cursorAt,
+				CursorID:    cursorID,
+				PageSize:    clamped,
+			})
+		}
 		if qerr != nil {
 			return qerr
 		}

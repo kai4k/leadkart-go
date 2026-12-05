@@ -92,23 +92,14 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 		SELECT md5('ka' || g)::uuid, md5('kb' || g)::uuid, $1::uuid, 'active', now() - (g || ' minutes')::interval
 		FROM generate_series(1, 3000) g`, tn.ID().String())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		if err := pgtest.Purge(done, owner,
-			`DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`,
-			`DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`); err != nil {
-			t.Error(err)
-		}
-		if err := pgtest.Settle(done, owner, "identity.tenant_memberships"); err != nil {
-			t.Error(err)
-		}
-	})
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.tenant_memberships", Where: `tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`},
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`})
 	_, err = owner.Exec(ctx, `ANALYZE identity.tenant_memberships`)
 	require.NoError(t, err)
 
 	// EXPLAIN under RLS scope --------------------------------------------
 	st := pgtest.ShippedStatement(t, "sql/memberships.sql", "ListActiveMembershipsInTenantPage")
-	args := st.Args(nil, map[string]any{
+	args := st.Args(t, nil, map[string]any{
 		"tenant_id": uuid.MustParse(tn.ID().String()), "before_joined_at": time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
 		"before_id": uuid.Max, "limit": 51,
 	})

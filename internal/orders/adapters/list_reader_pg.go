@@ -43,6 +43,43 @@ func listLead(lead string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(id), nil
 }
 
+// listPageParams binds a list read: every filter field, the keyset cursor and the page size. The order
+// and quotation lists share it (their filters and their statements' parameters have the same fields;
+// the quotation reader converts both). Customer is not bound: the handler resolves the name to lead ids,
+// which reach the statement as RestrictToLeads + LeadIDs.
+func listPageParams(tenantID tenant.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) (db.ListOrdersPageParams, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return db.ListOrdersPageParams{}, fmt.Errorf("orders list: parse tenant id: %w", err)
+	}
+	curAt, curID, err := listCursor(cursor)
+	if err != nil {
+		return db.ListOrdersPageParams{}, err
+	}
+	lead, err := listLead(f.CustomerLeadID)
+	if err != nil {
+		return db.ListOrdersPageParams{}, err
+	}
+	// never nil: a nil array binds as NULL and `= ANY(NULL)` would match nothing by accident
+	leadIDs, err := pgconv.ParseUUIDs("orders list: scoped lead id", f.LeadIDs)
+	if err != nil {
+		return db.ListOrdersPageParams{}, err
+	}
+	return db.ListOrdersPageParams{
+		TenantID:        pgconv.PgUUID(tid),
+		State:           f.State,
+		CustomerLeadID:  lead,
+		RestrictLeads:   f.RestrictToLeads,
+		LeadIds:         leadIDs,
+		PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
+		PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
+		CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
+		CursorID:        pgconv.PgUUID(curID),
+		//nolint:gosec // limit is a clamped page size + 1 (at most 201)
+		RowLimit: int32(limit),
+	}, nil
+}
+
 // OrderReader is the pgx/sqlc-backed [query.OrderReader]. Tenant-scoped twice:
 // the statement filters tenant_id and the tx binds the tenant GUC so RLS holds.
 type OrderReader struct {
@@ -57,40 +94,16 @@ func NewOrderReader(pool *pgxpool.Pool, tx *pg.Transactor) *OrderReader {
 
 var _ query.OrderReader = (*OrderReader)(nil)
 
-// ListOrders satisfies [query.OrderReader].
+// ListOrders satisfies [query.OrderReader]. The statement carries its filters as catch-all arms, so
+// it plans custom ([pg.Transactor.JoinTxPgxTenantCustomPlans]).
 func (r *OrderReader) ListOrders(ctx context.Context, tenantID tenant.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) ([]query.OrderView, error) {
-	tid, err := uuid.Parse(tenantID.String())
-	if err != nil {
-		return nil, fmt.Errorf("orders list: parse tenant id: %w", err)
-	}
-	curAt, curID, err := listCursor(cursor)
-	if err != nil {
-		return nil, err
-	}
-	lead, err := listLead(f.CustomerLeadID)
-	if err != nil {
-		return nil, err
-	}
-	// never nil: a nil array binds as NULL and `= ANY(NULL)` would match nothing by accident
-	leadIDs, err := pgconv.ParseUUIDs("orders list: scoped lead id", f.LeadIDs)
+	params, err := listPageParams(tenantID, f, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.OrderView{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListOrdersPage(ctx, db.ListOrdersPageParams{
-			TenantID:        pgconv.PgUUID(tid),
-			State:           f.State,
-			CustomerLeadID:  lead,
-			RestrictLeads:   f.RestrictToLeads,
-			LeadIds:         leadIDs,
-			PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
-			PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
-			CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
-			CursorID:        pgconv.PgUUID(curID),
-			//nolint:gosec // limit is a clamped page size + 1 (at most 201)
-			RowLimit: int32(limit),
-		})
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListOrdersPage(ctx, params)
 		if qerr != nil {
 			return fmt.Errorf("orders list: query orders: %w", qerr)
 		}
@@ -122,39 +135,15 @@ func NewQuotationReader(pool *pgxpool.Pool, tx *pg.Transactor) *QuotationReader 
 
 var _ query.QuotationReader = (*QuotationReader)(nil)
 
-// ListQuotations satisfies [query.QuotationReader].
+// ListQuotations satisfies [query.QuotationReader]; it plans custom as [OrderReader.ListOrders] does.
 func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) ([]query.QuotationView, error) {
-	tid, err := uuid.Parse(tenantID.String())
-	if err != nil {
-		return nil, fmt.Errorf("orders list: parse tenant id: %w", err)
-	}
-	curAt, curID, err := listCursor(cursor)
-	if err != nil {
-		return nil, err
-	}
-	lead, err := listLead(f.CustomerLeadID)
-	if err != nil {
-		return nil, err
-	}
-	leadIDs, err := pgconv.ParseUUIDs("orders list: scoped lead id", f.LeadIDs)
+	params, err := listPageParams(tenantID, query.OrderListFilter(f), cursor, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.QuotationView{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListQuotationsPage(ctx, db.ListQuotationsPageParams{
-			TenantID:        pgconv.PgUUID(tid),
-			State:           f.State,
-			CustomerLeadID:  lead,
-			RestrictLeads:   f.RestrictToLeads,
-			LeadIds:         leadIDs,
-			PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
-			PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
-			CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
-			CursorID:        pgconv.PgUUID(curID),
-			//nolint:gosec // limit is a clamped page size + 1 (at most 201)
-			RowLimit: int32(limit),
-		})
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListQuotationsPage(ctx, db.ListQuotationsPageParams(params))
 		if qerr != nil {
 			return fmt.Errorf("orders list: query quotations: %w", qerr)
 		}

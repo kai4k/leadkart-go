@@ -95,6 +95,10 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 -- Filters are off at their neutral value: state '' = every state; a NULL
 -- customer_lead_id / placed_from / placed_to = unbounded. created_at is the
 -- order's placed instant: created_at >= placed_from AND created_at < placed_to.
+-- The filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans):
+-- a custom plan folds the neutral arms and reads the filter's own index (the whole company, a placed range:
+-- idx_orders_orders_tenant_created; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
+-- EXPLAIN-gated per filter shape.
 SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
        invoice_id, consignment_note_id,

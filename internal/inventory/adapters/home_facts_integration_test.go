@@ -61,12 +61,12 @@ func seedProductWithBatches(t *testing.T, tid tenant.ID, sku string, reorder, th
 		require.NoError(t, berr)
 		require.NoError(t, adapters.NewBatchRepository(p, tx).Add(ctx, b))
 		batchIDs = append(batchIDs, b.ID().String())
-		conn, aerr := p.Acquire(t.Context())
-		require.NoError(t, aerr)
-		rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid.String())
-		_, xerr := conn.Exec(t.Context(), `UPDATE inventory.batches SET quantity_on_hand = $2, quantity_quarantined = $3 WHERE id = $1`, b.ID().String(), s.onHand, s.quarantined)
-		conn.Release()
+		utx, berr := p.Begin(t.Context())
+		require.NoError(t, berr)
+		rlstest.SetSessionTenant(t, t.Context(), utx, tid.String())
+		_, xerr := utx.Exec(t.Context(), `UPDATE inventory.batches SET quantity_on_hand = $2, quantity_quarantined = $3 WHERE id = $1`, b.ID().String(), s.onHand, s.quarantined)
 		require.NoError(t, xerr)
+		require.NoError(t, utx.Commit(t.Context()))
 	}
 	return prod.ID(), batchIDs
 }
@@ -114,13 +114,11 @@ func TestHomeFacts_StockAlerts_CountPerKind_AndNameTheFirstFew(t *testing.T) {
 	require.Equal(t, map[string]string{pa.String(): "Product AZEE", pb.String(): "Product LOW"}, names)
 }
 
-// The statements as the application runs them, under RLS, custom and generic plans: the
-// stocked-batch expiry walk and the held walk read their own partial indexes.
 // seedRealisticStock fills a company's catalogue the way a real one looks: 300 products (one in ten
 // with a reorder level) with 20 batches each over three years of receipts, most of them sold out,
 // a few held, beside twenty other companies of 100 products, as the schema owner, and gathers the
 // planner statistics as the owner does (the application role does not own the tables, and
-// PostgreSQL then skips its ANALYZE with only a warning). The rows go away with the test. It
+// PostgreSQL then skips its ANALYZE with only a warning). The rows, their pages and their statistics go back with the test. It
 // returns five of the company's products, the names a Home row asks for.
 func seedRealisticStock(t *testing.T, tid string) []string {
 	t.Helper()
@@ -129,6 +127,9 @@ func seedRealisticStock(t *testing.T, tid string) []string {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	companies := `(SELECT $1::uuid AS id, 300 AS n UNION ALL SELECT md5('io' || k)::uuid, 100 FROM generate_series(1, 20) k)`
+	seeded := `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('io' || k)::uuid FROM generate_series(1, 20) k)`
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "inventory.batches", Where: seeded, Args: []any{tid}},
+		pgtest.Rows{Table: "inventory.products", Where: seeded, Args: []any{tid}})
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at)
@@ -150,16 +151,7 @@ func seedRealisticStock(t *testing.T, tid string) []string {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		for _, table := range []string{"inventory.batches", "inventory.products"} {
-			_, _ = owner.Exec(done, `DELETE FROM `+table+` WHERE tenant_id = $1::uuid OR tenant_id IN (SELECT md5('io' || k)::uuid FROM generate_series(1, 20) k)`, tid)
-		}
-	})
-	for _, table := range []string{"inventory.products", "inventory.batches"} {
-		_, err = owner.Exec(ctx, "ANALYZE "+table)
-		require.NoError(t, err)
-	}
+	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
 	rows, err := owner.Query(ctx, `SELECT md5('ip' || $1::uuid || g)::uuid::text FROM generate_series(1, 5) g`, tid)
 	require.NoError(t, err)
 	products, err := pgx.CollectRows(rows, pgx.RowTo[string])
@@ -176,10 +168,6 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := repoFixture(t)
 	tid := ids.NewV7().String()
 	products := seedRealisticStock(t, tid)
-	conn, err := pool.Acquire(t.Context())
-	require.NoError(t, err)
-	defer conn.Release()
-	rlstest.SetSessionTenantPersistent(t, t.Context(), conn.Conn(), tid)
 
 	named := map[string]any{
 		"tenant_id": tid, "today": time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC),
@@ -206,15 +194,16 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 		{name: "HomeStockLow", indexes: []string{"idx_products_tenant_reorder_enabled"}, condition: `(product_id = p.id)`},
 		{name: "HomeProductNames", oneOf: productKeys},
 	} {
-		// arch-test:serial — the cases share one seeded company and one connection.
+		// arch-test:serial — the cases share one seeded company.
 		t.Run(g.name, func(t *testing.T) {
 			st := pgtest.ShippedStatement(t, "sql/home_facts.sql", g.name)
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
-				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(nil, named)...) },
-				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(nil, named)...) },
+				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },
+				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...) },
 			} {
-				tx, berr := conn.Begin(t.Context())
+				tx, berr := pool.Begin(t.Context())
 				require.NoError(t, berr)
+				rlstest.SetSessionTenant(t, t.Context(), tx, tid)
 				got, perr := plan(tx)
 				require.NoError(t, tx.Rollback(t.Context()))
 				require.NoError(t, perr)

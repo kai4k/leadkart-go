@@ -9,6 +9,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -27,7 +28,9 @@ func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	// the rows, their pages and their statistics go back: the other plan gates of the package read the table
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_items", Where: "tenant_id IN (SELECT md5('wt' || g)::uuid FROM generate_series(0, 5) g)"})
 
 	// 6 companies x 10,000 tasks; 1 in 10 is open (the rest are finished), 3,000 leads
 	_, err = owner.Exec(ctx, `INSERT INTO tasks.work_items
@@ -45,20 +48,20 @@ func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T
 
 	for _, tc := range []struct {
 		name, statement string
-		args            func(st pgtest.Statement) []any
+		named           map[string]any
 		index           string
 	}{
-		{"a lead's tasks", "ListLeadWorkItemsPage", func(st pgtest.Statement) []any {
-			return st.Args([]any{tenantID}, map[string]any{"lead_id": leadID, "open_only": false, "page_size": 51})
-		}, "idx_tasks_work_items_tenant_lead"},
-		{"the open tasks of the company", "ListWorkItemsPage", func(st pgtest.Statement) []any {
-			return st.Args([]any{tenantID}, map[string]any{"open_only": true, "page_size": 51})
-		}, "idx_tasks_tenant_open_due_id"},
+		{"a lead's tasks", "ListLeadWorkItemsPage", map[string]any{"lead_id": leadID, "open_only": false, "page_size": 51},
+			"idx_tasks_work_items_tenant_lead"},
+		// without_lead is a NOT NULL argument the web list always sends as false (only the hand-over
+		// and the bulk reassign set it); planned as NULL it would be a "lead_id IS NULL" filter the web never asks for
+		{"the open tasks of the company", "ListWorkItemsPage", map[string]any{"open_only": true, "without_lead": false, "page_size": 51},
+			"idx_tasks_tenant_open_due_id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			st := pgtest.ShippedStatement(t, "sql/work_items.sql", tc.statement)
-			args := tc.args(st)
+			args := st.Args(t, []any{tenantID}, tc.named)
 			// the open filter keeps its partial index only when the planner KNOWS open_only is true
 			// (a custom plan); a generic plan falls back to the ordered tenant index, never a Seq Scan
 			modes := map[string]func(pgx.Tx) (string, error){

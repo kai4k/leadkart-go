@@ -181,6 +181,7 @@ type ListQuotationsPageRow struct {
 // 0038; same filter semantics as ListOrdersPage. The list shows only the CURRENT
 // revision, so only the last element of the revision history leaves the database
 // (a one-element array: the history of a long-negotiated quotation is never read here).
+// Planned custom like ListOrdersPage, through the idx_orders_quotations_* indexes of the same shapes.
 func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPageParams) ([]ListQuotationsPageRow, error) {
 	rows, err := q.db.Query(ctx, listQuotationsPage,
 		arg.TenantID,

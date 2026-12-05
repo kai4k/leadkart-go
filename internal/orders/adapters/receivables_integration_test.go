@@ -112,7 +112,7 @@ func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
 	tid := tenant.ID(uuid.NewString())
 	o := seedOrderAt(t, adapters.NewOrderRepository(pool, pg.NewTransactor(pool)), tid, uuid.NewString(), nowUTC())
 	lock := pgtest.ShippedStatement(t, "sql/receivables.sql", "LockOrderForReceivable")
-	args := lock.Args(nil, map[string]any{"tenant_id": tid.String(), "order_id": o.ID().String()})
+	args := lock.Args(t, nil, map[string]any{"tenant_id": tid.String(), "order_id": o.ID().String()})
 	begin := func() pgx.Tx {
 		tx, err := pool.Begin(ctx)
 		require.NoError(t, err)

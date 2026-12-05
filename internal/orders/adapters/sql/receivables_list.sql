@@ -5,8 +5,10 @@
 
 -- name: ListReceivablesPage :many
 -- Open receivables (outstanding > 0), oldest due date first. Keyset on (due_on, invoice_id)
--- through idx_orders_receivables_tenant_open_due. The lead scope is bound as a uuid array
--- (restrict_leads false = the whole company).
+-- through idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the
+-- nil uuid), so the keyset is always a row comparison the walk starts from. The lead scope is bound as a
+-- uuid array (restrict_leads false = the whole company). The filters are catch-all arms, so the reader
+-- plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans; EXPLAIN-gated per filter shape).
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
        billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
        last_reminded_at
@@ -17,8 +19,7 @@ AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.a
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
 AND    (sqlc.narg('due_from')::date IS NULL OR due_on >= sqlc.narg('due_from')::date)
 AND    (sqlc.narg('due_to')::date   IS NULL OR due_on <= sqlc.narg('due_to')::date)
-AND    (NOT sqlc.arg('has_cursor')::boolean
-        OR (due_on, invoice_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid))
+AND    (due_on, invoice_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
 ORDER  BY due_on, invoice_id
 LIMIT  sqlc.arg('row_limit');
 

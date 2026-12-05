@@ -249,6 +249,93 @@ func (q *Queries) ListUnverifiedContactsPage(ctx context.Context, arg ListUnveri
 	return items, nil
 }
 
+const listUnverifiedContactsPageInState = `-- name: ListUnverifiedContactsPageInState :many
+SELECT id, state, rejection_reason,
+       busy_callback_at, busy_callback_end_at, platform_lead_id,
+       contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
+       has_drug_licence, has_gst, gst_number, has_pan, pan_number,
+       business_type, medicine_system, product_ranges, dosage_forms,
+       order_value, buy_timeline,
+       created_at, created_by_membership_id,
+       verified_at, verified_by_membership_id,
+       rejected_at, rejected_by_membership_id
+FROM   platform.unverified_contacts
+WHERE  state = $1::text
+  AND  (created_at, id) < ($2::timestamptz, $3::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $4
+`
+
+type ListUnverifiedContactsPageInStateParams struct {
+	State    string
+	CursorAt pgtype.Timestamptz
+	CursorID pgtype.UUID
+	PageSize int32
+}
+
+// The queue of one state (the tele-verification desk's "new" queue), keyset on (created_at, id) DESC
+// through idx_uvc_state_created_keyset. A statement of its own: under a generic plan (pgx prepares,
+// and plancache may switch after five executions) ListUnverifiedContactsPage's `$1 = ” OR state = $1`
+// cannot reach the index, and every page scanned and sorted every contact ever received. The cursor is
+// required (the first page binds the maximum sentinel), so it bounds the walk instead of filtering it.
+// EXPLAIN-gated under a custom and a generic plan.
+func (q *Queries) ListUnverifiedContactsPageInState(ctx context.Context, arg ListUnverifiedContactsPageInStateParams) ([]PlatformUnverifiedContact, error) {
+	rows, err := q.db.Query(ctx, listUnverifiedContactsPageInState,
+		arg.State,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlatformUnverifiedContact
+	for rows.Next() {
+		var i PlatformUnverifiedContact
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.RejectionReason,
+			&i.BusyCallbackAt,
+			&i.BusyCallbackEndAt,
+			&i.PlatformLeadID,
+			&i.ContactName,
+			&i.MobileE164,
+			&i.Email,
+			&i.Pincode,
+			&i.City,
+			&i.District,
+			&i.StateGeo,
+			&i.Street,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstNumber,
+			&i.HasPan,
+			&i.PanNumber,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.VerifiedAt,
+			&i.VerifiedByMembershipID,
+			&i.RejectedAt,
+			&i.RejectedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateUnverifiedContact = `-- name: UpdateUnverifiedContact :exec
 UPDATE platform.unverified_contacts SET
     state                     = $2,

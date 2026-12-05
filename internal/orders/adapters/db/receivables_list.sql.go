@@ -192,10 +192,9 @@ AND    (NOT $2::boolean OR customer_lead_id = ANY($3::uuid[]))
 AND    ($4::uuid IS NULL OR customer_lead_id = $4::uuid)
 AND    ($5::date IS NULL OR due_on >= $5::date)
 AND    ($6::date   IS NULL OR due_on <= $6::date)
-AND    (NOT $7::boolean
-        OR (due_on, invoice_id) > ($8::date, $9::uuid))
+AND    (due_on, invoice_id) > ($7::date, $8::uuid)
 ORDER  BY due_on, invoice_id
-LIMIT  $10
+LIMIT  $9
 `
 
 type ListReceivablesPageParams struct {
@@ -205,7 +204,6 @@ type ListReceivablesPageParams struct {
 	CustomerLeadID pgtype.UUID
 	DueFrom        pgtype.Date
 	DueTo          pgtype.Date
-	HasCursor      bool
 	CursorDueOn    pgtype.Date
 	CursorID       pgtype.UUID
 	RowLimit       int32
@@ -233,8 +231,10 @@ type ListReceivablesPageRow struct {
 // due soon, due today, overdue) and the ageing bucket are derived in Go from due_on, so the
 // statement filters on a due-date RANGE the handler computed on the company's business day.
 // Open receivables (outstanding > 0), oldest due date first. Keyset on (due_on, invoice_id)
-// through idx_orders_receivables_tenant_open_due. The lead scope is bound as a uuid array
-// (restrict_leads false = the whole company).
+// through idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the
+// nil uuid), so the keyset is always a row comparison the walk starts from. The lead scope is bound as a
+// uuid array (restrict_leads false = the whole company). The filters are catch-all arms, so the reader
+// plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans; EXPLAIN-gated per filter shape).
 func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPageParams) ([]ListReceivablesPageRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesPage,
 		arg.TenantID,
@@ -243,7 +243,6 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 		arg.CustomerLeadID,
 		arg.DueFrom,
 		arg.DueTo,
-		arg.HasCursor,
 		arg.CursorDueOn,
 		arg.CursorID,
 		arg.RowLimit,

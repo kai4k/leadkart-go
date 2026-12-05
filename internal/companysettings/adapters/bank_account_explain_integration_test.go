@@ -30,12 +30,8 @@ func TestBankAccounts_List_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) 
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM companysettings.bank_accounts WHERE tenant_id IN (SELECT md5('ba' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE companysettings.bank_accounts`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "companysettings.bank_accounts", Where: `tenant_id IN (SELECT md5('ba' || g)::uuid FROM generate_series(0, 4) g)`})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO companysettings.bank_accounts (id, tenant_id, name, bank, branch, ifsc, account_number, active, created_at, updated_at, created_by_membership_id)
@@ -49,7 +45,7 @@ func TestBankAccounts_List_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) 
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ba1')::uuid`).Scan(&tid))
 
 	st := pgtest.ShippedStatement(t, "sql/bank_accounts.sql", "ListBankAccountsPage")
-	args := st.Args(nil, map[string]any{
+	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tid.String(), "has_cursor": true, "cursor_created_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
 		"cursor_id": uuid.NewString(), "row_limit": 51,
 	})

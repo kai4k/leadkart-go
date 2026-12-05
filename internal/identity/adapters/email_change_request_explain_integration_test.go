@@ -56,18 +56,10 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 		       now() - (g || ' seconds')::interval, now()
 		FROM generate_series(1, 300) g`, tid)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		if err := pgtest.Purge(done, owner, `DELETE FROM identity.email_change_requests WHERE id IN
-			(SELECT md5('ecd' || g)::uuid FROM generate_series(1, 6000) g UNION ALL SELECT md5('ecq' || g)::uuid FROM generate_series(1, 300) g)`); err != nil {
-			t.Error(err)
-		}
-		if err := pgtest.Settle(done, owner, "identity.email_change_requests"); err != nil {
-			t.Error(err)
-		}
-	})
-	_, err = owner.Exec(ctx, `ANALYZE identity.email_change_requests`)
-	require.NoError(t, err)
+	// the rows go back with the test: the shared table's pages and statistics are every later gate's
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.email_change_requests", Where: `id IN
+		(SELECT md5('ecd' || g)::uuid FROM generate_series(1, 6000) g UNION ALL SELECT md5('ecq' || g)::uuid FROM generate_series(1, 300) g)`})
+	sharedPG.Analyze(t, "identity.email_change_requests")
 
 	far := time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 	// The pending queues read a partial index over the pending rows only, a handful by nature: a
@@ -92,7 +84,7 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		st := pgtest.ShippedStatement(t, "sql/email_change_requests.sql", tc.name)
-		args := st.Args(nil, tc.args)
+		args := st.Args(t, nil, tc.args)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },

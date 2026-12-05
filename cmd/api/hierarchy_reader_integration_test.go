@@ -20,7 +20,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"slices"
 	"strings"
@@ -329,10 +328,10 @@ func TestHierarchyReader_AncestorsOverACycleExcludeTheMemberAndReport(t *testing
 
 // The plan gate of the upward walk (no N+1, no table scan): over a 5,000-member company with
 // statistics, both the custom and the generic plan read identity.tenant_memberships by unique-key
-// probes on the member id only: every scan of the table is an Index Scan whose condition fixes the
-// id, on a unique index that leads with id (read from the catalogue, not pinned by name: the start
-// row's tenant_id AND id may be served by either unique key, equally well, APR-M7), and the plan
-// has no Seq Scan and no Hash Join (no read of the company's members as a set).
+// probes on the member id only: every scan of the table is an Index Scan of a unique key whose
+// condition fixes the id and every key column before it (pgtest.UniqueKeys, read from the catalogue,
+// not pinned by name: the start row's tenant_id AND id may be served by either unique key, equally
+// well, APR-M7), and the plan has no Seq Scan and no Hash Join (no read of the company's members as a set).
 func TestHierarchyReader_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 	w := newHierarchyWorld(t)
 	root := w.seedBigTree(t, 5000)
@@ -341,22 +340,8 @@ func TestHierarchyReader_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 	if got, err := w.reader.Ancestors(t.Context(), tenancy.ID(w.owner.TenantID), deepest.ID); err != nil || len(got) != deepest.Depth {
 		t.Fatalf("Ancestors of a depth-%d leaf = %d nodes (%v), want %d", deepest.Depth, len(got), err, deepest.Depth)
 	}
-	// the unique indexes of identity.tenant_memberships whose first column is id
-	idKeys := map[string]bool{}
-	rows, err := w.f.Pool.Query(t.Context(), `
-		SELECT c.relname
-		FROM   pg_index i
-		JOIN   pg_class c ON c.oid = i.indexrelid
-		JOIN   pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
-		WHERE  i.indrelid = 'identity.tenant_memberships'::regclass AND i.indisunique AND a.attname = 'id'`)
-	require.NoError(t, err)
-	for rows.Next() {
-		var name string
-		require.NoError(t, rows.Scan(&name))
-		idKeys[name] = true
-	}
-	require.NoError(t, rows.Err())
-	require.NotEmpty(t, idKeys)
+	// the unique keys of identity.tenant_memberships that contain id, read from the catalogue
+	memberKeys := pgtest.UniqueKeysWith(t, w.f.Pool, "identity.tenant_memberships", "id")
 
 	st := pgtest.Statement{SQL: hierarchypg.AncestorsSQL}
 	args := []any{w.owner.TenantID, deepest.ID, int32(hierarchy.MaxReportingDepth)}
@@ -373,38 +358,7 @@ func TestHierarchyReader_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan of the ancestors walk scans the table:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Hash Join"`, "%s plan of the ancestors walk hashes a set of members:\n%s", mode, got)
-		var plans []struct {
-			Plan planNode `json:"Plan"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(got), &plans))
-		require.NotEmpty(t, plans)
-		scans := 0
-		plans[0].Plan.walk(func(n planNode) {
-			if n.Relation != "tenant_memberships" {
-				return
-			}
-			scans++
-			require.Equal(t, "Index Scan", n.NodeType, "%s plan reads tenant_memberships other than by an index probe:\n%s", mode, got)
-			require.True(t, idKeys[n.IndexName], "%s plan reads tenant_memberships through %q, not a unique key on id %v:\n%s", mode, n.IndexName, idKeys, got)
-			require.Regexp(t, `\bid = `, n.IndexCond, "%s plan's probe of tenant_memberships does not fix the id:\n%s", mode, got)
-		})
-		require.Positive(t, scans, "%s plan never reads tenant_memberships:\n%s", mode, got)
-	}
-}
-
-// planNode is the part of an EXPLAIN (FORMAT JSON) node the gate reads.
-type planNode struct {
-	NodeType  string     `json:"Node Type"`
-	Relation  string     `json:"Relation Name"`
-	IndexName string     `json:"Index Name"`
-	IndexCond string     `json:"Index Cond"`
-	Plans     []planNode `json:"Plans"`
-}
-
-func (n planNode) walk(visit func(planNode)) {
-	visit(n)
-	for _, c := range n.Plans {
-		c.walk(visit)
+		memberKeys.RequireProbes(t, got, mode+" plan of the ancestors walk")
 	}
 }
 
@@ -567,24 +521,21 @@ func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *test
 		t.Fatalf("first write: %v", err)
 	}
 	second := make(chan error, 1)
+	secondDone := make(chan struct{})
 	go func() {
+		defer close(secondDone)
 		_, err := tx2.Exec(t.Context(), set, b, a) // b -> a would close the cycle once tx1 commits
 		second <- err
 	}()
 	// Deterministic, no timing window: either the second write completes while the first is open (the
-	// trigger does not serialise: fail) or pg_stat_activity shows it queued on the authority lock.
-	blocked := make(chan error, 1)
-	go func() {
-		blocked <- pgtest.WaitUntilBlocked(t.Context(), dsn.(string), "UPDATE identity.tenant_memberships SET reports_to%")
-	}()
-	select {
-	case err := <-second:
-		t.Errorf("the second write ran while the first was open (err %v): the trigger does not serialise writers", err)
-		require.NoError(t, tx2.Rollback(t.Context()))
+	// trigger does not serialise: fail) or Postgres shows it queued on the first one's authority lock.
+	if err := pgtest.RequireQueued(t.Context(), dsn.(string), "UPDATE identity.tenant_memberships SET reports_to%",
+		tx1.Conn().PgConn().PID(), secondDone); err != nil {
+		t.Errorf("the second write must queue behind the first's authority lock (the trigger serialises writers): %v", err)
 		require.NoError(t, tx1.Rollback(t.Context()))
+		<-secondDone
+		require.NoError(t, tx2.Rollback(t.Context()))
 		return
-	case err := <-blocked:
-		require.NoError(t, err, "the second write never queued behind the first's authority lock")
 	}
 	if err := tx1.Commit(t.Context()); err != nil {
 		t.Fatalf("commit first: %v", err)

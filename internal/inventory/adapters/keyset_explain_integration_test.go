@@ -74,14 +74,14 @@ func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
 		}
 	}
 
-	// Platform-scope conn so EXPLAIN sees all rows; production RLS still
-	// picks the same index because product_id is the leading column.
-	dbtx, err := pool.Acquire(ctx)
+	// The company's tenant, set for this transaction only (a session-level setting would stay on the
+	// pooled connection); production RLS picks the same index because product_id is the leading column.
+	dbtx, err := pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("acquire: %v", err)
+		t.Fatalf("begin: %v", err)
 	}
-	defer dbtx.Release()
-	rlstest.SetSessionTenantPersistent(t, ctx, dbtx.Conn(), tid.String())
+	defer func() { _ = dbtx.Rollback(context.WithoutCancel(ctx)) }()
+	rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
 
 	const explainSQL = `
 		EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)

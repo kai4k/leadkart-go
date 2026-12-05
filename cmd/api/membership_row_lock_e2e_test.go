@@ -17,13 +17,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -33,36 +34,125 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-// staleProfileWindow is how long the slow profile transaction waits, holding
-// its loaded snapshot, for the competing command to finish. Without the row
-// lock the command finishes inside the window and the profile transaction then
-// writes its stale snapshot; with the row lock the command is blocked, the
-// window expires, the profile transaction commits first and the command then
-// applies to the committed state.
-const staleProfileWindow = 600 * time.Millisecond
-
 const staleProfileMessage = "profile edited under a stale load"
 
-// slowProfileUpdate runs a profile update through the membership repository
-// whose updateFn signals `loaded`, then waits (up to staleProfileWindow) for
-// `other` to close before mutating. It returns when the transaction committed.
-func slowProfileUpdate(t *testing.T, f e2eFixture, tenantID, membershipID string, loaded chan<- struct{}, other <-chan struct{}) {
+// The statements the competing commands queue on, as pg_stat_activity shows them
+// (the sqlc query name is part of the statement text).
+const (
+	membershipRowLoad = "%GetMembershipByIDForUpdate%"
+	personRowLoad     = "%GetPersonByIDForUpdate%"
+)
+
+// lockHolder is a transaction that holds a row lock under test while it keeps a
+// stale load, until the test releases it.
+type lockHolder struct {
+	pid     uint32 // the holder transaction's backend pid
+	release chan struct{}
+	done    chan struct{} // closed once the holder has committed (or failed) and returned
+}
+
+// holdRowLock runs run on its own goroutine. run calls hold(ctx) right after its
+// transaction (the one in ctx) took the row lock under test; hold reports that
+// transaction's pid and blocks until the test releases it. holdRowLock returns
+// once hold was reached.
+func holdRowLock(t *testing.T, what string, run func(hold func(ctx context.Context) error) error) lockHolder {
 	t.Helper()
-	repo := adapters.NewMembershipRepository(f.Pool, pg.NewTransactor(f.Pool))
-	err := repo.UpdateByID(t.Context(), tenant.ID(tenantID), membership.ID(membershipID), func(m *membership.Membership) (bool, error) {
-		close(loaded)
-		select {
-		case <-other:
-		case <-time.After(staleProfileWindow):
+	h := lockHolder{release: make(chan struct{}), done: make(chan struct{})}
+	pids := make(chan uint32, 1)
+	go func() {
+		defer close(h.done)
+		err := run(func(ctx context.Context) error {
+			tx, ok := pg.TxFromContext(ctx)
+			if !ok {
+				return errors.New("no transaction in the context: the holder's pid is unknown")
+			}
+			pids <- tx.Conn().PgConn().PID()
+			// A test that dies before it releases the holder cancels ctx (t.Context()), so the
+			// holder rolls back and gives its connection back instead of hanging the pool's cleanup.
+			select {
+			case <-h.release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		if err != nil && t.Context().Err() == nil { // an ended test already reported why
+			t.Errorf("%s: %v", what, err)
 		}
-		if err := m.UpdateProfile("Regional Head", "Sales", staleProfileMessage, time.Now()); err != nil {
-			return false, err
-		}
-		return true, nil
-	})
-	if err != nil {
-		t.Errorf("slow profile update: %v", err)
+	}()
+	select {
+	case h.pid = <-pids:
+	case <-h.done:
+		t.Fatalf("%s returned before it held the row lock", what)
 	}
+	return h
+}
+
+// requireQueued proves the competing request queued behind the holder on a
+// statement matching queryLike (instead of going through while the holder keeps
+// its stale load), then releases the holder and waits for both, whatever the
+// verdict, so nothing outlives the test.
+func (h lockHolder) requireQueued(t *testing.T, f e2eFixture, queryLike string, requestDone <-chan struct{}) {
+	t.Helper()
+	dsn, ok := ownerDSNs.Load(f.Pool)
+	err := errors.New("no owner DSN for this fixture")
+	if ok {
+		err = pgtest.RequireQueued(t.Context(), dsn.(string), queryLike, h.pid, requestDone)
+	}
+	close(h.release)
+	<-h.done
+	<-requestDone
+	if err != nil {
+		t.Fatalf("the competing request must queue behind the held row lock: %v", err)
+	}
+}
+
+// sendInBackground sends the request on its own goroutine (it waits behind a
+// held row lock while the test proves it queued). The answer is in *resp once
+// done closes.
+func (f e2eFixture) sendInBackground(t *testing.T, method, path, token string, body any) (resp *httpResp, done <-chan struct{}) {
+	t.Helper()
+	return f.sendInBackgroundWith(t, method, path, token, body, nil)
+}
+
+// sendInBackgroundWith is sendInBackground with request headers (an operator's scope).
+func (f e2eFixture) sendInBackgroundWith(t *testing.T, method, path, token string, body any, headers map[string]string) (resp *httpResp, done <-chan struct{}) {
+	t.Helper()
+	resp = new(httpResp)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		r, err := f.tryDo(t.Context(), method, path, token, body, headers)
+		if err != nil {
+			t.Errorf("%s %s: %v", method, path, err)
+			return
+		}
+		*resp = r
+	}()
+	return resp, finished
+}
+
+// slowProfileUpdate starts a profile update through the membership repository
+// that holds the member's row lock with its loaded snapshot until released, then
+// writes that (by then stale) snapshot and commits. Its transaction is the
+// ambient one, so the test knows its pid; the repository joins it.
+func slowProfileUpdate(t *testing.T, f e2eFixture, tenantID, membershipID string) lockHolder {
+	t.Helper()
+	tx := pg.NewTransactor(f.Pool)
+	repo := adapters.NewMembershipRepository(f.Pool, tx)
+	return holdRowLock(t, "slow profile update", func(hold func(context.Context) error) error {
+		return tx.WithinTenantTx(t.Context(), tenantID, func(ctx context.Context) error {
+			return repo.UpdateByID(ctx, tenant.ID(tenantID), membership.ID(membershipID), func(m *membership.Membership) (bool, error) {
+				if err := hold(ctx); err != nil {
+					return false, err
+				}
+				if err := m.UpdateProfile("Regional Head", "Sales", staleProfileMessage, time.Now()); err != nil {
+					return false, err
+				}
+				return true, nil
+			})
+		})
+	})
 }
 
 func TestE2E_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
@@ -72,14 +162,9 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
 	execRole := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
 	f.assignRole(t, owner.AccessToken, exec.membershipID, execRole)
 
-	loaded := make(chan struct{})
-	revoked := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() { slowProfileUpdate(t, f, owner.TenantID, exec.membershipID, loaded, revoked) })
-	<-loaded
-	r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+exec.membershipID+"/roles/"+execRole, owner.AccessToken, nil)
-	close(revoked)
-	wg.Wait()
+	profile := slowProfileUpdate(t, f, owner.TenantID, exec.membershipID)
+	r, revoked := f.sendInBackground(t, http.MethodDelete, "/api/v1/users/"+exec.membershipID+"/roles/"+execRole, owner.AccessToken, nil)
+	profile.requireQueued(t, f, membershipRowLoad, revoked)
 	if r.status != http.StatusOK {
 		t.Fatalf("revoke: %d %s", r.status, r.body)
 	}
@@ -98,15 +183,10 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
 	exec := f.createMember(t, owner, "exec")
 	f.assignRole(t, owner.AccessToken, exec.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 
-	loaded := make(chan struct{})
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() { slowProfileUpdate(t, f, owner.TenantID, exec.membershipID, loaded, done) })
-	<-loaded
-	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+exec.membershipID+"/deactivate", owner.AccessToken,
+	profile := slowProfileUpdate(t, f, owner.TenantID, exec.membershipID)
+	r, deactivated := f.sendInBackground(t, http.MethodPost, "/api/v1/users/"+exec.membershipID+"/deactivate", owner.AccessToken,
 		ports.DeactivateUserRequest{Reason: "row lock race"})
-	close(done)
-	wg.Wait()
+	profile.requireQueued(t, f, membershipRowLoad, deactivated)
 	if r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
@@ -132,25 +212,18 @@ func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testi
 		t.Fatalf("deactivate O1: %d %s", r.status, r.body)
 	}
 
-	loaded := make(chan struct{})
-	sequenceDone := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() { slowProfileUpdate(t, f, o2.TenantID, o1.membershipID, loaded, sequenceDone) })
-	<-loaded
-	// LeadKart staff reactivate O1 (an owner's reactivation is theirs, RR2-C1), then O1 (now
-	// active, signed in with the temporary password) deactivates O2.
-	reactivate := f.staffReactivation(t, o2.TenantID, o1.membershipID)
-	var deactivate httpResp
-	if reactivate.status == http.StatusCreated {
-		o1Tok := f.signInAfterReactivation(t, o1.personID, o1.email, decodeInto[ports.TemporaryPasswordResponse](t, reactivate.body).TemporaryPassword)
-		deactivate = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.MembershipID+"/deactivate", o1Tok,
-			ports.DeactivateUserRequest{Reason: "owner swap"})
-	}
-	close(sequenceDone)
-	wg.Wait()
+	profile := slowProfileUpdate(t, f, o2.TenantID, o1.membershipID)
+	// LeadKart staff reactivate O1 (an owner's reactivation is theirs, RR2-C1): the request
+	// queues behind the stale profile load, which commits first. Then O1 (now active, signed in
+	// with the temporary password) deactivates O2.
+	reactivate, reactivated := f.sendInBackgroundWith(t, http.MethodPost, "/api/v1/users/"+o1.membershipID+"/reactivate", f.staffOperator(t), nil, scopeHdr(o2.TenantID))
+	profile.requireQueued(t, f, membershipRowLoad, reactivated)
 	if reactivate.status != http.StatusCreated {
 		t.Fatalf("reactivate O1: %d %s", reactivate.status, reactivate.body)
 	}
+	o1Tok := f.signInAfterReactivation(t, o1.personID, o1.email, decodeInto[ports.TemporaryPasswordResponse](t, reactivate.body).TemporaryPassword)
+	deactivate := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.MembershipID+"/deactivate", o1Tok,
+		ports.DeactivateUserRequest{Reason: "owner swap"})
 	if deactivate.status != http.StatusOK {
 		t.Fatalf("O1 deactivates O2: %d %s", deactivate.status, deactivate.body)
 	}
@@ -193,30 +266,23 @@ func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T
 func TestE2E_PersonRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "personlock")
-	persons := adapters.NewPersonRepository(f.Pool, pg.NewTransactor(f.Pool))
+	tx := pg.NewTransactor(f.Pool)
+	persons := adapters.NewPersonRepository(f.Pool, tx)
 
-	loaded := make(chan struct{})
-	changed := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		err := persons.UpdateByID(t.Context(), person.ID(owner.PersonID), func(p *person.Person) (bool, error) {
-			close(loaded)
-			select {
-			case <-changed:
-			case <-time.After(staleProfileWindow):
-			}
-			return true, p.RotateSecurityStamp("role_revoked", time.Now())
+	rotation := holdRowLock(t, "slow stamp rotation", func(hold func(context.Context) error) error {
+		return tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+			return persons.UpdateByID(ctx, person.ID(owner.PersonID), func(p *person.Person) (bool, error) {
+				if err := hold(ctx); err != nil {
+					return false, err
+				}
+				return true, p.RotateSecurityStamp("role_revoked", time.Now())
+			})
 		})
-		if err != nil {
-			t.Errorf("slow stamp rotation: %v", err)
-		}
 	})
-	<-loaded
 	newPassword := owner.Password + "-v2"
-	r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", owner.AccessToken,
+	r, changed := f.sendInBackground(t, http.MethodPost, "/api/v1/auth/change-password", owner.AccessToken,
 		ports.ChangePasswordRequest{CurrentPassword: owner.Password, NewPassword: newPassword})
-	close(changed)
-	wg.Wait()
+	rotation.requireQueued(t, f, personRowLoad, changed)
 	if r.status != http.StatusNoContent {
 		t.Fatalf("change-password: %d %s", r.status, r.body)
 	}
@@ -245,16 +311,11 @@ func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChan
 	guard := command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), memberships, adapters.NewRoleRepository(f.Pool, tx),
 		adapters.NewPersonRepository(f.Pool, tx), time.Now)
 
-	inChange := make(chan struct{})
-	reactivated := make(chan struct{})
 	var activeDuringChange bool
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		err := guard.Run(t.Context(), person.ID(p.personID), func(_ context.Context) error {
-			close(inChange)
-			select {
-			case <-reactivated:
-			case <-time.After(staleProfileWindow):
+	change := holdRowLock(t, "guard.Run", func(hold func(context.Context) error) error {
+		return guard.Run(t.Context(), person.ID(p.personID), func(ctx context.Context) error {
+			if err := hold(ctx); err != nil {
+				return err
 			}
 			// Read what is COMMITTED right now, from outside the guard's transaction.
 			all, err := memberships.ListAllForPerson(t.Context(), person.ID(p.personID))
@@ -266,14 +327,10 @@ func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChan
 			}
 			return nil
 		})
-		if err != nil {
-			t.Errorf("guard.Run: %v", err)
-		}
 	})
-	<-inChange
-	r := f.staffReactivation(t, q.TenantID, p.membershipID) // an owner's reactivation is staff's (RR2-C1)
-	close(reactivated)
-	wg.Wait()
+	// an owner's reactivation is staff's (RR2-C1)
+	r, reactivated := f.sendInBackgroundWith(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", f.staffOperator(t), nil, scopeHdr(q.TenantID))
+	change.requireQueued(t, f, personRowLoad, reactivated)
 	if r.status != http.StatusCreated {
 		t.Fatalf("reactivate P: %d %s, want 201 (it may only wait for the guarded change, not fail)", r.status, r.body)
 	}

@@ -26,12 +26,8 @@ func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM orders.credit_notes WHERE tenant_id IN (SELECT md5('cn' || g)::uuid FROM generate_series(0, 4) g)`)
-		_, _ = owner.Exec(done, `ANALYZE orders.credit_notes`)
-		_ = owner.Close(done)
-	})
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.credit_notes", Where: "tenant_id IN (SELECT md5('cn' || g)::uuid FROM generate_series(0, 4) g)"})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.credit_notes (id, tenant_id, invoice_id, number_kind, number_financial_year, number_seq, number_display,
@@ -48,7 +44,7 @@ func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cn0')::uuid, md5('ci5')::uuid`).Scan(&tid, &inv))
 
 	st := pgtest.ShippedStatement(t, "sql/credit_notes.sql", "ListCreditNotesByInvoice")
-	args := st.Args(nil, map[string]any{"tenant_id": tid.String(), "invoice_id": inv.String()})
+	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "invoice_id": inv.String()})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
