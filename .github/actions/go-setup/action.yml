@@ -33,7 +33,7 @@ runs:
     # composite action under .github/actions/ cannot self-bootstrap —
     # GitHub needs the action.yml file on disk to load it, which only
     # happens after the workspace is checked out. So every job that
-    # uses this action must `actions/checkout@v6` BEFORE the
+    # uses this action must `actions/checkout@v7` BEFORE the
     # `uses: ./.github/actions/go-setup` step.
 
     # Pin Go from go.mod — single source of truth (2026 canon). cache:true
@@ -57,7 +57,7 @@ runs:
     # command shape per Brandur Leach + golangci-lint canon.
     - name: Install Task
       if: inputs.install-task == 'true'
-      uses: arduino/setup-task@v2
+      uses: arduino/setup-task@v3
       with:
         version: 3.x
         repo-token: ${{ github.token }}
