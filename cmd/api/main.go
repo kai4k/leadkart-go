@@ -781,18 +781,17 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	authorityLock := adapters.NewAuthorityLockPG()                                                         // ADR 0069: per-tenant lock for every authority-changing command
 	personChangeGuard := command.NewPersonChangeGuard(tx, authorityLock, memberships, roles, persons, now) // last-owner guard for person-level changes
 	permResolver := permissions.NewResolver(memberships, roles, time.Now)
-	// One deactivation handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
-	deactivateUser := command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, now).WithHandover(command.HandoverDeps{
-		Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
-		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
-		Team:     newProductionHierarchyReader(tx),
-	})
 	// Admin-managed sign-in (ADR 0078): the email-change request workflow; a leaver's pending
 	// request is cancelled in the deactivation's transaction.
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
 	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, families, emailChangeRequests, now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
-	deactivateUser = deactivateUser.WithEmailChangeRequests(emailChanges.Leavers)
+	// One deactivation handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
+	deactivateUser := command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now).WithHandover(command.HandoverDeps{
+		Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
+		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
+		Team:     newProductionHierarchyReader(tx),
+	})
 	retryHandover := command.NewRetryHandoverHandler(tx, authorityLock, memberships, roles, persons, memberHandovers, memberHandovers,
 		adapters.NewOutboxEnqueuer(), now, func() string { return ids.NewV7().String() })
 

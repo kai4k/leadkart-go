@@ -41,11 +41,16 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.membership_permission_overrides WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.roles WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`)
-		_, _ = owner.Exec(done, `ANALYZE identity.roles; ANALYZE identity.role_assignments; ANALYZE identity.tenant_memberships`)
+		if err := pgtest.Purge(done, owner,
+			`DELETE FROM identity.membership_permission_overrides WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`,
+			`DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`,
+			`DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`,
+			`DELETE FROM identity.roles WHERE tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)`); err != nil {
+			t.Error(err)
+		}
+		if err := pgtest.Settle(done, owner, "identity.roles", "identity.role_assignments", "identity.tenant_memberships", "identity.membership_permission_overrides"); err != nil {
+			t.Error(err)
+		}
 	})
 	// role 0 approves discounts at the team-lead level, role 1 is an administrator (tenant.admin), the rest neither
 	_, err = owner.Exec(ctx, `INSERT INTO identity.roles (id, tenant_id, name, hierarchy_level, permissions, created_at)
@@ -121,7 +126,7 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
 		require.NotContains(t, out, "Seq Scan", "%s plan scans a whole table:\n%s", mode, out)
-		require.Equal(t, rankedHoldersIndexes, pgtest.IndexNames(out), "%s plan reads other indexes:\n%s", mode, out)
+		require.Equal(t, rankedHoldersIndexes, pgtest.IndexNamesTied(out, membershipProbeIndexes), "%s plan reads other indexes:\n%s", mode, out)
 	}
 }
 
@@ -131,6 +136,11 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 // each revoke probe (membership_permission_overrides_pkey), each candidate's own row
 // (uq_memberships_id_tenant), and for the rank the holder's assignments (role_assignments_pkey) and
 // each of their roles (uq_roles_tenant_id).
+// membershipProbeIndexes are the two unique indexes that serve a membership's one-row probe by id
+// (the primary key and uq_memberships_id_tenant): equal in cost, so the planner's pick between
+// them is not asserted (re-review 5 M5); the group is reported as its first name.
+var membershipProbeIndexes = []string{"uq_memberships_id_tenant", "tenant_memberships_pkey"}
+
 var rankedHoldersIndexes = []string{
 	"idx_perm_overrides_granted", "idx_role_assignments_role", "idx_role_assignments_tenant", "idx_roles_tenant",
 	"membership_permission_overrides_pkey", "role_assignments_pkey", "uq_memberships_id_tenant", "uq_roles_tenant_id",
@@ -149,8 +159,14 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 	// away with the test.
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`)
+		if err := pgtest.Purge(done, owner,
+			`DELETE FROM identity.role_assignments WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`,
+			`DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)`); err != nil {
+			t.Error(err)
+		}
+		if err := pgtest.Settle(done, owner, "identity.role_assignments", "identity.tenant_memberships"); err != nil {
+			t.Error(err)
+		}
 	})
 	// 60 companies x 600 members, two roles each; every 7th member has left
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)

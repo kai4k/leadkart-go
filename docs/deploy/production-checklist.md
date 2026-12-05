@@ -96,8 +96,9 @@ their inbox, and the deciders of a request in theirs.
   writes nothing (re-review 2 RR2-I1). Update the variable when the SuperAdmin's email changes.
   Bootstrap adopts only a SuperAdmin who can sign in: an active person, not globally
   suspended, with an active platform membership and an active SuperAdmin role. Any other is
-  refused (bootstrap never restores access: reactivate the person, lift the suspension or
-  reactivate the membership or role through the API), and the address is compared
+  refused (bootstrap never restores access: lift the suspension or reactivate the membership
+  or role through the API; no API reactivates an inactive person, so for that case set
+  `LEADKART_SUPERADMIN__EMAIL` to a new address), and the address is compared
   as the API stores it, trimmed and in lower case (re-review 3 N2).
 
 ## Before the deploy

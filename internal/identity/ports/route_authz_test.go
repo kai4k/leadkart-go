@@ -253,7 +253,7 @@ func selfTargetApp(t *testing.T) app.Application {
 	}
 	now := func() time.Time { return bodyNow }
 	var a app.Application
-	a.Commands.DeactivateUser = command.NewDeactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
+	a.Commands.DeactivateUser = command.NewDeactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
 	a.Commands.ReactivateUser = command.NewReactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), everyAttempt{}, now)
 	a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), now)
 	a.Commands.RevokeUserRole = command.NewRevokeUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)

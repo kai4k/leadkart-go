@@ -105,10 +105,13 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 			`DELETE FROM identity.permission_requests WHERE id IN (SELECT md5('opc' || g)::uuid FROM generate_series(1, 3300) g)
 			   OR id IN (SELECT md5('opo' || g)::uuid FROM generate_series(1, 60000) g)`,
 			`DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)`,
-			`ANALYZE identity.permission_requests`, `ANALYZE identity.tenant_memberships`,
-			`ANALYZE identity.roles`, `ANALYZE identity.role_assignments`,
 		} {
-			_, _ = owner.Exec(done, sql)
+			if err := pgtest.Purge(done, owner, sql); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := pgtest.Settle(done, owner, "identity.permission_requests", "identity.tenant_memberships", "identity.roles", "identity.role_assignments"); err != nil {
+			t.Error(err)
 		}
 	})
 

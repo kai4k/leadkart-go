@@ -100,9 +100,12 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 	}
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('hm' || c.k || '-' || g)::uuid FROM
-			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE email LIKE 'hp%@home.test'`)
+		if err := pgtest.Purge(done, owner,
+			`DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('hm' || c.k || '-' || g)::uuid FROM
+			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`,
+			`DELETE FROM identity.persons WHERE email LIKE 'hp%@home.test'`); err != nil {
+			t.Error(err)
+		}
 		if err := pgtest.Settle(done, owner, "identity.persons", "identity.tenant_memberships"); err != nil {
 			t.Error(err)
 		}
@@ -137,7 +140,8 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 
 	named := map[string]any{"tenant_id": tid, "ids": members}
 	for name, indexes := range map[string][]string{
-		"HomeMemberNames":   {"uq_memberships_id_tenant", "persons_pkey"},
+		// the membership probe is served by either unique index on its id: a tie in cost
+		"HomeMemberNames":   {"uq_memberships_id_tenant|tenant_memberships_pkey", "persons_pkey"},
 		"HomeActiveMembers": {"idx_memberships_tenant"},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
@@ -151,7 +155,11 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)
 			for _, index := range indexes {
-				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", name, mode, index, got)
+				usesOne := false
+				for _, alt := range strings.Split(index, "|") {
+					usesOne = usesOne || strings.Contains(got, `"Index Name": "`+alt+`"`)
+				}
+				require.True(t, usesOne, "%s (%s) does not use %s:\n%s", name, mode, index, got)
 			}
 			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", name, mode, got)
 		}

@@ -220,22 +220,28 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 	// An existing row is read, never updated: a (no-op) update would hold the row's lock until
 	// the transaction ends, and a concurrent revoke, holding the authority lock this run waits
 	// for, needs that row (the memberships' foreign key): a deadlock (re-review 4 follow-through).
-	if err := tx.QueryRowContext(ctx, `
-		WITH ins AS (
-		    INSERT INTO identity.tenants (
-		        id, slug, legal_name, display_name, status,
-		        created_at, activated_at
-		    ) VALUES ($1, $2, $3, $4, 'active', $5, $5)
-		    ON CONFLICT (slug) DO NOTHING
-		    RETURNING id
-		)
-		SELECT id FROM ins
-		UNION ALL
-		SELECT id FROM identity.tenants WHERE slug = $2
-		LIMIT 1
-	`, tenantID, platformTenantSlug, platformLegalName, platformDispName, now).
-		Scan(&tenantID); err != nil {
-		return fmt.Errorf("upsert platform tenant: %w", err)
+	// Two statements, not one: when another first run has inserted the row and not yet committed,
+	// the insert waits for it and then does nothing, and a SELECT in the same statement would still
+	// read the snapshot taken before that commit and miss the row. The next statement takes a new
+	// snapshot (READ COMMITTED) and sees it (re-review 5 M3). No row even then means the other run
+	// rolled back: insert once more.
+	for attempt := 0; ; attempt++ {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO identity.tenants (
+			    id, slug, legal_name, display_name, status,
+			    created_at, activated_at
+			) VALUES ($1, $2, $3, $4, 'active', $5, $5)
+			ON CONFLICT (slug) DO NOTHING
+		`, tenantID, platformTenantSlug, platformLegalName, platformDispName, now); err != nil {
+			return fmt.Errorf("upsert platform tenant: %w", err)
+		}
+		err := tx.QueryRowContext(ctx, `SELECT id FROM identity.tenants WHERE slug = $1`, platformTenantSlug).Scan(&tenantID)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, sql.ErrNoRows) || attempt >= 1 {
+			return fmt.Errorf("upsert platform tenant: %w", err)
+		}
 	}
 
 	// 2. SuperAdmin Person.
@@ -347,7 +353,7 @@ func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address
 		case !isSuperAdmin:
 			return "", fmt.Errorf("%s names the platform SuperAdmin, deactivated (their platform membership or SuperAdmin role); bootstrap never restores access: reactivate them through the API or set it to a new address", envSuperAdminEmail)
 		case !active:
-			return "", fmt.Errorf("%s names the platform SuperAdmin, whose person is inactive (they cannot sign in); bootstrap never restores access: reactivate the person through the API or set it to a new address", envSuperAdminEmail)
+			return "", fmt.Errorf("%s names the platform SuperAdmin, whose person is inactive (they cannot sign in); bootstrap never restores access and no API reactivates a person: set it to a new address", envSuperAdminEmail)
 		case suspended:
 			return "", fmt.Errorf("%s names the platform SuperAdmin, globally suspended (they cannot sign in); bootstrap never restores access: lift the suspension through the API or set it to a new address", envSuperAdminEmail)
 		}

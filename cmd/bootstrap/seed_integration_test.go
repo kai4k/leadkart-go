@@ -309,6 +309,56 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 	}
 }
 
+// Two first runs on an empty database overlap (re-review 5 M3): the other run has inserted the
+// platform tenant and not yet committed. This run's insert waits for it, finds the row on
+// commit, and must then read it (a new statement, a new snapshot) and carry on with that
+// tenant's id: not fail with "no rows".
+func TestSeedSuperAdmin_FirstRunOverlappingAnotherFirstRun(t *testing.T) {
+	const (
+		email    = "platform-admin@bootstrap.test"
+		password = "BootstrapTestPassword!2026"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	other, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Rollback() }()
+	otherTenant := ids.NewV7().String()
+	seedtest.InsertPlatformTenant(t, ctx, other, otherTenant)
+
+	done := make(chan error, 1)
+	go func() { done <- runOnce(ctx, db, email, password, "Boot", "Strap", true) }()
+	select {
+	case err := <-done:
+		t.Fatalf("bootstrap finished (%v) while another first run held the platform tenant uncommitted", err)
+	case <-time.After(2 * time.Second):
+	}
+	if err := other.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("bootstrap after the other first run committed: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("bootstrap still waiting after the other first run committed")
+	}
+	if id, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform"); id != otherTenant {
+		t.Fatalf("platform tenant %s, want the other run's %s", id, otherTenant)
+	}
+	if n := seedtest.CountTenantsBySlug(t, ctx, db, "platform"); n != 1 {
+		t.Fatalf("%d platform tenants, want 1", n)
+	}
+	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
+	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, otherTenant); status != "active" {
+		t.Fatalf("SuperAdmin membership %q in the other run's tenant, want active", status)
+	}
+}
+
 // gatedLock is the API's real authority lock that, once it holds the lock, tells the test and
 // waits to be released: the command under test stays inside its transaction, lock held, until
 // the test lets it write and commit.

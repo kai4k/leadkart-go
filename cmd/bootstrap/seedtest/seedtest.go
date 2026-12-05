@@ -230,6 +230,16 @@ func DeactivatePerson(t testing.TB, ctx context.Context, db Execer, personID str
 	}
 }
 
+// InsertPlatformTenant inserts the platform tenant row on db (a transaction the test holds open
+// to stand for another bootstrap's first run), with the columns bootstrap writes.
+func InsertPlatformTenant(t testing.TB, ctx context.Context, db Execer, id string) {
+	t.Helper()
+	if _, err := db.ExecContext(ctx, `INSERT INTO identity.tenants (id, slug, legal_name, display_name, status, created_at, activated_at)
+		VALUES ($1, 'platform', 'LeadKart Platform', 'LeadKart', 'active', now(), now())`, id); err != nil {
+		t.Fatalf("seedtest.InsertPlatformTenant(%s): %v", id, err)
+	}
+}
+
 // LockTenantAuthority takes the tenant's authority advisory lock on tx, as every authority
 // command (revoke, deactivate, reactivate) does first: the statement is the one
 // cmd/bootstrap uses ([adapters.LockTenantAuthoritySQL]).

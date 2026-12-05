@@ -925,7 +925,7 @@ func TestDeactivateUser_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	deact := command.NewDeactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), awClock).WithEmailChangeRequests(wf.Leavers)
+	deact := command.NewDeactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Leavers, awClock)
 	if err := deact.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "left", Actor: adminActor}); err != nil {
 		t.Fatal(err)
 	}

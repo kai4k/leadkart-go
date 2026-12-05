@@ -60,7 +60,7 @@ type handoverWorld struct {
 func newHandoverWorld(t *testing.T) *handoverWorld {
 	t.Helper()
 	w := &handoverWorld{transferWorld: newTransferWorld(t, true), requests: permissionrequesttest.NewFakeRepository(), store: &recordingHandoverStore{}}
-	w.h = command.NewDeactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, awClock).WithHandover(command.HandoverDeps{
+	w.h = newDeactivateUser(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, awClock).WithHandover(command.HandoverDeps{
 		Requests: w.requests, Store: w.store, Transfer: w.transferWorld.h,
 		NewID: func() string { return "0190a000-0000-7000-8000-0000000000d1" },
 	})

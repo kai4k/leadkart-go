@@ -119,13 +119,18 @@ type DeactivateUserCommand struct {
 type DeactivateUserHandler struct {
 	w            authorityWriter
 	handover     *HandoverDeps
-	emailChanges *EmailChangeLeavers
+	emailChanges EmailChangeLeavers
 }
 
 // NewDeactivateUserHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
-func NewDeactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) DeactivateUserHandler {
-	return DeactivateUserHandler{w: newAuthorityWriter("NewDeactivateUserHandler", uow, lock, m, r, p, now)}
+// time source per the clock-injection refactor. Nil → time.Now. The leavers are required
+// (a deactivation that skipped them would leave the leaver's email-change request pending, for
+// staff to apply under a company they left): a zero value panics.
+func NewDeactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, leavers EmailChangeLeavers, now func() time.Time) DeactivateUserHandler {
+	if leavers.c.requests == nil {
+		panic("command: NewDeactivateUserHandler the email-change leavers required")
+	}
+	return DeactivateUserHandler{w: newAuthorityWriter("NewDeactivateUserHandler", uow, lock, m, r, p, now), emailChanges: leavers}
 }
 
 // mayDeactivate is the deactivation policy: rank over the member, and the last-owner guard (the owner
@@ -181,21 +186,11 @@ func (h DeactivateUserHandler) leaveCredentials(ctx context.Context, tenantID te
 	if err != nil {
 		return fmt.Errorf("deactivate_user: end the temporary password: %w", err)
 	}
-	if h.emailChanges == nil {
-		return nil
-	}
 	var by membership.ID
 	if actor.ActsAsMemberOf(tenantID) {
 		by = actor.MembershipID()
 	}
 	return h.emailChanges.CancelForLeaver(ctx, tenantID, personID, by, now)
-}
-
-// WithEmailChangeRequests returns the handler cancelling a leaver's pending email-change
-// request in the deactivation's transaction (ADR 0078). The composition root always wires it.
-func (h DeactivateUserHandler) WithEmailChangeRequests(r EmailChangeLeavers) DeactivateUserHandler {
-	h.emailChanges = &r
-	return h
 }
 
 // Handle decides [authority.Actor.MayDeactivate] under the tenant lock (the

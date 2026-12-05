@@ -235,7 +235,7 @@ func (w *authzWorld) handlersAt(now func() time.Time) handlers {
 		override: command.NewReplaceUserPermissionOverridesHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 		setMgr:   command.NewAssignUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
 		clearMgr: command.NewRemoveUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
-		deact:    command.NewDeactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, now),
+		deact:    newDeactivateUser(fakeUoW{}, l, w.members, w.roles, p, now),
 		react:    reactivateOnly{command.NewReactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), unlimitedAttempts{}, now)},
 	}
 }

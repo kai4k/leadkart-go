@@ -26,6 +26,7 @@ import (
 var requiredAtConstruction = map[string]string{
 	"AttemptLimiter":      "the attempt budget is required: a nil budget is an unlimited route",
 	"EmailChangeRerouter": "the rerouter is required: a role change without it leaves a stale pending email-change request",
+	"EmailChangeLeavers":  "the leavers are required: a deactivation without them leaves a leaver's email-change request pending",
 }
 
 func TestArch_CommandHandlersTakeTheirBudgetAndRerouterAtConstruction(t *testing.T) {

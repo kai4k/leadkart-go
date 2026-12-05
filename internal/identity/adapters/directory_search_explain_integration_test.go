@@ -38,8 +38,11 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 	// away with the test.
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)`)
+		if err := pgtest.Purge(done, owner,
+			`DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`,
+			`DELETE FROM identity.persons WHERE id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)`); err != nil {
+			t.Error(err)
+		}
 		if err := pgtest.Settle(done, owner, "identity.persons", "identity.tenant_memberships"); err != nil {
 			t.Error(err)
 		}
@@ -74,7 +77,11 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
-		require.NotContains(t, got, "Seq Scan", "%s plan scans a whole table:\n%s", mode, got)
+		// the tables this gate seeded; role_assignments (a sub-plan's probe) is empty here, and an
+		// empty table is rightly scanned
+		seq := pgtest.SeqScans(got)
+		require.NotContains(t, seq, "tenant_memberships", "%s plan scans the members table:\n%s", mode, got)
+		require.NotContains(t, seq, "persons", "%s plan scans the persons table:\n%s", mode, got)
 		require.Contains(t, got, "idx_memberships_tenant", "%s plan does not start from the company's own members:\n%s", mode, got)
 	}
 }

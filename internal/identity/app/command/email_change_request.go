@@ -354,6 +354,15 @@ func (h StaffDecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd De
 // EmailChangeLeavers cancels the pending request of a member being deactivated.
 type EmailChangeLeavers struct{ c emailChangeCore }
 
+// NewEmailChangeLeavers builds the leavers over the request store alone (the deactivation
+// handler needs no more); the workflow bundle's Leavers is the same type.
+func NewEmailChangeLeavers(requests emailchange.Repository) EmailChangeLeavers {
+	if requests == nil {
+		panic("command: NewEmailChangeLeavers requests required")
+	}
+	return EmailChangeLeavers{c: emailChangeCore{requests: requests}}
+}
+
 // CancelForLeaver cancels the leaver's pending request (requester_left), inside the
 // deactivation's transaction. by is the admin who deactivated them (zero: staff).
 func (h EmailChangeLeavers) CancelForLeaver(ctx context.Context, tenantID tenant.ID, personID person.ID, by membership.ID, now time.Time) error {

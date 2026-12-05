@@ -6,16 +6,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
+
+// newDeactivateUser builds the handler over a fake request store: a test about something else
+// than a leaver's email-change request has no use for the leavers, which the constructor requires.
+func newDeactivateUser(uow pg.UnitOfWork, lock command.AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) command.DeactivateUserHandler {
+	return command.NewDeactivateUserHandler(uow, lock, m, r, p, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
+}
+
+// The leavers are a required constructor argument (re-review 5 M2): a deactivation built
+// without them would leave the leaver's email-change request pending.
+func TestNewDeactivateUserHandler_PanicsWithoutLeavers(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("NewDeactivateUserHandler accepted a zero EmailChangeLeavers")
+		}
+	}()
+	_ = command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, command.EmailChangeLeavers{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
+}
 
 // newFakeMembershipRepo aliases the co-located membershiptest fake.
 func newFakeMembershipRepo() *membershiptest.FakeRepository {
@@ -84,7 +105,7 @@ func TestDeactivateUser_RequiresReason(t *testing.T) {
 	roles := roletest.NewFakeRepository()
 	m := newMembership(t)
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err - test fixture setup
-	h := command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
+	h := newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
 	err := h.Handle(t.Context(), command.DeactivateUserCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID: tenant.ID("33333333-3333-3333-3333-333333333333"), MembershipID: m.ID()})
 	if !errors.Is(err, membership.ErrInvalid) {
@@ -98,7 +119,7 @@ func TestDeactivateUser_Succeeds(t *testing.T) {
 	roles := roletest.NewFakeRepository()
 	m := newMembership(t)
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err - test fixture setup
-	h := command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
+	h := newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
 	if err := h.Handle(t.Context(), command.DeactivateUserCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID:     tenant.ID("33333333-3333-3333-3333-333333333333"),
 		MembershipID: m.ID(),
@@ -154,7 +175,7 @@ func TestNewHandlers_PanicOnNilRepo(t *testing.T) {
 			_ = command.NewUpdateUserProfileHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
 		{"DeactivateUser", func() {
-			_ = command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
+			_ = newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
 		{"ReactivateUser", func() {
 			_ = command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
@@ -194,11 +215,11 @@ func TestUserManagementHandlers_InputRejections(t *testing.T) {
 				t.Context(), command.UpdateUserProfileCommand{TenantID: someTID, MembershipID: zeroMID})
 		}},
 		{"DeactivateUser zero tenant", func() error {
-			return command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
+			return newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
 				t.Context(), command.DeactivateUserCommand{Actor: testAdminActor(t), TenantID: zeroTID, MembershipID: someMID, Reason: "x"})
 		}},
 		{"DeactivateUser zero membership", func() error {
-			return command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
+			return newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
 				t.Context(), command.DeactivateUserCommand{Actor: testAdminActor(t), TenantID: someTID, MembershipID: zeroMID, Reason: "x"})
 		}},
 		{"ReactivateUser zero tenant", func() error {
@@ -236,7 +257,7 @@ func TestDeactivateUser_AlreadyInactive_Idempotent(t *testing.T) {
 	_ = m.PullEvents()
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err
 
-	h := command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
+	h := newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
 	if err := h.Handle(t.Context(), command.DeactivateUserCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID:     tenant.ID("33333333-3333-3333-3333-333333333333"),
 		MembershipID: m.ID(),

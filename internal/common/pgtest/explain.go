@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -140,6 +141,83 @@ func IndexNames(plan string) []string {
 	return out
 }
 
+// Purge runs the DELETE statements of a gate's cleanup in order and fails on one that removed no
+// row: the seed has just put rows there, so a predicate that matches nothing (the HomeFacts
+// cleanup compared uuid text with dashes to undashed md5 text) leaves the bulk load behind for
+// every later gate, unnoticed (re-review 5 M5). Every statement runs; the first failure is
+// returned.
+func Purge(ctx context.Context, owner *pgx.Conn, statements ...string) error {
+	var first error
+	for _, stmt := range statements {
+		tag, err := owner.Exec(ctx, stmt)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = fmt.Errorf("pgtest.Purge: no row deleted by %.80q: the cleanup does not match what the seed wrote", strings.Join(strings.Fields(stmt), " "))
+		}
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// SeqScans returns the relations an EXPLAIN (FORMAT JSON) plan reads by sequential scan, sorted.
+// A gate about the tables it seeded asserts on those: a table it did not seed (an empty one that
+// a sub-plan probes) is rightly scanned, and its plan is not the gate's to pin.
+func SeqScans(plan string) []string {
+	var doc []struct {
+		Plan map[string]any `json:"Plan"`
+	}
+	out := []string{}
+	if err := json.Unmarshal([]byte(plan), &doc); err != nil {
+		return append(out, "unparseable plan: "+err.Error())
+	}
+	var walk func(node map[string]any)
+	walk = func(node map[string]any) {
+		if node["Node Type"] == "Seq Scan" {
+			rel, _ := node["Relation Name"].(string)
+			out = append(out, rel)
+		}
+		if kids, ok := node["Plans"].([]any); ok {
+			for _, k := range kids {
+				if m, ok := k.(map[string]any); ok {
+					walk(m)
+				}
+			}
+		}
+	}
+	for _, d := range doc {
+		walk(d.Plan)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// IndexNamesTied is [IndexNames] with every index of a tie group reported as the group's first
+// name. Two unique indexes that serve the same one-row probe (a table's primary key and a unique
+// index on the same leading column) cost the same, so which one the planner picks is not a
+// property of the statement: a gate names the pair, never one of them.
+func IndexNamesTied(plan string, groups ...[]string) []string {
+	canon := map[string]string{}
+	for _, g := range groups {
+		for _, name := range g {
+			canon[name] = g[0]
+		}
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, name := range IndexNames(plan) {
+		if c, ok := canon[name]; ok {
+			name = c
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Settle returns shared tables to a state a later plan gate can trust after a gate that
 // bulk-loaded them and deleted its rows: VACUUM (ANALYZE), one statement per table (VACUUM
 // cannot run in a transaction block). A DELETE alone leaves the dead rows in the heap and in
@@ -147,8 +225,13 @@ func IndexNames(plan string) []string {
 // in whatever order shuffle picks, plans for a table that is no longer there and flips between
 // equal-cost indexes (re-review 4 follow-through: TestPermissionHolders_RankedHoldersAreOneIndexedRead
 // failed after TestDirectorySearch_StaysInsideTheCompany and TestHomeFacts_Statements_UseTheirOwnIndex).
-// Call it last in the gate's cleanup, on the owner connection, with a context that outlives the test.
+// Call it last in the gate's cleanup, on the owner connection, with a context that outlives the
+// test; serial gates only (REINDEX takes an exclusive lock on the table's indexes, which a
+// parallel test would meet). It gives up after a minute: a transaction a failed gate leaked
+// holds a lock the REINDEX would otherwise wait on until the test binary's timeout.
 func Settle(ctx context.Context, owner *pgx.Conn, tables ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	for _, table := range tables {
 		if _, err := owner.Exec(ctx, "VACUUM (ANALYZE) "+table); err != nil {
 			return fmt.Errorf("pgtest.Settle %s: %w", table, err)

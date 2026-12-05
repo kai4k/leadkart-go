@@ -335,13 +335,14 @@ func refuseBreached(ctx context.Context, checker passwordpolicy.Checker, plainte
 	return nil
 }
 
-// spendAttempt takes one attempt of key's budget in l (nil = unlimited), or refuses
-// with [TooManyAttemptsError] carrying the wait. The one spend of every per-person or
-// per-session budget (change-password, refresh) and of every per-acting-person budget
-// (an admin's password reset or email change, an email-change request).
+// spendAttempt takes one attempt of key's budget in l, or refuses with [TooManyAttemptsError]
+// carrying the wait. A nil budget refuses too, with a plain wiring error (never unlimited,
+// re-review 5 M1): however a handler was built, a missing limiter closes its route. The one
+// spend of every per-person or per-session budget (change-password, refresh) and of every
+// per-acting-person budget (an admin's password reset or email change, an email-change request).
 func spendAttempt(l AttemptLimiter, key string) error {
 	if l == nil {
-		return nil
+		return errors.New("attempt budget not wired")
 	}
 	if ok, wait := l.Allow(key); !ok {
 		return &TooManyAttemptsError{RetryAfter: wait}

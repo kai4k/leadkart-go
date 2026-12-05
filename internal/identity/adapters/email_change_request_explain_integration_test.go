@@ -58,8 +58,10 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.email_change_requests WHERE id IN
-			(SELECT md5('ecd' || g)::uuid FROM generate_series(1, 6000) g UNION ALL SELECT md5('ecq' || g)::uuid FROM generate_series(1, 300) g)`)
+		if err := pgtest.Purge(done, owner, `DELETE FROM identity.email_change_requests WHERE id IN
+			(SELECT md5('ecd' || g)::uuid FROM generate_series(1, 6000) g UNION ALL SELECT md5('ecq' || g)::uuid FROM generate_series(1, 300) g)`); err != nil {
+			t.Error(err)
+		}
 		if err := pgtest.Settle(done, owner, "identity.email_change_requests"); err != nil {
 			t.Error(err)
 		}

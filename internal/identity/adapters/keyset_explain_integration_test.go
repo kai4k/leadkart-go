@@ -94,8 +94,11 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`)
+		if err := pgtest.Purge(done, owner,
+			`DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`,
+			`DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`); err != nil {
+			t.Error(err)
+		}
 		if err := pgtest.Settle(done, owner, "identity.tenant_memberships"); err != nil {
 			t.Error(err)
 		}
