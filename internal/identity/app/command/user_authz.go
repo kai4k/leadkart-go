@@ -43,27 +43,26 @@ type AssignUserRoleCommand struct {
 // AssignUserRoleHandler runs the assignment.
 type AssignUserRoleHandler struct {
 	w            authorityWriter
-	emailChanges *EmailChangeRerouter
+	emailChanges EmailChangeRerouter
 }
 
-// NewAssignUserRoleHandler wires the handler. `now` is the explicit
+// NewAssignUserRoleHandler wires the handler. rerouter moves the member's pending company
+// email-change request to staff in the assignment's transaction when the role makes them a
+// company owner or a super-admin member (ADR 0078, re-review 2 RR2-M5). It is required: without
+// it a member made an owner would keep a request their company can still decide, so a zero
+// rerouter panics ([NewEmailChangeRerouter] builds one). `now` is the explicit
 // time source per the clock-injection refactor. Nil → time.Now.
-func NewAssignUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) AssignUserRoleHandler {
-	return AssignUserRoleHandler{w: newAuthorityWriter("NewAssignUserRoleHandler", uow, lock, m, r, p, now)}
-}
-
-// WithEmailChangeRequests returns the handler moving the member's pending company email-change
-// request to staff in the assignment's transaction when the role makes them a company owner or a
-// super-admin member (ADR 0078, re-review 2 RR2-M5). The composition root always wires it.
-func (h AssignUserRoleHandler) WithEmailChangeRequests(r EmailChangeRerouter) AssignUserRoleHandler {
-	h.emailChanges = &r
-	return h
+func NewAssignUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, rerouter EmailChangeRerouter, now func() time.Time) AssignUserRoleHandler {
+	if rerouter.c.requests == nil {
+		panic("command: NewAssignUserRoleHandler the email-change rerouter required")
+	}
+	return AssignUserRoleHandler{w: newAuthorityWriter("NewAssignUserRoleHandler", uow, lock, m, r, p, now), emailChanges: rerouter}
 }
 
 // rerouteEmailChange moves the member's pending request to staff when r is a rank only staff
 // decide a credential of.
 func (h AssignUserRoleHandler) rerouteEmailChange(ctx context.Context, tenantID tenant.ID, r *role.Role, personID person.ID, now time.Time) error {
-	if h.emailChanges == nil || (!r.IsCompanyOwner() && !r.IsSuperAdmin()) {
+	if !r.IsCompanyOwner() && !r.IsSuperAdmin() {
 		return nil
 	}
 	return h.emailChanges.RouteToStaff(ctx, tenantID, personID, now)

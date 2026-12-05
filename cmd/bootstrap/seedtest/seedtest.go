@@ -220,6 +220,16 @@ func SuspendPerson(t testing.TB, ctx context.Context, db Execer, personID string
 	}
 }
 
+// DeactivatePerson sets the person inactive (persons are never deleted, ADR 0071); their
+// memberships and roles are untouched. Used to prove bootstrap never adopts a SuperAdmin who
+// cannot sign in.
+func DeactivatePerson(t testing.TB, ctx context.Context, db Execer, personID string) {
+	t.Helper()
+	if _, err := db.ExecContext(ctx, `UPDATE identity.persons SET is_active = false WHERE id = $1`, personID); err != nil {
+		t.Fatalf("seedtest.DeactivatePerson(%s): %v", personID, err)
+	}
+}
+
 // LockTenantAuthority takes the tenant's authority advisory lock on tx, as every authority
 // command (revoke, deactivate, reactivate) does first: the statement is the one
 // cmd/bootstrap uses ([adapters.LockTenantAuthoritySQL]).

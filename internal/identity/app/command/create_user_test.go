@@ -79,19 +79,19 @@ func TestNewCreateUserHandler_PanicsOnNilDeps(t *testing.T) {
 		{
 			name: "nil uow",
 			fn: func() {
-				_ = command.NewCreateUserHandler(nil, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(nil, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil persons",
 			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, nil, newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(fakeUoW{}, nil, newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil memberships",
 			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), nil, defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), nil, defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 	}

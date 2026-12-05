@@ -104,15 +104,6 @@ func (h CreateUserHandler) WithTemporaryPasswordTTL(ttl time.Duration) CreateUse
 	return h
 }
 
-// WithAttemptLimiter budgets adding members per acting person (re-review 2 OOS-C; config
-// rate_limit.create_user): an add can tell whether an address belongs to a person active
-// elsewhere, so it is not unlimited. Over the budget the handler answers
-// [TooManyAttemptsError] before anything is read. Without it adds are unbudgeted (tests).
-func (h CreateUserHandler) WithAttemptLimiter(l AttemptLimiter) CreateUserHandler {
-	h.attempts = l
-	return h
-}
-
 // WithBreachChecker returns the handler refusing a temporary password that is a
 // breached or common one (NIST SP 800-63B §5.1.1.2; ADR 0068 D13 addendum). Required:
 // without it the handler sets no password (fail closed).
@@ -140,12 +131,13 @@ func NewCreateUserHandler(
 	memberships membership.Repository,
 	tenants tenant.Repository,
 	families refreshtoken.Repository,
+	attempts AttemptLimiter,
 	now func() time.Time,
 	newPersonID func() person.ID,
 	newMembershipID func() membership.ID,
 ) CreateUserHandler {
-	if uow == nil || persons == nil || memberships == nil || tenants == nil || families == nil {
-		panic("command: NewCreateUserHandler all dependencies required")
+	if uow == nil || persons == nil || memberships == nil || tenants == nil || families == nil || attempts == nil {
+		panic("command: NewCreateUserHandler all dependencies required, the attempt budget included")
 	}
 	if newPersonID == nil {
 		panic("command: NewCreateUserHandler newPersonID required")
@@ -165,6 +157,7 @@ func NewCreateUserHandler(
 		newPersonID:     newPersonID,
 		newMembershipID: newMembershipID,
 		joining:         joiningCredentials{families: families},
+		attempts:        attempts,
 	}
 }
 

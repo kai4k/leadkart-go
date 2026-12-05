@@ -35,7 +35,7 @@ func TestChangePassword_PasswordReplacedBetweenVerifyAndWrite_IsRefused(t *testi
 	}
 
 	var raced atomic.Bool
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow }).
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }).
 		WithPasswordVerifier(func(password, encoded string) error {
 			verr := argon2.Verify(password, encoded)
 			if verr == nil && encoded == oldHash && raced.CompareAndSwap(false, true) {

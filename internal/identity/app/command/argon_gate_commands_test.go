@@ -38,7 +38,7 @@ func TestPasswordCommands_RefuseWithErrBusyWhenTheGateIsSaturated(t *testing.T) 
 		p := newPersonWithPassword(t, "real-current-pw")
 		before := p.PasswordHash().String()
 		repo := seedPersonRepo(t, p)
-		h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, now).
+		h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, now).
 			WithArgonGate(saturatedGate(t))
 		err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: "real-current-pw", NewPassword: "A-Brand-New-Passphrase-9"})
 		if !errors.Is(err, argon2.ErrBusy) {

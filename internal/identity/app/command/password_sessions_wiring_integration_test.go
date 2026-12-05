@@ -15,5 +15,5 @@ import (
 
 // The one place the integration rig builds the two password handlers.
 func newChangePasswordHandler(pool *pgxpool.Pool, persons *adapters.PersonRepository, families *adapters.RefreshTokenFamilyRepository, tx *pg.Transactor, now func() time.Time) command.ChangePasswordHandler {
-	return command.NewChangePasswordHandler(persons, families, adapters.NewTenantRepository(pool, tx), tx, passwordpolicy.Noop{}, now)
+	return command.NewChangePasswordHandler(persons, families, adapters.NewTenantRepository(pool, tx), tx, passwordpolicy.Noop{}, unlimitedAttempts{}, now)
 }

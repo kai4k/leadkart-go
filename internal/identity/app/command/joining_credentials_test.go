@@ -40,7 +40,13 @@ func newJoinWorld(t *testing.T) *joinWorld {
 // handler is a create-user handler over persons and members, the families wired.
 func (w *joinWorld) handler(t *testing.T, persons person.Repository, members membership.Repository) command.CreateUserHandler {
 	t.Helper()
-	return command.NewCreateUserHandler(fakeUoW{}, persons, members, awTenantRepo(t), w.families, awClock, testNewPersonID, testNewMembershipID).
+	return w.handlerWithin(t, persons, members, unlimitedAttempts{})
+}
+
+// handlerWithin is the handler on the budget attempts (re-review 4: required at construction).
+func (w *joinWorld) handlerWithin(t *testing.T, persons person.Repository, members membership.Repository, attempts command.AttemptLimiter) command.CreateUserHandler {
+	t.Helper()
+	return command.NewCreateUserHandler(fakeUoW{}, persons, members, awTenantRepo(t), w.families, attempts, awClock, testNewPersonID, testNewMembershipID).
 		WithAuthority(w.lock, w.roles).WithBreachChecker(passwordpolicy.Noop{})
 }
 
@@ -100,7 +106,7 @@ func TestNewCreateUserHandler_RequiresTheFamilies(t *testing.T) {
 			t.Fatal("a create-user handler was built without the refresh families")
 		}
 	}()
-	_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), nil, // arch-test:ignore-err - constructor panics, return unused
+	_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), nil, unlimitedAttempts{}, // arch-test:ignore-err - constructor panics, return unused
 		func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
 }
 
@@ -288,7 +294,7 @@ func TestCreateUser_BudgetPerActingPerson(t *testing.T) {
 	t.Parallel()
 	w := newJoinWorld(t)
 	limiter := &budget{allow: 1}
-	h := w.create(t).WithAttemptLimiter(limiter)
+	h := w.handlerWithin(t, w.persons, w.members, limiter)
 	if _, err := h.Handle(t.Context(), joinCmd(t, "first@example.test", w.admin)); err != nil {
 		t.Fatal(err)
 	}

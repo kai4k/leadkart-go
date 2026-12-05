@@ -39,7 +39,7 @@ func changePasswordFor(app wiredApp) command.ChangePasswordHandler {
 		adapters.NewPersonRepository(app.pool, tx),
 		adapters.NewRefreshTokenFamilyRepository(app.pool, tx),
 		adapters.NewTenantRepository(app.pool, tx),
-		tx, passwordpolicy.Noop{}, func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) },
+		tx, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) },
 	)
 }
 

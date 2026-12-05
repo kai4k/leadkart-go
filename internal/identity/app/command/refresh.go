@@ -114,19 +114,13 @@ type RefreshHandler struct {
 	log          *slog.Logger
 	graceReplays metric.Int64Counter
 
-	// attempts is the per-session budget of refreshes (nil = unlimited, tests only).
+	// attempts is the per-session budget of refreshes, required by the constructor: the
+	// handler refreshes a session at most as often as it allows, keyed by the person whose
+	// family the presented token belongs to (one device at a time, so that is the session;
+	// review PSR-M1; owner decision 2026-11-29: the credential routes meet no per-address
+	// limit). A refused refresh rotates nothing and answers [TooManyAttemptsError]; a token
+	// that names no session spends nothing.
 	attempts AttemptLimiter
-}
-
-// WithAttemptLimiter returns the handler refreshing a session at most as often as l
-// allows, keyed by the person whose family the presented token belongs to (one device
-// at a time, so that is the session; review PSR-M1) (owner decision
-// 2026-11-29: the credential routes meet no per-address limit). A refused refresh
-// rotates nothing and answers [TooManyAttemptsError]; a token that names no session
-// spends nothing.
-func (h RefreshHandler) WithAttemptLimiter(l AttemptLimiter) RefreshHandler {
-	h.attempts = l
-	return h
 }
 
 // WithLogger returns the handler logging every grace replay (a WARN for a refused
@@ -153,6 +147,7 @@ func NewRefreshHandler(
 	tenants tenant.Repository,
 	resolver *permissions.Resolver,
 	jwtIssuer *jwt.Issuer,
+	attempts AttemptLimiter,
 	now func() time.Time,
 	refreshTTL time.Duration,
 	idleTTL time.Duration,
@@ -161,6 +156,9 @@ func NewRefreshHandler(
 ) RefreshHandler {
 	if len(successorKey) < refreshmint.SuccessorKeyLen {
 		panic("command: NewRefreshHandler requires a successor key of at least 32 bytes")
+	}
+	if attempts == nil {
+		panic("command: NewRefreshHandler requires the attempt budget")
 	}
 	if now == nil {
 		now = time.Now
@@ -183,6 +181,7 @@ func NewRefreshHandler(
 		tenants:      tenants,
 		resolver:     resolver,
 		jwt:          jwtIssuer,
+		attempts:     attempts,
 		now:          now,
 		refreshTTL:   refreshTTL,
 		idleTTL:      idleTTL,

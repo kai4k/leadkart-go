@@ -100,9 +100,12 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 	}
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
-		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE id::text IN (SELECT md5('hm' || c.k || '-' || g) FROM
+		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE id IN (SELECT md5('hm' || c.k || '-' || g)::uuid FROM
 			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE email LIKE 'hp%@home.test'`)
+		if err := pgtest.Settle(done, owner, "identity.persons", "identity.tenant_memberships"); err != nil {
+			t.Error(err)
+		}
 	})
 	for _, table := range []string{"identity.persons", "identity.tenant_memberships"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)

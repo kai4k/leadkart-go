@@ -56,7 +56,7 @@ func TestChangePassword_Succeeds(t *testing.T) {
 	currentPlain := "correct horse battery staple"
 	p := newPersonWithPassword(t, currentPlain)
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        p.ID(),
@@ -84,7 +84,7 @@ func TestChangePassword_RejectsIncorrectCurrentPassword(t *testing.T) {
 	p := newPersonWithPassword(t, "real-current-pw")
 	originalHash := p.PasswordHash().String()
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        p.ID(),
@@ -105,7 +105,7 @@ func TestChangePassword_PersonNotFound_ReturnsIncorrectCurrentPassword(t *testin
 	// "no such person" collapses to "wrong password" to defeat ID-enumeration.
 	t.Parallel()
 	repo := seedPersonRepo(t, nil) // no Person seeded
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        person.ID("p-does-not-exist"),
@@ -126,7 +126,7 @@ func TestChangePassword_RejectsBreachedPassword(t *testing.T) {
 	// Offline list — "password" is in defaultBreachedSet. The tenant's policy is
 	// length-only (8), so the password reaches the breach check.
 	tenants, tid := lenientTenantRepo(t)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenants, fakeUoW{}, adapters.NewOfflinePasswordList(), func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenants, fakeUoW{}, adapters.NewOfflinePasswordList(), unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        p.ID(),
@@ -149,7 +149,7 @@ func TestChangePassword_RejectsSameAsCurrent(t *testing.T) {
 	p := newPersonWithPassword(t, plain)
 	originalHash := p.PasswordHash().String()
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        p.ID(),
@@ -175,7 +175,7 @@ func TestChangePassword_SuspendedPerson_ReturnsIncorrectCurrentPassword(t *testi
 		t.Fatalf("GloballySuspend: %v", err)
 	}
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        p.ID(),
@@ -190,7 +190,7 @@ func TestChangePassword_SuspendedPerson_ReturnsIncorrectCurrentPassword(t *testi
 func TestChangePassword_RejectsZeroPersonID(t *testing.T) {
 	t.Parallel()
 	repo := seedPersonRepo(t, nil)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        person.ID(""),
@@ -206,7 +206,7 @@ func TestChangePassword_RejectsEmptyNewPassword(t *testing.T) {
 	t.Parallel()
 	p := newPersonWithPassword(t, "real-current-pw")
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        p.ID(),
@@ -227,7 +227,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil persons repo")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(nil, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(nil, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 	})
 	t.Run("nil families", func(t *testing.T) {
 		t.Parallel()
@@ -236,7 +236,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil families repo")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), nil, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), nil, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 	})
 	t.Run("nil unit of work", func(t *testing.T) {
 		t.Parallel()
@@ -245,7 +245,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil unit of work")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), nil, passwordpolicy.Noop{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), nil, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 	})
 	t.Run("nil breach checker", func(t *testing.T) {
 		t.Parallel()
@@ -254,7 +254,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil breach checker")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, nil, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, nil, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 	})
 }
 
@@ -282,8 +282,7 @@ func TestChangePassword_PerPersonAttemptBudget(t *testing.T) {
 	originalHash := p.PasswordHash().String()
 	repo := seedPersonRepo(t, p)
 	budget := &spyAttempts{left: 2}
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow }).
-		WithAttemptLimiter(budget)
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, budget, func() time.Time { return testNow })
 	guess := func() error {
 		return h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: "wrong-guess", NewPassword: "A-New-Strong-Passphrase-1"})
 	}
@@ -329,7 +328,7 @@ func TestChangePassword_RefusesAnExpiredTemporaryPassword(t *testing.T) {
 	}
 	repo := seedPersonRepo(t, p)
 	families := refreshtokentest.NewFakeRepository()
-	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow.Add(time.Hour) })
+	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow.Add(time.Hour) })
 	if err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: temp, NewPassword: "A-New-Strong-Passphrase-1"}); !errors.Is(err, command.ErrTemporaryPasswordExpired) {
 		t.Fatalf("err = %v, want ErrTemporaryPasswordExpired", err)
 	}
@@ -343,8 +342,7 @@ func TestChangePassword_InvalidCommandsSpendNoAttempt(t *testing.T) {
 	t.Parallel()
 	p := newPersonWithPassword(t, "real-current-pw")
 	budget := &spyAttempts{left: 5}
-	h := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow }).
-		WithAttemptLimiter(budget)
+	h := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, budget, func() time.Time { return testNow })
 	if err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: "x"}); !errors.Is(err, command.ErrNewPasswordRequired) {
 		t.Fatalf("err = %v", err)
 	}

@@ -916,10 +916,10 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				Login:             command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
-				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey).WithAttemptLimiter(tokenAttempts.refresh),
+				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
-				ChangePassword:    command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, now).WithArgonGate(argonGate).WithAttemptLimiter(changePasswordAttempts),
+				ChangePassword:    command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
 				RevokeSession:     command.NewRevokeSessionHandler(families, persons, tx, now),
 				RevokeAllSessions: command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 
@@ -938,15 +938,15 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				// the budget is required, re-review 3 N5).
 				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
 					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, now).WithEmailChangeRequests(emailChanges.Rerouter),
+				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Rerouter, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
 				ReplaceUserPermissionOverrides: command.NewReplaceUserPermissionOverridesHandler(tx, authorityLock, memberships, roles, persons, now),
 				AssignUserManager:              command.NewAssignUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				RemoveUserManager:              command.NewRemoveUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				TransferReports:                command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
 				// A returning person's credential becomes this company's initial password (ADR 0078, RR-C1).
-				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, families, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
-					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL).WithAttemptLimiter(tokenAttempts.createUser),
+				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, families, tokenAttempts.createUser, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
+					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
 				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -976,8 +976,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				// Admin-managed sign-in (ADR 0078).
 				// The reset and email-change budgets are per acting person; the temporary
 				// password lives cfg.Identity.TemporaryPasswordTTL.
-				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, persons, families, tenants, now).
-					WithArgonGate(argonGate).WithAttemptLimiter(tokenAttempts.adminPasswordReset).
+				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+					WithArgonGate(argonGate).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				PlatformResetPassword: command.NewPlatformResetPasswordHandler(personChangeGuard, memberships, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
 					WithArgonGate(argonGate).

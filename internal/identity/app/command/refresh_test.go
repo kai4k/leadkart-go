@@ -131,6 +131,7 @@ func (r *membershipErrRepo) GetActiveForPerson(ctx context.Context, pid person.I
 
 type refreshRig struct {
 	handler     command.RefreshHandler
+	within      func(command.AttemptLimiter) command.RefreshHandler // the handler on a budget under test
 	families    *rtErrFamilies
 	persons     *personErrRepo
 	memberships *membershipErrRepo
@@ -172,12 +173,14 @@ func newRefreshRigIdleGrace(t *testing.T, idle, grace time.Duration, clock *time
 	roles := roletest.NewFakeRepository()
 	resolver := permissions.NewResolver(memberships, roles, now)
 
-	h := command.NewRefreshHandler(
-		families, persons, memberships, tenants, resolver, issuer,
-		now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey,
-	)
+	build := func(attempts command.AttemptLimiter) command.RefreshHandler {
+		return command.NewRefreshHandler(
+			families, persons, memberships, tenants, resolver, issuer, attempts,
+			now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey,
+		)
+	}
 	return &refreshRig{
-		handler: h, families: families, persons: persons,
+		handler: build(unlimitedAttempts{}), within: build, families: families, persons: persons,
 		memberships: memberships, tenants: tenants, roles: roles, issuer: issuer,
 	}
 }
@@ -782,7 +785,7 @@ func TestRefresh_ResolverError_Wrapped(t *testing.T) {
 	resolver := permissions.NewResolver(rig.memberships, failRoles, func() time.Time { return testNow })
 	h := command.NewRefreshHandler(
 		rig.families, rig.persons, rig.memberships, rig.tenants,
-		resolver, rig.issuer, func() time.Time { return testNow }, 14*24*time.Hour, 14*24*time.Hour,
+		resolver, rig.issuer, unlimitedAttempts{}, func() time.Time { return testNow }, 14*24*time.Hour, 14*24*time.Hour,
 		0, refreshTestSuccessorKey,
 	)
 	// Sanity — silence unused.
@@ -1026,7 +1029,7 @@ func TestNewRefreshHandler_ShortSuccessorKeyPanics(t *testing.T) {
 			t.Fatal("a successor key under 32 bytes must panic at construction")
 		}
 	}()
-	_ = command.NewRefreshHandler(nil, nil, nil, nil, nil, nil, nil, time.Hour, time.Hour, time.Second, []byte("short")) // arch-test:ignore-err - test fixture setup
+	_ = command.NewRefreshHandler(nil, nil, nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short")) // arch-test:ignore-err - test fixture setup
 }
 
 // ----- absolute lifetime (fix round 13, item 12) -------------------------------

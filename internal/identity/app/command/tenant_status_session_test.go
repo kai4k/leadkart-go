@@ -357,7 +357,7 @@ func TestChangePassword_DeactivatedPerson_IsRefusedLikeAWrongPassword(t *testing
 	t.Parallel()
 	p := newPersonInactive(t, "real-current-pw")
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID: p.ID(), CurrentPassword: "real-current-pw", NewPassword: "Anything-Stronger-Than-Floor-9!",

@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -246,7 +247,7 @@ func TestBodyID_RoleIDReachesCommandCanonicalAndDedups(t *testing.T) {
 			}
 			seedBodyActor(t, mems, roles)
 			var a app.Application
-			a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, func() time.Time { return bodyNow })
+			a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), func() time.Time { return bodyNow })
 			a.Queries.GetUser = query.NewGetUserHandler(mems, bodyPersons{})
 			// users.view too: the 200 is the GET's body, which only a viewer receives (ADR 0074)
 			claims := bodyAdminClaims(permission.IdentityPermissions.Roles.Assign, permission.IdentityPermissions.Users.View)

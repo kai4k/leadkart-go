@@ -375,6 +375,16 @@ func (h EmailChangeLeavers) CancelForLeaver(ctx context.Context, tenantID tenant
 // comes to hold a rank only staff decide (re-review 2 RR2-M5).
 type EmailChangeRerouter struct{ c emailChangeCore }
 
+// NewEmailChangeRerouter builds the rerouter over the request store alone: it only reads and
+// moves the pending request, so a handler that makes owners (NewAssignUserRoleHandler) need not
+// take the whole workflow. The workflow bundle's Rerouter is the same type.
+func NewEmailChangeRerouter(requests emailchange.Repository) EmailChangeRerouter {
+	if requests == nil {
+		panic("command: NewEmailChangeRerouter requests required")
+	}
+	return EmailChangeRerouter{c: emailChangeCore{requests: requests}}
+}
+
 // RouteToStaff moves the person's pending company request in tenantID to staff, inside the
 // rank change's transaction; the request's event tells staff it waits. No pending request, or
 // one already staff's, changes nothing.

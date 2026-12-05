@@ -169,7 +169,11 @@ func mustAddr(t *testing.T, s string) email.Address {
 }
 
 func (w *credWorld) resetter() command.AdminResetPasswordHandler {
-	return command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), awClock)
+	return w.resetterWithin(unlimitedAttempts{})
+}
+
+func (w *credWorld) resetterWithin(attempts command.AttemptLimiter) command.AdminResetPasswordHandler {
+	return command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), attempts, awClock)
 }
 
 // The helpers below are the handlers on a budget that allows every attempt (a test that is not
@@ -363,7 +367,7 @@ func TestAdminResetPassword_Refusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	limiter := &budget{allow: 100}
-	h := w.resetter().WithArgonGate(saturatedGate(t)).WithAttemptLimiter(limiter)
+	h := w.resetterWithin(limiter).WithArgonGate(saturatedGate(t))
 	reset := func(m membership.ID, a authority.Actor) error {
 		_, err := h.Handle(t.Context(), command.AdminResetPasswordCommand{TenantID: awTenant, MembershipID: m, Actor: a})
 		return err
@@ -441,7 +445,7 @@ func TestAdminResetPassword_AttemptBudgetPerActingAdmin(t *testing.T) {
 	personFor(t, w.persons, admin.PersonID())
 	personFor(t, w.persons, exec.PersonID())
 	limiter := &budget{allow: 1}
-	h := w.resetter().WithAttemptLimiter(limiter)
+	h := w.resetterWithin(limiter)
 	cmd := command.AdminResetPasswordCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)}
 	if _, err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatal(err)
@@ -950,7 +954,7 @@ func TestAssignUserRole_APromotedRequesterSendsTheRequestToStaff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assign := command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), awClock).WithEmailChangeRequests(wf.Rerouter)
+	assign := command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Rerouter, awClock)
 	ownerActor := credActor(t, owner, authority.RankOwner, tenantAdminEffective()...)
 	approver := func() emailchange.Approver {
 		r, _ := w.requests.GetByID(t.Context(), awTenant, id)

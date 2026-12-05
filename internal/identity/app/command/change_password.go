@@ -102,9 +102,14 @@ type ChangePasswordHandler struct {
 
 // NewChangePasswordHandler wires the handler. breachChecker MUST be
 // non-nil — a nil checker silently weakens security per security.md.
+// attempts is the per-person budget of current-password checks (ADR 0068 D12) and is
+// required too: without it the route is an unlimited password oracle.
 // `now` is the explicit time source per the clock-injection refactor.
 // Nil → time.Now.
-func NewChangePasswordHandler(persons person.Repository, families refreshtoken.Repository, tenants tenant.Repository, uow pg.UnitOfWork, breachChecker passwordpolicy.Checker, now func() time.Time) ChangePasswordHandler {
+func NewChangePasswordHandler(persons person.Repository, families refreshtoken.Repository, tenants tenant.Repository, uow pg.UnitOfWork, breachChecker passwordpolicy.Checker, attempts AttemptLimiter, now func() time.Time) ChangePasswordHandler {
+	if attempts == nil {
+		panic("command: NewChangePasswordHandler attempt budget required")
+	}
 	if persons == nil {
 		panic("command: NewChangePasswordHandler persons repository required")
 	}
@@ -129,6 +134,7 @@ func NewChangePasswordHandler(persons person.Repository, families refreshtoken.R
 		tenants:       tenants,
 		uow:           uow,
 		breachChecker: breachChecker,
+		attempts:      attempts,
 		now:           now,
 	}
 }
@@ -299,13 +305,6 @@ type TooManyAttemptsError struct {
 }
 
 func (e *TooManyAttemptsError) Error() string { return "too many attempts" }
-
-// WithAttemptLimiter returns the handler checking the current password at most
-// as often as l allows, per person (ADR 0068 D12). Nil = unlimited (tests only).
-func (h ChangePasswordHandler) WithAttemptLimiter(l AttemptLimiter) ChangePasswordHandler {
-	h.attempts = l
-	return h
-}
 
 // spendAttempt takes one attempt from the person's budget, or refuses with
 // [TooManyAttemptsError] carrying the wait.

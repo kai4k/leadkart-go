@@ -129,7 +129,7 @@ func newWiredApp(t *testing.T) wiredApp {
 		adapters.NewPhantomLockoutRepository(pool, tx, []byte("flow-test-server-secret-0123456789")),
 		tx,
 	)
-	refresh := command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"))
+	refresh := command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, unlimitedAttempts{}, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"))
 	logout := command.NewLogoutHandler(families, persons, tx, now)
 
 	return wiredApp{

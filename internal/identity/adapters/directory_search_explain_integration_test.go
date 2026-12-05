@@ -40,6 +40,9 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 		done := context.WithoutCancel(ctx)
 		_, _ = owner.Exec(done, `DELETE FROM identity.tenant_memberships WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`)
 		_, _ = owner.Exec(done, `DELETE FROM identity.persons WHERE id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)`)
+		if err := pgtest.Settle(done, owner, "identity.persons", "identity.tenant_memberships"); err != nil {
+			t.Error(err)
+		}
 	})
 	// 6 companies x 600 members, among 300,000 people of the platform (a person is global: most have no
 	// membership here, which is what makes a scan of the persons table the thing to rule out)

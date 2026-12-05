@@ -20,7 +20,7 @@ func TestRefresh_PerSessionAttemptBudget(t *testing.T) {
 	rig := newRefreshRig(t)
 	fx := seedFullRefreshFixture(t, rig)
 	budget := &spyAttempts{left: 1}
-	h := rig.handler.WithAttemptLimiter(budget)
+	h := rig.within(budget)
 
 	first, err := h.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
 	if err != nil {
@@ -49,7 +49,7 @@ func TestRefresh_AnUnknownTokenSpendsNoBudget(t *testing.T) {
 	t.Parallel()
 	rig := newRefreshRig(t)
 	budget := &spyAttempts{left: 5}
-	h := rig.handler.WithAttemptLimiter(budget)
+	h := rig.within(budget)
 	if _, err := h.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: "not-a-token-anyone-was-given"}); !errors.Is(err, command.ErrRefreshRejected) {
 		t.Fatalf("err = %v, want ErrRefreshRejected", err)
 	}

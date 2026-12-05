@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -229,7 +230,7 @@ func (w *authzWorld) handlersAt(now func() time.Time) handlers {
 	l := command.AuthorityLocker(w.lock)
 	p := anyPersons{rotations: &w.rotations}
 	return handlers{
-		assign:   command.NewAssignUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, now),
+		assign:   command.NewAssignUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), now),
 		revoke:   command.NewRevokeUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 		override: command.NewReplaceUserPermissionOverridesHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 		setMgr:   command.NewAssignUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
@@ -271,7 +272,7 @@ func TestAuthorityCommands_TransactionIsBoundToTheTargetTenant(t *testing.T) {
 	w := newAuthzWorld(t)
 	target := w.member(t)
 	var bound []string
-	h := command.NewAssignUserRoleHandler(authzScopeUoW{tenants: &bound}, w.lock, w.members, w.roles, anyPersons{}, awClock)
+	h := command.NewAssignUserRoleHandler(authzScopeUoW{tenants: &bound}, w.lock, w.members, w.roles, anyPersons{}, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), awClock)
 	// the request context carries ANOTHER tenant (an operator's home tenant)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(awID(4242)))
 	if err := h.Handle(ctx, command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: target.ID(), RoleID: w.exec.ID(), Actor: w.adminActor(t)}); err != nil {

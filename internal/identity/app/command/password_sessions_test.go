@@ -54,7 +54,7 @@ func TestChangePassword_RevokesEveryFamilyOfThePerson(t *testing.T) {
 	mine := []refreshtoken.FamilyID{seedActiveFamily(t, families, p.ID()), seedActiveFamily(t, families, p.ID())}
 	other := seedActiveFamily(t, families, person.ID("someone-else"))
 
-	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 	if err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID: p.ID(), CurrentPassword: currentPlain, NewPassword: "Tr0ub4dor&3-newly-strong-passphrase!",
 	}); err != nil {
@@ -79,7 +79,7 @@ func TestChangePassword_RejectedChangeRevokesNothing(t *testing.T) {
 	families := refreshtokentest.NewFakeRepository()
 	id := seedActiveFamily(t, families, p.ID())
 
-	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 	if err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID: p.ID(), CurrentPassword: "wrong", NewPassword: "Tr0ub4dor&3-newly-strong-passphrase!",
 	}); !errors.Is(err, command.ErrIncorrectCurrentPassword) {

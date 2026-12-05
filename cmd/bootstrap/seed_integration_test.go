@@ -11,13 +11,23 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -217,6 +227,36 @@ func TestSeedSuperAdmin_RefusesAGloballySuspendedSuperAdmin(t *testing.T) {
 	}
 }
 
+// Re-review 4 follow-through: an inactive person cannot sign in either, so a SuperAdmin whose
+// person is inactive (persons.is_active = false; membership and role untouched) is refused
+// loudly, naming the inactive person, and nothing is written.
+func TestSeedSuperAdmin_RefusesAnInactiveSuperAdminPerson(t *testing.T) {
+	const (
+		email    = "platform-admin@bootstrap.test"
+		password = "BootstrapTestPassword!2026"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+		t.Fatalf("first seed: %v", err)
+	}
+	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
+	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
+	seedtest.DeactivatePerson(t, ctx, db, personID)
+
+	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "inactive") {
+		t.Fatalf("bootstrap over an inactive SuperAdmin person: %v, want a refusal naming %s and the inactive person", err, envSuperAdminEmail)
+	}
+	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "active" {
+		t.Fatalf("the refused bootstrap changed the membership to %q", status)
+	}
+	if n := seedtest.CountAllPersons(t, ctx, db); n != 1 {
+		t.Fatalf("%d persons after the refusal, want the 1 there was", n)
+	}
+}
+
 // Re-review 4 R3: bootstrap takes the platform tenant's authority lock before the person row, in
 // the order every authority command uses, so a revoke that holds the lock cannot interleave with
 // the check and the grant. Here a revoke holds the lock and deactivates the SuperAdmin's
@@ -266,6 +306,114 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 	}
 	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "inactive" {
 		t.Fatalf("membership %q after the race, want the revoke to stand (inactive)", status)
+	}
+}
+
+// gatedLock is the API's real authority lock that, once it holds the lock, tells the test and
+// waits to be released: the command under test stays inside its transaction, lock held, until
+// the test lets it write and commit.
+type gatedLock struct {
+	inner   *adapters.AuthorityLockPG
+	held    chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedLock) LockTenantAuthority(ctx context.Context, tenantID tenant.ID) error {
+	if err := g.inner.LockTenantAuthority(ctx, tenantID); err != nil {
+		return err
+	}
+	g.once.Do(func() { close(g.held) })
+	select {
+	case <-g.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Re-review 4 follow-through (R3 through the API's own path): the API's RevokeUserRole command
+// takes the platform authority lock first, as every authority command does. While it holds the
+// lock, bootstrap waits (it takes the same lock before the person row); the revocation then
+// commits and bootstrap sees it and refuses, never granting the role back.
+func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
+	const (
+		email    = "platform-admin@bootstrap.test"
+		password = "BootstrapTestPassword!2026"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db, dsn := startTestDBWithDSN(t, ctx)
+	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+		t.Fatalf("first seed: %v", err)
+	}
+	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
+	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
+	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
+	roleID, _, _, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
+	// The revoking staff member is a second, real platform member (the command re-reads its actor).
+	const second = "second-admin@bootstrap.test"
+	if err := runOnce(ctx, db, second, password, "Second", "Admin", true); err != nil {
+		t.Fatalf("second seed: %v", err)
+	}
+	secondPerson, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, second)
+	secondMembership, _ := seedtest.GetMembershipForPerson(t, ctx, db, secondPerson, tenantID)
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgx pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	tx := pg.NewTransactor(pool)
+	lock := &gatedLock{inner: adapters.NewAuthorityLockPG(), held: make(chan struct{}), release: make(chan struct{})}
+	revoke := command.NewRevokeUserRoleHandler(tx, lock, adapters.NewMembershipRepository(pool, tx), adapters.NewRoleRepository(pool, tx),
+		adapters.NewPersonRepository(pool, tx), time.Now)
+	rank := authority.RankNone.Int()
+	actor, err := authority.NewActor(authority.ActorInput{
+		MembershipID: membership.ID(secondMembership), TenantID: tenant.ID(tenantID), Rank: &rank, IsSuperUser: true,
+		EffectivePermissions: []string{permission.IdentityPermissions.Platform.UsersManage},
+		OperatorPersonID:     person.ID(secondPerson), PlatformTenantID: tenant.ID(tenantID),
+	})
+	if err != nil {
+		t.Fatalf("actor: %v", err)
+	}
+
+	revoked := make(chan error, 1)
+	go func() {
+		revoked <- revoke.Handle(ctx, command.RevokeUserRoleCommand{
+			TenantID: tenant.ID(tenantID), MembershipID: membership.ID(membershipID), RoleID: role.ID(roleID), Actor: actor,
+		})
+	}()
+	select {
+	case <-lock.held:
+	case err := <-revoked:
+		t.Fatalf("the revoke finished before holding the lock: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the revoke never took the platform authority lock")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- runOnce(ctx, db, email, password, "Boot", "Strap", true) }()
+	select {
+	case err := <-done:
+		t.Fatalf("bootstrap finished (%v) while the API's revoke held the platform authority lock", err)
+	case <-time.After(2 * time.Second):
+	}
+
+	close(lock.release)
+	if err := <-revoked; err != nil {
+		t.Fatalf("the revoke: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
+			t.Fatalf("bootstrap after the revoke committed: %v, want a refusal naming %s", err, envSuperAdminEmail)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("bootstrap still waiting after the revoke committed")
+	}
+	if n := seedtest.CountRoleAssignmentsForMembershipAndRole(t, ctx, db, membershipID, roleID); n != 0 {
+		t.Fatalf("%d assignments after the race, want the revoke to stand (0)", n)
 	}
 }
 
@@ -393,6 +541,14 @@ func assertRowCounts(t *testing.T, ctx context.Context, db *sql.DB, want int) {
 // owner privileges) — the test mirrors that.
 func startTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
+	db, _ := startTestDBWithDSN(t, ctx)
+	return db
+}
+
+// startTestDBWithDSN is [startTestDB] that also answers the connection string, for a test that
+// runs the API's own commands (a pgx pool) against the same database.
+func startTestDBWithDSN(t *testing.T, ctx context.Context) (*sql.DB, string) {
+	t.Helper()
 	startCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
@@ -443,7 +599,7 @@ func startTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	if err := db.PingContext(startCtx); err != nil {
 		t.Fatalf("ping: %v", err)
 	}
-	return db
+	return db, dsn
 }
 
 func resolveBootstrapMigrationsDir(t *testing.T) string {

@@ -94,9 +94,10 @@ their inbox, and the deciders of a request in theirs.
   the SuperAdmin's sign-in email was changed and the variable still names the old address
   (now perhaps a company member's), bootstrap refuses with an error naming the variable and
   writes nothing (re-review 2 RR2-I1). Update the variable when the SuperAdmin's email changes.
-  A SuperAdmin whose platform membership or SuperAdmin role was deactivated, or who is globally
-  suspended, is refused too (bootstrap never restores access: reactivate or lift the
-  suspension through the API), and the address is compared
+  Bootstrap adopts only a SuperAdmin who can sign in: an active person, not globally
+  suspended, with an active platform membership and an active SuperAdmin role. Any other is
+  refused (bootstrap never restores access: reactivate the person, lift the suspension or
+  reactivate the membership or role through the API), and the address is compared
   as the API stores it, trimmed and in lower case (re-review 3 N2).
 
 ## Before the deploy

@@ -102,28 +102,21 @@ type AdminResetPasswordHandler struct {
 
 // NewAdminResetPasswordHandler wires the handler. `now` nil → time.Now.
 func NewAdminResetPasswordHandler(guard PersonChangeGuard, persons person.Repository, families refreshtoken.Repository,
-	tenants tenant.Repository, now func() time.Time,
+	tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) AdminResetPasswordHandler {
-	if persons == nil || families == nil || tenants == nil {
-		panic("command: NewAdminResetPasswordHandler persons, families and tenants required")
+	if persons == nil || families == nil || tenants == nil || attempts == nil {
+		panic("command: NewAdminResetPasswordHandler persons, families, tenants and the attempt budget required")
 	}
 	if now == nil {
 		now = time.Now
 	}
 	return AdminResetPasswordHandler{guard: guard, store: newCredentialStore(persons, families, nil),
-		temp: temporaryPasswords{tenants: tenants}, now: now}
+		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, now: now}
 }
 
 // WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
 func (h AdminResetPasswordHandler) WithArgonGate(g *argon2.Gate) AdminResetPasswordHandler {
 	h.temp.gate = g
-	return h
-}
-
-// WithAttemptLimiter bounds the resets per acting person (config admin_password_reset).
-// Nil = unlimited (tests only).
-func (h AdminResetPasswordHandler) WithAttemptLimiter(l AttemptLimiter) AdminResetPasswordHandler {
-	h.temp.attempts = l
 	return h
 }
 

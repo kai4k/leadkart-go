@@ -140,6 +140,28 @@ func IndexNames(plan string) []string {
 	return out
 }
 
+// Settle returns shared tables to a state a later plan gate can trust after a gate that
+// bulk-loaded them and deleted its rows: VACUUM (ANALYZE), one statement per table (VACUUM
+// cannot run in a transaction block). A DELETE alone leaves the dead rows in the heap and in
+// every index and the statistics of the bulk load, so the planner of the next gate, which runs
+// in whatever order shuffle picks, plans for a table that is no longer there and flips between
+// equal-cost indexes (re-review 4 follow-through: TestPermissionHolders_RankedHoldersAreOneIndexedRead
+// failed after TestDirectorySearch_StaysInsideTheCompany and TestHomeFacts_Statements_UseTheirOwnIndex).
+// Call it last in the gate's cleanup, on the owner connection, with a context that outlives the test.
+func Settle(ctx context.Context, owner *pgx.Conn, tables ...string) error {
+	for _, table := range tables {
+		if _, err := owner.Exec(ctx, "VACUUM (ANALYZE) "+table); err != nil {
+			return fmt.Errorf("pgtest.Settle %s: %w", table, err)
+		}
+		// the bulk load also bloated the indexes (VACUUM only marks their pages reusable), and the
+		// planner prices equal-cost indexes by size
+		if _, err := owner.Exec(ctx, "REINDEX TABLE "+table); err != nil {
+			return fmt.Errorf("pgtest.Settle %s: reindex: %w", table, err)
+		}
+	}
+	return nil
+}
+
 func literal(v any) string {
 	switch x := v.(type) {
 	case nil:

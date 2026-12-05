@@ -10,8 +10,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
@@ -257,6 +259,21 @@ func TestAttemptBudgetedHandlers_AreNeverBuiltWithoutTheirBudget(t *testing.T) {
 		},
 		"CreateEmailChangeRequest": func() {
 			_ = w.workflow().NewCreate(nil) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"AdminResetPassword": func() {
+			_ = command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"ChangePassword": func() {
+			_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), w.families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"Refresh": func() {
+			_ = command.NewRefreshHandler(nil, nil, nil, nil, nil, nil, nil, awClock, time.Hour, time.Hour, time.Second, refreshTestSuccessorKey) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"CreateUser": func() {
+			_ = command.NewCreateUserHandler(fakeUoW{}, w.personsRepo(), w.members, tenanttest.NewFakeRepository(), w.families, nil, awClock, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - constructor panics, return unused
+		},
+		"AssignUserRole (the rerouter)": func() {
+			_ = command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), command.EmailChangeRerouter{}, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

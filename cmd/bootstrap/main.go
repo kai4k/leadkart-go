@@ -19,14 +19,14 @@
 // without harm.
 //
 // An existing person is attached only when they already are the
-// platform SuperAdmin and can sign in: an active platform membership, an
-// active SuperAdmin role, and a person not globally suspended (a re-run; their credential is never
+// platform SuperAdmin and can sign in: an active person, not globally suspended, with
+// an active platform membership and an active SuperAdmin role (a re-run; their credential is never
 // replaced). A person who merely has the configured address, e.g. the
 // SuperAdmin's old email after an email change, now a company
 // member's, is refused and nothing is written (re-review 2 RR2-I1):
 // keep LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email.
 // A SuperAdmin whose platform membership or SuperAdmin role was
-// deactivated, or who is globally suspended, is refused too (re-review 3
+// deactivated, or whose person is inactive or globally suspended, is refused too (re-review 3
 // N2, re-review 4 R1): bootstrap never restores access. It takes the
 // platform tenant's authority lock before the person row (R3). The address is canonicalised as the API stores it (trimmed,
 // lower case).
@@ -217,13 +217,22 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 	// 20260507000008 — current admin email is derived at read time
 	// via JOIN through CompanyOwner role → person.email.
 	tenantID := ids.NewV7().String()
+	// An existing row is read, never updated: a (no-op) update would hold the row's lock until
+	// the transaction ends, and a concurrent revoke, holding the authority lock this run waits
+	// for, needs that row (the memberships' foreign key): a deadlock (re-review 4 follow-through).
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO identity.tenants (
-		    id, slug, legal_name, display_name, status,
-		    created_at, activated_at
-		) VALUES ($1, $2, $3, $4, 'active', $5, $5)
-		ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug
-		RETURNING id
+		WITH ins AS (
+		    INSERT INTO identity.tenants (
+		        id, slug, legal_name, display_name, status,
+		        created_at, activated_at
+		    ) VALUES ($1, $2, $3, $4, 'active', $5, $5)
+		    ON CONFLICT (slug) DO NOTHING
+		    RETURNING id
+		)
+		SELECT id FROM ins
+		UNION ALL
+		SELECT id FROM identity.tenants WHERE slug = $2
+		LIMIT 1
 	`, tenantID, platformTenantSlug, platformLegalName, platformDispName, now).
 		Scan(&tenantID); err != nil {
 		return fmt.Errorf("upsert platform tenant: %w", err)
@@ -304,7 +313,7 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 // operator points LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email or a new address.
 // A SuperAdmin whose platform membership or SuperAdmin role was deactivated is refused with its own
 // message (re-review 3 N2): bootstrap never restores access; that is a staff decision through the
-// API. A SuperAdmin who is globally suspended cannot sign in either and is refused the same way
+// API. A SuperAdmin whose person is inactive or globally suspended cannot sign in either and is refused the same way
 // (re-review 4 R1). The platform tenant's authority lock is taken first, then the person row
 // (FOR UPDATE), both held until the transaction ends: the order every authority command uses
 // (tenant lock, membership, person), so a revoke or deactivation cannot commit between this
@@ -316,8 +325,9 @@ func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address
 	var (
 		existing  string
 		suspended bool
+		active    bool
 	)
-	err := tx.QueryRowContext(ctx, `SELECT id, is_globally_suspended FROM identity.persons WHERE email = $1 FOR UPDATE`, address).Scan(&existing, &suspended)
+	err := tx.QueryRowContext(ctx, `SELECT id, is_globally_suspended, is_active FROM identity.persons WHERE email = $1 FOR UPDATE`, address).Scan(&existing, &suspended, &active)
 	switch {
 	case err == nil:
 		var wasSuperAdmin, isSuperAdmin bool
@@ -336,6 +346,8 @@ func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address
 			return "", fmt.Errorf("%s names an existing person who is not the platform SuperAdmin; bootstrap attaches nobody: set it to the SuperAdmin's current email or to a new address", envSuperAdminEmail)
 		case !isSuperAdmin:
 			return "", fmt.Errorf("%s names the platform SuperAdmin, deactivated (their platform membership or SuperAdmin role); bootstrap never restores access: reactivate them through the API or set it to a new address", envSuperAdminEmail)
+		case !active:
+			return "", fmt.Errorf("%s names the platform SuperAdmin, whose person is inactive (they cannot sign in); bootstrap never restores access: reactivate the person through the API or set it to a new address", envSuperAdminEmail)
 		case suspended:
 			return "", fmt.Errorf("%s names the platform SuperAdmin, globally suspended (they cannot sign in); bootstrap never restores access: lift the suspension through the API or set it to a new address", envSuperAdminEmail)
 		}

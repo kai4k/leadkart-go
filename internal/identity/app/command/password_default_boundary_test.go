@@ -66,7 +66,7 @@ func TestDefaultPassword_ChangePassword_EightIsAcceptedSevenIsRefused(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := newPersonWithPassword(t, current)
-			h := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), defaultTenantRepo(t), fakeUoW{}, passwordpolicy.Noop{}, policyNow)
+			h := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), defaultTenantRepo(t), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow)
 			err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), TenantID: strictID, CurrentPassword: current, NewPassword: tc.newPw})
 			if tc.ok {
 				if err != nil {

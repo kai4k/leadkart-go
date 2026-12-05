@@ -127,7 +127,7 @@ func TestChangePassword_EnforcesTheCallersTenantPolicy(t *testing.T) {
 			p := newPersonWithPassword(t, current)
 			stamp := p.SecurityStamp().String()
 			repo := seedPersonRepo(t, p)
-			h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), lenient, fakeUoW{}, passwordpolicy.Noop{}, policyNow)
+			h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), lenient, fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow)
 			err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), TenantID: tc.tenantID, CurrentPassword: current, NewPassword: tc.newPw})
 			if tc.rules == nil {
 				if err != nil {
@@ -151,7 +151,7 @@ func TestChangePassword_PolicyAndSizeBoundComeBeforeAnyHashing(t *testing.T) {
 	const current = "Real-Current-Pw-9!"
 	p := newPersonWithPassword(t, current)
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, policyNow).
+	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow).
 		WithArgonGate(saturatedGate(t))
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: current, NewPassword: "weak"})
