@@ -100,7 +100,7 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 	}
 	// the rows, their pages, their B-tree heights and their statistics go back with the test
 	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id::text IN (SELECT md5('hm' || c.k || '-' || g) FROM
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('hm' || c.k || '-' || g)::uuid FROM
 			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`},
 		pgtest.Rows{Table: "identity.persons", Where: "email LIKE 'hp%@home.test'"})
 	for _, table := range []string{"identity.persons", "identity.tenant_memberships"} {

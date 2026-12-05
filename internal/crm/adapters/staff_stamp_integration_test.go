@@ -8,15 +8,18 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -77,12 +80,16 @@ func TestStaffStamp_LeadAndReminderHistoryRoundTrip(t *testing.T) {
 // never neither.
 func TestStaffStamp_TheHistoryTablesRequireExactlyOneActor(t *testing.T) {
 	ctx := t.Context()
-	owner := crmSeedOwner(t, "ss")
-	_, err := owner.Exec(ctx, `SET session_replication_role = replica`)
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	member, operator := uuid.New(), uuid.New()
 	lead := uuid.New()
 	tenantID := uuid.New()
+	// the two valid rows go back with the test (this test seeds no lead, so it does not use crmSeedOwner)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.assignment_history", Where: "tenant_id = $1", Args: []any{tenantID}})
 	for name, tc := range map[string]struct {
 		by, op *uuid.UUID
 		ok     bool
@@ -100,6 +107,4 @@ func TestStaffStamp_TheHistoryTablesRequireExactlyOneActor(t *testing.T) {
 		}
 		require.Error(t, err, "%s must violate the one-actor CHECK", name)
 	}
-	_, err = owner.Exec(ctx, `DELETE FROM crm.assignment_history WHERE tenant_id = $1`, tenantID)
-	require.NoError(t, err)
 }
