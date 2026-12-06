@@ -1036,11 +1036,13 @@ type MemberHitDto struct {
 	MembershipID string `json:"membership_id"`
 	DisplayName  string `json:"display_name"`
 	Designation  string `json:"designation,omitzero"`
+	// Status is active or inactive (switched off, still with the company); a member who left is never offered.
+	Status string `json:"status"`
 }
 
 // MemberNamesResponse — GET /api/v1/users/names: the display names of the members asked for, in the
 // order asked, each once. An unknown id, or one of another company, is absent. A member who has left
-// is still named (is_active false): a name resolves for good (ADR 0076 V11).
+// is still named (status left): a name resolves for good (ADR 0076 V11).
 type MemberNamesResponse struct {
 	Names []MemberNameDto `json:"names"`
 }
@@ -1049,11 +1051,12 @@ type MemberNamesResponse struct {
 type MemberNameDto struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
-	IsActive    bool   `json:"is_active"`
+	Status      string `json:"status"`
 }
 
 // UserStatusCountsDto is how many members the tenant has per status.
 type UserStatusCountsDto struct {
 	Active   int `json:"active"`
 	Inactive int `json:"inactive"`
+	Left     int `json:"left"`
 }

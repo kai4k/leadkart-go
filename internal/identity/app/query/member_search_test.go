@@ -24,7 +24,7 @@ type recordingSearcher struct {
 	err      error
 }
 
-func (r *recordingSearcher) SearchActiveMembers(_ context.Context, tenantID tenant.ID, q string, limit int, within query.Within) ([]query.MemberHit, error) {
+func (r *recordingSearcher) SearchCurrentMembers(_ context.Context, tenantID tenant.ID, q string, limit int, within query.Within) ([]query.MemberHit, error) {
 	r.tenantID, r.q, r.limit, r.within = tenantID, q, limit, within
 	return r.hits, r.err
 }

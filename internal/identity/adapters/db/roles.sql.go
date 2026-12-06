@@ -17,7 +17,7 @@ FROM   identity.role_assignments   ra
 JOIN   identity.tenant_memberships m ON m.id = ra.membership_id
 WHERE  ra.tenant_id = $1
   AND  m.tenant_id  = $1
-  AND  m.status     = 'active'
+  AND  m.status     <> 'left'
 GROUP  BY ra.role_id
 `
 
@@ -26,9 +26,9 @@ type CountActiveHoldersByRoleRow struct {
 	Holders int64
 }
 
-// C4-1: how many ACTIVE members of the tenant hold each role, one grouped read for the whole
+// C4-1: how many members still with the tenant (active or switched off) hold each role, one grouped read for the whole
 // catalog. Both sides are bound to the tenant (idx_role_assignments_tenant, idx_memberships_tenant), so
-// no other company's rows are read; a member who left no longer counts. A role nobody holds has no row.
+// no other company's rows are read; a member who left no longer counts (ADR 0079). A role nobody holds has no row.
 func (q *Queries) CountActiveHoldersByRole(ctx context.Context, tenantID pgtype.UUID) ([]CountActiveHoldersByRoleRow, error) {
 	rows, err := q.db.Query(ctx, countActiveHoldersByRole, tenantID)
 	if err != nil {
@@ -56,7 +56,7 @@ JOIN   identity.tenant_memberships m ON m.id = ra.membership_id
 WHERE  ra.tenant_id = $1
   AND  ra.role_id   = $2
   AND  m.tenant_id  = $1
-  AND  m.status     = 'active'
+  AND  m.status     <> 'left'
 `
 
 type CountActiveHoldersOfRoleParams struct {

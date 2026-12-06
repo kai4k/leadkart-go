@@ -902,6 +902,19 @@ Who may act on a member's sign-in (the reset, the email edit, deciding a request
 
 **Re-review 5 fix wave (2026-12-05).** No new answer on the wire. Operations: `cmd/bootstrap` survives two overlapping first runs on an empty database (the second reads the platform tenant the first committed instead of failing with "no rows"); the refusal for an inactive SuperAdmin person says what is true: no API reactivates a person, set `LEADKART_SUPERADMIN__EMAIL` to a new address. Internal: a missing attempt budget refuses the call (a wiring error, never unlimited), and the deactivation handler takes the email-change leavers at construction like the other required collaborators.
 
+## 5m. Account states: active, inactive, left ([ADR 0079](adr/0079-account-states-and-multi-company-sessions.md), branch `feat/import`; owner decisions 2026-12-07)
+
+Migration `20261207000001` only widens the status CHECK of `identity.tenant_memberships` to `active`, `inactive`, `left`. A membership has three states: `active`; `inactive` (switched off, still with the company: keeps its manager link, reports and work); `left` (an ex-employee, their work handed over). What used to be `inactive` (a leaver) is now `left`.
+
+- `UserDto.status` is `active`, `inactive` or `left`. The `handover` (ADR 0077) rides a `left` member only, on the single read and on the list rows.
+- `GET /users?status=` takes `active` (default), `inactive`, `left`, `all`; anything else is `400 invalid_status_filter`, message `status must be one of active, inactive, left, all`. `?status=inactive` is the switched-off members, `?status=left` the leavers.
+- `GET /users` first page: `status_counts` is `{active, inactive, left}`.
+- `GET /users?manager=none|left`: `left` replaces `inactive` and lists members whose manager has left the company (a switched-off manager's reports are not listed). Any other value is `400 invalid_filter`, message `manager must be one of none, left`.
+- `GET /users/names`: each name carries `status` (`active`, `inactive`, `left`) instead of `is_active`; a name still resolves whatever the status.
+- `GET /users/search`: finds `active` and `inactive` members (still with the company), never `left`; each hit carries `status` (`active` or `inactive`) so the picker can mark a switched-off member.
+- Role holder counts (`member_count`) and the "role in use" refusal count every member still with the company (`active` and `inactive`); a member who left holds nothing.
+- Unchanged on purpose, Active-only: the Home people counts, the platform stats, the permission-holder reads and the super-admin check.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

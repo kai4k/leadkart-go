@@ -54,7 +54,7 @@ func TestMemberSearchPG_WithinBoundsTheSearch(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.String()))
 	names := func(w query.Within) []string {
 		t.Helper()
-		hits, err := search.SearchActiveMembers(ctx, tn, marker, 20, w)
+		hits, err := search.SearchCurrentMembers(ctx, tn, marker, 20, w)
 		require.NoError(t, err)
 		out := make([]string, 0, len(hits))
 		for _, h := range hits {

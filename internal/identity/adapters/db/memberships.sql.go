@@ -545,66 +545,6 @@ func (q *Queries) ListAllMembershipsInTenantPage(ctx context.Context, arg ListAl
 	return items, nil
 }
 
-const listInactiveMembershipsInTenantPage = `-- name: ListInactiveMembershipsInTenantPage :many
-SELECT id, person_id, tenant_id, status, joined_at, left_at,
-       designation, department, status_message, reports_to,
-       created_by_membership_id
-FROM   identity.tenant_memberships
-WHERE  tenant_id = $1::uuid
-  AND  status = 'inactive'
-  AND  (joined_at, id) < ($2::timestamptz, $3::uuid)
-ORDER  BY joined_at DESC, id DESC
-LIMIT  $4
-`
-
-type ListInactiveMembershipsInTenantPageParams struct {
-	TenantID       pgtype.UUID
-	BeforeJoinedAt pgtype.Timestamptz
-	BeforeID       pgtype.UUID
-	Limit          int32
-}
-
-// Keyset-paginated INACTIVE listing (the ?status=inactive form of the users
-// list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's
-// deactivated set is small, so it reads the (tenant_id) range of
-// idx_memberships_tenant and sorts that.
-func (q *Queries) ListInactiveMembershipsInTenantPage(ctx context.Context, arg ListInactiveMembershipsInTenantPageParams) ([]IdentityTenantMembership, error) {
-	rows, err := q.db.Query(ctx, listInactiveMembershipsInTenantPage,
-		arg.TenantID,
-		arg.BeforeJoinedAt,
-		arg.BeforeID,
-		arg.Limit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []IdentityTenantMembership
-	for rows.Next() {
-		var i IdentityTenantMembership
-		if err := rows.Scan(
-			&i.ID,
-			&i.PersonID,
-			&i.TenantID,
-			&i.Status,
-			&i.JoinedAt,
-			&i.LeftAt,
-			&i.Designation,
-			&i.Department,
-			&i.StatusMessage,
-			&i.ReportsTo,
-			&i.CreatedByMembershipID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listMemberNames = `-- name: ListMemberNames :many
 SELECT m.id AS membership_id, m.status, p.first_name, p.last_name
 FROM   identity.tenant_memberships m
@@ -710,9 +650,9 @@ WHERE  m.tenant_id = $1::uuid
   AND  ($3::uuid IS NULL OR m.reports_to = $3::uuid)
   AND  ($4::text = ''
         OR ($4::text = 'none' AND m.reports_to IS NULL)
-        OR ($4::text = 'inactive' AND EXISTS (
+        OR ($4::text = 'left' AND EXISTS (
               SELECT 1 FROM identity.tenant_memberships mgr
-              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'inactive')))
+              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'left')))
   AND  ($5::uuid IS NULL OR EXISTS (
               SELECT 1 FROM identity.role_assignments ra
               WHERE  ra.membership_id = m.id AND ra.role_id = $5::uuid))
@@ -745,7 +685,7 @@ type ListMembershipsFilteredPageParams struct {
 }
 
 // The users list narrowed by direct reports, by manager state and by role (ADR 0076 5.1), over
-// the status the caller asks for ('active', 'inactive' or 'all'); same keyset as the three
+// the status the caller asks for ('active', 'inactive', 'left' or 'all'); same keyset as the three
 // statements above. Every filter is optional (NULL / ” skip it). The manager and role tests are
 // EXISTS probes on primary-key and idx_role_assignments lookups; reports_to has
 // idx_memberships_reports_to.
@@ -1015,6 +955,67 @@ func (q *Queries) ListMembershipsReportingTo(ctx context.Context, dollar_1 pgtyp
 	return items, nil
 }
 
+const listMembershipsWithStatusInTenantPage = `-- name: ListMembershipsWithStatusInTenantPage :many
+SELECT id, person_id, tenant_id, status, joined_at, left_at,
+       designation, department, status_message, reports_to,
+       created_by_membership_id
+FROM   identity.tenant_memberships
+WHERE  tenant_id = $1::uuid
+  AND  status = $2::text
+  AND  (joined_at, id) < ($3::timestamptz, $4::uuid)
+ORDER  BY joined_at DESC, id DESC
+LIMIT  $5
+`
+
+type ListMembershipsWithStatusInTenantPageParams struct {
+	TenantID       pgtype.UUID
+	Status         string
+	BeforeJoinedAt pgtype.Timestamptz
+	BeforeID       pgtype.UUID
+	Limit          int32
+}
+
+// Keyset-paginated listing of ONE non-active status (the ?status=inactive and ?status=left forms of
+// the users list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's switched-off
+// or departed set is small, so it reads the (tenant_id) range of idx_memberships_tenant and sorts that.
+func (q *Queries) ListMembershipsWithStatusInTenantPage(ctx context.Context, arg ListMembershipsWithStatusInTenantPageParams) ([]IdentityTenantMembership, error) {
+	rows, err := q.db.Query(ctx, listMembershipsWithStatusInTenantPage,
+		arg.TenantID,
+		arg.Status,
+		arg.BeforeJoinedAt,
+		arg.BeforeID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityTenantMembership
+	for rows.Next() {
+		var i IdentityTenantMembership
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+			&i.JoinedAt,
+			&i.LeftAt,
+			&i.Designation,
+			&i.Department,
+			&i.StatusMessage,
+			&i.ReportsTo,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPermissionOverridesByMembership = `-- name: ListPermissionOverridesByMembership :many
 SELECT membership_id, permission_name, kind, tenant_id, updated_at, expires_at
 FROM   identity.membership_permission_overrides
@@ -1139,12 +1140,12 @@ func (q *Queries) ListSuperAdminMembershipsInTenant(ctx context.Context, tenantI
 	return items, nil
 }
 
-const searchActiveMembersByName = `-- name: SearchActiveMembersByName :many
-SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation
+const searchCurrentMembersByName = `-- name: SearchCurrentMembersByName :many
+SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation, m.status
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = $1::uuid
-  AND  m.status = 'active'
+  AND  m.status <> 'left'
   AND  p.is_active
   AND  NOT p.is_globally_suspended
   AND  (p.first_name || ' ' || p.last_name) ILIKE $2::text
@@ -1155,7 +1156,7 @@ ORDER  BY lower(p.first_name), lower(p.last_name), m.id
 LIMIT  $5
 `
 
-type SearchActiveMembersByNameParams struct {
+type SearchCurrentMembersByNameParams struct {
 	TenantID   pgtype.UUID
 	Pattern    string
 	Restricted bool
@@ -1163,23 +1164,23 @@ type SearchActiveMembersByNameParams struct {
 	Limit      int32
 }
 
-type SearchActiveMembersByNameRow struct {
+type SearchCurrentMembersByNameRow struct {
 	MembershipID pgtype.UUID
 	FirstName    string
 	LastName     string
 	Designation  string
+	Status       string
 }
 
-// Member picker (lead reassignment): ACTIVE members of the transaction tenant
-// whose display name contains the pattern. Returns the membership id, the
-// person's names and the designation, never an email or phone. The pattern is
-// built by the caller with LIKE wildcards escaped (backslash is the escape
-// character). Persons who are inactive or globally suspended are
-// not offered. tenant_id is bound explicitly on top of RLS. A tenant's
-// active-member set is small, so the match runs over the (tenant_id) range of
-// idx_memberships_tenant_active_joined, with no trigram index of its own.
-func (q *Queries) SearchActiveMembersByName(ctx context.Context, arg SearchActiveMembersByNameParams) ([]SearchActiveMembersByNameRow, error) {
-	rows, err := q.db.Query(ctx, searchActiveMembersByName,
+// Member picker (lead reassignment): the members of the transaction tenant who are still with the
+// company (active or switched off; never one who left) whose display name contains the pattern.
+// Returns the membership id, the person's names, the designation and the member's status, never an
+// email or phone. The pattern is built by the caller with LIKE wildcards escaped (backslash is the
+// escape character). Persons who are inactive or globally suspended are not offered. tenant_id is
+// bound explicitly on top of RLS. A tenant's member set is small, so the match runs over the
+// (tenant_id) range of idx_memberships_tenant, with no trigram index of its own.
+func (q *Queries) SearchCurrentMembersByName(ctx context.Context, arg SearchCurrentMembersByNameParams) ([]SearchCurrentMembersByNameRow, error) {
+	rows, err := q.db.Query(ctx, searchCurrentMembersByName,
 		arg.TenantID,
 		arg.Pattern,
 		arg.Restricted,
@@ -1190,14 +1191,15 @@ func (q *Queries) SearchActiveMembersByName(ctx context.Context, arg SearchActiv
 		return nil, err
 	}
 	defer rows.Close()
-	var items []SearchActiveMembersByNameRow
+	var items []SearchCurrentMembersByNameRow
 	for rows.Next() {
-		var i SearchActiveMembersByNameRow
+		var i SearchCurrentMembersByNameRow
 		if err := rows.Scan(
 			&i.MembershipID,
 			&i.FirstName,
 			&i.LastName,
 			&i.Designation,
+			&i.Status,
 		); err != nil {
 			return nil, err
 		}

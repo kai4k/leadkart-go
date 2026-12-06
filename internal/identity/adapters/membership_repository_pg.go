@@ -956,8 +956,8 @@ func isMembershipActiveCollision(err error) bool {
 }
 
 // ListForTenantPageByStatus satisfies [membership.Repository]. Active is the
-// ADR 0038 partial-index query unchanged; inactive and all read the tenant's own
-// rows (a deactivated set is small) with the same keyset contract.
+// ADR 0038 partial-index query unchanged; inactive, left and all read the tenant's own
+// rows (a switched-off or departed set is small) with the same keyset contract.
 func (r *MembershipRepository) ListForTenantPageByStatus(
 	ctx context.Context,
 	tenantID tenant.ID,
@@ -986,9 +986,10 @@ func (r *MembershipRepository) ListForTenantPageByStatus(
 		var rows []db.IdentityTenantMembership
 		var qerr error
 		switch filter {
-		case membership.FilterInactive:
-			rows, qerr = q.ListInactiveMembershipsInTenantPage(ctx, db.ListInactiveMembershipsInTenantPageParams{
+		case membership.FilterInactive, membership.FilterLeft:
+			rows, qerr = q.ListMembershipsWithStatusInTenantPage(ctx, db.ListMembershipsWithStatusInTenantPageParams{
 				TenantID:       pgconv.PgUUID(tid),
+				Status:         string(filter),
 				BeforeJoinedAt: pgconv.PgRequiredTimestamp(beforeJoinedAt),
 				BeforeID:       pgconv.PgUUID(beforeUUID),
 				Limit:          int32(limit), //nolint:gosec // page_size capped at 200 well within int32
@@ -1107,6 +1108,8 @@ func (r *MembershipRepository) CountByStatus(ctx context.Context, tenantID tenan
 				out.Active = int(row.Total)
 			case membership.StatusInactive.String():
 				out.Inactive = int(row.Total)
+			case membership.StatusLeft.String():
+				out.Left = int(row.Total)
 			}
 		}
 		return nil

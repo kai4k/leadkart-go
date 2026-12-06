@@ -58,8 +58,8 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 		return UserDto{}, err
 	}
 	dto := projectUserViewToDto(view)
-	if dto.Status == membership.StatusInactive.String() {
-		// one index probe, for an inactive member only. Kept in the request goroutine on purpose
+	if dto.Status == membership.StatusLeft.String() {
+		// one index probe, for a member who left only. Kept in the request goroutine on purpose
 		// (LVR-M16): read side by side in goroutines, a panic in either would escape the HTTP recoverer.
 		hv, herr := a.Queries.GetHandover.Handle(ctx, query.GetHandoverQuery{TenantID: tid, MembershipID: id})
 		if herr != nil {
@@ -129,9 +129,9 @@ func writeUserResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a
 //
 //   - ?cursor=<opaque base64>  — empty / absent = first page
 //   - ?page_size=<int>         — clamped to [1, 200]; default 50
-//   - ?status=active|inactive|all — default active (the listing before the filter existed)
+//   - ?status=active|inactive|left|all — default active (the listing before the filter existed)
 //
-// Returns ACTIVE memberships unless ?status= says inactive or all; the first page
+// Returns ACTIVE memberships unless ?status= says inactive, left or all; the first page
 // (no cursor) also carries status_counts for the status chips.
 func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +152,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		status, ok := membership.ParseStatusFilter(r.URL.Query().Get("status"))
 		if !ok {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter,
-				"status must be one of active, inactive, all")
+				"status must be one of active, inactive, left, all")
 			return
 		}
 
@@ -204,7 +204,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 				return
 			}
-			out.StatusCounts = &UserStatusCountsDto{Active: counts.Active, Inactive: counts.Inactive}
+			out.StatusCounts = &UserStatusCountsDto{Active: counts.Active, Inactive: counts.Inactive, Left: counts.Left}
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
@@ -218,7 +218,7 @@ type userListFilters struct {
 	Query     string
 }
 
-// parseUserListFilters reads ?reports_to= (a member id), ?manager=none|inactive and ?role= (a role
+// parseUserListFilters reads ?reports_to= (a member id), ?manager=none|left and ?role= (a role
 // id); a value that does not parse is 400 invalid_filter naming the parameter.
 func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilters, bool) {
 	q := r.URL.Query()
@@ -241,7 +241,7 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 	}
 	m, ok := membership.ParseManagerFilter(q.Get("manager"))
 	if !ok {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "manager must be one of none, inactive")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "manager must be one of none, left")
 		return f, false
 	}
 	f.Manager = m
@@ -825,7 +825,7 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := MemberNamesResponse{Names: make([]MemberNameDto, 0, len(names))}
 		for _, n := range names {
-			out.Names = append(out.Names, MemberNameDto{ID: n.ID, DisplayName: n.DisplayName, IsActive: n.IsActive})
+			out.Names = append(out.Names, MemberNameDto{ID: n.ID, DisplayName: n.DisplayName, Status: n.Status})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
@@ -890,7 +890,7 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := SearchMembersResponse{Members: make([]MemberHitDto, 0, len(hits))}
 		for _, h := range hits {
-			out.Members = append(out.Members, MemberHitDto{MembershipID: h.MembershipID, DisplayName: h.DisplayName, Designation: h.Designation})
+			out.Members = append(out.Members, MemberHitDto{MembershipID: h.MembershipID, DisplayName: h.DisplayName, Designation: h.Designation, Status: h.Status})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})

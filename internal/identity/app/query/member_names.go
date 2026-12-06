@@ -23,7 +23,8 @@ var ErrTooManyMemberIDs = errors.New("member names: too many ids")
 type MemberName struct {
 	ID          string
 	DisplayName string
-	IsActive    bool
+	// Status is the member's status: active, inactive or left. A name resolves for good, whatever it is.
+	Status string
 }
 
 // MemberNameReader is the consumer-side port of the lookup: the members of ONE tenant among ids,

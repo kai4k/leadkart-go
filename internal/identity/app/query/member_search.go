@@ -28,11 +28,13 @@ var ErrMemberSearchQueryTooShort = errors.New("member search: query too short (m
 var ErrMemberSearchQueryTooLong = errors.New("member search: query too long (max 100 characters)")
 
 // MemberHit is one picker row. It carries what a picker needs to show a person
-// and nothing else: no email, no phone, no person id.
+// and nothing else: no email, no phone, no person id. Status is active or inactive (a switched-off
+// member is still with the company); a member who left is never a hit.
 type MemberHit struct {
 	MembershipID string
 	DisplayName  string
 	Designation  string
+	Status       string
 }
 
 // Within bounds a member search to the members the caller may assign to (ADR 0076 W5). The zero
@@ -45,7 +47,7 @@ type Within struct {
 // Anyone is the whole company: no bound.
 func Anyone() Within { return Within{unrestricted: true} }
 
-// Only bounds the search to these membership ids (the index still offers only the active ones).
+// Only bounds the search to these membership ids (the index still offers only members who have not left).
 func Only(ids []string) Within { return Within{ids: ids} }
 
 // Unrestricted reports whether the search is bounded at all.
@@ -54,12 +56,12 @@ func (w Within) Unrestricted() bool { return w.unrestricted }
 // IDs are the members the search is bounded to; meaningless when unrestricted.
 func (w Within) IDs() []string { return w.ids }
 
-// MemberSearcher is the consumer-side port of the member search: ACTIVE
-// members of one tenant whose display name contains q (a case-insensitive
+// MemberSearcher is the consumer-side port of the member search: the members
+// of one tenant who are still with the company (active or inactive, never left) whose display name contains q (a case-insensitive
 // substring; the adapter owns pattern escaping), best first, at most limit,
 // among the members `within` allows.
 type MemberSearcher interface {
-	SearchActiveMembers(ctx context.Context, tenantID tenant.ID, q string, limit int, within Within) ([]MemberHit, error)
+	SearchCurrentMembers(ctx context.Context, tenantID tenant.ID, q string, limit int, within Within) ([]MemberHit, error)
 }
 
 // SearchMembersQuery carries the validated-at-the-handler request inputs.
@@ -114,7 +116,7 @@ func (h SearchMembersHandler) Handle(ctx context.Context, q SearchMembersQuery) 
 	if scope.Unrestricted() {
 		within = Anyone()
 	}
-	hits, err := h.index.SearchActiveMembers(ctx, q.TenantID, text, limit, within)
+	hits, err := h.index.SearchCurrentMembers(ctx, q.TenantID, text, limit, within)
 	if err != nil {
 		return nil, fmt.Errorf("search_members: %w", err)
 	}

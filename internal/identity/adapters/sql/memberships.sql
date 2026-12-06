@@ -267,20 +267,19 @@ FROM   identity.membership_permission_overrides
 WHERE  membership_id = $1
 ORDER  BY permission_name;
 
--- name: SearchActiveMembersByName :many
--- Member picker (lead reassignment): ACTIVE members of the transaction tenant
--- whose display name contains the pattern. Returns the membership id, the
--- person's names and the designation, never an email or phone. The pattern is
--- built by the caller with LIKE wildcards escaped (backslash is the escape
--- character). Persons who are inactive or globally suspended are
--- not offered. tenant_id is bound explicitly on top of RLS. A tenant's
--- active-member set is small, so the match runs over the (tenant_id) range of
--- idx_memberships_tenant_active_joined, with no trigram index of its own.
-SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation
+-- name: SearchCurrentMembersByName :many
+-- Member picker (lead reassignment): the members of the transaction tenant who are still with the
+-- company (active or switched off; never one who left) whose display name contains the pattern.
+-- Returns the membership id, the person's names, the designation and the member's status, never an
+-- email or phone. The pattern is built by the caller with LIKE wildcards escaped (backslash is the
+-- escape character). Persons who are inactive or globally suspended are not offered. tenant_id is
+-- bound explicitly on top of RLS. A tenant's member set is small, so the match runs over the
+-- (tenant_id) range of idx_memberships_tenant, with no trigram index of its own.
+SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation, m.status
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
-  AND  m.status = 'active'
+  AND  m.status <> 'left'
   AND  p.is_active
   AND  NOT p.is_globally_suspended
   AND  (p.first_name || ' ' || p.last_name) ILIKE sqlc.arg(pattern)::text
@@ -313,17 +312,16 @@ JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
   AND  m.person_id = ANY(sqlc.arg(person_ids)::uuid[]);
 
--- name: ListInactiveMembershipsInTenantPage :many
--- Keyset-paginated INACTIVE listing (the ?status=inactive form of the users
--- list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's
--- deactivated set is small, so it reads the (tenant_id) range of
--- idx_memberships_tenant and sorts that.
+-- name: ListMembershipsWithStatusInTenantPage :many
+-- Keyset-paginated listing of ONE non-active status (the ?status=inactive and ?status=left forms of
+-- the users list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's switched-off
+-- or departed set is small, so it reads the (tenant_id) range of idx_memberships_tenant and sorts that.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
        created_by_membership_id
 FROM   identity.tenant_memberships
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
-  AND  status = 'inactive'
+  AND  status = sqlc.arg(status)::text
   AND  (joined_at, id) < (sqlc.arg(before_joined_at)::timestamptz, sqlc.arg(before_id)::uuid)
 ORDER  BY joined_at DESC, id DESC
 LIMIT  sqlc.arg('limit');
@@ -341,7 +339,7 @@ LIMIT  sqlc.arg('limit');
 
 -- name: ListMembershipsFilteredPage :many
 -- The users list narrowed by direct reports, by manager state and by role (ADR 0076 5.1), over
--- the status the caller asks for ('active', 'inactive' or 'all'); same keyset as the three
+-- the status the caller asks for ('active', 'inactive', 'left' or 'all'); same keyset as the three
 -- statements above. Every filter is optional (NULL / '' skip it). The manager and role tests are
 -- EXISTS probes on primary-key and idx_role_assignments lookups; reports_to has
 -- idx_memberships_reports_to.
@@ -355,9 +353,9 @@ WHERE  m.tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('reports_to')::uuid IS NULL OR m.reports_to = sqlc.narg('reports_to')::uuid)
   AND  (sqlc.arg('manager_filter')::text = ''
         OR (sqlc.arg('manager_filter')::text = 'none' AND m.reports_to IS NULL)
-        OR (sqlc.arg('manager_filter')::text = 'inactive' AND EXISTS (
+        OR (sqlc.arg('manager_filter')::text = 'left' AND EXISTS (
               SELECT 1 FROM identity.tenant_memberships mgr
-              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'inactive')))
+              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'left')))
   AND  (sqlc.narg('role_id')::uuid IS NULL OR EXISTS (
               SELECT 1 FROM identity.role_assignments ra
               WHERE  ra.membership_id = m.id AND ra.role_id = sqlc.narg('role_id')::uuid))

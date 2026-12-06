@@ -68,13 +68,13 @@ func handoverReaches(ctx context.Context) (leads, tasks membership.HandoverReach
 	return reach(purposes["leads"].perms), reach(purposes["tasks"].perms)
 }
 
-// attachHandovers puts each inactive member's latest handover on their row of a list page, so the
+// attachHandovers puts each departed member's latest handover on their row of a list page, so the
 // list can flag work still waiting for an owner: one batched read for the whole page (never one per
-// row), and none when the page holds nobody inactive (the default, active listing).
+// row), and none when the page holds nobody who left (the default, active listing).
 func attachHandovers(ctx context.Context, a app.Application, tid tenant.ID, users []UserDto) error {
 	var left []membership.ID
 	for _, u := range users {
-		if u.Status == membership.StatusInactive.String() {
+		if u.Status == membership.StatusLeft.String() {
 			left = append(left, membership.ID(u.MembershipID))
 		}
 	}

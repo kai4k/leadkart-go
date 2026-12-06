@@ -222,7 +222,7 @@ func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T
 	}
 
 	// SQL-contract part 1: direct SELECT via OWNER DSN proves the UPDATE
-	// wrote status='inactive' (freeing the partial-index slot).
+	// wrote status='left' (freeing the partial-index slot).
 	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN())
 	if openErr != nil {
 		t.Fatalf("open owner DB: %v", openErr)
@@ -235,8 +235,8 @@ func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T
 	).Scan(&status); err != nil {
 		t.Fatalf("direct SELECT for physical row: %v", err)
 	}
-	if status != "inactive" {
-		t.Fatalf("physical row status: got %q want %q — Deactivate didn't update the status column", status, "inactive")
+	if status != "left" {
+		t.Fatalf("physical row status: got %q want %q — MarkLeft didn't update the status column", status, "left")
 	}
 
 	// SQL-contract part 2: slot release admits a new Active in another tenant.
@@ -442,7 +442,7 @@ func TestMembershipRepository_ListHoldingRole_ActiveAndInactiveHoldersOnly(t *te
 			t.Errorf("holder %s not hydrated", m.ID())
 		}
 	}
-	if status[active.ID()] != membership.StatusActive || status[inactive.ID()] != membership.StatusInactive {
+	if status[active.ID()] != membership.StatusActive || status[inactive.ID()] != membership.StatusLeft {
 		t.Errorf("holder statuses = %v", status)
 	}
 	// RLS: another tenant's scope sees no holders of this tenant's role.

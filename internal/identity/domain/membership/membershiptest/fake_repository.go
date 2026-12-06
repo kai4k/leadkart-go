@@ -409,7 +409,7 @@ func (f *FakeRepository) ListForTenantPageByStatus(ctx context.Context, tenantID
 		if m.TenantID() != tenantID {
 			continue
 		}
-		if filter == membership.FilterInactive && m.Status() != membership.StatusInactive {
+		if !statusMatches(filter, m.Status()) {
 			continue
 		}
 		if m.JoinedAt().Before(beforeJoinedAt) || (m.JoinedAt().Equal(beforeJoinedAt) && m.ID().String() < beforeID) {
@@ -445,18 +445,24 @@ func (f *FakeRepository) ListForTenantPageFiltered(_ context.Context, tenantID t
 	return out, nil
 }
 
+// statusMatches is the status predicate of every listing; the zero filter is the active one.
+func statusMatches(filter membership.StatusFilter, s membership.Status) bool {
+	switch filter {
+	case membership.FilterAll:
+		return true
+	case membership.FilterInactive:
+		return s == membership.StatusInactive
+	case membership.FilterLeft:
+		return s == membership.StatusLeft
+	default:
+		return s == membership.StatusActive
+	}
+}
+
 // matchesFilter is the status and narrowing predicate of [FakeRepository.ListForTenantPageFiltered].
 func (f *FakeRepository) matchesFilter(m *membership.Membership, lf membership.ListFilter) bool {
-	switch lf.Status {
-	case membership.FilterInactive:
-		if m.Status() != membership.StatusInactive {
-			return false
-		}
-	case membership.FilterAll:
-	default:
-		if m.Status() != membership.StatusActive {
-			return false
-		}
+	if !statusMatches(lf.Status, m.Status()) {
+		return false
 	}
 	if !lf.ReportsTo.IsZero() && m.ReportsTo() != lf.ReportsTo {
 		return false
@@ -466,9 +472,9 @@ func (f *FakeRepository) matchesFilter(m *membership.Membership, lf membership.L
 		if !m.ReportsTo().IsZero() {
 			return false
 		}
-	case membership.ManagerInactive:
+	case membership.ManagerLeft:
 		mgr, ok := f.rows[m.ReportsTo()]
-		if !ok || mgr.TenantID() != m.TenantID() || mgr.Status() != membership.StatusInactive {
+		if !ok || mgr.TenantID() != m.TenantID() || mgr.Status() != membership.StatusLeft {
 			return false
 		}
 	}
@@ -487,6 +493,8 @@ func (f *FakeRepository) CountByStatus(_ context.Context, tenantID tenant.ID) (m
 			out.Active++
 		case membership.StatusInactive:
 			out.Inactive++
+		case membership.StatusLeft:
+			out.Left++
 		}
 	}
 	return out, nil

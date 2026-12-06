@@ -2,7 +2,6 @@ package membership
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
@@ -102,7 +101,7 @@ type Repository interface {
 	//
 	// Returns only Memberships with status='active' — matches the
 	// partial composite index idx_memberships_tenant_active_joined.
-	// Inactive listing path is a future ?status=inactive query.
+	// The other statuses read through [Repository.ListForTenantPageByStatus].
 	//
 	// Primitive types here (time.Time + string + int) keep the domain
 	// layer free of pagination-package coupling per ADR 0002. The
@@ -112,7 +111,7 @@ type Repository interface {
 
 	// ListForTenantPageByStatus is ListForTenantPage for any [StatusFilter]:
 	// FilterActive is exactly ListForTenantPage (same index), FilterInactive the
-	// deactivated members, FilterAll both. Same keyset cursor, order
+	// switched-off members, FilterLeft those who left, FilterAll every status. Same keyset cursor, order
 	// (joined_at DESC, id DESC) and peek-one-extra limit.
 	ListForTenantPageByStatus(ctx context.Context, tenantID tenant.ID, filter StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
 
@@ -202,22 +201,34 @@ type Repository interface {
 	GetSubtreeHeight(ctx context.Context, tenantID tenant.ID, id ID) (int, error)
 }
 
-// StatusFilter selects which Memberships a tenant listing returns; the one vocabulary every
-// "inactive, never deleted" list shares (ADR 0073).
-type StatusFilter = lifecycle.StatusFilter
+// StatusFilter selects which Memberships a tenant listing returns: the membership's own vocabulary,
+// because a membership has three states (ADR 0079) where products, roles and schedule classes have two
+// (lifecycle.StatusFilter).
+type StatusFilter string
 
-// The three listings of the users endpoint (?status=).
+// The listings of the users endpoint (?status=).
 const (
-	FilterActive   = lifecycle.FilterActive
-	FilterInactive = lifecycle.FilterInactive
-	FilterAll      = lifecycle.FilterAll
+	FilterActive   StatusFilter = "active"
+	FilterInactive StatusFilter = "inactive"
+	FilterLeft     StatusFilter = "left"
+	FilterAll      StatusFilter = "all"
 )
 
-// ParseStatusFilter reads the ?status= query value; an empty value is [FilterActive].
-func ParseStatusFilter(s string) (StatusFilter, bool) { return lifecycle.ParseStatusFilter(s) }
+// ParseStatusFilter reads the ?status= query value; an empty value is [FilterActive]. The bool is false
+// for any other value.
+func ParseStatusFilter(s string) (StatusFilter, bool) {
+	switch f := StatusFilter(s); f {
+	case "":
+		return FilterActive, true
+	case FilterActive, FilterInactive, FilterLeft, FilterAll:
+		return f, true
+	}
+	return "", false
+}
 
 // StatusCounts is how many Memberships a tenant has in each status.
 type StatusCounts struct {
 	Active   int
 	Inactive int
+	Left     int
 }

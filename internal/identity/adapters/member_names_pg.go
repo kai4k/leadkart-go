@@ -63,7 +63,7 @@ func (n *MemberNamesPG) NamesOf(ctx context.Context, tenantID tenant.ID, ids []m
 			out = append(out, query.MemberName{
 				ID:          pgconv.UUIDFromPg(r.MembershipID).String(),
 				DisplayName: strings.TrimSpace(r.FirstName + " " + r.LastName),
-				IsActive:    r.Status == membership.StatusActive.String(),
+				Status:      r.Status,
 			})
 		}
 		return nil

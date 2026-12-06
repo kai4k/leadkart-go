@@ -1106,9 +1106,9 @@ paths:
       description: |
         Requires `identity.users.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
 
-        `?status=active|inactive|all` (default `active`, so existing callers are unchanged) picks the listing; anything else is 400 `invalid_status_filter`. A deactivated member is listed with `?status=inactive` and can be reactivated from there. The FIRST page (no `cursor`) also carries `status_counts` (`active` and `inactive`, the whole tenant whatever `status` is) for the status chips; later pages omit it.
+        `?status=active|inactive|left|all` (default `active`, so existing callers are unchanged) picks the listing; anything else is 400 `invalid_status_filter`. A membership has three states (ADR 0079): `active`, `inactive` (switched off, still with the company) and `left` (an ex-employee). A member who left is listed with `?status=left` and can be reactivated from there; a switched-off member with `?status=inactive`. The FIRST page (no `cursor`) also carries `status_counts` (`active`, `inactive` and `left`, the whole tenant whatever `status` is) for the status chips; later pages omit it.
 
-        Each inactive row carries its latest `handover` (ADR 0077), read for the whole page at once, so a list can flag a leaver whose work still waits for an owner (`handover.status` `needs_owner`); a member who never had a handover, and every active row, has none.
+        Each `left` row carries its latest `handover` (ADR 0077), read for the whole page at once, so a list can flag a leaver whose work still waits for an owner (`handover.status` `needs_owner`); a member who never had a handover, and every active or inactive row, has none.
       x-required-permissions: [identity.users.view]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -1118,17 +1118,17 @@ paths:
           in: query
           required: false
           description: "Default `active`; but with `reports_to` and no `status`, the default is `all` (direct reports of any status)."
-          schema: { type: string, enum: [active, inactive, all], default: active }
+          schema: { type: string, enum: [active, inactive, left, all], default: active }
         - name: reports_to
           in: query
           required: false
-          description: "Only the direct reports of this member (ADR 0076 L8: a leaver's reports, active or inactive). A member of another company matches nobody."
+          description: "Only the direct reports of this member (ADR 0076 L8: a leaver's reports, in any status). A member of another company matches nobody."
           schema: { type: string, format: uuid }
         - name: manager
           in: query
           required: false
-          description: "`none` lists members with no manager; `inactive` lists members whose manager has left (the members list's \"reports to an inactive manager\" flag, ADR 0076 L8)."
-          schema: { type: string, enum: [none, inactive] }
+          description: "`none` lists members with no manager; `left` lists members whose manager has left the company (the members list's \"reports to a member who has left\" flag, ADR 0076 L8, ADR 0079); a switched-off manager is still with the company, so their reports are not listed."
+          schema: { type: string, enum: [none, left] }
         - name: role
           in: query
           required: false
@@ -1257,13 +1257,13 @@ paths:
       description: |
         ADR 0076 V11, L3. Turns membership ids into display names, so a screen can show "reassigned by Priya Sharma"
         for any actor stamp on a lead, quotation, order, task or history row. A name resolves for good: a member who
-        has left still has theirs, with `is_active: false`.
+        has left still has theirs, with `status: left`.
 
         `ids` is a comma-separated list of membership ids (or the parameter repeated), 1 to 100 distinct ids; none is
         400 `ids_required`, more than 100 is 400 `too_many_ids`, an entry that is not a UUID is 400 `invalid_ids`.
         The answer lists the members found in the order asked, each once. An id that is unknown, or belongs to another
         company, is simply absent: the answer never says whether an id exists elsewhere. Nothing but `id`,
-        `display_name` and `is_active` is returned: no email, phone, person id, designation or roles.
+        `display_name` and `status` is returned: no email, phone, person id, designation or roles.
 
         Readable by any member who can read at least one record that carries an actor stamp, which is "whoever can see
         the record": it needs ANY of `identity.users.view`, `identity.tenants.view`, `crm.leads.read`,
@@ -10341,7 +10341,7 @@ components:
         email:           { type: string }
         first_name:      { type: string }
         last_name:       { type: string }
-        status:          { type: string, enum: [active, inactive] }
+        status:          { type: string, enum: [active, inactive, left], description: "ADR 0079: active; inactive = switched off, still with the company; left = an ex-employee, their work handed over." }
         designation:     { type: string }
         department:      { type: string }
         status_message:  { type: string }
@@ -10390,11 +10390,12 @@ components:
     MemberHitDto:
       type: object
       description: One picker row. No email, no phone, no person id.
-      required: [membership_id, display_name]
+      required: [membership_id, display_name, status]
       properties:
         membership_id: { type: string, format: uuid }
         display_name:  { type: string }
         designation:   { type: string }
+        status:        { type: string, enum: [active, inactive], description: "Inactive = switched off, still with the company. A member who left is never offered." }
 
     ListUsersResponse:
       type: object
@@ -10408,10 +10409,11 @@ components:
         status_counts:
           type: object
           description: First page only (no cursor). The whole tenant's members per status, whatever `status` filter is in use.
-          required: [active, inactive]
+          required: [active, inactive, left]
           properties:
             active:   { type: integer }
-            inactive: { type: integer }
+            inactive: { type: integer, description: "Switched off, still with the company" }
+            left:     { type: integer, description: Members who left the company }
 
     CreateUserRequest:
       type: object
@@ -10561,11 +10563,11 @@ components:
           type: array
           items:
             type: object
-            required: [id, display_name, is_active]
+            required: [id, display_name, status]
             properties:
               id:           { type: string, format: uuid, description: The membership id }
               display_name: { type: string, description: "First name, a space, last name" }
-              is_active:    { type: boolean, description: "False for a member who has left; their name still resolves" }
+              status:       { type: string, enum: [active, inactive, left], description: "Whatever the status, the name still resolves" }
 
     ListReportingHistoryResponse:
       type: object
