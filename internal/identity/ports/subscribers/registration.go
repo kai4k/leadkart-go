@@ -42,11 +42,12 @@ const (
 	HandlerInvalidateCacheOnSessionEnded      = "identity.subscribers.InvalidateCacheOnSessionEnded"
 
 	// Family-revocation subscribers (Subscriber B — must-succeed).
-	HandlerRevokeOnPasswordChange       = "identity.subscribers.RevokeFamiliesOnPasswordChange"
-	HandlerRevokeOnGloballySuspended    = "identity.subscribers.RevokeFamiliesOnGloballySuspended"
-	HandlerRevokeOnEmailChanged         = "identity.subscribers.RevokeFamiliesOnEmailChanged"
-	HandlerRevokeOnMembershipDeactivate = "identity.subscribers.RevokeFamiliesOnMembershipDeactivate"
-	HandlerRevokeOnTenantSuspended      = "identity.subscribers.RevokeFamiliesOnTenantSuspended"
+	HandlerRevokeOnPasswordChange        = "identity.subscribers.RevokeFamiliesOnPasswordChange"
+	HandlerRevokeOnGloballySuspended     = "identity.subscribers.RevokeFamiliesOnGloballySuspended"
+	HandlerRevokeOnEmailChanged          = "identity.subscribers.RevokeFamiliesOnEmailChanged"
+	HandlerRevokeOnMembershipLeft        = "identity.subscribers.RevokeFamiliesOnMembershipLeft"
+	HandlerRevokeOnMembershipSwitchedOff = "identity.subscribers.RevokeFamiliesOnMembershipSwitchedOff"
+	HandlerRevokeOnTenantSuspended       = "identity.subscribers.RevokeFamiliesOnTenantSuspended"
 
 	// SIEM subscriber.
 	HandlerReuseDetectedSIEM = "identity.subscribers.ReuseDetectedSIEM"
@@ -98,7 +99,8 @@ func Handlers(
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRevokeOnPasswordChange, revoke.HandlePasswordChanged)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRevokeOnGloballySuspended, revoke.HandleGloballySuspended)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRevokeOnEmailChanged, revoke.HandleEmailChanged)),
-		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRevokeOnMembershipDeactivate, revoke.HandleMembershipDeactivated)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRevokeOnMembershipLeft, revoke.HandleMembershipLeft)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRevokeOnMembershipSwitchedOff, revoke.HandleMembershipSwitchedOff)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRevokeOnTenantSuspended, revoke.HandleTenantSuspended)),
 
 		// SIEM.

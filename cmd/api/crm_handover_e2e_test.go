@@ -162,7 +162,7 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+rep.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
-	// L4 (review G4 final I-4): the worker applies identity.membership_deactivated.v1 right after the
+	// L4 (review G4 final I-4): the worker applies identity.membership_left.v1 right after the
 	// deactivation and writes the leaver's stand-in (the API process does not consume events, so the
 	// test runs the same refresher the worker's subscriber runs, on the real store and tree reader)
 	custody := crmjobs.NewCustodyRefresher(crmadapters.NewReminderCustodyPG(f.Pool, pg.NewTransactor(f.Pool)),

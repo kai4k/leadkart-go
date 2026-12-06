@@ -5,7 +5,7 @@
 //
 // CRM consumes integration events from sibling modules (Platform's
 // `platform.lead-purchased.v1`; Identity's `identity.tenant_suspended.v1`,
-// `identity.membership_deactivated.v1`) via the subscriber layer — the
+// `identity.membership_left.v1`) via the subscriber layer — the
 // CONSUMED-event records live in those modules' own integrationevents
 // packages and are imported when needed. This package owns ONLY the
 // CRM-emitted vocabulary.

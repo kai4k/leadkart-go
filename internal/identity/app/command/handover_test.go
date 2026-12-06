@@ -101,7 +101,7 @@ func (w *handoverWorld) worker(t *testing.T) *role.Role {
 func planOf(t *testing.T, m *membership.Membership) membership.HandoverPlan {
 	t.Helper()
 	for _, e := range m.PullEvents() {
-		if d, ok := e.(membership.DeactivatedEvent); ok {
+		if d, ok := e.(membership.LeftEvent); ok {
 			return d.Handover
 		}
 	}
@@ -120,7 +120,7 @@ func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
 	if err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToManager}); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}
-	if w.leaver.Status() != membership.StatusInactive {
+	if w.leaver.Status() != membership.StatusLeft {
 		t.Fatal("not deactivated")
 	}
 	got, _ := w.requests.GetByID(t.Context(), awTenant, req.ID())
@@ -148,7 +148,7 @@ func TestDeactivateUser_HandoverSettlesRequestsAndReports(t *testing.T) {
 	evs := w.leaver.PullEvents()
 	var plan membership.HandoverPlan
 	for _, e := range evs {
-		if d, ok := e.(membership.DeactivatedEvent); ok {
+		if d, ok := e.(membership.LeftEvent); ok {
 			plan = d.Handover
 		}
 	}
@@ -278,7 +278,7 @@ func TestDeactivateUser_HandoverByPlatformStaffNamesTheOperatorNotAMember(t *tes
 	}
 	var plan membership.HandoverPlan
 	for _, e := range w.leaver.PullEvents() {
-		if d, ok := e.(membership.DeactivatedEvent); ok {
+		if d, ok := e.(membership.LeftEvent); ok {
 			plan = d.Handover
 		}
 	}
@@ -352,7 +352,7 @@ func TestDeactivateUser_HandoverAutoNamesTheCandidatesPerKind(t *testing.T) {
 	}
 	var plan membership.HandoverPlan
 	for _, e := range w.leaver.PullEvents() {
-		if d, ok := e.(membership.DeactivatedEvent); ok {
+		if d, ok := e.(membership.LeftEvent); ok {
 			plan = d.Handover
 		}
 	}
@@ -393,7 +393,7 @@ func TestHandoverReason_IsCutByWholeCharactersToEveryColumn(t *testing.T) {
 		t.Fatalf("row reason is not the plan's reason")
 	}
 	for _, e := range w.leaver.PullEvents() {
-		if d, ok := e.(membership.DeactivatedEvent); ok && d.Handover.Reason != w.store.rows[0].Reason {
+		if d, ok := e.(membership.LeftEvent); ok && d.Handover.Reason != w.store.rows[0].Reason {
 			t.Fatalf("the plan carries %q", d.Handover.Reason)
 		}
 	}

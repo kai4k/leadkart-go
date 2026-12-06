@@ -7,7 +7,7 @@ import (
 )
 
 // CrmLeadsHandedOverV1 — the CRM finished moving a leaver's leads (ADR 0077). It answers
-// identity.membership_deactivated.v1 for a deactivation that carried a handover plan, and is
+// identity.membership_left.v1 for a departure that carried a handover plan, and is
 // emitted by the handler itself, not by an aggregate. Identity stores it as the "leads" result of
 // the handover.
 //

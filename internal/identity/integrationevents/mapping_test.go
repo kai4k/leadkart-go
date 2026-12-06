@@ -200,3 +200,80 @@ func TestFromDomainEvent_UnknownType_ReturnsErrUnknown(t *testing.T) {
 		t.Fatalf("expected ErrUnknownDomainEvent, got %v", err)
 	}
 }
+
+// membershipIDs is a fresh membership, person and tenant id.
+func membershipIDs() (membership.ID, person.ID, tenant.ID) {
+	return membership.ID(ids.NewV7().String()), person.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+}
+
+// ADR 0079: a switch-off travels on its own topic, ids and reason copied.
+func TestMapping_SwitchedOffEvent(t *testing.T) {
+	t.Parallel()
+	mid, pid, tid := membershipIDs()
+	got, err := integrationevents.FromDomainEvent(membership.SwitchedOffEvent{MembershipID: mid, PersonID: pid, TenantID: tid, Reason: "on leave", At: fixedTime()})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	v1, ok := got.(integrationevents.MembershipSwitchedOffV1)
+	if !ok {
+		t.Fatalf("type: got %T", got)
+	}
+	if v1.Topic() != "identity.membership_switched_off.v1" {
+		t.Fatalf("topic: %q", v1.Topic())
+	}
+	if v1.MembershipID.String() != mid.String() || v1.PersonID.String() != pid.String() || v1.TenantID().String() != tid.String() ||
+		v1.Reason != "on leave" || !v1.OccurredAt().Equal(fixedTime()) {
+		t.Fatalf("got %+v", v1)
+	}
+}
+
+func TestMapping_ActivatedEvent(t *testing.T) {
+	t.Parallel()
+	mid, pid, tid := membershipIDs()
+	got, err := integrationevents.FromDomainEvent(membership.ActivatedEvent{MembershipID: mid, PersonID: pid, TenantID: tid, Reason: "back", At: fixedTime()})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	v1, ok := got.(integrationevents.MembershipActivatedV1)
+	if !ok {
+		t.Fatalf("type: got %T", got)
+	}
+	if v1.Topic() != "identity.membership_activated.v1" {
+		t.Fatalf("topic: %q", v1.Topic())
+	}
+	if v1.MembershipID.String() != mid.String() || v1.PersonID.String() != pid.String() || v1.TenantID().String() != tid.String() ||
+		v1.Reason != "back" || !v1.OccurredAt().Equal(fixedTime()) {
+		t.Fatalf("got %+v", v1)
+	}
+}
+
+// ADR 0079 renames the departure topic to identity.membership_left.v1 (no alias); the
+// hand-over plan rides it as before (ADR 0077).
+func TestMapping_LeftEvent_CarriesTheHandover(t *testing.T) {
+	t.Parallel()
+	mid, pid, tid := membershipIDs()
+	target := membership.ID(ids.NewV7().String())
+	hid := ids.NewV7().String()
+	got, err := integrationevents.FromDomainEvent(membership.LeftEvent{
+		MembershipID: mid, PersonID: pid, TenantID: tid, Reason: "job change", At: fixedTime(),
+		Handover: membership.HandoverPlan{ID: hid, To: membership.HandoverToMember, Target: target, Reason: "Left the company: job change"},
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	v1, ok := got.(integrationevents.MembershipLeftV1)
+	if !ok {
+		t.Fatalf("type: got %T", got)
+	}
+	if v1.Topic() != "identity.membership_left.v1" {
+		t.Fatalf("topic: %q", v1.Topic())
+	}
+	if v1.MembershipID.String() != mid.String() || v1.PersonID.String() != pid.String() || v1.TenantID().String() != tid.String() ||
+		v1.Reason != "job change" || !v1.OccurredAt().Equal(fixedTime()) {
+		t.Fatalf("got %+v", v1)
+	}
+	h := v1.Handover
+	if h == nil || h.HandoverID.String() != hid || h.To != "member" || h.TargetMembershipID.String() != target.String() || h.Reason != "Left the company: job change" {
+		t.Fatalf("handover = %+v", h)
+	}
+}

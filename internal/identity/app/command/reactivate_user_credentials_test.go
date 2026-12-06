@@ -41,7 +41,7 @@ func (unlimitedAttempts) Allow(string) (bool, time.Duration) { return true, 0 }
 // (one another company's admin could have chosen) and one live refresh session.
 func (w *credWorld) inactiveExec(t *testing.T) (*membership.Membership, person.SecurityStamp) {
 	t.Helper()
-	m := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusInactive})
+	m := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusLeft})
 	personFor(t, w.persons, m.PersonID())
 	err := w.persons.UpdateByID(t.Context(), m.PersonID(), func(p *person.Person) (bool, error) {
 		return true, p.ChangePassword(p.PasswordHash(), testNow.Add(-time.Hour))
@@ -89,9 +89,9 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 func TestReactivateUser_Refusals(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
-	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.owner}), Status: membership.StatusInactive})
+	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.owner}), Status: membership.StatusLeft})
 	admin := w.member(t, w.admin)
-	peer := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.admin}), Status: membership.StatusInactive})
+	peer := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.admin}), Status: membership.StatusLeft})
 	hr := w.member(t, w.hr)
 	active := w.member(t, w.exec)
 	user := w.member(t, w.exec)
@@ -136,7 +136,7 @@ func TestReactivateUser_Refusals(t *testing.T) {
 		t.Errorf("refused reactivations spent %d attempts", len(limiter.keys))
 	}
 	for _, m := range []*membership.Membership{owner, peer, exec} {
-		if got, _ := w.members.GetByID(t.Context(), awTenant, m.ID()); got.Status() != membership.StatusInactive {
+		if got, _ := w.members.GetByID(t.Context(), awTenant, m.ID()); got.Status() != membership.StatusLeft {
 			t.Errorf("a refused reactivation reactivated %s", m.ID())
 		}
 		if w.got(t, m.PersonID()).MustChangePassword() {
@@ -159,7 +159,7 @@ func TestReactivateUser_SpendsTheResetBudget(t *testing.T) {
 	if !errors.As(err, &tooMany) {
 		t.Fatalf("over the budget: %v, want TooManyAttemptsError", err)
 	}
-	if got, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); got.Status() != membership.StatusInactive {
+	if got, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); got.Status() != membership.StatusLeft {
 		t.Fatal("reactivated over the budget")
 	}
 }

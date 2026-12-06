@@ -478,9 +478,9 @@ func TestRevokeFamilies_PasswordChanged_RevokesAllPersonFamilies(t *testing.T) {
 	}
 }
 
-func TestRevokeFamilies_OnMembershipDeactivated_NarrowsToTenantScope(t *testing.T) {
+func TestRevokeFamilies_OnMembershipLeft_NarrowsToTenantScope(t *testing.T) {
 	t.Parallel()
-	// MembershipDeactivated cascade is narrower than the Person-level
+	// MembershipLeft cascade is narrower than the Person-level
 	// events: ONLY families bound to that (PersonID, TenantID) tuple
 	// die. Other-tenant families for the same Person stay alive.
 	fx := newFixture(t)
@@ -495,7 +495,7 @@ func TestRevokeFamilies_OnMembershipDeactivated_NarrowsToTenantScope(t *testing.
 
 	pidUUID, _ := uuid.Parse(p.ID().String())
 	tnAUUID, _ := uuid.Parse(tnA.ID().String())
-	publishEvent(t, fx, pubsub, integrationevents.MembershipDeactivatedV1{
+	publishEvent(t, fx, pubsub, integrationevents.MembershipLeftV1{
 		MembershipID:  uuid.New(),
 		PersonID:      pidUUID,
 		TenantIDClaim: tnAUUID,
@@ -508,8 +508,8 @@ func TestRevokeFamilies_OnMembershipDeactivated_NarrowsToTenantScope(t *testing.
 	if err != nil {
 		t.Fatalf("GetByID famA: %v", err)
 	}
-	if !gotA.IsRevoked() || gotA.RevokeReason() != "membership_deactivated" {
-		t.Fatalf("tenant-A family after the event was handled: revoked=%v reason=%q, want revoked with reason=membership_deactivated",
+	if !gotA.IsRevoked() || gotA.RevokeReason() != "membership_left" {
+		t.Fatalf("tenant-A family after the event was handled: revoked=%v reason=%q, want revoked with reason=membership_left",
 			gotA.IsRevoked(), gotA.RevokeReason())
 	}
 

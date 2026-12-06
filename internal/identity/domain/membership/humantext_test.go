@@ -37,11 +37,23 @@ func TestUpdateProfile_RefusesChangedFieldsWithDirectionOverrideButAcceptsUnchan
 	}
 }
 
-func TestDeactivate_RefusesAReasonWithControlCharacters(t *testing.T) {
+func TestTransitions_RefuseAReasonWithControlCharacters(t *testing.T) {
 	t.Parallel()
-	err := newMembership(t).Deactivate("left"+rlo+"company", testNow)
-	var he *humantext.Error
-	if !errors.Is(err, membership.ErrInvalid) || !errors.As(err, &he) || he.Field != "reason" {
-		t.Fatalf("err = %v", err)
+	reason := "left" + rlo + "company"
+	for name, run := range map[string]func(m *membership.Membership) error{
+		"switch off": func(m *membership.Membership) error { return m.SwitchOff(reason, testNow) },
+		"mark left":  func(m *membership.Membership) error { return m.MarkLeft(reason, membership.HandoverPlan{}, testNow) },
+		"activate": func(m *membership.Membership) error {
+			if err := m.SwitchOff("on leave", testNow); err != nil {
+				t.Fatal(err)
+			}
+			return m.Activate(reason, testNow)
+		},
+	} {
+		err := run(newMembership(t))
+		var he *humantext.Error
+		if !errors.Is(err, membership.ErrInvalid) || !errors.As(err, &he) || he.Field != "reason" {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

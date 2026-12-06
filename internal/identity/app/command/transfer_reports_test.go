@@ -75,7 +75,7 @@ func (w *transferWorld) managerOf(t *testing.T, m *membership.Membership) member
 func (w *transferWorld) leave(t *testing.T, m *membership.Membership) {
 	t.Helper()
 	if err := w.members.UpdateByID(t.Context(), awTenant, m.ID(), func(x *membership.Membership) (bool, error) {
-		return true, x.Deactivate("left", awClock())
+		return true, x.MarkLeft("left", membership.HandoverPlan{}, awClock())
 	}); err != nil {
 		t.Fatalf("deactivate %s: %v", m.ID(), err)
 	}

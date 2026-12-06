@@ -149,20 +149,21 @@ func (h DeactivateUserHandler) mayDeactivate(ctx context.Context, tenantID tenan
 // decide is the policy and the state change of one deactivation, shared by the plain path and the
 // handover path. The policy runs first (LVR-I1): a caller who may not deactivate the member, or the
 // company's last owner, is answered as such before any plan is resolved. plan, when set, is resolved
-// only then, for a member who is still active, and rides the event the deactivation records.
+// only then, for a member who is still with the company (Active or Inactive), and rides the event
+// the departure records (ADR 0079).
 func (h DeactivateUserHandler) decide(ctx context.Context, cmd DeactivateUserCommand, actor authority.Actor, m *membership.Membership, target authority.Member, now time.Time,
 	plan func(ctx context.Context, actor authority.Actor, m *membership.Membership) (membership.HandoverPlan, error)) error {
 	if err := h.mayDeactivate(ctx, cmd.TenantID, actor, target, now); err != nil {
 		return err
 	}
 	var p membership.HandoverPlan
-	if plan != nil && m.Status() == membership.StatusActive {
+	if plan != nil && m.Status().IsCurrent() {
 		var err error
 		if p, err = plan(ctx, actor, m); err != nil {
 			return err
 		}
 	}
-	if err := m.DeactivateWithHandover(cmd.Reason, p, now); err != nil {
+	if err := m.MarkLeft(cmd.Reason, p, now); err != nil {
 		return err
 	}
 	if m.HasPendingEvents() {

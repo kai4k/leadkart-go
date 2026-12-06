@@ -147,7 +147,7 @@ func TestMembershipRepository_Add_SecondInTheSameTenant_ReturnsErrAlreadyMember(
 		t.Fatalf("first Add: %v", err)
 	}
 	if err := memberships.UpdateByID(ctx, tn.ID(), first.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.Deactivate("left", testNow)
+		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {
 		t.Fatalf("Deactivate: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T
 
 	// Deactivate in A.
 	err := memberships.UpdateByID(ctxA, tnA.ID(), mA.ID(), func(m *membership.Membership) (bool, error) {
-		if err := m.Deactivate("job change", testNow); err != nil {
+		if err := m.MarkLeft("job change", membership.HandoverPlan{}, testNow); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -423,7 +423,7 @@ func TestMembershipRepository_ListHoldingRole_ActiveAndInactiveHoldersOnly(t *te
 	inactive := add("holder-inactive@example.test", held, unheld)
 	add("not-a-holder@example.test", unheld)
 	if err := memberships.UpdateByID(ctx, tn.ID(), inactive.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.Deactivate("left", testNow)
+		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {
 		t.Fatalf("Deactivate: %v", err)
 	}

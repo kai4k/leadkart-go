@@ -51,7 +51,7 @@ func freshCases() []freshCase {
 			return func() bool { return target.Status() != membership.StatusActive }, err
 		}},
 		{"reactivate", func(t *testing.T, w *authzWorld, a authority.Actor) (func() bool, error) {
-			target := w.memberSnap(t, membership.Snapshot{Status: membership.StatusInactive, RoleAssignments: []role.ID{w.exec.ID()}})
+			target := w.memberSnap(t, membership.Snapshot{Status: membership.StatusLeft, RoleAssignments: []role.ID{w.exec.ID()}})
 			err := w.handlers().react.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: a})
 			return func() bool { return target.Status() == membership.StatusActive }, err
 		}},

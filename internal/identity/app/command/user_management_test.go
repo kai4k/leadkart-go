@@ -127,8 +127,8 @@ func TestDeactivateUser_Succeeds(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if m.Status() != membership.StatusInactive {
-		t.Errorf("Status = %v, want Inactive", m.Status())
+	if m.Status() != membership.StatusLeft {
+		t.Errorf("Status = %v, want Left", m.Status())
 	}
 }
 
@@ -137,7 +137,7 @@ func TestReactivateUser_RoundTrip(t *testing.T) {
 	repo := newFakeMembershipRepo()
 	roles := roletest.NewFakeRepository()
 	m := newMembership(t)
-	_ = m.Deactivate("temporary-leave", testNow) // arch-test:ignore-err - test fixture setup
+	_ = m.MarkLeft("temporary-leave", membership.HandoverPlan{}, testNow) // arch-test:ignore-err - test fixture setup
 	m.PullEvents()
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err - test fixture setup
 
@@ -251,7 +251,7 @@ func TestDeactivateUser_AlreadyInactive_Idempotent(t *testing.T) {
 	repo := newFakeMembershipRepo()
 	roles := roletest.NewFakeRepository()
 	m := newMembership(t)
-	if err := m.Deactivate("initial-leave", testNow); err != nil {
+	if err := m.MarkLeft("initial-leave", membership.HandoverPlan{}, testNow); err != nil {
 		t.Fatalf("setup Deactivate: %v", err)
 	}
 	_ = m.PullEvents()
@@ -265,8 +265,8 @@ func TestDeactivateUser_AlreadyInactive_Idempotent(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if m.Status() != membership.StatusInactive {
-		t.Errorf("Status = %v, want Inactive (unchanged)", m.Status())
+	if m.Status() != membership.StatusLeft {
+		t.Errorf("Status = %v, want Left (unchanged)", m.Status())
 	}
 	if got := m.PullEvents(); len(got) != 0 {
 		t.Errorf("PullEvents len = %d, want 0 (idempotent — no event)", len(got))

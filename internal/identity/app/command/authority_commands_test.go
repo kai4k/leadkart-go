@@ -426,7 +426,7 @@ func TestDeactivateUser_RankAndLastOwner(t *testing.T) {
 func TestReactivateUser_Rank(t *testing.T) {
 	t.Parallel()
 	w := newAuthzWorld(t)
-	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{w.owner.ID()}, Status: membership.StatusInactive})
+	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{w.owner.ID()}, Status: membership.StatusLeft})
 	adminM := w.member(t, w.admin)
 	admin := actorAs(t, adminM.ID(), authority.RankAdmin, tenantAdminEffective()...)
 	h := w.handlers().react

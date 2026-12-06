@@ -317,7 +317,7 @@ func TestApprove_RequesterNoLongerActiveIsAConflict(t *testing.T) {
 	tl := actorAs(t, c.tl.ID(), authority.RankTeamLead, p.Roles.Approve, p.Crm.Leads.Read)
 	r := w.pending(t, c.exec, p.Crm.Leads.Read, 0)
 	if err := w.members.UpdateByID(t.Context(), awTenant, c.exec.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.Deactivate("left the company", testNow)
+		return true, m.MarkLeft("left the company", membership.HandoverPlan{}, testNow)
 	}); err != nil {
 		t.Fatal(err)
 	}

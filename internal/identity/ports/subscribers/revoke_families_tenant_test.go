@@ -96,3 +96,61 @@ func TestRevokeFamilies_TenantSuspended_RecordsTheReason(t *testing.T) {
 		t.Fatalf("revoked=%v reason=%q err=%v, want tenant_suspended", got.IsRevoked(), got.RevokeReason(), err)
 	}
 }
+
+// seedPersonFamily stores an active family of person pid in tenant tid.
+func seedPersonFamily(t *testing.T, repo *refreshtokentest.FakeRepository, pid person.ID, tid tenant.ID, n int) *refreshtoken.Family {
+	t.Helper()
+	hash, err := refreshtoken.NewTokenHash(strings.Repeat("b", 60) + leftPad4(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), pid, tid, "device", hash, time.Hour, tenantCascadeNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Add(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// ADR 0079 (pre-flight F1): a person in companies A and B is switched off or marked as left in A;
+// only A's families end, with the transition's own reason; B's session keeps working.
+func TestRevokeFamilies_SwitchedOff_RevokesOnlyThatTenant(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		reason string
+		handle func(h *subscribers.RevokeFamiliesOnSecurityChange, pid, tid uuid.UUID) error
+	}{
+		{"membership_switched_off", func(h *subscribers.RevokeFamiliesOnSecurityChange, pid, tid uuid.UUID) error {
+			return h.HandleMembershipSwitchedOff(t.Context(), &integrationevents.MembershipSwitchedOffV1{PersonID: pid, TenantIDClaim: tid})
+		}},
+		{"membership_left", func(h *subscribers.RevokeFamiliesOnSecurityChange, pid, tid uuid.UUID) error {
+			return h.HandleMembershipLeft(t.Context(), &integrationevents.MembershipLeftV1{PersonID: pid, TenantIDClaim: tid})
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.reason, func(t *testing.T) {
+			t.Parallel()
+			repo := refreshtokentest.NewFakeRepository()
+			pid := person.ID(ids.NewV7().String())
+			a, b := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+			inA := []*refreshtoken.Family{seedPersonFamily(t, repo, pid, a, 1), seedPersonFamily(t, repo, pid, a, 2)}
+			inB := seedPersonFamily(t, repo, pid, b, 3)
+
+			h := subscribers.NewRevokeFamiliesOnSecurityChange(repo, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return tenantCascadeNow })
+			if err := tc.handle(h, uuid.MustParse(pid.String()), uuid.MustParse(a.String())); err != nil {
+				t.Fatalf("handle: %v", err)
+			}
+			for _, f := range inA {
+				got, err := repo.GetByID(t.Context(), f.ID())
+				if err != nil || !got.IsRevoked() || got.RevokeReason() != tc.reason {
+					t.Fatalf("company A family: revoked=%v reason=%q err=%v, want %s", got.IsRevoked(), got.RevokeReason(), err, tc.reason)
+				}
+			}
+			if got, err := repo.GetByID(t.Context(), inB.ID()); err != nil || got.IsRevoked() {
+				t.Fatalf("company B family was revoked (%v)", err)
+			}
+		})
+	}
+}

@@ -22,6 +22,14 @@ var ErrNotFound = errs.New(errs.KindNotFound, "membership", "membership not foun
 // surfaces from the SQLSTATE 23505 constraint violation.
 var ErrAlreadyActive = errs.New(errs.KindConflict, "membership", "person already has active membership")
 
+// ErrLeft refuses SwitchOff and Activate on a member who has left (ADR 0079): the way back is
+// Reactivate.
+var ErrLeft = errs.New(errs.KindConflict, "membership", "the member has left; reactivate them")
+
+// ErrNotLeft refuses Reactivate on a switched-off (Inactive) member (ADR 0079): the way back is
+// Activate.
+var ErrNotLeft = errs.New(errs.KindConflict, "membership", "the member has not left; activate them")
+
 // ErrAlreadyMember is returned when a caller attempts to create a Membership for a Person
 // who already has one in that tenant, in any status (re-review 2 OOS-A): the way back for a
 // former member is a reactivation. The unique index uq_memberships_person_tenant is the

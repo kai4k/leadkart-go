@@ -43,8 +43,8 @@ func TestMembershipCustodySubscriber_RefreshesOnLeavingAndReturning(t *testing.T
 		fire   func(*subscribers.MembershipCustodySubscriber) error
 		want   string
 	}{
-		"deactivated": {false, func(s *subscribers.MembershipCustodySubscriber) error {
-			return s.HandleDeactivated(t.Context(), &identityevents.MembershipDeactivatedV1{MembershipID: member, TenantIDClaim: tid})
+		"left": {false, func(s *subscribers.MembershipCustodySubscriber) error {
+			return s.HandleLeft(t.Context(), &identityevents.MembershipLeftV1{MembershipID: member, TenantIDClaim: tid})
 		}, member.String() + "->01923400-0000-7000-8000-aaaaaaaa00a2"},
 		"reactivated": {true, func(s *subscribers.MembershipCustodySubscriber) error {
 			return s.HandleReactivated(t.Context(), &identityevents.MembershipReactivatedV1{MembershipID: member, TenantIDClaim: tid})

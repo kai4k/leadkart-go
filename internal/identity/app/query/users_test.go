@@ -537,7 +537,7 @@ func statusWorld(t *testing.T) (*membershiptest.FakeRepository, *persontest.Fake
 			t.Fatal(err)
 		}
 		if deactivate {
-			if err := m.Deactivate("left the company", testNow.Add(time.Hour)); err != nil {
+			if err := m.SwitchOff("switched off", testNow.Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
 		}

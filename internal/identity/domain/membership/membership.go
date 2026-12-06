@@ -18,9 +18,10 @@
 //   - SuperUser god-mode without tenant-membership pollution (separate flag
 //     on Membership in the Platform tenant).
 //
-// Status state machine: Active ↔ Inactive. (No Pending state — Memberships
-// are created Active when a tenant admin onboards a user; verification flow
-// happens at Person/Email level upstream.)
+// Status state machine (ADR 0079): Active → Inactive (SwitchOff) → Active
+// (Activate); Active or Inactive → Left (MarkLeft, the hand-over runs) → Active
+// (Reactivate). (No Pending state — verification happens at Person/Email level
+// upstream.)
 package membership
 
 import (
@@ -52,10 +53,11 @@ const (
 	StatusMessageMaxLen = 280
 )
 
-// DeactivationReasonMaxChars is the longest deactivation reason, in characters (runes, the unit of
-// PostgreSQL's length()): the reason every row of a leaver's hand-over carries is built from it
-// (ADR 0077), so it is bounded here, at the one place every deactivation passes.
-const DeactivationReasonMaxChars = 500
+// ReasonMaxChars is the longest reason of a status transition (switch off, activate, mark as
+// left), in characters (runes, the unit of PostgreSQL's length()): the reason every row of a
+// leaver's hand-over carries is built from it (ADR 0077), so it is bounded here, at the one rule
+// every transition passes ([checkReason]).
+const ReasonMaxChars = 500
 
 // GrantedOverride is one entry in the per-Membership permission overlay
 // GRANT slice. ExpiresAt zero = perpetual; otherwise the resolver filters
@@ -92,16 +94,16 @@ func (i ID) String() string { return string(i) }
 //
 // Invariants:
 //   - ID, PersonID, TenantID are all non-zero.
-//   - Status follows Active ↔ Inactive transitions.
-//   - JoinedAt set at creation; LeftAt set on deactivation, cleared on
-//     reactivation.
+//   - Status follows the transitions of [Status] (ADR 0079).
+//   - JoinedAt set at creation; LeftAt set on MarkLeft, cleared on
+//     Reactivate (zero unless Left).
 type Membership struct {
 	id       ID
 	personID person.ID
 	tenantID tenant.ID
 	status   Status
 	joinedAt time.Time
-	leftAt   time.Time // zero unless inactive
+	leftAt   time.Time // zero unless left
 
 	// roleAssignments holds the IDs of every Role the Membership
 	// carries. Persistence layer joins to identity.role_assignments.
@@ -310,60 +312,98 @@ func (m *Membership) ReportsTo() ID { return m.reportsTo }
 
 // ----- State transitions ----------------------------------------------------
 
-// Deactivate transitions the Membership to [StatusInactive].
-//
-// Triggers: tenant admin removes user; user resigns; job change.
-// Reason MUST be non-empty (audit requirement per `data-retention.md`).
-//
-// Idempotent — second Deactivate on already-inactive Membership is no-op.
-func (m *Membership) Deactivate(reason string, now time.Time) error {
-	return m.DeactivateWithHandover(reason, HandoverPlan{}, now)
-}
-
-// DeactivateWithHandover is [Membership.Deactivate] that also carries the plan for the leaver's
-// work on the event it records (ADR 0077). An already-inactive member records nothing, plan or not.
-func (m *Membership) DeactivateWithHandover(reason string, plan HandoverPlan, now time.Time) error {
-	reason = strings.TrimSpace(reason) // stored and emitted trimmed
+// checkReason is the one reason rule of every transition that takes one (SwitchOff, Activate,
+// MarkLeft): the reason is trimmed (stored and emitted so), at most [ReasonMaxChars] characters,
+// and free of control and direction-override characters. required refuses an empty one.
+func checkReason(reason string, required bool) (string, error) {
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return fmt.Errorf("%w: deactivation reason required for audit", ErrInvalid)
+		if required {
+			return "", fmt.Errorf("%w: a reason is required for audit", ErrInvalid)
+		}
+		return "", nil
 	}
-	if err := textlimit.Chars("reason", reason, DeactivationReasonMaxChars); err != nil {
-		return err // reason_too_long: the port answers 422 with the field's own code
+	if err := textlimit.Chars("reason", reason, ReasonMaxChars); err != nil {
+		return "", err // reason_too_long: the port answers 422 with the field's own code
 	}
 	if err := humantext.Check("reason", reason); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
+		return "", fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if m.status == StatusInactive {
+	return reason, nil
+}
+
+// SwitchOff transitions an Active Membership to [StatusInactive]: still with the company (manager
+// links, reports, leads, tasks and reminders stay), unable to sign in, no hand-over (ADR 0079).
+// The reason is required. Idempotent on an Inactive member (no event); a Left member is refused
+// ([ErrLeft]).
+func (m *Membership) SwitchOff(reason string, now time.Time) error {
+	reason, err := checkReason(reason, true)
+	if err != nil {
+		return err
+	}
+	switch m.status {
+	case StatusInactive:
 		return nil
+	case StatusLeft:
+		return ErrLeft
 	}
 	now = now.UTC()
 	m.status = StatusInactive
-	m.leftAt = now
-	m.recordEvent(DeactivatedEvent{
-		MembershipID: m.id,
-		PersonID:     m.personID,
-		TenantID:     m.tenantID,
-		Reason:       reason,
-		At:           now,
-		Handover:     plan,
-	})
+	m.recordEvent(SwitchedOffEvent{MembershipID: m.id, PersonID: m.personID, TenantID: m.tenantID, Reason: reason, At: now})
 	return nil
 }
 
-// Reactivate transitions the Membership back to [StatusActive].
-//
-// LeftAt is cleared (zero) on reactivation per `multi-tenancy.md` doctrine —
-// the Membership "rejoins" the live set; LeftAt only carries meaning for
-// inactive Memberships.
-//
-// Idempotent — second Reactivate on already-active Membership is no-op.
-//
-// CALLER INVARIANT: the application service MUST verify the Person has no
-// other Active Membership before calling Reactivate (the DB partial unique
-// index will reject otherwise; surface as ErrAlreadyActive in the service).
-func (m *Membership) Reactivate(now time.Time) error {
-	if m.status == StatusActive {
+// Activate transitions an Inactive Membership to [StatusActive] (ADR 0079). The reason is
+// optional (checked when given). Idempotent on an Active member (no event); a Left member is
+// refused ([ErrLeft]: the way back for a leaver is [Membership.Reactivate]).
+func (m *Membership) Activate(reason string, now time.Time) error {
+	reason, err := checkReason(reason, false)
+	if err != nil {
+		return err
+	}
+	switch m.status {
+	case StatusActive:
 		return nil
+	case StatusLeft:
+		return ErrLeft
+	}
+	now = now.UTC()
+	m.status = StatusActive
+	m.recordEvent(ActivatedEvent{MembershipID: m.id, PersonID: m.personID, TenantID: m.tenantID, Reason: reason, At: now})
+	return nil
+}
+
+// MarkLeft transitions an Active or Inactive Membership to [StatusLeft] and sets LeftAt: the
+// member left the company, and the event carries the plan for their work (ADR 0077, 0079; the
+// zero plan means none). The reason is required (audit requirement per `data-retention.md`).
+// Idempotent on a Left member: nothing is recorded, plan or not.
+func (m *Membership) MarkLeft(reason string, plan HandoverPlan, now time.Time) error {
+	reason, err := checkReason(reason, true)
+	if err != nil {
+		return err
+	}
+	if m.status == StatusLeft {
+		return nil
+	}
+	now = now.UTC()
+	m.status = StatusLeft
+	m.leftAt = now
+	m.recordEvent(LeftEvent{MembershipID: m.id, PersonID: m.personID, TenantID: m.tenantID, Reason: reason, At: now, Handover: plan})
+	return nil
+}
+
+// Reactivate brings a Left Membership back to [StatusActive] and clears LeftAt: the leaver
+// rejoins the live set. Idempotent on an Active member (no event); an Inactive member is refused
+// ([ErrNotLeft]: the way back from a switch-off is [Membership.Activate]).
+//
+// CALLER INVARIANT: while the one-Active-membership index stands, the application service MUST
+// verify the Person has no other Active Membership first (surface as ErrAlreadyActive).
+func (m *Membership) Reactivate(now time.Time) error {
+	switch m.status {
+	case StatusActive:
+		return nil
+	case StatusInactive:
+		return ErrNotLeft
 	}
 	now = now.UTC()
 	m.status = StatusActive

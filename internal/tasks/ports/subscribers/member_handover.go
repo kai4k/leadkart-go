@@ -24,8 +24,8 @@ const (
 
 // arch-test:idempotency-via-natural-key-precheck — the handler moves only the open tasks the leaver still holds, a redelivered auto plan reuses the receiver of the batch's first history row, the counts are read from the batch's history, and the result row is dropped by its primary key.
 
-// MemberHandoverSubscriber moves a deactivated member's open tasks as the plan on
-// identity.membership_deactivated.v1 says (ADR 0077). An event without a plan is none of its business.
+// MemberHandoverSubscriber moves a leaver's open tasks as the plan on
+// identity.membership_left.v1 says (ADR 0077, 0079). An event without a plan is none of its business.
 type MemberHandoverSubscriber struct {
 	handler command.MemberHandoverHandler
 	log     *slog.Logger
@@ -39,8 +39,8 @@ func NewMemberHandoverSubscriber(h command.MemberHandoverHandler, log *slog.Logg
 	return &MemberHandoverSubscriber{handler: h, log: log}
 }
 
-// Handle is the typed cqrs handler for `identity.membership_deactivated.v1`.
-func (s *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityevents.MembershipDeactivatedV1) error {
+// Handle is the typed cqrs handler for `identity.membership_left.v1`.
+func (s *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityevents.MembershipLeftV1) error {
 	if evt.Handover == nil {
 		return nil
 	}

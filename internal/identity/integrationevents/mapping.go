@@ -252,8 +252,26 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
-	case membership.DeactivatedEvent:
-		return MembershipDeactivatedV1{
+	case membership.SwitchedOffEvent:
+		return MembershipSwitchedOffV1{
+			MembershipID:  mustParseUUID(e.MembershipID.String()),
+			PersonID:      mustParseUUID(e.PersonID.String()),
+			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			Reason:        e.Reason,
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case membership.ActivatedEvent:
+		return MembershipActivatedV1{
+			MembershipID:  mustParseUUID(e.MembershipID.String()),
+			PersonID:      mustParseUUID(e.PersonID.String()),
+			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			Reason:        e.Reason,
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case membership.LeftEvent:
+		return MembershipLeftV1{
 			MembershipID:  mustParseUUID(e.MembershipID.String()),
 			PersonID:      mustParseUUID(e.PersonID.String()),
 			TenantIDClaim: mustParseUUID(e.TenantID.String()),

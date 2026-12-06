@@ -37,9 +37,9 @@ func TestFakeRepository_UpdateByID_CommitFalseDiscardsMutations(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 
-	// updateFn deactivates (mutates status → Inactive) but returns commit=false.
+	// updateFn switches off (mutates status → Inactive) but returns commit=false.
 	err := repo.UpdateByID(t.Context(), tenantID, memID, func(m *membership.Membership) (bool, error) {
-		if derr := m.Deactivate("test", now); derr != nil {
+		if derr := m.SwitchOff("test", now); derr != nil {
 			return false, derr
 		}
 		return false, nil // DO NOT PERSIST
@@ -77,7 +77,7 @@ func TestFakeRepository_UpdateByID_CommitTruePersists(t *testing.T) {
 	}
 
 	err := repo.UpdateByID(t.Context(), tenantID, memID, func(m *membership.Membership) (bool, error) {
-		if derr := m.Deactivate("test", now); derr != nil {
+		if derr := m.SwitchOff("test", now); derr != nil {
 			return false, derr
 		}
 		return true, nil

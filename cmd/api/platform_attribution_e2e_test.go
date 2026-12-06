@@ -73,7 +73,7 @@ func TestE2E_PlatformRoutes_DestructiveWritesCarryOperatorAttribution(t *testing
 		if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", op, ports.DeactivateUserRequest{Reason: "attribution test"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
 			t.Fatalf("deactivate via header: %d %s", r.status, r.body)
 		}
-		rows := outboxActFor(t, f, "membership_deactivated")
+		rows := outboxActFor(t, f, "membership_left")
 		found := false
 		for _, r := range rows {
 			if r[0] == opID {

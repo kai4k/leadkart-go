@@ -7,7 +7,7 @@ import (
 )
 
 // WorkItemsHandedOverV1 — Tasks finished moving a leaver's open tasks (ADR 0077). It answers
-// identity.membership_deactivated.v1 for a deactivation that carried a handover plan, and is
+// identity.membership_left.v1 for a departure that carried a handover plan, and is
 // emitted by the handler itself, not by an aggregate. Identity stores it as the "tasks" result of
 // the handover. Tasks linked to a lead follow the lead (crm.lead_assigned.v1) and are not counted.
 //

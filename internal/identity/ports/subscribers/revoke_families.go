@@ -18,14 +18,14 @@ import (
 // Person-level security mutations: any change that rotates the
 // SecurityStamp (password change, global suspend,
 // email change) MUST revoke every refresh-token family for that
-// Person across tenants. Plus the narrower membership-deactivation
-// cascade which only kills families bound to that (PersonID,
+// Person across tenants. Plus the narrower membership left / switched-off
+// cascade (ADR 0079) which only kills families bound to that (PersonID,
 // TenantID) tuple.
 //
 // Per `security.md` "SecurityStamp rotation triggers": revoke families
 // on password/email/role change + logout-all + admin password reset.
 // v0.2 wires the password-change +
-// globally-suspended + email-changed + membership-deactivated
+// globally-suspended + email-changed + membership left / switched-off
 // reactions; future steps add role-change.
 //
 // Single responsibility: family revocation only. The companion
@@ -102,14 +102,22 @@ func (h *RevokeFamiliesOnSecurityChange) HandleEmailChanged(
 	return h.revokeAll(ctx, evt.PersonID.String(), "email_changed")
 }
 
-// HandleMembershipDeactivated is the narrower (PersonID, TenantID)
-// revoke — when a tenant Admin deactivates a Membership, only THAT
-// tenant's families for that Person should die; the Person may
-// continue to operate under another tenant's still-Active Membership.
-func (h *RevokeFamiliesOnSecurityChange) HandleMembershipDeactivated(
-	ctx context.Context, evt *integrationevents.MembershipDeactivatedV1,
+// HandleMembershipLeft is the narrower (PersonID, TenantID) revoke — when a member leaves a
+// company (ADR 0079), only THAT tenant's families for that Person die; the Person may continue
+// to operate under another company's membership.
+func (h *RevokeFamiliesOnSecurityChange) HandleMembershipLeft(
+	ctx context.Context, evt *integrationevents.MembershipLeftV1,
 ) error {
-	return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantIDClaim.String(), "membership_deactivated")
+	return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantIDClaim.String(), "membership_left")
+}
+
+// HandleMembershipSwitchedOff is the same per-(PersonID, TenantID) revoke for a member switched
+// off (ADR 0079): an Inactive member cannot sign in to that company, and their sessions in any
+// other company stay.
+func (h *RevokeFamiliesOnSecurityChange) HandleMembershipSwitchedOff(
+	ctx context.Context, evt *integrationevents.MembershipSwitchedOffV1,
+) error {
+	return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantIDClaim.String(), "membership_switched_off")
 }
 
 // tenantRevokePage is how many families one pass of the tenant cascade loads and
@@ -176,7 +184,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 }
 
 // revokeForTenant lists families for the Person + revokes ONLY those
-// bound to the supplied TenantID. Used by the membership-deactivated
+// bound to the supplied TenantID. Used by the membership left / switched-off
 // cascade, distinct from the broader [revokeAll] used by Person-level
 // security events.
 func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
@@ -208,7 +216,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
 		count++
 	}
 	if count > 0 {
-		h.log.InfoContext(ctx, "revoked tenant-scoped families on membership deactivation",
+		h.log.InfoContext(ctx, "revoked tenant-scoped families on a membership change",
 			"person_id", personID, "tenant_id", tenantID, "count", count)
 	}
 	return nil

@@ -71,7 +71,7 @@ func (e PersonProfileUpdatedV1) OccurredAt() time.Time { return e.OccurredAtUTC 
 
 // PersonGloballySuspendedV1 — Person was globally banned (compliance,
 // fraud, cross-tenant abuse). Distinct from
-// Membership.Deactivated (per-tenant).
+// Membership.Left and Membership.SwitchedOff (per-tenant).
 //
 // Auth subscribers MUST kill every refresh-token family for this
 // PersonID across tenants AND block login attempts. Notifications +

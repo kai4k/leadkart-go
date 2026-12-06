@@ -134,7 +134,7 @@ func TestActiveSuperUsers_OnlyActiveMembersWithALiveSuperAdminRole(t *testing.T)
 	leaver := member("super-leaver@example.test", superRole)
 	member("retired-super@example.test", retiredRole)
 	if err := memberships.UpdateByID(ctx, tn.ID(), leaver.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.Deactivate("left", testNow)
+		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}

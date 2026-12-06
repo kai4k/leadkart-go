@@ -55,7 +55,7 @@ func TestMembershipRepository_ListForTenantPageFiltered(t *testing.T) {
 			require.NoError(t, m.AssignManager(reportsTo, at))
 		}
 		if !active {
-			require.NoError(t, m.Deactivate("left", at))
+			require.NoError(t, m.MarkLeft("left", membership.HandoverPlan{}, at))
 		}
 		require.NoError(t, repo.Add(ctx, m))
 		return m.ID()

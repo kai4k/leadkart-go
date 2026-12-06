@@ -45,7 +45,7 @@ func TestActorDirectoryPG_NamesMembersOfOneCompanyAndPersonsAnywhere(t *testing.
 		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn, membership.ID(""), testNow)
 		require.NoError(t, err)
 		if !active {
-			require.NoError(t, m.Deactivate("left", testNow))
+			require.NoError(t, m.MarkLeft("left", membership.HandoverPlan{}, testNow))
 		}
 		require.NoError(t, members.Add(tenancy.WithID(t.Context(), tenancy.ID(tn.String())), m))
 		return seeded{p.ID(), m.ID()}

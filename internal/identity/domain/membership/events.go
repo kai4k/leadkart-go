@@ -32,8 +32,32 @@ type CreatedEvent struct {
 
 func (CreatedEvent) isMembershipEvent() {}
 
-// DeactivatedEvent fires when a Membership transitions Active → Inactive.
-type DeactivatedEvent struct {
+// SwitchedOffEvent fires when a Membership transitions Active → Inactive (ADR 0079): still
+// with the company, no hand-over, cannot sign in.
+type SwitchedOffEvent struct {
+	MembershipID ID
+	PersonID     person.ID
+	TenantID     tenant.ID
+	Reason       string
+	At           time.Time
+}
+
+func (SwitchedOffEvent) isMembershipEvent() {}
+
+// ActivatedEvent fires when a Membership transitions Inactive → Active (ADR 0079). Reason is
+// optional (empty when none was given).
+type ActivatedEvent struct {
+	MembershipID ID
+	PersonID     person.ID
+	TenantID     tenant.ID
+	Reason       string
+	At           time.Time
+}
+
+func (ActivatedEvent) isMembershipEvent() {}
+
+// LeftEvent fires when a Membership transitions Active or Inactive → Left (ADR 0079).
+type LeftEvent struct {
 	MembershipID ID
 	PersonID     person.ID
 	TenantID     tenant.ID
@@ -43,9 +67,9 @@ type DeactivatedEvent struct {
 	Handover HandoverPlan
 }
 
-func (DeactivatedEvent) isMembershipEvent() {}
+func (LeftEvent) isMembershipEvent() {}
 
-// ReactivatedEvent fires when a Membership transitions Inactive → Active.
+// ReactivatedEvent fires when a Membership transitions Left → Active.
 type ReactivatedEvent struct {
 	MembershipID ID
 	PersonID     person.ID
