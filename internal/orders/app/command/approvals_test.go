@@ -31,9 +31,9 @@ func rankOf(v int) *int { return &v }
 type fakeTeam struct{ Below map[string][]string }
 
 func (f fakeTeam) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
-	out := []hierarchy.Node{{ID: m, Active: true}}
+	out := []hierarchy.Node{{ID: m}}
 	for _, id := range f.Below[m] {
-		out = append(out, hierarchy.Node{ID: id, Active: true, Depth: 1})
+		out = append(out, hierarchy.Node{ID: id, Depth: 1})
 	}
 	return out, nil
 }

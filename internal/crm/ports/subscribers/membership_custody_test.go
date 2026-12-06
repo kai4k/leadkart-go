@@ -26,7 +26,7 @@ func (s *custodyStoreSpy) SetResponsible(_ context.Context, _ tenant.ID, assigne
 
 type custodyDirectory struct{ active bool }
 
-func (d custodyDirectory) IsActiveMember(context.Context, tenancy.ID, string) (bool, error) {
+func (d custodyDirectory) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) {
 	return d.active, nil
 }
 

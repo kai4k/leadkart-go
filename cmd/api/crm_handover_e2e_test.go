@@ -170,13 +170,13 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	if n, err := custody.Refresh(t.Context(), tenant.ID(owner.TenantID), rep.membershipID); err != nil || n != 1 {
 		t.Fatalf("refresh the leaver's custody = %d, %v; want the one pending reminder", n, err)
 	}
-	// W5: an inactive target is refused
+	// W5: a target who has left is refused
 	if r := assign(leadTok, f.seedCrmLead(t, owner.TenantID, buddy.membershipID, "new"), rep.membershipID); r.status != http.StatusUnprocessableEntity {
 		t.Errorf("assign to a leaver: %d %s, want 422", r.status, r.body)
 	}
 
 	// the handover queue: the leavers' leads within the caller's scope
-	queue := listIDs(leadTok, "?assignee_status=inactive")
+	queue := listIDs(leadTok, "?assignee_status=left")
 	want := []string{open, customer, pool}
 	slices.Sort(want)
 	if !slices.Equal(queue, want) {
@@ -226,7 +226,7 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil || out.Assigned != 3 || out.Remaining != 0 || out.BatchID == "" {
 		t.Fatalf("bulk transfer: %d %s, want 3 assigned", r.status, r.body)
 	}
-	if got := listIDs(leadTok, "?assignee_status=inactive"); len(got) != 0 {
+	if got := listIDs(leadTok, "?assignee_status=left"); len(got) != 0 {
 		t.Errorf("the handover queue is %v after the transfer, want empty", got)
 	}
 	if got := listIDs(leadTok, "?assignee="+buddy.membershipID); !slices.Contains(got, customer) {

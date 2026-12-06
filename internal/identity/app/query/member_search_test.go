@@ -52,7 +52,7 @@ const (
 // the page afterwards.
 func TestSearchMembers_ReachBoundsTheSearch(t *testing.T) {
 	t.Parallel()
-	team := &teamOf{nodes: []hierarchy.Node{{ID: reachSelf, Active: true}, {ID: reachMate, Active: true, Depth: 1}, {ID: reachLeaver, Active: false, Depth: 1}}}
+	team := &teamOf{nodes: []hierarchy.Node{{ID: reachSelf}, {ID: reachMate, Depth: 1}, {ID: reachLeaver, Left: true, Depth: 1}}}
 	cases := []struct {
 		name       string
 		reach      leadscope.Input

@@ -18,20 +18,20 @@ const (
 	tid    = tenancy.ID("0190a000-0000-7000-8000-0000000000ff")
 )
 
-// fakeTeam answers the reporting tree: under[m] is m's subtree (m included), inactive lists the
+// fakeTeam answers the reporting tree: under[m] is m's subtree (m included), left lists the
 // members who have left (they stay in the tree, ADR 0076 H4).
 type fakeTeam struct {
-	under    map[string][]string
-	inactive []string
-	err      error
-	calls    int
+	under map[string][]string
+	left  []string
+	err   error
+	calls int
 }
 
 func (f *fakeTeam) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
 	f.calls++
 	out := make([]hierarchy.Node, 0, len(f.under[id]))
 	for i, m := range f.under[id] {
-		out = append(out, hierarchy.Node{ID: m, Active: !slices.Contains(f.inactive, m), Depth: min(i, 1)})
+		out = append(out, hierarchy.Node{ID: m, Left: slices.Contains(f.left, m), Depth: min(i, 1)})
 	}
 	return out, f.err
 }
@@ -97,10 +97,10 @@ func TestResolve(t *testing.T) {
 }
 
 // ADR 0076 H4: the team of a member includes the members who have left, so their records stay
-// visible up the chain; but a leaver is never an assignment target (W5).
-func TestResolve_TeamIncludesInactiveMembersButTheyAreNotAssignable(t *testing.T) {
+// visible up the chain; but a member who has left is never an assignment target (W5).
+func TestResolve_TeamIncludesLeftMembersButTheyAreNotAssignable(t *testing.T) {
 	t.Parallel()
-	team := &fakeTeam{under: map[string][]string{me: {me, report, peer}}, inactive: []string{report}}
+	team := &fakeTeam{under: map[string][]string{me: {me, report, peer}}, left: []string{report}}
 	s, err := leadscope.Resolve(t.Context(), team, tid, leadscope.Input{MembershipID: me, Team: true})
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -112,6 +112,24 @@ func TestResolve_TeamIncludesInactiveMembersButTheyAreNotAssignable(t *testing.T
 		if got := s.MayAssignTo(who); got != want {
 			t.Errorf("MayAssignTo(%q) = %v, want %v", who, got, want)
 		}
+	}
+}
+
+// ADR 0079: an inactive member (switched off, still with the company) is a node that has not
+// left, so a manager may assign to them; only a member who has left is refused.
+func TestTeamScope_MayAssignToInactiveNotLeft(t *testing.T) {
+	t.Parallel()
+	inactiveReport, leftReport := report, peer
+	team := &fakeTeam{under: map[string][]string{me: {me, inactiveReport, leftReport}}, left: []string{leftReport}}
+	s, err := leadscope.Resolve(t.Context(), team, tid, leadscope.Input{MembershipID: me, Team: true})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if !s.MayAssignTo(inactiveReport) {
+		t.Error("an inactive member must stay assignable")
+	}
+	if s.MayAssignTo(leftReport) {
+		t.Error("a member who has left must not be assignable")
 	}
 }
 

@@ -117,9 +117,9 @@ func (p taskPerms) MayWorkTasks(_ context.Context, _ tenant.ID, m string) (bool,
 type subtrees map[string][]string
 
 func (s subtrees) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
-	out := []hierarchy.Node{{ID: id, Active: true}}
+	out := []hierarchy.Node{{ID: id}}
 	for _, m := range s[id] {
-		out = append(out, hierarchy.Node{ID: m, Active: true, Depth: 1})
+		out = append(out, hierarchy.Node{ID: m, Depth: 1})
 	}
 	return out, nil
 }

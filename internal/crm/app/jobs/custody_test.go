@@ -30,14 +30,14 @@ const (
 
 // fakeDirectory is the part of the reporting tree the custody needs.
 type fakeDirectory struct {
-	inactive []string
-	manager  map[string]string
-	asked    int
+	left    []string
+	manager map[string]string
+	asked   int
 }
 
-func (d *fakeDirectory) InactiveMemberIDs(context.Context, tenancy.ID) ([]string, error) {
+func (d *fakeDirectory) LeftMemberIDs(context.Context, tenancy.ID) ([]string, error) {
 	d.asked++
-	return d.inactive, nil
+	return d.left, nil
 }
 
 func (d *fakeDirectory) EffectiveManager(_ context.Context, _ tenancy.ID, member string) (string, error) {
@@ -57,7 +57,7 @@ func TestMatureLeadScan_ALeaversReminderIsWrittenToTheirManager(t *testing.T) {
 		{TenantID: tid, LeadID: leaverLead, AssignedToMembershipID: leaverID, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour)},
 		{TenantID: tid, LeadID: activeLead, AssignedToMembershipID: activeID, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour)},
 	}}
-	dir := &fakeDirectory{inactive: []string{leaverID}, manager: map[string]string{leaverID: managerID}}
+	dir := &fakeDirectory{left: []string{leaverID}, manager: map[string]string{leaverID: managerID}}
 	w := jobs.NewMatureLeadScanWorker(scanner, create, silentLog(), pinnedNow).WithCustody(dir)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestMatureLeadScan_ALeaversReminderIsWrittenToTheirManager(t *testing.T) {
 		}
 	}
 	if dir.asked != 1 {
-		t.Errorf("the inactive list is read once per tenant per run, asked %d times", dir.asked)
+		t.Errorf("the leavers list is read once per tenant per run, asked %d times", dir.asked)
 	}
 }
 
@@ -110,8 +110,8 @@ func TestReminderCustodySweep_KeepsStandInsCurrent(t *testing.T) {
 		{TenantID: tid, Assignee: activeID},
 	}}
 	dir := &fakeDirectory{
-		inactive: []string{settled, newcomer},
-		manager:  map[string]string{settled: managerID, newcomer: managerID},
+		left:    []string{settled, newcomer},
+		manager: map[string]string{settled: managerID, newcomer: managerID},
 	}
 	w := jobs.NewReminderCustodyWorker(store, dir, silentLog())
 	if err := w.Work(t.Context(), &river.Job[jobs.ReminderCustodyJob]{}); err != nil {
@@ -133,5 +133,20 @@ func TestReminderCustodySweep_AStoreFailureIsAnError(t *testing.T) {
 	w := jobs.NewReminderCustodyWorker(&stubCustodyStore{err: errors.New("db down")}, &fakeDirectory{}, silentLog())
 	if err := w.Work(t.Context(), &river.Job[jobs.ReminderCustodyJob]{}); err == nil {
 		t.Fatal("a failed read of the pending reminders must fail the job so river retries it")
+	}
+}
+
+// ADR 0079: an inactive member is still with the company and keeps their reminders; the refresh
+// treats a current member (Active or Inactive) as no leaver and clears any stand-in.
+func TestCustody_InactiveMemberKeepsReminders(t *testing.T) {
+	t.Parallel()
+	store := &stubCustodyStore{}
+	dir := refreshDirectory{current: map[string]bool{leaverID: true}, manager: map[string]string{leaverID: managerID}}
+	_, err := jobs.NewCustodyRefresher(store, dir).Refresh(t.Context(), "01923400-0000-7000-8000-aaaaaaaa0001", leaverID)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(store.set) != 1 || store.set[0].Responsible != "" {
+		t.Fatalf("wrote %+v, want the stand-in cleared for an inactive member", store.set)
 	}
 }

@@ -22,7 +22,7 @@ import (
 type noTeam struct{}
 
 func (noTeam) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
-	return []hierarchy.Node{{ID: m, Active: true}}, nil
+	return []hierarchy.Node{{ID: m}}, nil
 }
 
 type initialPolicy struct{}

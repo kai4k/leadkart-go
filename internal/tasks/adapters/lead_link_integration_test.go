@@ -139,6 +139,6 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 // part of this package's fixture): the all-scope bulk call asks only whether the target is active.
 type anyMember struct{}
 
-func (anyMember) ExistsActiveInTenant(context.Context, tenant.ID, string) (bool, error) {
+func (anyMember) ExistsCurrentInTenant(context.Context, tenant.ID, string) (bool, error) {
 	return true, nil
 }

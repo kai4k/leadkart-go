@@ -21,7 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-// subtreeSQL walks DOWN from one member through every report at any depth, active or not
+// subtreeSQL walks DOWN from one member through every report at any depth, left or not
 // (H4). CYCLE stops a loop written by raw SQL (H9) and the depth predicate caps the walk at
 // MaxReportingDepth ($3); capped marks a node at the cap that still has reports.
 const subtreeSQL = `
@@ -43,7 +43,7 @@ FROM   tree
 ORDER  BY depth, id
 `
 
-// AncestorsSQL walks UP from one member through every manager at any depth, active or not (H4):
+// AncestorsSQL walks UP from one member through every manager at any depth, left or not (H4):
 // one primary-key probe per level, no subtree read. CYCLE stops a loop written by raw SQL (H9);
 // the member themself met again on the way up is a cycle too (is_self); the depth predicate caps
 // the walk at MaxReportingDepth ($3) and capped marks the last level when it still has a manager.
@@ -156,7 +156,7 @@ func (r *Reader) Subtree(ctx context.Context, tenantID tenancy.ID, memberID stri
 			if capd {
 				capped++
 			}
-			out = append(out, hierarchy.Node{ID: uuid.UUID(id.Bytes).String(), Active: status == "active", Depth: int(depth)})
+			out = append(out, hierarchy.Node{ID: uuid.UUID(id.Bytes).String(), Left: status == "left", Depth: int(depth)})
 		}
 		return rows.Err()
 	})
@@ -200,7 +200,7 @@ func (r *Reader) Ancestors(ctx context.Context, tenantID tenancy.ID, memberID st
 			if capd {
 				capped++
 			}
-			out = append(out, hierarchy.Node{ID: uuid.UUID(id.Bytes).String(), Active: status == "active", Depth: int(depth)})
+			out = append(out, hierarchy.Node{ID: uuid.UUID(id.Bytes).String(), Left: status == "left", Depth: int(depth)})
 		}
 		return rows.Err()
 	})
@@ -213,24 +213,25 @@ func (r *Reader) Ancestors(ctx context.Context, tenantID tenancy.ID, memberID st
 	return out, nil
 }
 
-// InactiveMemberIDs lists the company's members who are not active: those who have left (ADR
-// 0076 L1), whose leads are the handover queue. It satisfies the CRM Directory.
-func (r *Reader) InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error) {
+// LeftMemberIDs lists the company's members who have left (ADR 0079; ADR 0076 L1), whose leads
+// are the handover queue. An inactive member (switched off, still with the company) is not
+// listed. It satisfies the CRM Directory.
+func (r *Reader) LeftMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
 		return nil, fmt.Errorf("hierarchy: parse tenant id %q: %w", tenantID, err)
 	}
 	out := []string{}
 	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := tx.Query(ctx, `SELECT id FROM identity.tenant_memberships WHERE tenant_id = $1 AND status <> 'active' ORDER BY id`, pgtype.UUID{Bytes: tid, Valid: true})
+		rows, qerr := tx.Query(ctx, `SELECT id FROM identity.tenant_memberships WHERE tenant_id = $1 AND status = 'left' ORDER BY id`, pgtype.UUID{Bytes: tid, Valid: true})
 		if qerr != nil {
-			return fmt.Errorf("hierarchy inactive members: query: %w", qerr)
+			return fmt.Errorf("hierarchy left members: query: %w", qerr)
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var id pgtype.UUID
 			if serr := rows.Scan(&id); serr != nil {
-				return fmt.Errorf("hierarchy inactive members: scan: %w", serr)
+				return fmt.Errorf("hierarchy left members: scan: %w", serr)
 			}
 			out = append(out, uuid.UUID(id.Bytes).String())
 		}
@@ -239,26 +240,27 @@ func (r *Reader) InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]
 	return out, err
 }
 
-// IsActiveMember is a point lookup on the member's own row: true only for an ACTIVE member of the
-// company (false for one who left and for an id that is no member here). It satisfies the CRM
-// Directory; the assignee check of an all-scope caller needs the one row, not the subtree.
-func (r *Reader) IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error) {
+// IsCurrentMember is a point lookup on the member's own row: true for an Active or Inactive
+// member of the company (still with it), false for one who has left and for an id that is no
+// member here. It satisfies the CRM Directory; the assignee check of an all-scope caller needs
+// the one row, not the subtree.
+func (r *Reader) IsCurrentMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error) {
 	tid, mid, err := parseTenantAndMember(tenantID, memberID)
 	if err != nil {
 		return false, err
 	}
-	var active bool
+	var current bool
 	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		qerr := tx.QueryRow(ctx, `SELECT status = 'active' FROM identity.tenant_memberships WHERE tenant_id = $1 AND id = $2`, tid, mid).Scan(&active)
+		qerr := tx.QueryRow(ctx, `SELECT status <> 'left' FROM identity.tenant_memberships WHERE tenant_id = $1 AND id = $2`, tid, mid).Scan(&current)
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return nil
 		}
 		if qerr != nil {
-			return fmt.Errorf("hierarchy is-active member: query: %w", qerr)
+			return fmt.Errorf("hierarchy is-current member: query: %w", qerr)
 		}
 		return nil
 	})
-	return active, err
+	return current, err
 }
 
 // reportTruncated is H9: the walk returned what it found; make the bad data loud.

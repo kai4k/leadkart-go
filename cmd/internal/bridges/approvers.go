@@ -66,7 +66,7 @@ func (b Approvers) NearestApprover(ctx context.Context, ask notificationscommand
 	}
 	chain := []decide.Candidate{}
 	for _, n := range up {
-		if rank, ok := ranked[membership.ID(n.ID)]; ok && n.Active {
+		if rank, ok := ranked[membership.ID(n.ID)]; ok {
 			chain = append(chain, decide.Candidate{MembershipID: membership.ID(n.ID), Rank: rank})
 		}
 	}

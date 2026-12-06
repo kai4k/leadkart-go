@@ -125,11 +125,11 @@ func (tree) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Nod
 	for _, m := range company().all {
 		byID[m.MembershipID] = m
 	}
-	out := []hierarchy.Node{{ID: id, Active: byID[id].Active}}
+	out := []hierarchy.Node{{ID: id, Left: !byID[id].Active}}
 	for _, m := range byID {
 		for boss := m.ReportsTo; boss != ""; boss = byID[boss].ReportsTo {
 			if boss == id {
-				out = append(out, hierarchy.Node{ID: m.MembershipID, Active: m.Active})
+				out = append(out, hierarchy.Node{ID: m.MembershipID, Left: !m.Active})
 				break
 			}
 		}

@@ -43,9 +43,9 @@ func (s *recordingHandoverStore) InsertResult(context.Context, command.HandoverR
 type fakeTeam map[membership.ID][]membership.ID
 
 func (f fakeTeam) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
-	out := []hierarchy.Node{{ID: id, Active: true}}
+	out := []hierarchy.Node{{ID: id}}
 	for _, m := range f[membership.ID(id)] {
-		out = append(out, hierarchy.Node{ID: m.String(), Active: true, Depth: 1})
+		out = append(out, hierarchy.Node{ID: m.String(), Depth: 1})
 	}
 	return out, nil
 }

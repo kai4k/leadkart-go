@@ -34,11 +34,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// everyoneActive is a command.ActiveMemberChecker for which every member is active (these tests hand no
+// everyoneActive is a command.CurrentMemberChecker for which every member is active (these tests hand no
 // lead to anyone but its creator).
 type everyoneActive struct{}
 
-func (everyoneActive) IsActiveMember(context.Context, tenancy.ID, string) (bool, error) {
+func (everyoneActive) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) {
 	return true, nil
 }
 

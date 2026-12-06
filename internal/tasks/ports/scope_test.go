@@ -50,16 +50,16 @@ func (tm team) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.
 	if !known {
 		return nil, nil
 	}
-	out := []hierarchy.Node{{ID: id, Active: act}}
+	out := []hierarchy.Node{{ID: id, Left: !act}}
 	for _, r := range tm.under[id] {
-		out = append(out, hierarchy.Node{ID: r, Active: tm.active[r], Depth: 1})
+		out = append(out, hierarchy.Node{ID: r, Left: !tm.active[r], Depth: 1})
 	}
 	return out, nil
 }
 
 type activeMembers struct{ team }
 
-func (a activeMembers) ExistsActiveInTenant(_ context.Context, _ tenant.ID, id string) (bool, error) {
+func (a activeMembers) ExistsCurrentInTenant(_ context.Context, _ tenant.ID, id string) (bool, error) {
 	return a.active[id], nil
 }
 

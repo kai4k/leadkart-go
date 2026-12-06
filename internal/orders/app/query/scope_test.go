@@ -62,7 +62,7 @@ type teamFake struct{ under map[string][]string }
 func (f teamFake) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
 	out := make([]hierarchy.Node, 0, len(f.under[id]))
 	for _, m := range f.under[id] {
-		out = append(out, hierarchy.Node{ID: m, Active: true})
+		out = append(out, hierarchy.Node{ID: m})
 	}
 	return out, nil
 }

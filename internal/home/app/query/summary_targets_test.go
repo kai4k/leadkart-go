@@ -181,9 +181,9 @@ func TestRepHome_TargetsToSet_FromDay25_IsOrdersCountForTheCallersReach(t *testi
 type fakeTeam []string
 
 func (f fakeTeam) Subtree(_ context.Context, _ tenancy.ID, member string) ([]hierarchy.Node, error) {
-	out := []hierarchy.Node{{ID: member, Active: true}}
+	out := []hierarchy.Node{{ID: member}}
 	for _, id := range f {
-		out = append(out, hierarchy.Node{ID: id, Active: true, Depth: 1})
+		out = append(out, hierarchy.Node{ID: id, Depth: 1})
 	}
 	return out, nil
 }

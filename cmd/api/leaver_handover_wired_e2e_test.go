@@ -319,7 +319,7 @@ func TestE2E_LeaverHandover_AStalledHandoverNeedsAttentionAndARetryFinishesIt(t 
 		t.Fatalf("status %q, want needs_attention", s)
 	}
 	var listed ports.ListUsersResponse
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=inactive", w.owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &listed) != nil ||
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=left", w.owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &listed) != nil ||
 		!slices.ContainsFunc(listed.Users, func(u ports.UserDto) bool { return u.Handover != nil && u.Handover.Status == "needs_attention" }) {
 		t.Fatalf("the Team list does not flag the stalled hand-over: %s", r.body)
 	}

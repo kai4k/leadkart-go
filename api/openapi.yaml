@@ -4067,9 +4067,9 @@ paths:
         - name: assignee_status
           in: query
           required: false
-          schema: { type: string, enum: [inactive] }
+          schema: { type: string, enum: [left] }
           description: |
-            `inactive` is the handover queue (ADR 0076): the leads held by members who have
+            `left` is the handover queue (ADR 0076): the leads held by members who have
             left, within the caller's scope (every leaver of the company for an all-scope
             caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
         - name: unassigned

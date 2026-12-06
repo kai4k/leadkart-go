@@ -107,9 +107,9 @@ func (p perms) MayWorkLeads(_ context.Context, _ tenant.ID, m string) (bool, err
 type team map[string][]string
 
 func (t team) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
-	out := []hierarchy.Node{{ID: id, Active: true}}
+	out := []hierarchy.Node{{ID: id}}
 	for _, m := range t[id] {
-		out = append(out, hierarchy.Node{ID: m, Active: true, Depth: 1})
+		out = append(out, hierarchy.Node{ID: m, Depth: 1})
 	}
 	return out, nil
 }
@@ -121,10 +121,10 @@ func (r *recordedEvents) EnqueueInTx(_ context.Context, ev ...integrationevents.
 	return nil
 }
 
-// onlyThese is a directory where just the listed members are active.
+// onlyThese is a directory where just the listed members are still with the company.
 type onlyThese map[string]bool
 
-func (o onlyThese) IsActiveMember(_ context.Context, _ tenancy.ID, m string) (bool, error) {
+func (o onlyThese) IsCurrentMember(_ context.Context, _ tenancy.ID, m string) (bool, error) {
 	return o[m], nil
 }
 

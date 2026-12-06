@@ -30,8 +30,8 @@ import (
 // it to the shared tree reader (common/hierarchy/hierarchypg); this package may not read
 // Identity's schema.
 type Directory interface {
-	// InactiveMemberIDs lists the company's members who have left.
-	InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error)
+	// LeftMemberIDs lists the company's members who have left.
+	LeftMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error)
 	// EffectiveManager is the nearest active member above memberID ("" when nobody is).
 	EffectiveManager(ctx context.Context, tenantID tenancy.ID, memberID string) (string, error)
 }
@@ -39,20 +39,20 @@ type Directory interface {
 // custodian answers "who is responsible for this member's reminders" for one run, reading each
 // company's leavers once and each leaver's manager once.
 type custodian struct {
-	dir      Directory
-	inactive map[tenant.ID]map[string]bool
-	manager  map[string]string // key tenant|member
+	dir     Directory
+	leavers map[tenant.ID]map[string]bool
+	manager map[string]string // key tenant|member
 }
 
 func newCustodian(dir Directory) *custodian {
-	return &custodian{dir: dir, inactive: map[tenant.ID]map[string]bool{}, manager: map[string]string{}}
+	return &custodian{dir: dir, leavers: map[tenant.ID]map[string]bool{}, manager: map[string]string{}}
 }
 
-// responsible is "" while assignee is active, else the assignee's effective manager.
+// responsible is "" while assignee has not left, else the assignee's effective manager.
 func (c *custodian) responsible(ctx context.Context, tid tenant.ID, assignee string) (string, error) {
-	left, ok := c.inactive[tid]
+	left, ok := c.leavers[tid]
 	if !ok {
-		ids, err := c.dir.InactiveMemberIDs(ctx, tenancy.ID(tid))
+		ids, err := c.dir.LeftMemberIDs(ctx, tenancy.ID(tid))
 		if err != nil {
 			return "", fmt.Errorf("crm custody: list the leavers of %s: %w", tid, err)
 		}
@@ -60,7 +60,7 @@ func (c *custodian) responsible(ctx context.Context, tid tenant.ID, assignee str
 		for _, id := range ids {
 			left[id] = true
 		}
-		c.inactive[tid] = left
+		c.leavers[tid] = left
 	}
 	if !left[assignee] {
 		return "", nil

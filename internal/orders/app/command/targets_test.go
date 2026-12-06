@@ -123,11 +123,11 @@ func (f fakeProducts) ActiveProducts(context.Context, tenant.ID, []string) (map[
 type fakeTree struct{}
 
 func (fakeTree) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
-	out := []hierarchy.Node{{ID: id, Active: people[id].Active}}
+	out := []hierarchy.Node{{ID: id, Left: !people[id].Active}}
 	for _, m := range people {
 		for boss := m.ReportsTo; boss != ""; boss = people[boss].ReportsTo {
 			if boss == id {
-				out = append(out, hierarchy.Node{ID: m.MembershipID, Active: m.Active})
+				out = append(out, hierarchy.Node{ID: m.MembershipID, Left: !m.Active})
 				break
 			}
 		}

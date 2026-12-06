@@ -78,7 +78,7 @@ func (h CreateWorkItemHandler) Handle(ctx context.Context, cmd CreateWorkItemCom
 	}
 	// Active-membership check — refuse creating tasks targeting a
 	// deactivated / non-existent membership in the tenant.
-	ok, err := h.memberships.ExistsActiveInTenant(ctx, cmd.TenantID, cmd.AssignedToMembershipID)
+	ok, err := h.memberships.ExistsCurrentInTenant(ctx, cmd.TenantID, cmd.AssignedToMembershipID)
 	if err != nil {
 		return CreateWorkItemResult{}, fmt.Errorf("tasks create: membership probe: %w", err)
 	}

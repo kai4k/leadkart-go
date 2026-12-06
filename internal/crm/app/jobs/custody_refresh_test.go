@@ -12,13 +12,13 @@ import (
 
 // refreshDirectory answers the two point reads the refresh needs.
 type refreshDirectory struct {
-	active  map[string]bool
+	current map[string]bool
 	manager map[string]string
 	err     error
 }
 
-func (d refreshDirectory) IsActiveMember(_ context.Context, _ tenancy.ID, member string) (bool, error) {
-	return d.active[member], d.err
+func (d refreshDirectory) IsCurrentMember(_ context.Context, _ tenancy.ID, member string) (bool, error) {
+	return d.current[member], d.err
 }
 
 func (d refreshDirectory) EffectiveManager(_ context.Context, _ tenancy.ID, member string) (string, error) {
@@ -35,9 +35,9 @@ func TestCustodyRefresher_WritesTheMembersCurrentStandIn(t *testing.T) {
 		dir  refreshDirectory
 		want string
 	}{
-		"a leaver's reminders go to their manager": {refreshDirectory{active: map[string]bool{}, manager: map[string]string{leaverID: managerID}}, managerID},
-		"a returning member's stand-in is cleared": {refreshDirectory{active: map[string]bool{leaverID: true}, manager: map[string]string{leaverID: managerID}}, ""},
-		"a leaver with nobody above them is clear": {refreshDirectory{active: map[string]bool{}, manager: map[string]string{}}, ""},
+		"a leaver's reminders go to their manager":                      {refreshDirectory{current: map[string]bool{}, manager: map[string]string{leaverID: managerID}}, managerID},
+		"a returning (or merely inactive) member's stand-in is cleared": {refreshDirectory{current: map[string]bool{leaverID: true}, manager: map[string]string{leaverID: managerID}}, ""},
+		"a leaver with nobody above them is clear":                      {refreshDirectory{current: map[string]bool{}, manager: map[string]string{}}, ""},
 	} {
 		store := &stubCustodyStore{}
 		n, err := jobs.NewCustodyRefresher(store, tc.dir).Refresh(t.Context(), tid, leaverID)

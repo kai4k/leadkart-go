@@ -70,7 +70,7 @@ type CreateLeadHandler struct {
 	phones    crmlead.PhoneFinder
 	history   assignmenthistory.Repository
 	uow       pg.TenantUnitOfWork
-	members   ActiveMemberChecker
+	members   CurrentMemberChecker
 	now       func() time.Time
 	newLeadID func() crmlead.ID
 	newHistID func() assignmenthistory.ID
@@ -80,7 +80,7 @@ type CreateLeadHandler struct {
 // members is required: the W5 check on an explicit assignee is never optional (RG2-M5).
 func NewCreateLeadHandler(
 	leads crmlead.Repository, phones crmlead.PhoneFinder, history assignmenthistory.Repository,
-	uow pg.TenantUnitOfWork, members ActiveMemberChecker, now func() time.Time, newLeadID func() crmlead.ID, newHistID func() assignmenthistory.ID,
+	uow pg.TenantUnitOfWork, members CurrentMemberChecker, now func() time.Time, newLeadID func() crmlead.ID, newHistID func() assignmenthistory.ID,
 ) CreateLeadHandler {
 	if leads == nil || phones == nil || history == nil || uow == nil || members == nil || newLeadID == nil || newHistID == nil {
 		panic("command: NewCreateLeadHandler leads, phones, history, uow, members and the id factories required")

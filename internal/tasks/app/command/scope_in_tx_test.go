@@ -119,9 +119,9 @@ type spyMemberships struct {
 	nested bool
 }
 
-func (m *spyMemberships) ExistsActiveInTenant(ctx context.Context, tid tenant.ID, id string) (bool, error) {
+func (m *spyMemberships) ExistsCurrentInTenant(ctx context.Context, tid tenant.ID, id string) (bool, error) {
 	m.nested = m.nested || m.repo.inClosure.Load()
-	return m.inner.ExistsActiveInTenant(ctx, tid, id)
+	return m.inner.ExistsCurrentInTenant(ctx, tid, id)
 }
 
 // Review G4 scope I-3 (and lifecycle I-1): the target of a reassignment is decided BEFORE the

@@ -277,7 +277,7 @@ type underMe struct{ manager, rep string }
 
 func (u underMe) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
 	if id != u.manager {
-		return []hierarchy.Node{{ID: id, Active: true}}, nil
+		return []hierarchy.Node{{ID: id}}, nil
 	}
-	return []hierarchy.Node{{ID: u.manager, Active: true}, {ID: u.rep, Active: true, Depth: 1}}, nil
+	return []hierarchy.Node{{ID: u.manager}, {ID: u.rep, Depth: 1}}, nil
 }

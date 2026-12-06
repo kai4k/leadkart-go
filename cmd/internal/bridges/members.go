@@ -12,21 +12,22 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// ActiveMemberDirectory is the one "is this an active member of the company" probe (the shared
+// CurrentMemberDirectory is the one "is this member still with the company" probe (Active or
+// Inactive, not Left, ADR 0079) (the shared
 // reporting-tree reader, common/hierarchy/hierarchypg, answers it on the member's own row).
-type ActiveMemberDirectory interface {
-	IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
+type CurrentMemberDirectory interface {
+	IsCurrentMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
 }
 
 // TaskMembers binds Tasks' membership probe to the shared directory the CRM asks too: the one
 // adapter both binaries wire (LVR-M10), instead of a copy per binary.
 type TaskMembers struct {
-	Directory ActiveMemberDirectory
+	Directory CurrentMemberDirectory
 }
 
-// ExistsActiveInTenant satisfies the Tasks command.MembershipReader.
-func (m TaskMembers) ExistsActiveInTenant(ctx context.Context, tenantID tenant.ID, membershipID string) (bool, error) {
-	return m.Directory.IsActiveMember(ctx, tenancy.ID(tenantID.String()), membershipID)
+// ExistsCurrentInTenant satisfies the Tasks command.MembershipReader.
+func (m TaskMembers) ExistsCurrentInTenant(ctx context.Context, tenantID tenant.ID, membershipID string) (bool, error) {
+	return m.Directory.IsCurrentMember(ctx, tenancy.ID(tenantID.String()), membershipID)
 }
 
 // WorkPermissions answers, for a leaver's hand-over (ADR 0077, LVR-I6), whether a member may work

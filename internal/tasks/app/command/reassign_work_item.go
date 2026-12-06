@@ -106,7 +106,7 @@ func (h ReassignWorkItemHandler) checkTarget(ctx context.Context, cmd ReassignWo
 // tenant (ErrInvalidAssignee) and the actor's scope rule must accept it (ErrForbiddenReassign; a
 // nil rule is the whole company). Shared by the single and the bulk reassignment.
 func checkAssignee(ctx context.Context, memberships MembershipReader, tenantID tenant.ID, target string, mayAssignTo func(string) bool) error {
-	exists, err := memberships.ExistsActiveInTenant(ctx, tenantID, target)
+	exists, err := memberships.ExistsCurrentInTenant(ctx, tenantID, target)
 	if err != nil {
 		return fmt.Errorf("tasks reassign: membership probe: %w", err)
 	}

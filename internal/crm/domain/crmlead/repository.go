@@ -121,7 +121,7 @@ type ListFilter struct {
 	SelfFilter []string
 
 	// AssigneeIn narrows to leads assigned to one of these members (ANDed with
-	// the rest): the handover queue passes the company's inactive members. nil
+	// the rest): the handover queue passes the company's members who have left. nil
 	// = no narrowing; an empty non-nil list matches nothing.
 	AssigneeIn []string
 }
