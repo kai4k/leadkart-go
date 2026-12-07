@@ -411,8 +411,9 @@ paths:
         `200 LoginResponse`. The person is re-read when the session opens: a password change,
         reset or sign-out-everywhere since the token was issued (a new security stamp) answers
         `401 company_choice_expired`, as does a membership no longer Active; a person or company
-        whose sign-in was turned off since answers the login's `403`. The token may be used
-        again until it expires (a second choice ends the first session, like a second sign-in).
+        whose sign-in was turned off since answers the login's `403`. The token is used once: the
+        session it opens (or any sign-in of the person since it was issued) makes it
+        `401 company_choice_expired`, so a replay never ends the session it opened.
 
         Limited per PERSON, shared with `POST /api/v1/auth/login/companies` (see there).
       requestBody:
@@ -430,8 +431,9 @@ paths:
         '401':
           description: |
             `company_choice_expired`: the token is malformed, expired, not a company-choice
-            token, or stale (the person's credential changed since it was issued), or the chosen
-            membership is no longer Active. Sign in again.
+            token, or stale (the person's credential changed since it was issued, or they signed
+            in since: the token already opened its session), or the chosen membership is no
+            longer Active. Sign in again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

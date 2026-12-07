@@ -10,6 +10,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,6 +109,15 @@ func TestE2E_CompanyChoice_FullFlow(t *testing.T) {
 	r = f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: w.person.membershipID, DeviceLabel: "e2e"})
 	f.wantStatus(t, "choose A", r, http.StatusOK)
 	session := decodeInto[ports.LoginResponse](t, r.body)
+	// review T4-6 M1: the token is used once
+	for what, again := range map[string]httpResp{
+		"choose again": f.postJSON(t, "/api/v1/auth/login/company",
+			ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: w.membershipB, DeviceLabel: "e2e"}),
+	} {
+		if again.status != http.StatusUnauthorized || errCodeOf(again) != ports.ErrCodeCompanyChoiceExpired {
+			t.Errorf("%s with the used token: %d %s, want 401 company_choice_expired", what, again.status, again.body)
+		}
+	}
 	if got := f.capabilitiesTenant(t, session.AccessToken); got != w.a.TenantID {
 		t.Fatalf("the chosen session is in %s, want A %s", got, w.a.TenantID)
 	}
@@ -116,6 +126,43 @@ func TestE2E_CompanyChoice_FullFlow(t *testing.T) {
 	f.wantStatus(t, "refresh", r, http.StatusOK)
 	if got := f.capabilitiesTenant(t, decodeInto[ports.LoginResponse](t, r.body).AccessToken); got != w.a.TenantID {
 		t.Fatalf("the refreshed session is in %s, want A %s", got, w.a.TenantID)
+	}
+}
+
+// Review T4-6 M1: two choices with one token at the same instant open one session; the other is
+// refused as expired (the person row orders them, never a deadlock or a 500).
+func TestE2E_CompanyChoice_ConcurrentReplayOpensOneSession(t *testing.T) {
+	f := newE2EFixture(t)
+	w := f.activeInTwo(t)
+	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
+	choice := f.choiceRequired(t, w)
+
+	res := make([]httpResp, 2)
+	errs := make([]error, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, id := range []string{w.person.membershipID, w.membershipB} {
+		wg.Go(func() {
+			<-start
+			res[i], errs[i] = f.tryDo(t.Context(), http.MethodPost, "/api/v1/auth/login/company", "",
+				ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: id, DeviceLabel: "e2e"}, nil)
+		})
+	}
+	close(start)
+	wg.Wait()
+	won := 0
+	for i, r := range res {
+		switch {
+		case errs[i] != nil:
+			t.Fatalf("racer %d: %v", i, errs[i])
+		case r.status == http.StatusOK:
+			won++
+		case r.status != http.StatusUnauthorized || errCodeOf(r) != ports.ErrCodeCompanyChoiceExpired:
+			t.Errorf("racer %d: %d %s, want 200 or 401 company_choice_expired", i, r.status, r.body)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d choices opened a session, want exactly one", won)
 	}
 }
 

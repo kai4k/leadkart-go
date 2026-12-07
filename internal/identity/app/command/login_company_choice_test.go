@@ -227,6 +227,44 @@ func TestChooseCompany_PasswordChangedSince(t *testing.T) {
 	}
 }
 
+// Review T4-6 M1: a company choice is used once. The first choice opens a session, which moves the
+// person's current session off the one the token was offered under, so the same token (or one
+// offered before any later sign-in) is refused and no second session opens.
+func TestChooseCompany_TheTokenIsUsedOnce(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	choice := w.choice(t)
+	first, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
+	if err != nil {
+		t.Fatalf("the first choice: %v", err)
+	}
+
+	for _, id := range []membership.ID{w.mB.ID(), w.mA.ID()} {
+		_, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: id, DeviceLabel: "laptop"})
+		if !errors.Is(err, signin.ErrCompanyChoiceExpired) {
+			t.Fatalf("the same token again for %s: %v, want signin.ErrCompanyChoiceExpired", id, err)
+		}
+	}
+	fams := w.activeFamilies(t)
+	if len(fams) != 1 || fams[0].TenantID() != first.TenantID {
+		t.Fatalf("%d sessions after the replay, want the first choice's alone", len(fams))
+	}
+}
+
+// A choice offered before the person signed in again (the stamp unchanged) is no longer current.
+func TestChooseCompany_SignedInSince(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	stale := w.choice(t)
+	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: w.choice(t).Token, MembershipID: w.mA.ID(), DeviceLabel: "phone"}); err != nil {
+		t.Fatalf("a later choice: %v", err)
+	}
+	_, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: stale.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
+	if !errors.Is(err, signin.ErrCompanyChoiceExpired) {
+		t.Fatalf("a choice offered before the last sign-in: %v, want signin.ErrCompanyChoiceExpired", err)
+	}
+}
+
 func TestChooseCompany_CompanySuspendedSince(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)

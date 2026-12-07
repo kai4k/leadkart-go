@@ -55,9 +55,12 @@ type ChooseCompanyCommand struct {
 // ChooseCompanyHandler opens the session a company choice asked for (ADR 0079). The token must
 // verify ([jwt.Issuer.VerifyCompanyChoice]); one attempt of the person's company_choice budget is
 // spent once it does (an unverifiable token spends none); the membership must be one it offered.
-// The session step re-reads the person under a SHARE lock and refuses when their security stamp is
-// no longer the token's ([signin.ErrCompanyChoiceExpired]: the password changed, a temporary one was
-// issued, the account was switched off somewhere), when they may no longer sign in
+// The session step first takes the person row (no key update: two choices of one person wait on
+// each other instead of both holding the share lock and deadlocking on the session write), re-reads
+// the person under a SHARE lock and refuses when their security stamp or current session is no
+// longer the token's ([signin.ErrCompanyChoiceExpired]: the password changed, a temporary one was
+// issued, the account was switched off somewhere, they signed in since, or this token already
+// opened a session: a choice is used once, review T4-6 M1), when they may no longer sign in
 // ([ErrAccountSuspended], [ErrTemporaryPasswordExpired]) or when the company's members may no
 // longer sign in ([ErrTenantSuspended], [ErrTenantNotActive]); a membership no longer Active is
 // [signin.ErrCompanyChoiceExpired]. Otherwise it is the login's session: one device at a time.
@@ -87,12 +90,13 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 	if cmd.MembershipID.IsZero() || !slices.Contains(claims.Offered, cmd.MembershipID.String()) {
 		return LoginResult{}, ErrCompanyNotOffered
 	}
-	stamp := claims.Stamp
+	who := person.ID(claims.Subject)
 	return h.opener.open(ctx, sessionStart{
 		check: credentialCheck{
-			person: person.ID(claims.Subject),
+			person: who,
+			before: func(ctx context.Context) error { return h.opener.lockPerson(ctx, who) },
 			proof: func(cur *person.Person) error {
-				if cur.SecurityStamp().String() != stamp {
+				if !claims.Current(cur.SecurityStamp().String(), cur.CurrentSession().String()) {
 					return signin.ErrCompanyChoiceExpired
 				}
 				return nil
@@ -300,6 +304,21 @@ func (o sessionOpener) recheck(ctx context.Context, c credentialCheck) (*person.
 		return nil, ErrTemporaryPasswordExpired
 	}
 	return cur, nil
+}
+
+// lockPerson takes the person row (FOR NO KEY UPDATE, no write) as the first step of a session
+// transaction whose check has no write of its own to take it (a company choice; the login's clear
+// takes it already): concurrent session steps of one person serialise on it, and the one that
+// waited reads what the first committed. A person who is gone is the choice's refusal.
+func (o sessionOpener) lockPerson(ctx context.Context, id person.ID) error {
+	err := o.persons.UpdateByID(ctx, id, func(*person.Person) (bool, error) { return false, nil })
+	switch {
+	case errors.Is(err, person.ErrNotFound):
+		return signin.ErrCompanyChoiceExpired
+	case err != nil:
+		return fmt.Errorf("%s: lock the person: %w", o.op, err)
+	}
+	return nil
 }
 
 // refusalItself leaves a sign-in refusal as itself (countdown or lock end intact), never wrapped

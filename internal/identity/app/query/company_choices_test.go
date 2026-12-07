@@ -63,7 +63,7 @@ func TestCompanyChoices_ListsTheOfferedCompaniesStillOpen(t *testing.T) {
 	}}
 	budget := &spendRecorder{}
 	h := query.NewCompanyChoicesHandler(iss, reader, budget)
-	tok, expires, err := iss.IssueCompanyChoice(choicePerson, "stamp", []string{"m-alpha", "m-beta", "m-zeta"})
+	tok, expires, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: "stamp", Offered: []string{"m-alpha", "m-beta", "m-zeta"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestCompanyChoices_ListsTheOfferedCompaniesStillOpen(t *testing.T) {
 func TestCompanyChoices_RefusesAnythingButAFreshChoiceToken(t *testing.T) {
 	t.Parallel()
 	iss := choiceIssuer(t, choiceNow)
-	tok, _, err := iss.IssueCompanyChoice(choicePerson, "stamp", []string{"m-alpha"})
+	tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: "stamp", Offered: []string{"m-alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestCompanyChoices_RefusesAnythingButAFreshChoiceToken(t *testing.T) {
 func TestCompanyChoices_SpentBudgetIsTooManyAttempts(t *testing.T) {
 	t.Parallel()
 	iss := choiceIssuer(t, choiceNow)
-	tok, _, err := iss.IssueCompanyChoice(choicePerson, "stamp", []string{"m-alpha"})
+	tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: "stamp", Offered: []string{"m-alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -447,17 +447,18 @@ func (h LoginHandler) verifiedCheck(v verifiedLogin) credentialCheck {
 // in its own transaction it clears the attempt's count and re-reads the person under a SHARE lock
 // exactly as the session step does (the hash still the verified one, may sign in, a temporary
 // password still alive), then answers [CompanyChoiceRequiredError] with a choice token bound to
-// the stamp read under that lock and offering usable. No family, no session: the choice opens it
-// ([ChooseCompanyHandler]).
+// the stamp and the current session read under that lock and offering usable. No family, no
+// session: the choice opens it ([ChooseCompanyHandler]), which moves the current session, so the
+// token is used once.
 func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable []signin.Company) error {
 	o := h.opener()
-	var stamp string
+	var stamp, session string
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		cur, err := o.recheck(ctx, h.verifiedCheck(v))
 		if err != nil {
 			return err
 		}
-		stamp = cur.SecurityStamp().String()
+		stamp, session = cur.SecurityStamp().String(), cur.CurrentSession().String()
 		return nil
 	})
 	if err != nil {
@@ -467,7 +468,7 @@ func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable [
 	for i, c := range usable {
 		offered[i] = c.MembershipID.String()
 	}
-	token, expires, err := h.jwt.IssueCompanyChoice(v.person.ID().String(), stamp, offered)
+	token, expires, err := h.jwt.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: v.person.ID().String(), SecurityStamp: stamp, Session: session, Offered: offered})
 	if err != nil {
 		return fmt.Errorf("login: issue company choice: %w", err)
 	}

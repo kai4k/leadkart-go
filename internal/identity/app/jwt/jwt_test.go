@@ -385,7 +385,7 @@ func TestCompanyChoice_RoundTrip(t *testing.T) {
 	iss := issuerWithSecret(t, "k1", hex32a, now)
 	offered := []string{"0190a000-0000-7000-8000-00000000000a", "0190a000-0000-7000-8000-00000000000b"}
 
-	tok, expires, err := iss.IssueCompanyChoice("12345678-1234-1234-1234-123456789012", "stamp-1", offered)
+	tok, expires, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: "12345678-1234-1234-1234-123456789012", SecurityStamp: "stamp-1", Session: "family-1", Offered: offered})
 	if err != nil {
 		t.Fatalf("IssueCompanyChoice: %v", err)
 	}
@@ -396,8 +396,17 @@ func TestCompanyChoice_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyCompanyChoice: %v", err)
 	}
-	if got.Subject != "12345678-1234-1234-1234-123456789012" || got.Stamp != "stamp-1" || strings.Join(got.Offered, ",") != strings.Join(offered, ",") {
-		t.Fatalf("claims sub %q stamp %q offered %v", got.Subject, got.Stamp, got.Offered)
+	if got.Subject != "12345678-1234-1234-1234-123456789012" || got.Stamp != "stamp-1" || got.Session != "family-1" || strings.Join(got.Offered, ",") != strings.Join(offered, ",") {
+		t.Fatalf("claims sub %q stamp %q session %q offered %v", got.Subject, got.Stamp, got.Session, got.Offered)
+	}
+	// current only while neither the stamp nor the session moved (review T4-6 M1)
+	for _, c := range []struct {
+		stamp, session string
+		want           bool
+	}{{"stamp-1", "family-1", true}, {"stamp-2", "family-1", false}, {"stamp-1", "family-2", false}, {"stamp-1", "", false}} {
+		if got.Current(c.stamp, c.session) != c.want {
+			t.Errorf("Current(%q, %q) = %v, want %v", c.stamp, c.session, !c.want, c.want)
+		}
 	}
 	if got.ID == "" || !got.ExpiresAt.Equal(expires) || got.Audience[0] != jwt.CompanyChoiceAudienceClaim {
 		t.Fatalf("jti %q exp %v aud %v", got.ID, got.ExpiresAt, got.Audience)
@@ -409,10 +418,10 @@ func TestCompanyChoice_RoundTrip(t *testing.T) {
 		t.Fatalf("at its expiry: %v, want ErrInvalidToken", err)
 	}
 	// nothing to choose from, or no one who chose: never issued
-	if _, _, err := iss.IssueCompanyChoice("p", "s", nil); err == nil {
+	if _, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: "p", SecurityStamp: "s"}); err == nil {
 		t.Fatal("a choice of no company was issued")
 	}
-	if _, _, err := iss.IssueCompanyChoice("", "s", offered); err == nil {
+	if _, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{SecurityStamp: "s", Offered: offered}); err == nil {
 		t.Fatal("a choice for no person was issued")
 	}
 }
@@ -422,7 +431,7 @@ func TestVerify_RejectsCompanyChoiceAudience(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	iss := issuerWithSecret(t, "k1", hex32a, now)
-	tok, _, err := iss.IssueCompanyChoice("12345678-1234-1234-1234-123456789012", "stamp-1", []string{"m1", "m2"})
+	tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: "12345678-1234-1234-1234-123456789012", SecurityStamp: "stamp-1", Offered: []string{"m1", "m2"}})
 	if err != nil {
 		t.Fatalf("IssueCompanyChoice: %v", err)
 	}
@@ -455,7 +464,7 @@ func TestVerifyCompanyChoice_RejectsAccessToken(t *testing.T) {
 	}
 	// a choice token signed by another key
 	other := issuerWithSecret(t, "k1", hex32b, now)
-	forged, _, err := other.IssueCompanyChoice("p", "s", []string{"m"})
+	forged, _, err := other.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: "p", SecurityStamp: "s", Offered: []string{"m"}})
 	if err != nil {
 		t.Fatal(err)
 	}
