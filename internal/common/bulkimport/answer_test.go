@@ -1,0 +1,104 @@
+package bulkimport_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+)
+
+func TestWriteResults_Is200WithResults(t *testing.T) {
+	t.Parallel()
+	v := bulkimport.NewVerdicts(2)
+	v.Created(0, "m-1")
+	v.Created(1, "m-2")
+	rec := httptest.NewRecorder()
+	bulkimport.WriteResults(rec, v.Results())
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+	require.JSONEq(t, `{"results":[{"index":0,"ok":true,"id":"m-1"},{"index":1,"ok":true,"id":"m-2"}]}`, rec.Body.String())
+}
+
+func TestWriteResults_NilIsAnEmptyList(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	bulkimport.WriteResults(rec, nil)
+	require.JSONEq(t, `{"results":[]}`, rec.Body.String())
+}
+
+func TestWriteError_RefusedIs422WithResults(t *testing.T) {
+	t.Parallel()
+	v := bulkimport.NewVerdicts(2)
+	v.Fail(1, "email", "already_member")
+	err := fmt.Errorf("import members: %w", &bulkimport.RefusedError{Results: v.Results()})
+	require.ErrorIs(t, err, bulkimport.ErrRefused)
+
+	rec := httptest.NewRecorder()
+	require.True(t, bulkimport.WriteError(rec, err))
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+	var got struct {
+		Type    string                 `json:"type"`
+		Error   string                 `json:"error"`
+		Status  int                    `json:"status"`
+		Results []bulkimport.RowResult `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "import_chunk_refused", got.Error)
+	require.Equal(t, http.StatusUnprocessableEntity, got.Status)
+	require.Equal(t, "https://leadkart.api/errors/import_chunk_refused", got.Type)
+	require.Len(t, got.Results, 2)
+	require.True(t, got.Results[0].OK)
+	require.Equal(t, map[string][]string{"email": {"already_member"}}, got.Results[1].Errors)
+}
+
+func TestWriteError_RateLimitedIs429WithRetryAfter(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		wait time.Duration
+		want string
+	}{{1500 * time.Millisecond, "2"}, {2 * time.Second, "2"}, {0, "1"}, {time.Millisecond, "1"}} {
+		rec := httptest.NewRecorder()
+		err := fmt.Errorf("spend: %w", &bulkimport.RateLimitedError{RetryAfter: tt.wait})
+		require.True(t, bulkimport.WriteError(rec, err))
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.Equal(t, tt.want, rec.Header().Get("Retry-After"), tt.wait)
+		p := readProblem(t, rec)
+		require.Equal(t, "import_rate_limited", p.Error)
+		require.Equal(t, http.StatusTooManyRequests, p.Status)
+	}
+}
+
+func TestWriteError_ConflictIs409(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	require.True(t, bulkimport.WriteError(rec, fmt.Errorf("commit: %w", bulkimport.ErrConflict)))
+	require.Equal(t, http.StatusConflict, rec.Code)
+	p := readProblem(t, rec)
+	require.Equal(t, "import_conflict", p.Error)
+	require.Equal(t, http.StatusConflict, p.Status)
+}
+
+func TestWriteError_BodyTooLargeIs413(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	require.True(t, bulkimport.WriteError(rec, fmt.Errorf("decode: %w", &http.MaxBytesError{Limit: 1 << 20})))
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	require.Equal(t, "import_chunk_too_large", readProblem(t, rec).Error)
+}
+
+func TestWriteError_OtherErrorsAreTheCallers(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	require.False(t, bulkimport.WriteError(rec, errors.New("boom")))
+	require.False(t, bulkimport.WriteError(rec, nil))
+	require.Equal(t, 0, rec.Body.Len())
+	require.Empty(t, rec.Header())
+}
