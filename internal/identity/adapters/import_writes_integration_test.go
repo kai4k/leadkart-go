@@ -14,16 +14,11 @@ package adapters_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -31,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -193,31 +189,11 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 	require.True(t, p.MustChangePassword())
 }
 
-// insertCounter counts the sqlc INSERT statements the pool runs, by query name (every sqlc
-// statement starts with its "-- name: X" line).
-type insertCounter struct {
-	mu      sync.Mutex
-	inserts map[string]int
-}
-
-func (c *insertCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	const prefix = "-- name: Insert"
-	if strings.HasPrefix(data.SQL, prefix) {
-		name, _, _ := strings.Cut(strings.TrimPrefix(data.SQL, "-- name: "), " ")
-		c.mu.Lock()
-		c.inserts[name]++
-		c.mu.Unlock()
-	}
-	return ctx
-}
-
-func (c *insertCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestImportWrites_AddManyIsOneStatementPerTable(t *testing.T) {
 	t.Parallel()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
 	require.NoError(t, err)
-	counter := &insertCounter{inserts: map[string]int{}}
+	counter := pgtest.NewQueryCounter()
 	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	require.NoError(t, err)
@@ -232,15 +208,11 @@ func TestImportWrites_AddManyIsOneStatementPerTable(t *testing.T) {
 		}
 		return 0 // everyone else reports to the first row
 	})
-	counter.mu.Lock()
-	clear(counter.inserts)
-	counter.mu.Unlock()
+	counter.Reset()
 
 	require.NoError(t, r.writeChunk(t, ps, ms, historyOf(r.tn, ms, imp)))
 
-	counter.mu.Lock()
-	got := maps.Clone(counter.inserts)
-	counter.mu.Unlock()
+	got := counter.Matching("Insert")
 	require.Equal(t, map[string]int{"InsertPersons": 1, "InsertMemberships": 1, "InsertRoleAssignments": 1, "InsertReportingLineHistory": 1}, got)
 
 	// Every row landed.
@@ -383,9 +355,37 @@ func TestImportWrites_AlreadyMemberViolation(t *testing.T) {
 	clash, err := person.NewAwaitingActivation(person.ID(ids.NewV7().String()), member.Email(), "Same", "Email", testNow)
 	require.NoError(t, err)
 	err = r.persons.AddMany(t.Context(), []*person.Person{fresh[0], clash})
-	require.True(t, errors.Is(err, person.ErrEmailTaken), "err = %v", err)
+	require.ErrorIs(t, err, person.ErrEmailTaken)
 	_, err = r.persons.GetByID(t.Context(), fresh[0].ID())
 	require.ErrorIs(t, err, person.ErrNotFound)
+}
+
+// Review M4: AddMany writes the row, its roles and its manager only; a membership carrying a
+// profile or permission overrides (events already drained) is refused, never silently cut down.
+func TestImportWrites_AddManyRefusesWhatItWouldDrop(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t, repoFixture(t))
+	leads := permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read)
+	for name, carry := range map[string]func(m *membership.Membership) error{
+		"a profile": func(m *membership.Membership) error { return m.UpdateProfile("Area Manager", "Sales", "", testNow) },
+		"a grant":   func(m *membership.Membership) error { return m.GrantPermission(leads, time.Time{}, testNow) },
+		"a revoke":  func(m *membership.Membership) error { return m.RevokePermission(leads, testNow) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ps := awaiting(t, 2)
+			require.NoError(t, r.persons.AddMany(t.Context(), ps))
+			ms := imported(t, r.tn, ids.NewV7().String(), ps, []role.ID{r.role}, func(int) int { return -1 })
+			require.NoError(t, carry(ms[1]))
+			ms[1].PullEvents()
+			err := r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+				return r.members.AddMany(ctx, r.tn, ms)
+			})
+			require.ErrorContains(t, err, "this path would lose")
+			_, err = r.members.GetByID(ctxOf(t, r.tn), r.tn, ms[0].ID())
+			require.ErrorIs(t, err, membership.ErrNotFound, "a membership of the refused batch was written")
+		})
+	}
 }
 
 func TestListUsers_ImportIDFilter(t *testing.T) {

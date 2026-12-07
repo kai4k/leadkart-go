@@ -142,7 +142,7 @@ func (w *importWorld) handler() command.ImportMembersHandler {
 func (w *importWorld) run(t *testing.T, actor authority.Actor, dryRun bool, rows ...command.ImportMemberRow) ([]bulkimport.RowResult, error) {
 	t.Helper()
 	res, err := w.handler().Handle(t.Context(), command.ImportMembersCommand{
-		TenantID: awTenant, Actor: actor, CreatedBy: actor.MembershipID(),
+		TenantID: awTenant, Actor: actor,
 		Request: bulkimport.Request[command.ImportMemberRow]{DryRun: dryRun, ImportID: importID, FileName: "team.xlsx", LastChunk: true, Rows: rows},
 	})
 	return res.Results, err
@@ -329,6 +329,25 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 	}
 }
 
+// Review M5: the creator is derived from the actor: a member of the company records their
+// membership (above), staff acting into it record none (their membership is another company's).
+func TestImportMembers_StaffImportRecordsNoCreator(t *testing.T) {
+	t.Parallel()
+	w := newImportWorld(t)
+	results, err := w.run(t, superActor(t), false, importRow("staffed@import.test", w.exec))
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	requireAllOK(t, results, 1)
+	m, err := w.members.GetByID(t.Context(), awTenant, membership.ID(results[0].ID))
+	if err != nil {
+		t.Fatalf("membership: %v", err)
+	}
+	if !m.CreatedBy().IsZero() {
+		t.Errorf("created by %q, want none for a staff import", m.CreatedBy())
+	}
+}
+
 func TestImportMembers_RowRules(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -505,6 +524,57 @@ func TestImportMembers_DryRunHidesPersonExisted(t *testing.T) {
 	requireAllOK(t, results, 1)
 	if len(results[0].Warnings) != 0 || results[0].ID != "" {
 		t.Errorf("dry run row = %+v, want ok with no warning and no id", results[0])
+	}
+}
+
+// Review I2: a dry run judges every person the company does not hold as a fresh one, so its
+// verdicts never tell whether an address belongs to a globally suspended or deactivated LeadKart
+// person (here: one named as an in-chunk manager). The commit judges the real person.
+func TestImportMembers_DryRunHidesASuspendedPerson(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		snap person.Snapshot
+	}{
+		{"globally suspended", person.Snapshot{ID: person.ID(awID(610)), FirstName: "Held", LastName: "Back", CreatedAt: testNow,
+			IsActive: true, IsGloballySuspended: true, GlobalSuspensionReason: "fraud review", GloballySuspendedAt: testNow}},
+		{"deactivated", person.Snapshot{ID: person.ID(awID(611)), FirstName: "Switched", LastName: "Off", CreatedAt: testNow}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fresh := newImportWorld(t)
+			freshResults, err := fresh.run(t, fresh.adminActor(t), true,
+				importRow("nobody@import.test", fresh.teamLead), reportingTo(importRow("report@import.test", fresh.exec), "nobody@import.test"))
+			if err != nil {
+				t.Fatalf("dry run, fresh address: %v", err)
+			}
+			requireAllOK(t, freshResults, 2)
+
+			w := newImportWorld(t)
+			const addr = "known@import.test"
+			tc.snap.Email = mustEmail(t, addr)
+			if err := w.persons.Add(t.Context(), person.UnmarshalFromDB(tc.snap)); err != nil {
+				t.Fatalf("add the person: %v", err)
+			}
+			rows := []command.ImportMemberRow{importRow(addr, w.teamLead), reportingTo(importRow("report@import.test", w.exec), addr)}
+			results, err := w.run(t, w.adminActor(t), true, rows...)
+			if err != nil {
+				t.Fatalf("dry run: %v", err)
+			}
+			if fmt.Sprint(results) != fmt.Sprint(freshResults) {
+				t.Errorf("dry run = %+v, want what a fresh address answers: %+v", results, freshResults)
+			}
+
+			_, err = w.run(t, w.adminActor(t), false, rows...)
+			var refused *bulkimport.RefusedError
+			if !errors.As(err, &refused) {
+				t.Fatalf("commit err = %v, want RefusedError (the commit judges the real person)", err)
+			}
+			want := map[int]map[string][]string{1: {"manager_email": {"manager_not_eligible"}}}
+			if got := errorsOf(refused.Results); fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("commit errors = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

@@ -135,6 +135,9 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 		if m.HasPendingEvents() {
 			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: membership %s has events this path would lose", m.ID())
 		}
+		if m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" || len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: membership %s has a profile or permission overrides this path would lose", m.ID())
+		}
 		id, err := pgconv.ParseUUID("membership id", m.ID().String())
 		if err != nil {
 			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
@@ -550,21 +553,83 @@ func (r *MembershipRepository) GetSubtreeHeight(ctx context.Context, tenantID te
 	return int(height), nil
 }
 
-// hydrateMemberships turns membership rows into aggregates: N+2 reads per row
-// (role assignments, permission overrides). The one place a list of rows is
-// hydrated.
+// GetDepths satisfies [membership.Repository]: one recursive statement for every id.
+func (r *MembershipRepository) GetDepths(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]int, error) {
+	out := make(map[membership.ID]int, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	tid, err := parseTenantIDForMembership(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	pgIDs := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		uid, err := parseMembershipID(id)
+		if err != nil {
+			return nil, err
+		}
+		pgIDs = append(pgIDs, pgconv.PgUUID(uid))
+	}
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).GetMembershipDepths(ctx, db.GetMembershipDepthsParams{
+			TenantID: pgconv.PgUUID(tid), Ids: pgIDs, MaxDepth: hierarchy.MaxReportingDepth,
+		})
+		if qerr != nil {
+			return fmt.Errorf("membership repo: depths: %w", qerr)
+		}
+		for _, row := range rows {
+			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = int(row.Depth)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// hydrateMemberships turns membership rows into aggregates with two reads whatever len(rows) is:
+// every row's role assignments in one statement, every row's permission overrides in another. The
+// one place a list of rows is hydrated.
 func hydrateMemberships(ctx context.Context, q *db.Queries, rows []db.IdentityTenantMembership) ([]*membership.Membership, error) {
+	if len(rows) == 0 {
+		return []*membership.Membership{}, nil
+	}
+	ids := make([]pgtype.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	roleRows, err := q.ListRoleAssignmentsByMemberships(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list role assignments: %w", err)
+	}
+	roleIDs := make(map[uuid.UUID][]role.ID, len(rows))
+	for _, ra := range roleRows {
+		mid := pgconv.UUIDFromPg(ra.MembershipID)
+		roleIDs[mid] = append(roleIDs[mid], role.ID(pgconv.UUIDFromPg(ra.RoleID).String()))
+	}
+	overrideRows, err := q.ListPermissionOverridesByMemberships(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list permission overrides: %w", err)
+	}
+	overrides := make(map[uuid.UUID][]db.IdentityMembershipPermissionOverride, len(rows))
+	for _, o := range overrideRows {
+		mid := pgconv.UUIDFromPg(o.MembershipID)
+		overrides[mid] = append(overrides[mid], o)
+	}
 	out := make([]*membership.Membership, 0, len(rows))
 	for _, row := range rows {
-		roleIDs, err := loadRoleAssignments(ctx, q, pgconv.UUIDFromPg(row.ID))
+		mid := pgconv.UUIDFromPg(row.ID)
+		granted, revoked, err := splitPermissionOverrides(overrides[mid])
 		if err != nil {
 			return nil, err
 		}
-		granted, revoked, err := loadPermissionOverrides(ctx, q, pgconv.UUIDFromPg(row.ID))
-		if err != nil {
-			return nil, err
+		roles := roleIDs[mid]
+		if roles == nil {
+			roles = []role.ID{}
 		}
-		m, err := rowToMembership(row, roleIDs, granted, revoked)
+		m, err := rowToMembership(row, roles, granted, revoked)
 		if err != nil {
 			return nil, err
 		}
@@ -847,6 +912,12 @@ func loadPermissionOverrides(
 	if err != nil {
 		return nil, nil, fmt.Errorf("membership repo: list permission overrides: %w", err)
 	}
+	return splitPermissionOverrides(rows)
+}
+
+// splitPermissionOverrides is the one parse of a membership's override rows (see
+// loadPermissionOverrides).
+func splitPermissionOverrides(rows []db.IdentityMembershipPermissionOverride) (granted []membership.GrantedOverride, revoked []*permission.Permission, err error) {
 	for _, row := range rows {
 		p, err := permission.TryFromConstant(row.PermissionName)
 		if err != nil {

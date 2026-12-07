@@ -166,6 +166,60 @@ func (q *Queries) GetMembershipByIDForUpdate(ctx context.Context, id pgtype.UUID
 	return i, err
 }
 
+const getMembershipDepths = `-- name: GetMembershipDepths :many
+WITH RECURSIVE up AS (
+    SELECT m.id AS start_id, m.reports_to AS above, 0 AS depth
+    FROM   identity.tenant_memberships m
+    WHERE  m.tenant_id = $1::uuid
+      AND  m.id = ANY($2::uuid[])
+  UNION ALL
+    SELECT u.start_id, p.reports_to, u.depth + 1
+    FROM   up u
+    JOIN   identity.tenant_memberships p ON p.id = u.above AND p.tenant_id = $1::uuid
+    WHERE  u.depth <= $3::int
+)
+SELECT start_id::uuid AS membership_id, MAX(depth)::int AS depth
+FROM   up
+GROUP  BY start_id
+`
+
+type GetMembershipDepthsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+	MaxDepth int32
+}
+
+type GetMembershipDepthsRow struct {
+	MembershipID pgtype.UUID
+	Depth        int32
+}
+
+// How many members sit above each of the given memberships of the tenant in the reporting tree,
+// any status, in one statement (the bulk import reads every existing manager of a chunk at once,
+// ADR 0076 H8). The walk climbs reports_to and stops one level past the cap, so a chain deeper
+// than the cap, or a loop written by raw SQL, answers cap + 1 and the caller refuses it. A
+// reports_to naming no member of the tenant ends the walk. tenant_id is bound explicitly on top
+// of RLS.
+func (q *Queries) GetMembershipDepths(ctx context.Context, arg GetMembershipDepthsParams) ([]GetMembershipDepthsRow, error) {
+	rows, err := q.db.Query(ctx, getMembershipDepths, arg.TenantID, arg.Ids, arg.MaxDepth)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetMembershipDepthsRow
+	for rows.Next() {
+		var i GetMembershipDepthsRow
+		if err := rows.Scan(&i.MembershipID, &i.Depth); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getMembershipSubtreeHeight = `-- name: GetMembershipSubtreeHeight :one
 WITH RECURSIVE tree AS (
     SELECT m.id, 0 AS depth
@@ -1296,6 +1350,42 @@ func (q *Queries) ListPermissionOverridesByMembership(ctx context.Context, membe
 	return items, nil
 }
 
+const listPermissionOverridesByMemberships = `-- name: ListPermissionOverridesByMemberships :many
+SELECT membership_id, permission_name, kind, tenant_id, updated_at, expires_at
+FROM   identity.membership_permission_overrides
+WHERE  membership_id = ANY($1::uuid[])
+ORDER  BY membership_id, permission_name
+`
+
+// The permission overrides of many memberships in one statement (see
+// ListRoleAssignmentsByMemberships).
+func (q *Queries) ListPermissionOverridesByMemberships(ctx context.Context, ids []pgtype.UUID) ([]IdentityMembershipPermissionOverride, error) {
+	rows, err := q.db.Query(ctx, listPermissionOverridesByMemberships, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityMembershipPermissionOverride
+	for rows.Next() {
+		var i IdentityMembershipPermissionOverride
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.PermissionName,
+			&i.Kind,
+			&i.TenantID,
+			&i.UpdatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRoleAssignmentsByMembership = `-- name: ListRoleAssignmentsByMembership :many
 SELECT membership_id, role_id, tenant_id, assigned_at
 FROM   identity.role_assignments
@@ -1319,6 +1409,47 @@ func (q *Queries) ListRoleAssignmentsByMembership(ctx context.Context, membershi
 	var items []ListRoleAssignmentsByMembershipRow
 	for rows.Next() {
 		var i ListRoleAssignmentsByMembershipRow
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.RoleID,
+			&i.TenantID,
+			&i.AssignedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoleAssignmentsByMemberships = `-- name: ListRoleAssignmentsByMemberships :many
+SELECT membership_id, role_id, tenant_id, assigned_at
+FROM   identity.role_assignments
+WHERE  membership_id = ANY($1::uuid[])
+ORDER  BY membership_id, assigned_at, role_id
+`
+
+type ListRoleAssignmentsByMembershipsRow struct {
+	MembershipID pgtype.UUID
+	RoleID       pgtype.UUID
+	TenantID     pgtype.UUID
+	AssignedAt   pgtype.Timestamptz
+}
+
+// The role assignments of many memberships in one statement: a list hydrates every row's roles at
+// once, never one read per row. Grouped by membership, then as ListRoleAssignmentsByMembership.
+func (q *Queries) ListRoleAssignmentsByMemberships(ctx context.Context, ids []pgtype.UUID) ([]ListRoleAssignmentsByMembershipsRow, error) {
+	rows, err := q.db.Query(ctx, listRoleAssignmentsByMemberships, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRoleAssignmentsByMembershipsRow
+	for rows.Next() {
+		var i ListRoleAssignmentsByMembershipsRow
 		if err := rows.Scan(
 			&i.MembershipID,
 			&i.RoleID,

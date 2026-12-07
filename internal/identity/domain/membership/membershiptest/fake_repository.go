@@ -105,6 +105,10 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ms []*me
 		if m.TenantID() != tenantID {
 			return fmt.Errorf("membershiptest: AddMany of tenant %s got a membership of %s", tenantID, m.TenantID())
 		}
+		if m.HasPendingEvents() || m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" ||
+			len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
+			return fmt.Errorf("membershiptest: AddMany got membership %s with what the adapter would lose", m.ID())
+		}
 		if _, dup := seen[m.PersonID()]; dup {
 			return membership.ErrAlreadyMember
 		}
@@ -363,6 +367,35 @@ func (f *FakeRepository) GetSubtreeHeight(_ context.Context, tenantID tenant.ID,
 		height++
 	}
 	return height, nil
+}
+
+// GetDepths walks each id's chain upward like the adapter: members above it, any status, at most
+// 65 (hierarchy.MaxReportingDepth + 1; the domain does not import common/hierarchy); an id the
+// tenant does not hold has no entry.
+func (f *FakeRepository) GetDepths(_ context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]int, error) {
+	byID := map[membership.ID]*membership.Membership{}
+	for _, m := range f.rows {
+		if m.TenantID() == tenantID {
+			byID[m.ID()] = m
+		}
+	}
+	out := map[membership.ID]int{}
+	for _, id := range ids {
+		m, ok := byID[id]
+		if !ok {
+			continue
+		}
+		depth := 0
+		for depth <= 64 {
+			above, ok := byID[m.ReportsTo()]
+			if !ok {
+				break
+			}
+			m, depth = above, depth+1
+		}
+		out[id] = depth
+	}
+	return out, nil
 }
 
 // ListForTenantPage returns the keyset-paginated slice of ACTIVE

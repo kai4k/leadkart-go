@@ -89,6 +89,10 @@ func (f *fakeMembershipRepo) GetSubtreeHeight(context.Context, tenant.ID, member
 	return 0, errors.New("fake: GetSubtreeHeight unused")
 }
 
+func (f *fakeMembershipRepo) GetDepths(context.Context, tenant.ID, []membership.ID) (map[membership.ID]int, error) {
+	return nil, errors.New("fake: GetDepths unused")
+}
+
 func (f *fakeMembershipRepo) ListAllForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListAllForPerson unused")
 }

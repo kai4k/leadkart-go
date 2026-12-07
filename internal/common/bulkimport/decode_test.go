@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 )
 
 // row is a kind's row as the tests send it: strict like every kind's row struct.
@@ -136,6 +137,20 @@ func TestDecode_BodyOverLimitIs413(t *testing.T) {
 	require.Equal(t, bulkimport.ErrCodeTooLarge, p.Error)
 	require.Equal(t, "import_chunk_too_large", p.Error)
 	require.Equal(t, http.StatusRequestEntityTooLarge, p.Status)
+}
+
+// Review M6: Decode bounds the body itself (defence in depth), even on a route that forgot the
+// chain's limit.
+func TestDecode_BoundsTheBodyWithoutTheChain(t *testing.T) {
+	t.Parallel()
+	prefix := `{"rows":[{"email":"`
+	raw := prefix + strings.Repeat("a", httpmw.DefaultMaxBodyBytes+1-len(prefix))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/users/bulk", strings.NewReader(raw))
+	_, ok := bulkimport.Decode[row](rec, req)
+	require.False(t, ok)
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	require.Equal(t, bulkimport.ErrCodeTooLarge, readProblem(t, rec).Error)
 }
 
 func TestKinds_ClosedList(t *testing.T) {

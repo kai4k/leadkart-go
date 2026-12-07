@@ -64,7 +64,8 @@ type Repository interface {
 	// caller's unit of work. Imported memberships carry no domain events, so none are drained.
 	// Returns [ErrAlreadyMember] (and writes nothing) when any person already has a membership
 	// in the tenant, in any status (uq_memberships_person_tenant). Every membership must belong
-	// to tenantID.
+	// to tenantID. A membership carrying events, a profile or permission overrides is refused
+	// (this path would lose them).
 	AddMany(ctx context.Context, tenantID tenant.ID, ms []*Membership) error
 
 	// ListByEmails returns the memberships of tenantID (any status) whose person has one of the
@@ -219,6 +220,14 @@ type Repository interface {
 	// tree-depth rule of the manager command (ADR 0076 H8); the caller holds the
 	// tenant authority lock.
 	GetSubtreeHeight(ctx context.Context, tenantID tenant.ID, id ID) (int, error)
+
+	// GetDepths answers, for each of the tenant's memberships in ids, how many members sit above
+	// it in the reporting tree, any status, in one read whatever len(ids) is. A chain deeper than
+	// hierarchy.MaxReportingDepth answers MaxReportingDepth + 1 (so does a loop written by raw
+	// SQL); a manager that is no member of the tenant ends the chain. An id the tenant does not
+	// hold has no entry. Powers the bulk import's depth rule for every existing manager of a
+	// chunk at once (ADR 0076 H8); the caller holds the tenant authority lock.
+	GetDepths(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]int, error)
 }
 
 // StatusFilter selects which Memberships a tenant listing returns: the membership's own vocabulary,

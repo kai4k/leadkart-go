@@ -40,13 +40,13 @@ type ImportMemberRow struct {
 	ManagerInImport bool `json:"manager_in_import,omitzero"`
 }
 
-// ImportMembersCommand is one chunk of a team import into TenantID. CreatedBy is the importing
-// member (zero for LeadKart staff inside the operator scope); Actor is built once by the port.
+// ImportMembersCommand is one chunk of a team import into TenantID; Actor is built once by the
+// port. The new members' creator is derived from Actor: the importing member, or none for
+// LeadKart staff inside the operator scope.
 type ImportMembersCommand struct {
-	TenantID  tenant.ID
-	Actor     authority.Actor
-	CreatedBy membership.ID
-	Request   bulkimport.Request[ImportMemberRow]
+	TenantID tenant.ID
+	Actor    authority.Actor
+	Request  bulkimport.Request[ImportMemberRow]
 }
 
 // ImportMembersResult is the verdict of every row of the chunk, in row order (with the new
@@ -161,8 +161,8 @@ func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersComma
 		if err != nil {
 			return err
 		}
-		d := importDecision{h: h, cmd: cmd, actor: actor, known: known, plans: plans, v: v, now: now, chunk: chunk}
-		if err := d.decide(ctx); err != nil {
+		d := importDecision{h: h, cmd: cmd, actor: actor, creator: creatorOf(cmd), known: known, plans: plans, v: v, now: now, chunk: chunk}
+		if err := d.decide(); err != nil {
 			return err
 		}
 		if cmd.Request.DryRun || !v.OK() {
@@ -224,6 +224,16 @@ func chunkFacts(cmd ImportMembersCommand, chunk uuid.UUID, now time.Time) (bulki
 		}
 	}
 	return f, tid, nil
+}
+
+// creatorOf is the membership the new members record as their creator: the actor's own when they
+// are a member of the company, none for LeadKart staff acting inside the operator scope (their
+// membership is another company's).
+func creatorOf(cmd ImportMembersCommand) membership.ID {
+	if cmd.Actor.ActsAsMemberOf(cmd.TenantID) {
+		return cmd.Actor.MembershipID()
+	}
+	return ""
 }
 
 // importRowPlan is a row as the rules that need no read left it: trimmed names, the parsed
@@ -316,18 +326,23 @@ type importKnown struct {
 	persons map[string]*person.Person         // by email: every person a row or a manager names
 	members map[string]*membership.Membership // by email: this company's members, any status
 	roles   map[role.ID]*role.Role            // the company's roles, deleted ones included
+	// depths: how many members sit above each existing member a row names as its manager.
+	depths map[membership.ID]int
 	// activeElsewhere: the existing persons Active in another company (a commit only).
 	activeElsewhere map[person.ID]bool
 }
 
 // load reads, in this order, the persons the chunk names (FOR KEY SHARE), this company's members
-// among them, the company's roles and, on a commit, which of the existing persons are Active in
-// another company.
+// among them, the depth of every existing member named as a manager (one read), the company's
+// roles and, on a commit, which of the existing persons are Active in another company. Each is
+// one set read whatever the chunk holds.
 func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand, plans []importRowPlan) (importKnown, error) {
 	var addrs []email.Address
+	seen := make(map[string]struct{}, 2*len(plans))
 	for _, p := range plans {
 		for _, a := range []email.Address{p.email, p.manager} {
-			if !a.IsZero() && !slices.ContainsFunc(addrs, a.Equal) {
+			if _, dup := seen[a.String()]; !a.IsZero() && !dup {
+				seen[a.String()] = struct{}{}
 				addrs = append(addrs, a)
 			}
 		}
@@ -347,6 +362,9 @@ func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand
 	for _, m := range members {
 		k.members[m.Email.String()] = m.Membership
 	}
+	if k.depths, err = h.memberships.GetDepths(ctx, cmd.TenantID, managersAmong(plans, k.members)); err != nil {
+		return importKnown{}, fmt.Errorf("import members: read manager depths: %w", err)
+	}
 	roles, err := h.roles.ListByTenant(ctx, cmd.TenantID)
 	if err != nil {
 		return importKnown{}, fmt.Errorf("import members: read roles: %w", err)
@@ -359,6 +377,23 @@ func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand
 	}
 	k.activeElsewhere, err = h.activeElsewhere(ctx, cmd.TenantID, plans, k)
 	return k, err
+}
+
+// managersAmong is every member of the company a row names as its manager, once each.
+func managersAmong(plans []importRowPlan, members map[string]*membership.Membership) []membership.ID {
+	var out []membership.ID
+	seen := map[membership.ID]struct{}{}
+	for _, p := range plans {
+		m := members[p.manager.String()]
+		if p.manager.IsZero() || m == nil {
+			continue
+		}
+		if _, dup := seen[m.ID()]; !dup {
+			seen[m.ID()] = struct{}{}
+			out = append(out, m.ID())
+		}
+	}
+	return out
 }
 
 // activeElsewhere reads, for the existing persons the rows would add, whether they are Active in
@@ -409,6 +444,8 @@ type importDecision struct {
 	placed []*placedRow
 	// managers caches each existing manager's projection and depth (read once per manager).
 	managers map[membership.ID]existingManager
+	// creator is the new members' creator: the importing member, zero for staff (creatorOf).
+	creator membership.ID
 }
 
 type existingManager struct {
@@ -417,18 +454,15 @@ type existingManager struct {
 	err    string // the row code every report of this manager gets; empty when eligible
 }
 
-// decide judges every row, managers before their reports.
-func (d *importDecision) decide(ctx context.Context) error {
-	rows := make([]ImportMemberRow, len(d.plans))
-	for i, p := range d.plans {
-		rows[i] = p.row
-	}
-	order, cyclic := orderByManager(rows)
-	inChunk := inChunkManagers(rows)
+// decide judges every row, managers before their reports. Every read is done (load): judging
+// is pure.
+func (d *importDecision) decide() error {
+	inChunk := inChunkManagers(d.plans)
+	order, cyclic := orderByManager(inChunk)
 	d.placed = make([]*placedRow, len(d.plans))
 	d.managers = map[membership.ID]existingManager{}
 	for _, i := range order {
-		if err := d.row(ctx, i, inChunk[i], cyclic[i]); err != nil {
+		if err := d.row(i, inChunk[i], cyclic[i]); err != nil {
 			return err
 		}
 	}
@@ -436,7 +470,7 @@ func (d *importDecision) decide(ctx context.Context) error {
 }
 
 // row judges row i (its in-chunk manager row, -1 for none) and places it when it passes.
-func (d *importDecision) row(ctx context.Context, i, managerRow int, cyclic bool) error {
+func (d *importDecision) row(i, managerRow int, cyclic bool) error {
 	p := d.plans[i]
 	if !p.email.IsZero() && d.known.members[p.email.String()] != nil {
 		d.v.Fail(i, importFieldEmail, ImportCodeAlreadyMember)
@@ -446,18 +480,24 @@ func (d *importDecision) row(ctx context.Context, i, managerRow int, cyclic bool
 	if p.email.IsZero() {
 		existing = nil
 	}
+	// A dry run judges every person the company does not hold as a fresh one, so its verdicts
+	// never tell whether an address belongs to a suspended or deactivated person (review I2);
+	// the commit judges the real person.
 	state := authority.NewPersonState(true, false)
 	personID := d.h.newPersonID()
 	if existing != nil {
-		state, personID = authority.NewPersonState(existing.IsActive(), existing.IsGloballySuspended()), existing.ID()
+		personID = existing.ID()
+		if !d.cmd.Request.DryRun {
+			state = authority.NewPersonState(existing.IsActive(), existing.IsGloballySuspended())
+		}
 	}
 	in := membership.ImportedMember{ID: d.h.newMembershipID(), PersonID: personID, TenantID: d.cmd.TenantID,
-		CreatedBy: d.cmd.CreatedBy, ImportID: d.cmd.Request.ImportID.String()}
+		CreatedBy: d.creator, ImportID: d.cmd.Request.ImportID.String()}
 	sub, err := d.authoriseRoles(i, in, roles, state)
 	if err != nil {
 		return err
 	}
-	mgr, err := d.manager(ctx, i, managerRow, cyclic, sub)
+	mgr, err := d.manager(i, managerRow, cyclic, sub)
 	if err != nil || d.v.Failed(i) {
 		return err
 	}
@@ -524,7 +564,7 @@ type rowManager struct {
 }
 
 // manager decides row i's manager and fails the row when it is not eligible.
-func (d *importDecision) manager(ctx context.Context, i, managerRow int, cyclic bool, sub authority.Member) (rowManager, error) {
+func (d *importDecision) manager(i, managerRow int, cyclic bool, sub authority.Member) (rowManager, error) {
 	p := d.plans[i]
 	var mgr authority.Member
 	var out rowManager
@@ -542,7 +582,7 @@ func (d *importDecision) manager(ctx context.Context, i, managerRow int, cyclic 
 		}
 		mgr, out = above.member, rowManager{id: above.m.ID(), depth: above.depth + 1}
 	case d.known.members[p.manager.String()] != nil:
-		em, err := d.existingManager(ctx, p.manager)
+		em, err := d.existingManager(p.manager)
 		if err != nil {
 			return rowManager{}, err
 		}
@@ -564,14 +604,14 @@ func (d *importDecision) manager(ctx context.Context, i, managerRow int, cyclic 
 	return out, nil
 }
 
-// existingManager projects the company's member holding addr and walks the chain above them,
-// once per manager however many rows name them.
-func (d *importDecision) existingManager(ctx context.Context, addr email.Address) (existingManager, error) {
+// existingManager projects the company's member holding addr, once per manager however many rows
+// name them.
+func (d *importDecision) existingManager(addr email.Address) (existingManager, error) {
 	m := d.known.members[addr.String()]
 	if em, ok := d.managers[m.ID()]; ok {
 		return em, nil
 	}
-	em, err := d.projectManager(ctx, m, d.known.persons[addr.String()])
+	em, err := d.projectManager(m, d.known.persons[addr.String()])
 	if err != nil {
 		return existingManager{}, err
 	}
@@ -579,7 +619,7 @@ func (d *importDecision) existingManager(ctx context.Context, addr email.Address
 	return em, nil
 }
 
-func (d *importDecision) projectManager(ctx context.Context, m *membership.Membership, p *person.Person) (existingManager, error) {
+func (d *importDecision) projectManager(m *membership.Membership, p *person.Person) (existingManager, error) {
 	if m.Status() == membership.StatusLeft {
 		return existingManager{err: ImportCodeManagerLeft}, nil
 	}
@@ -596,12 +636,12 @@ func (d *importDecision) projectManager(ctx context.Context, m *membership.Membe
 	if err != nil {
 		return existingManager{err: ImportCodeManagerNotEligible}, nil // an inconsistent manager is a row verdict
 	}
-	depth, err := d.h.facts().depthAbove(ctx, d.cmd.TenantID, m, "")
+	depth, ok := d.known.depths[m.ID()]
 	switch {
-	case errors.Is(err, authority.ErrManagerNotEligible):
+	case !ok:
+		return existingManager{}, fmt.Errorf("import members: no depth read for manager %s", m.ID())
+	case depth >= hierarchy.MaxReportingDepth: // as depthAbove: no room for a report under them
 		return existingManager{err: ImportCodeManagerNotEligible}, nil
-	case err != nil:
-		return existingManager{}, err
 	}
 	return existingManager{member: member, depth: depth}, nil
 }

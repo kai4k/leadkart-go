@@ -67,5 +67,6 @@ func (v *Verdicts) OK() bool { return v.failed == 0 }
 // FailedCount is how many rows have an error.
 func (v *Verdicts) FailedCount() int { return v.failed }
 
-// Results is the verdict of every row, in row order.
+// Results is the verdict of every row, in row order. It is the Verdicts' own slice, not a copy:
+// call it once the chunk is judged, and record nothing (Fail, Warn, Created) after it.
 func (v *Verdicts) Results() []RowResult { return v.rows }

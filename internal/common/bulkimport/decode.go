@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 )
 
@@ -18,14 +19,19 @@ import (
 const messageMalformed = "the body is not an import chunk: dry_run, import_id, file_name, last_chunk and rows, each row with only its kind's fields"
 
 // Decode reads one chunk from the request body, or answers the refusal and false: 413
-// [ErrCodeTooLarge] for a body over the chain's limit, 400 [ErrCodeInvalidRequest] for a body
+// [ErrCodeTooLarge] for a body over the chain's limit (Decode applies
+// [httpmw.DefaultMaxBodyBytes] itself too, so a route without the chain's limit is still bounded), 400 [ErrCodeInvalidRequest] for a body
 // that is not exactly one JSON chunk (unknown members anywhere, rows included, are refused),
 // and 400 [ErrCodeInvalidRequest] naming the fields at fault: import_id missing or zero,
 // file_name blank, over [MaxFileNameRunes] runes or holding a refused character
 // (humantext), rows empty or more than [MaxRows]. The file name comes back trimmed.
 func Decode[R any](w http.ResponseWriter, r *http.Request) (Request[R], bool) { // arch-test:bare-any-generic — see Request.
 	var req Request[R]
-	if err := decodeStrict(r.Body, &req); err != nil {
+	var body io.Reader
+	if r.Body != nil {
+		body = http.MaxBytesReader(w, r.Body, httpmw.DefaultMaxBodyBytes)
+	}
+	if err := decodeStrict(body, &req); err != nil {
 		if !WriteError(w, err) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidRequest, messageMalformed)
 		}

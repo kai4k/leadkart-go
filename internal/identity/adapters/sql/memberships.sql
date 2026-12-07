@@ -225,6 +225,28 @@ WITH RECURSIVE tree AS (
 SELECT COALESCE(MAX(depth) FILTER (WHERE NOT is_cycle), 0)::int AS height
 FROM   tree;
 
+-- name: GetMembershipDepths :many
+-- How many members sit above each of the given memberships of the tenant in the reporting tree,
+-- any status, in one statement (the bulk import reads every existing manager of a chunk at once,
+-- ADR 0076 H8). The walk climbs reports_to and stops one level past the cap, so a chain deeper
+-- than the cap, or a loop written by raw SQL, answers cap + 1 and the caller refuses it. A
+-- reports_to naming no member of the tenant ends the walk. tenant_id is bound explicitly on top
+-- of RLS.
+WITH RECURSIVE up AS (
+    SELECT m.id AS start_id, m.reports_to AS above, 0 AS depth
+    FROM   identity.tenant_memberships m
+    WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
+      AND  m.id = ANY(sqlc.arg(ids)::uuid[])
+  UNION ALL
+    SELECT u.start_id, p.reports_to, u.depth + 1
+    FROM   up u
+    JOIN   identity.tenant_memberships p ON p.id = u.above AND p.tenant_id = sqlc.arg(tenant_id)::uuid
+    WHERE  u.depth <= sqlc.arg(max_depth)::int
+)
+SELECT start_id::uuid AS membership_id, MAX(depth)::int AS depth
+FROM   up
+GROUP  BY start_id;
+
 -- name: ListMembershipsHoldingRole :many
 -- Every membership of the current tenant (active or not) that holds the role.
 -- Powers the role-in-use rule of DeleteRole (ADR 0069 A5). The role id is
@@ -301,6 +323,14 @@ FROM   identity.role_assignments
 WHERE  membership_id = $1
 ORDER  BY assigned_at, role_id;
 
+-- name: ListRoleAssignmentsByMemberships :many
+-- The role assignments of many memberships in one statement: a list hydrates every row's roles at
+-- once, never one read per row. Grouped by membership, then as ListRoleAssignmentsByMembership.
+SELECT membership_id, role_id, tenant_id, assigned_at
+FROM   identity.role_assignments
+WHERE  membership_id = ANY(sqlc.arg(ids)::uuid[])
+ORDER  BY membership_id, assigned_at, role_id;
+
 -- name: InsertPermissionOverride :exec
 -- Per-Membership permission overlay. kind ∈ {'granted', 'revoked'} —
 -- the domain layer guarantees a permission_name appears at most once
@@ -324,6 +354,14 @@ SELECT membership_id, permission_name, kind, tenant_id, updated_at, expires_at
 FROM   identity.membership_permission_overrides
 WHERE  membership_id = $1
 ORDER  BY permission_name;
+
+-- name: ListPermissionOverridesByMemberships :many
+-- The permission overrides of many memberships in one statement (see
+-- ListRoleAssignmentsByMemberships).
+SELECT membership_id, permission_name, kind, tenant_id, updated_at, expires_at
+FROM   identity.membership_permission_overrides
+WHERE  membership_id = ANY(sqlc.arg(ids)::uuid[])
+ORDER  BY membership_id, permission_name;
 
 -- name: SearchCurrentMembersByName :many
 -- Member picker (lead reassignment): the members of the transaction tenant who are still with the

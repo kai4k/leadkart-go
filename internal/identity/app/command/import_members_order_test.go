@@ -3,6 +3,8 @@ package command
 import (
 	"slices"
 	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 )
 
 func TestOrderByManager(t *testing.T) {
@@ -36,7 +38,7 @@ func TestOrderByManager(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			order, cyclic := orderByManager(tc.rows)
+			order, cyclic := orderByManager(inChunkManagers(planImportRows(tc.rows, bulkimport.NewVerdicts(len(tc.rows)))))
 			if !slices.Equal(order, tc.wantOrder) {
 				t.Errorf("order = %v, want %v", order, tc.wantOrder)
 			}
