@@ -206,7 +206,7 @@ func TestE2E_C3_MemberSearch(t *testing.T) {
 			t.Errorf("display name %q is not 'first last'", m.DisplayName)
 		}
 	}
-	// nothing but id, name, designation: no email, no phone, no person id
+	// nothing but id, name, designation, status: no email, no phone, no person id
 	raw := search(own, "?q=exec")
 	var generic struct {
 		Members []map[string]any `json:"members"`
@@ -216,7 +216,7 @@ func TestE2E_C3_MemberSearch(t *testing.T) {
 	}
 	for _, m := range generic.Members {
 		for k := range m {
-			if k != "membership_id" && k != "display_name" && k != "designation" {
+			if k != "membership_id" && k != "display_name" && k != "designation" && k != "status" {
 				t.Errorf("the picker returns the field %q", k)
 			}
 		}
@@ -279,7 +279,7 @@ func TestE2E_C3_MemberSearch(t *testing.T) {
 	}
 }
 
-// C4: a deactivated member can be listed (?status=inactive) and so found again;
+// C4: a deactivated member can be listed (?status=left) and so found again;
 // the default listing is unchanged; the first page carries the chip counts.
 func TestE2E_C4_UsersListStatusFilter(t *testing.T) {
 	w := newAttackWorld(t)
@@ -315,13 +315,13 @@ func TestE2E_C4_UsersListStatusFilter(t *testing.T) {
 			t.Errorf("the default listing holds %s (%s)", u.MembershipID, u.Status)
 		}
 	}
-	inact, _ := list(own, "?status=inactive&page_size=200")
+	inact, _ := list(own, "?status=left&page_size=200")
 	if want := sorted(w.gone.membershipID, w.goneOwner.membershipID); !slices.Equal(idsOf(inact), want) {
-		t.Errorf("inactive = %v, want %v", idsOf(inact), want)
+		t.Errorf("left = %v, want %v", idsOf(inact), want)
 	}
 	for _, u := range inact.Users {
-		if u.Status != "inactive" || u.PermissionOverrides != nil {
-			t.Errorf("inactive row %+v", u)
+		if u.Status != "left" || u.PermissionOverrides != nil {
+			t.Errorf("left row %+v", u)
 		}
 	}
 	all, _ := list(own, "?status=all&page_size=200")
@@ -329,10 +329,10 @@ func TestE2E_C4_UsersListStatusFilter(t *testing.T) {
 		t.Errorf("all = %v, want %v", idsOf(all), want)
 	}
 	// counts: first page only, the whole tenant whatever the filter
-	for _, qs := range []string{"?page_size=200", "?status=inactive&page_size=1", "?status=all&page_size=200"} {
+	for _, qs := range []string{"?page_size=200", "?status=left&page_size=1", "?status=all&page_size=200"} {
 		got, _ := list(own, qs)
-		if got.StatusCounts == nil || got.StatusCounts.Active != len(def.Users) || got.StatusCounts.Inactive != 2 {
-			t.Errorf("%s: status_counts = %+v, want active %d inactive 2", qs, got.StatusCounts, len(def.Users))
+		if got.StatusCounts == nil || got.StatusCounts.Active != len(def.Users) || got.StatusCounts.Left != 2 {
+			t.Errorf("%s: status_counts = %+v, want active %d left 2", qs, got.StatusCounts, len(def.Users))
 		}
 	}
 	first, _ := list(own, "?status=all&page_size=2")
@@ -350,17 +350,17 @@ func TestE2E_C4_UsersListStatusFilter(t *testing.T) {
 	if _, r := list(own, "?status=deleted"); r.status != http.StatusBadRequest || errCodeOf(r) != "invalid_status_filter" {
 		t.Errorf("?status=deleted: %d %s", r.status, r.body)
 	}
-	if v, _ := list(w.victim.AccessToken, "?status=all&page_size=200"); len(v.Users) != 2 || v.StatusCounts.Inactive != 0 {
+	if v, _ := list(w.victim.AccessToken, "?status=all&page_size=200"); len(v.Users) != 2 || v.StatusCounts.Left != 0 {
 		t.Errorf("the other company sees %d users, counts %+v", len(v.Users), v.StatusCounts)
 	}
 	// the point of the filter: the member can be found and reactivated, then listed as active
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/reactivate", own, nil); r.status != http.StatusCreated {
 		t.Fatalf("reactivate: %d %s", r.status, r.body)
 	}
-	inact, _ = list(own, "?status=inactive&page_size=200")
+	inact, _ = list(own, "?status=left&page_size=200")
 	back, _ := list(own, "?page_size=200")
-	if slices.Contains(idsOf(inact), w.gone.membershipID) || !slices.Contains(idsOf(back), w.gone.membershipID) || back.StatusCounts.Inactive != 1 {
-		t.Errorf("after reactivation: inactive %v, counts %+v", idsOf(inact), back.StatusCounts)
+	if slices.Contains(idsOf(inact), w.gone.membershipID) || !slices.Contains(idsOf(back), w.gone.membershipID) || back.StatusCounts.Left != 1 {
+		t.Errorf("after reactivation: left %v, counts %+v", idsOf(inact), back.StatusCounts)
 	}
 }
 

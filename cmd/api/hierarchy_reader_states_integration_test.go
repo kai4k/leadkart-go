@@ -18,7 +18,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // setStatus puts a member in one of the three states, as the schema owner.
@@ -111,5 +113,32 @@ func TestReader_EffectiveManagerSkipsInactive(t *testing.T) {
 	}
 	if got != a {
 		t.Errorf("effective manager of c = %s, want a (%s): the inactive parent is skipped", got, a)
+	}
+}
+
+// ADR 0079: Tasks may be assigned to an inactive member (same rule as leads); only a member who
+// has left is refused. The probe Tasks' create and reassign handlers use is the bridge over this
+// reader, so it is exercised end to end against the three states.
+func TestCreateWorkItem_InactiveAssigneeAccepted(t *testing.T) {
+	w := newHierarchyWorld(t)
+	tid, err := tenant.ParseID(w.owner.TenantID)
+	if err != nil {
+		t.Fatalf("tenant id: %v", err)
+	}
+	members := bridges.TaskMembers{Directory: w.reader}
+	active, inactive, left := w.member(t, "act"), w.member(t, "ina"), w.member(t, "lef")
+	w.setStatus(t, inactive, "inactive")
+	w.setStatus(t, left, "left")
+	for name, tc := range map[string]struct {
+		member string
+		want   bool
+	}{"active": {active, true}, "inactive": {inactive, true}, "left": {left, false}} {
+		got, err := members.ExistsCurrentInTenant(t.Context(), tid, tc.member)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s assignee accepted = %v, want %v", name, got, tc.want)
+		}
 	}
 }

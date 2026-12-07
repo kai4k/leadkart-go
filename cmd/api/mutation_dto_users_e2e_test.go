@@ -102,7 +102,7 @@ func TestE2E_UserMutations_AnswerTheUpdatedUser(t *testing.T) {
 
 	got = f.wantUserBody(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+id+"/deactivate", tok,
 		ports.DeactivateUserRequest{Reason: "left the company"}), http.StatusOK, tok, id)
-	if got.Status != "inactive" {
+	if got.Status != "left" {
 		t.Errorf("deactivate: status = %q", got.Status)
 	}
 	// reactivation answers what a reset answers, the fresh temporary password, shown once

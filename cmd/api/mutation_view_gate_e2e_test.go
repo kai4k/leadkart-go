@@ -50,7 +50,7 @@ func TestE2E_UserWrites_WithoutViewPermission_Answer204(t *testing.T) {
 		[]string{p.Users.Deactivate, p.Users.Update, p.Roles.Assign, p.Roles.Revoke}, []string{p.Users.View})
 	f.want204(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/deactivate", tok,
 		ports.DeactivateUserRequest{Reason: "left the company"}))
-	if got := f.userDto(t, owner.AccessToken, target.membershipID).Status; got != "inactive" {
+	if got := f.userDto(t, owner.AccessToken, target.membershipID).Status; got != "left" {
 		t.Errorf("the 204 write did not commit: status = %q", got)
 	}
 	// Reactivation answers a temporary password, never the user, and is the Administrator tier's

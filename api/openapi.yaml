@@ -1219,11 +1219,11 @@ paths:
   /api/v1/users/search:
     get:
       tags: [users]
-      summary: Member picker (search active members by name)
+      summary: Member picker (search current members by name)
       description: |
         The picker behind reassignment, of leads or of tasks (`for`). The route is open to whoever holds `crm.leads.assign` OR `tasks.work_items.reassign` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068); the permission that is then required is the one of the purpose asked for: `for=leads` (the default) needs `crm.leads.assign`, `for=tasks` needs `tasks.work_items.reassign`, otherwise 403 `forbidden` (an Accounts, Purchase, Dispatch or HR manager hands tasks over but never leads). An unknown `for` is 400 `invalid_search_purpose`. It searches the caller's effective tenant only.
 
-        Returns ACTIVE members whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign THAT KIND of work to (ADR 0076 W5), by the scope of that module: for leads the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`), the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager), the caller alone otherwise; for tasks the same three tiers through `tasks.work_items.read_all`, `tasks.work_items.read_team` and own. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name` and `designation` only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
+        Returns current members (active or switched off, never one who has left; ADR 0079) whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign THAT KIND of work to (ADR 0076 W5), by the scope of that module: for leads the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`), the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager), the caller alone otherwise; for tasks the same three tiers through `tasks.work_items.read_all`, `tasks.work_items.read_team` and own. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name`, `designation` and `status` (`active` or `inactive`, so a picker can mark a switched-off member) only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
       x-required-permissions: [crm.leads.assign, tasks.work_items.reassign]
       parameters:
         - name: q
@@ -1982,7 +1982,7 @@ paths:
       summary: Make a role inactive
       description: |
         Requires `identity.roles.manage` (LeadKart PLATFORM authority only: NO company member satisfies it, not `tenant.admin`, not the Company Owner, not any explicit grant; it is satisfied by `platform.roles.manage` for a platform operator acting on the company, by an impersonation session, and by a LeadKart platform-tenant member who holds it (own tenant); owner ruling 2026-11-25, ADR 0073 addendum). A role is never deleted (ADR 0073): it goes inactive.
-        The decision is exactly what deleting a role used to ask. The caller must hold every permission the role carries (deactivating removes them from every holder) and must be allowed to act on every holder, active or not (answered before `role_in_use`). A role still held by ANY member, active or inactive, is refused with 409 `role_in_use` (a role is deleted only once nobody holds it, owner ruling 2026-11-25): the body carries `holders` (every holder), `holder_names` (display names of up to 5 of them) and `errors.active_holders` (how many are active). A system-default role is 409 `role_system_default`.
+        The decision is exactly what deleting a role used to ask. The caller must hold every permission the role carries (deactivating removes them from every holder) and must be allowed to act on every holder, active or not (answered before `role_in_use`). A role still held by ANY member, active or inactive, is refused with 409 `role_in_use` (a role is deleted only once nobody holds it, owner ruling 2026-11-25): the body carries `holders` (every holder), `holder_names` (display names of up to 5 of them) and `errors.active_holders` (how many are current: active or switched off, a member who left holds nothing). A system-default role is 409 `role_system_default`.
         An inactive role confers nothing (no permission, no rank), takes no new holder (`role_inactive` on assign), cannot be edited or be a parent, and is hidden from the default list. The assignments of its INACTIVE holders are kept (nothing is deleted); a holder reactivated while the role is inactive receives nothing from it. Idempotent: an inactive role answers 200. Answers the updated role.
       x-required-permissions: [identity.roles.manage]
       parameters:
@@ -4240,7 +4240,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { description: "`assignee_not_eligible` — the new assignee is unknown, inactive or outside the caller's scope (ADR 0076 W5; a lead the caller cannot see is 404 first); `reason_too_long` — over 1000 bytes; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`assignee_not_eligible` — the new assignee is unknown, has left or is outside the caller's scope (ADR 0076 W5, ADR 0079: a switched-off member is still a valid assignee; a lead the caller cannot see is 404 first); `reason_too_long` — over 1000 bytes; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/handover-summary:
     get:
@@ -4620,8 +4620,8 @@ paths:
       description: |
         Creates a new manual task in the caller's tenant. The caller's
         membership becomes the AssignedByMembershipID; the request body's
-        `assigned_to_membership_id` must reference an active membership in
-        the same tenant (otherwise 422 `assignee_inactive`). Emits
+        `assigned_to_membership_id` must reference a membership still with the company in
+        the same tenant, active or switched off (otherwise, for a member who has left, 422 `assignee_inactive`). Emits
         `tasks.work_item_created.v1`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -4977,10 +4977,10 @@ paths:
       description: |
         Moves the task to a new membership. The caller must hold
         `tasks.work_items.reassign`, the task must be inside the caller's scope (else 404
-        `work_item_not_found`, nothing runs), and the new assignee must be an ACTIVE member
-        inside the caller's scope: the caller or their reporting subtree, or any active member
-        for a caller who sees the whole company. Anything else (unknown, inactive, outside the
-        team) is one answer, 422 `assignee_not_eligible` (ADR 0076 W5; it replaces 403
+        `work_item_not_found`, nothing runs), and the new assignee must be a CURRENT member (active or
+        switched off, not one who has left) inside the caller's scope: the caller or their reporting
+        subtree, or any current member for a caller who sees the whole company. Anything else
+        (unknown, has left, outside the team) is one answer, 422 `assignee_not_eligible` (ADR 0076 W5; it replaces 403
         `reassign_forbidden` and 422 `assignee_inactive`).
       parameters:
         - { $ref: '#/components/parameters/WorkItemId' }
@@ -5009,7 +5009,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
-          description: "`assignee_not_eligible` — the new assignee is unknown, inactive or outside the caller's scope (ADR 0076 W5)"
+          description: "`assignee_not_eligible` — the new assignee is unknown, has left or is outside the caller's scope (ADR 0076 W5, ADR 0079)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

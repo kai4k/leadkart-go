@@ -69,7 +69,7 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 
 	check("a leaver's reports: any status unless one is named", "reports_to="+lead.membershipID, e1.membershipID, e2.membershipID)
 	check("direct reports, active only", "reports_to="+lead.membershipID+"&status=active", e1.membershipID)
-	check("direct reports, inactive only", "reports_to="+lead.membershipID+"&status=inactive", e2.membershipID)
+	check("direct reports, left only", "reports_to="+lead.membershipID+"&status=left", e2.membershipID)
 	check("holders of a role, every status", "role="+teamLeadRole+"&status=all", lead.membershipID)
 	check("holders of a role, active", "role="+execRole, e1.membershipID)
 	check("no manager, every status", "manager=none&status=all", owner.MembershipID, lead.membershipID)
@@ -91,17 +91,17 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 	if h := gone.Handover.Reports; h.Moved != 0 || h.Skipped != 2 {
 		t.Fatalf("the reports of the leaver: %+v, want both skipped (the receiver is no more senior)", h)
 	}
-	check("reports to an inactive manager", "manager=inactive", e1.membershipID)
-	check("reports to an inactive manager, every status", "manager=inactive&status=all", e1.membershipID, e2.membershipID)
+	check("reports to a manager who left", "manager=left", e1.membershipID)
+	check("reports to a manager who left, every status", "manager=left&status=all", e1.membershipID, e2.membershipID)
 	check("a member of nowhere matches nobody", "reports_to=00000000-0000-7000-8000-00000000dead")
 
-	// the inactive leaver's row carries its hand-over, the Team "Work waiting" source
-	r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=inactive&page_size=200", owner.AccessToken, nil)
-	var inactive ports.ListUsersResponse
-	if r.status != http.StatusOK || json.Unmarshal(r.body, &inactive) != nil {
-		t.Fatalf("list inactive: %d %s", r.status, r.body)
+	// the leaver's row carries its hand-over, the Team "Work waiting" source
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=left&page_size=200", owner.AccessToken, nil)
+	var left ports.ListUsersResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &left) != nil {
+		t.Fatalf("list left: %d %s", r.status, r.body)
 	}
-	for _, u := range inactive.Users {
+	for _, u := range left.Users {
 		if u.MembershipID == lead.membershipID && (u.Handover == nil || u.Handover.ID != gone.Handover.ID) {
 			t.Errorf("the leaver's list row carries %+v, want the hand-over %s", u.Handover, gone.Handover.ID)
 		}

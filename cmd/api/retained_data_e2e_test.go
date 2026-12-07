@@ -55,8 +55,8 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the team"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
-	if got := f.getUser(t, owner.AccessToken, m.membershipID); got.Status != "inactive" {
-		t.Fatalf("membership status %q after deactivate, want inactive (the row is kept)", got.Status)
+	if got := f.getUser(t, owner.AccessToken, m.membershipID); got.Status != "left" {
+		t.Fatalf("membership status %q after deactivate, want left (the row is kept)", got.Status)
 	}
 	// The refusal is exactly an unknown email's: same status and body.
 	wrong := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: m.password, DeviceLabel: "d"})

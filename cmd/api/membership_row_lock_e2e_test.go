@@ -190,7 +190,7 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
 	if r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
-	if u := f.getUser(t, owner.AccessToken, exec.membershipID); u.Status != "inactive" {
+	if u := f.getUser(t, owner.AccessToken, exec.membershipID); u.Status != "left" {
 		t.Fatalf("status = %q after a 204 deactivate: a profile edit reactivated the member", u.Status)
 	}
 }

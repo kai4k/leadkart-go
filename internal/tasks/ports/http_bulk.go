@@ -77,9 +77,9 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 
 		out, err := a.Commands.BulkReassign.Handle(r.Context(), cmd)
 		switch {
-		// ADR 0076 W5: unknown, inactive and outside-the-scope targets are one answer
+		// ADR 0076 W5: unknown, left and outside-the-scope targets are one answer
 		case errors.Is(err, command.ErrForbiddenReassign), errors.Is(err, command.ErrInvalidAssignee):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be a current member (not one who has left) inside your scope")
 			return
 		case errors.Is(err, bulktransfer.ErrSelection):
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())

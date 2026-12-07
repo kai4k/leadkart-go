@@ -99,8 +99,8 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 		// Bringing an owner back is the same ownership decision (hierarchy round 5).
 		f.wantForbidden(t, "users.manage only reactivates an owner",
 			f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), usersOnly, nil, hdr), http.StatusForbidden, ownershipRequired)
-		if u := f.getUser(t, b.AccessToken, second.membershipID); u.Status != "inactive" {
-			t.Errorf("the refused reactivation left the owner %q, want inactive", u.Status)
+		if u := f.getUser(t, b.AccessToken, second.membershipID); u.Status != "left" {
+			t.Errorf("the refused reactivation left the owner %q, want left", u.Status)
 		}
 		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), withOwnership, nil, hdr); r.status != http.StatusCreated {
 			t.Fatalf("reactivate an owner with platform.tenants.ownership: %d, want 201", r.status)

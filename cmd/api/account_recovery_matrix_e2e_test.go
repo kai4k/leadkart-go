@@ -663,8 +663,8 @@ func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testi
 	if react.header.Get("Retry-After") == "" {
 		t.Fatal("a reactivation's 429 without Retry-After")
 	}
-	if u := f.getUser(t, w.adminTok, w.exec2.membershipID); u.Status != "inactive" {
-		t.Fatalf("the member after the refused reactivation: %q, want inactive", u.Status)
+	if u := f.getUser(t, w.adminTok, w.exec2.membershipID); u.Status != "left" {
+		t.Fatalf("the member after the refused reactivation: %q, want left", u.Status)
 	}
 
 	// Nothing the resets wrote to the outbox (the audit) carries a temporary password: every

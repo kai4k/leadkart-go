@@ -391,7 +391,7 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		case errors.Is(err, command.ErrAssigneeNotEligible):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be a current member (not one who has left) inside your scope")
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)

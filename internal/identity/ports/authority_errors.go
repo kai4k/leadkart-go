@@ -47,7 +47,7 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
 			"the member to hand the work to cannot work both leads and tasks",
 			map[string][]string{"handover.work.membership_id": {"lacks_permission"}})
 	case errors.Is(err, command.ErrHandoverAssigneeNotEligible):
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeAssigneeNotEligible, "the member to hand the work to must be an active member of this company other than the leaver")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeAssigneeNotEligible, "the member to hand the work to must be a current member of this company (active or switched off) other than the leaver")
 	case errors.Is(err, authority.ErrManagerNotEligible):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeManagerNotEligible, "the manager must be an active member of this tenant, more senior than the member, and the reporting line must not form a cycle")
 	case errors.Is(err, authority.ErrRoleLevelBreaksReporting):

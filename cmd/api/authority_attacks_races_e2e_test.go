@@ -259,7 +259,7 @@ func TestAttack_Races_ProfileEditCannotUndoAnAuthorityCommand(t *testing.T) {
 		{"deactivate", w.call(http.MethodPost, base+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "profile race"}),
 			// a reactivation spends the acting person's reset budget: a fresh operator undoes each round
 			func() { f.staffReactivate(t, w.owner.TenantID, tgt.membershipID) },
-			func(u ports.UserDto, _ string) bool { return u.Status == "inactive" }},
+			func(u ports.UserDto, _ string) bool { return u.Status == "left" }},
 		{"revoke the role", w.call(http.MethodDelete, base+"/roles/"+execRole, ownTok, nil),
 			func() { f.assignRole(t, ownTok, tgt.membershipID, execRole) },
 			func(u ports.UserDto, _ string) bool { return !slices.Contains(u.RoleIDs, execRole) }},

@@ -18,8 +18,8 @@ type ReassignWorkItemCommand struct {
 	ReassignedByMembershipID string
 	Reason                   string
 	// MayAssignTo is the actor's scope as a target rule (ADR 0076 W5, the resolved scope's
-	// MayAssignTo): the target must be an ACTIVE member the rule accepts. nil means the actor's
-	// scope is the whole company: any active member.
+	// MayAssignTo): the target must be a CURRENT member (active or switched off, not one who has
+	// left, ADR 0079) the rule accepts. nil means the actor's scope is the whole company: any current member.
 	MayAssignTo func(member string) bool
 	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8) before
 	// the target is looked at; nil = unrestricted.
@@ -28,7 +28,7 @@ type ReassignWorkItemCommand struct {
 
 // ReassignWorkItemHandler runs the scope-gated reassignment flow.
 // Per BRD §6.7 and ADR 0076 W5: the actor may only move a task to an
-// ACTIVE member the actor's resolved scope allows ([ReassignWorkItemCommand.MayAssignTo]:
+// CURRENT member (not one who has left) the actor's resolved scope allows ([ReassignWorkItemCommand.MayAssignTo]:
 // themselves, their subtree, or anyone for a whole-company scope). The caller's port resolves
 // the scope once; the handler does no second tree walk.
 type ReassignWorkItemHandler struct {
@@ -56,7 +56,7 @@ func NewReassignWorkItemHandler(
 }
 
 // Handle reassigns the task. Order of answers (ADR 0076 W2): a task outside the caller's scope is
-// [ErrWorkItemNotFound]; then a target that is unknown, inactive or outside the actor's scope is
+// [ErrWorkItemNotFound]; then a target that is unknown, left or outside the actor's scope is
 // [ErrInvalidAssignee] / [ErrForbiddenReassign]. The scope is checked inside the update
 // transaction on the locked row; the target is decided before it opens.
 func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkItemCommand) error {
@@ -97,13 +97,13 @@ func validateReassign(cmd ReassignWorkItemCommand) error {
 	return nil
 }
 
-// checkTarget is ADR 0076 W5 for one target: an active member the actor's scope allows.
+// checkTarget is ADR 0076 W5 for one target: a current member the actor's scope allows.
 func (h ReassignWorkItemHandler) checkTarget(ctx context.Context, cmd ReassignWorkItemCommand) error {
 	return checkAssignee(ctx, h.memberships, cmd.TenantID, cmd.NewAssigneeMembershipID, cmd.MayAssignTo)
 }
 
-// checkAssignee answers whether the actor may hand work to target: target must be active in the
-// tenant (ErrInvalidAssignee) and the actor's scope rule must accept it (ErrForbiddenReassign; a
+// checkAssignee answers whether the actor may hand work to target: target must be a current member of the
+// tenant (active or switched off) (ErrInvalidAssignee) and the actor's scope rule must accept it (ErrForbiddenReassign; a
 // nil rule is the whole company). Shared by the single and the bulk reassignment.
 func checkAssignee(ctx context.Context, memberships MembershipReader, tenantID tenant.ID, target string, mayAssignTo func(string) bool) error {
 	exists, err := memberships.ExistsCurrentInTenant(ctx, tenantID, target)

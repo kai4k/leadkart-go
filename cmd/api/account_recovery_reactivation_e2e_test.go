@@ -115,8 +115,8 @@ func TestE2E_AccountRecovery_AFormerMemberIsReactivatedNotAddedAgain(t *testing.
 	again := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
 		ports.CreateUserRequest{Email: m.email, Password: "Again-Pass-2026!" + ids.NewV7().String()[24:], FirstName: "Former", LastName: "Member"})
 	f.wantForbidden(t, "adding a former member again", again, http.StatusConflict, ports.ErrCodeUserAlreadyMember)
-	if u := f.getUser(t, owner.AccessToken, m.membershipID); u.Status != "inactive" {
-		t.Fatalf("the refused add left the former member %q, want inactive", u.Status)
+	if u := f.getUser(t, owner.AccessToken, m.membershipID); u.Status != "left" {
+		t.Fatalf("the refused add left the former member %q, want left", u.Status)
 	}
 	f.wantSignInRefused(t, "the former member", m.email, m.password)
 }

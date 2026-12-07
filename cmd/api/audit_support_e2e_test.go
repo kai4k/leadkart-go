@@ -56,7 +56,7 @@ func TestE2E_Audit_TheTenantFeedNeverShowsAnOperatorPersonId(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, ev := range page.Events {
-			if strings.Contains(ev.Action, "deactivated") && ev.ChangedBySupport {
+			if strings.Contains(ev.Action, "membership_left") && ev.ChangedBySupport {
 				if ev.ActorID != "" {
 					t.Fatalf("an impersonated row carries an actor: %+v", ev)
 				}
