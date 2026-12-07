@@ -245,17 +245,23 @@ func TestE2E_UsersBulk_BelowAdminTier(t *testing.T) {
 }
 
 func TestE2E_UsersBulk_BudgetPerCompany(t *testing.T) {
-	f, c, _ := newBulkWorld(t, func(cfg *config.AppConfig) { cfg.RateLimit.BulkImport = config.RouteLimit{PerMinute: 1, Burst: 2} }, "bulkbudget")
+	f, c, owner := newBulkWorld(t, func(cfg *config.AppConfig) { cfg.RateLimit.BulkImport = config.RouteLimit{PerMinute: 1, Burst: 2} }, "bulkbudget")
 	otherOwner := f.registerAndLogin(t, "bulkbudgetb")
 	other := bulkClient{f: f, token: otherOwner.AccessToken, headers: c.headers, roleID: f.roleIDByName(t, otherOwner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)}
+	// a second admin of the SAME company: the budget is the company's, not the member's
+	adm := f.createMember(t, owner, "bulkbudgetadmin")
+	f.assignRole(t, owner.AccessToken, adm.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.Administrator))
+	admin := bulkClient{f: f, token: f.loginToken(t, adm.email, adm.password), headers: c.headers, roleID: c.roleID}
 
 	for i := range 2 {
 		f.wantStatus(t, fmt.Sprintf("chunk %d", i+1), c.dry(t, uuid.New(), c.row(importedAddr("b", i))), http.StatusOK)
 	}
-	r := c.dry(t, uuid.New(), c.row(importedAddr("b", 3)))
-	f.wantStatus(t, "third chunk", r, http.StatusTooManyRequests)
-	if e := decodeError(t, r.body); e.Error != bulkimport.ErrCodeRateLimited || r.header.Get("Retry-After") == "" {
-		t.Fatalf("429 = %s, Retry-After %q", r.body, r.header.Get("Retry-After"))
+	for who, caller := range map[string]bulkClient{"third chunk": c, "the second admin's first chunk": admin} {
+		r := caller.dry(t, uuid.New(), caller.row(importedAddr("b", 3)))
+		f.wantStatus(t, who, r, http.StatusTooManyRequests)
+		if e := decodeError(t, r.body); e.Error != bulkimport.ErrCodeRateLimited || r.header.Get("Retry-After") == "" {
+			t.Fatalf("%s: 429 = %s, Retry-After %q", who, r.body, r.header.Get("Retry-After"))
+		}
 	}
 	f.wantStatus(t, "another company", other.dry(t, uuid.New(), other.row(importedAddr("b", 4))), http.StatusOK)
 }

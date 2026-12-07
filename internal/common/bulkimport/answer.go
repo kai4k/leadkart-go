@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -67,6 +68,22 @@ func WriteResults(w http.ResponseWriter, results []RowResult) {
 	httpanswer.WriteJSON(w, http.StatusOK, answer{Results: results})
 }
 
+// AnswerOversized is the idempotency middleware's oversize answer (idempotency.OversizeAnswer,
+// wired in cmd/api): a POST on one of [Paths] whose body is over the limit is 413
+// [ErrCodeTooLarge], the answer [Decode] gives without X-Command-Id; any other request writes
+// nothing and answers false (the middleware's generic 413).
+func AnswerOversized(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost || !slices.Contains(paths, r.URL.Path) {
+		return false
+	}
+	writeTooLarge(w)
+	return true
+}
+
+func writeTooLarge(w http.ResponseWriter) {
+	httpanswer.WriteProblem(w, http.StatusRequestEntityTooLarge, ErrCodeTooLarge, "the chunk is over the body limit; send fewer rows")
+}
+
 // WriteError answers the bulk refusals and reports whether err was one of them: a
 // [*RefusedError] is 422 [ErrCodeChunkRefused] with the results, a [*RateLimitedError] 429
 // [ErrCodeRateLimited] with Retry-After in whole seconds rounded up (at least 1),
@@ -96,7 +113,7 @@ func WriteError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, ErrConflict):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeConflict, "the company changed while the chunk was imported; check the file again")
 	case errors.As(err, &tooLarge):
-		httpanswer.WriteProblem(w, http.StatusRequestEntityTooLarge, ErrCodeTooLarge, "the chunk is over the body limit; send fewer rows")
+		writeTooLarge(w)
 	default:
 		return false
 	}

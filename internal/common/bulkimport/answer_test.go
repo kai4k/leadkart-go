@@ -120,3 +120,29 @@ func TestWriteError_CommandIDRequiredIs400(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, p.Status)
 	require.Equal(t, map[string][]string{"X-Command-Id": {"required"}}, p.Errors)
 }
+
+// The idempotency middleware's oversize hook: a POST on a bulk path is the contract's 413
+// import_chunk_too_large; any other request is left to the middleware's generic answer.
+func TestAnswerOversized_OnlyTheBulkRoutes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		method, path string
+		answers      bool
+	}{
+		{http.MethodPost, "/api/v1/users/bulk", true},
+		{http.MethodPut, "/api/v1/users/bulk", false},
+		{http.MethodPost, "/api/v1/users", false},
+		{http.MethodPost, "/api/v1/users/bulk/x", false},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+		require.Equal(t, tc.answers, bulkimport.AnswerOversized(rec, req), "%s %s", tc.method, tc.path)
+		if !tc.answers {
+			require.Equal(t, 0, rec.Body.Len(), "%s %s wrote an answer", tc.method, tc.path)
+			continue
+		}
+		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		require.Equal(t, bulkimport.ErrCodeTooLarge, readProblem(t, rec).Error)
+	}
+	require.Equal(t, []string{"/api/v1/users/bulk"}, bulkimport.Paths())
+}

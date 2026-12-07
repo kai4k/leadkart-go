@@ -84,8 +84,9 @@ func replayableMethod(m string) bool {
 //   - Keyer says [Ineligible] (credential routes, anonymous callers) → header
 //     ignored, nothing stored, call next.
 //   - Header malformed (not a UUID) → 400 idempotency.invalid_command_id.
-//   - Body over [MaxBodyBytes] → nothing stored; the route answers it as without
-//     the header (its body read fails with *http.MaxBytesError).
+//   - Body over [MaxBodyBytes] → 413, never run, never stored (the body is the
+//     [OversizeAnswer]'s when one answers for the request; see
+//     [MiddlewareWithOversize]).
 //   - Caller scope missing → 400 idempotency.invalid_command_id.
 //   - Cached match → replay stored response with X-Idempotent-Replay: true.
 //   - Cached mismatch (same key, different body hash) → 422
@@ -107,6 +108,19 @@ func replayableMethod(m string) bool {
 // `log` is required: a failed store write does not change the answer the caller
 // gets, but it means the command cannot be replayed, so it is logged at ERROR.
 func Middleware(store Store, now func() time.Time, ttl time.Duration, keyer CallerKeyer, log *slog.Logger) func(http.Handler) http.Handler {
+	return MiddlewareWithOversize(store, now, ttl, keyer, log, nil)
+}
+
+// OversizeAnswer writes the 413 of a request whose body is over [MaxBodyBytes] and reports true,
+// or reports false (writing nothing) to leave the middleware's generic answer. It names a route's
+// own refusal code (the bulk import routes answer import_chunk_too_large); it cannot let the
+// request through: an oversized body is never run and never stored.
+type OversizeAnswer func(w http.ResponseWriter, r *http.Request) bool
+
+// MiddlewareWithOversize is [Middleware] whose 413 for an oversized body is written by oversize
+// when it answers for the request; nil, or a false answer, is the generic 413
+// idempotency.invalid_command_id.
+func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration, keyer CallerKeyer, log *slog.Logger, oversize OversizeAnswer) func(http.Handler) http.Handler {
 	if store == nil {
 		panic("idempotency: Middleware store required")
 	}
@@ -160,18 +174,18 @@ func Middleware(store Store, now func() time.Time, ttl time.Duration, keyer Call
 			// r.Body afterwards so downstream handlers can decode it.
 			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 			body, err := io.ReadAll(r.Body)
-			var tooLarge *http.MaxBytesError
-			switch {
-			case errors.As(err, &tooLarge):
-				// Over the cap: not a command this middleware can hash, store
-				// or replay. The route answers it as it answers any oversized
-				// body sent without the header (its own 413 and code, e.g.
-				// import_chunk_too_large): the body it reads yields what was
-				// read, then the same *http.MaxBytesError. Nothing is stored.
-				r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), failingReader{err}))
-				next.ServeHTTP(w, r)
-				return
-			case err != nil:
+			if err != nil {
+				// MaxBytesReader's sentinel produces a 413 on the
+				// underlying ResponseWriter as a side-effect of Read
+				// — but only if WriteHeader hasn't been called. We
+				// emit our own structured 413 either way so the
+				// shape matches the rest of the API; the route never
+				// runs. A route may own the body of an oversized one
+				// (oversize).
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) && oversize != nil && oversize(w, r) {
+					return
+				}
 				writeJSONError(w, http.StatusRequestEntityTooLarge, errCodeInvalidCommandID,
 					"request body too large or unreadable")
 				return
@@ -299,8 +313,3 @@ func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 		Message: message,
 	})
 }
-
-// failingReader answers every Read with err: the tail of an oversized body handed on to the route.
-type failingReader struct{ err error }
-
-func (f failingReader) Read([]byte) (int, error) { return 0, f.err }

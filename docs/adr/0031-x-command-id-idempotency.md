@@ -26,6 +26,7 @@ Behaviour (per `internal/common/idempotency.Middleware`):
 
 - **Header absent** → middleware passes through. Idempotency is opt-in per request; clients without retry semantics don't pay the lookup cost.
 - **Header malformed** (not a UUID) → 400 `idempotency.invalid_command_id`.
+- **Body over 1 MiB** (`MaxBodyBytes`) → 413, never run, never stored. The body is the generic `idempotency.invalid_command_id` one, or the route's code where the composition root's oversize answer names it (`idempotency.MiddlewareWithOversize`; cmd/api: the bulk import routes answer `import_chunk_too_large`, ADR 0080).
 - **First execution + 2xx response** → cache verbatim (status, body, content-type) keyed by `(X-Command-Id, sha256(body))`. TTL 24h (Stripe canon — long enough to survive partial-outage retries, short enough to bound storage).
 - **Replay with same key + same body hash** → return cached response with `X-Idempotent-Replay: true` so clients can distinguish fresh from cached.
 - **Replay with same key + different body hash** → 422 `idempotency.key_reuse`. Detects key reuse across distinct payloads (programming bug or attempted abuse).

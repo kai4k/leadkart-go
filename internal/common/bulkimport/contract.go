@@ -23,6 +23,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 )
 
+// paths are the bulk import routes (POST), one per kind built: the idempotency middleware's
+// oversize answer ([AnswerOversized]) names them. A new kind's route joins the list.
+var paths = []string{"/api/v1/users/bulk"}
+
+// Paths is the bulk import routes' paths, a fresh copy on each call.
+func Paths() []string { return slices.Clone(paths) }
+
 // MaxRows is the most rows one chunk carries.
 const MaxRows = 500
 

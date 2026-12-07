@@ -76,6 +76,11 @@ type PublicChainConfig struct {
 	// is ignored. cmd/api passes authn.IdempotencyCallerKeyer, whose scope is the
 	// verified tenant + person + membership + session + tenant scope + route.
 	IdempotencyKeyer idempotency.CallerKeyer
+	// IdempotencyOversize, when set, writes the 413 of a request with X-Command-Id whose body is
+	// over the limit, for the routes it answers for (cmd/api: the bulk import routes answer
+	// import_chunk_too_large); nil, or a false answer, is the generic 413. Either way the route
+	// never runs.
+	IdempotencyOversize idempotency.OversizeAnswer
 
 	// LimiterNow is the clock of the limiters' sweeps and refills. Nil means
 	// time.Now; tests inject a fixed or stepped clock.
@@ -211,7 +216,7 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	// After the rate limiters (a flood of bad queries is still counted), before
 	// anything that reads the query.
 	mws = append(mws, RefuseUnreadableQuery())
-	mws = append(mws, idempotency.Middleware(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger))
+	mws = append(mws, idempotency.MiddlewareWithOversize(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger, cfg.IdempotencyOversize))
 	return Chain(mws...)
 }
 
