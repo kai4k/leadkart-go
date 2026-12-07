@@ -200,6 +200,15 @@ const (
 	// throttling brute-force credential stuffing.
 	apiIPRatePerSecond = 10.0
 	apiIPRateBurst     = 60
+
+	// Member rate-limit defaults — the general bucket of each signed-in member (owner decision 5,
+	// 2026-12-08: "normal use never sees 429"). A Team page load is about a dozen calls and a bulk
+	// flow ("Activate all" over several pages, an import's chunks) many more; 200 at once and 50 a
+	// second refill keep every page and flow clear, while one address holding many member tokens
+	// still meets the signed-in ceiling (httpmw.SignedInAddressMultiplier members' worth). The
+	// per-route budgets of the credential routes stay where they bite brute force or a sweep.
+	apiMemberRatePerSecond = 50.0
+	apiMemberRateBurst     = 200
 )
 
 func main() {
@@ -528,6 +537,10 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		IPRateLimit: httpmw.LimiterConfig{
 			RatePerSecond: apiIPRatePerSecond,
 			Burst:         apiIPRateBurst,
+		},
+		MemberRateLimit: httpmw.LimiterConfig{
+			RatePerSecond: apiMemberRatePerSecond,
+			Burst:         apiMemberRateBurst,
 		},
 		TrustedProxies:      trustedProxies,
 		RouteRateLimits:     routeRateLimits(cfg.RateLimit),

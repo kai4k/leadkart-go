@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -642,8 +643,8 @@ func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testi
 		t.Fatal("the temporary password must be changed at the next sign-in")
 	}
 
-	// The budget per acting admin (burst 5 by default): the sixth reset is 429 with Retry-After.
-	for range 4 {
+	// The budget per acting admin (the default burst): the reset past it is 429 with Retry-After.
+	for range config.Defaults().RateLimit.AdminPasswordReset.Burst - 1 {
 		r := f.authedJSON(t, http.MethodPost, path, w.adminTok, nil)
 		f.wantStatus(t, "a reset within the budget", r, http.StatusCreated)
 		temps = append(temps, decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword)

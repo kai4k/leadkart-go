@@ -318,25 +318,26 @@ func Defaults() AppConfig {
 		// tries in a row reach the 10-failure lockout (423) first, and 6 a minute refill
 		// the bucket in 2 minutes, well inside the 15-minute lock. A session refreshes
 		// once per 10-minute access token; 20 at once covers a browser waking every open
-		// tab (each a grace replay of the same token) with room for retries. An admin
-		// resets at most 5 passwords in a row, then one every 5 minutes (ADR 0078: a
-		// helpdesk morning, never a sweep; pending owner sign-off, ADR 0069). A person
-		// changes an email (their request, or an admin's edit) 5 times in a row, then once
-		// a minute (pending owner sign-off, ADR 0069 item 64). An admin adds 20 members in a
-		// row, then 2 a minute (a team's onboarding, never a sweep of addresses; re-review 2
-		// OOS-C, pending owner sign-off, ADR 0069 item 64). An admin activates 20 calls of 50
-		// switched-off members in a row (1,000 people), then one call a minute (ADR 0079, pending
-		// owner sign-off). A person lists or makes a company choice 10 times in a row, then 10 a
-		// minute (ADR 0079: a choice follows a verified password; pending owner sign-off).
+		// tab (each a grace replay of the same token) with room for retries.
+		//
+		// Owner decision 5 (2026-12-08, ADR 0079 "Rate limits"): normal use never meets a 429; a
+		// budget only bites brute force or a sweep. An admin resets 20 passwords in a row, then 2 a
+		// minute (go-live morning: a whole team forgetting its temporary passwords). A person or
+		// an admin changes 20 emails in a row, then 2 a minute (fixing the addresses of an import).
+		// An admin adds 20 members in a row, then 2 a minute (each is a form filled in; re-review 2
+		// OOS-C). An admin activates 40 calls of 50 switched-off members in a row (2,000 people:
+		// "Activate all" over every page of a large import), then 5 calls a minute. A person lists
+		// or makes a company choice 10 times in a row, then 10 a minute (a choice follows a verified
+		// password; one sign-in or switch spends one or two).
 		RateLimit: RateLimitConfig{
 			Login:              RouteLimit{PerMinute: 6, Burst: MinLoginBurst},
 			Refresh:            RouteLimit{PerMinute: 30, Burst: 20},
 			TenantRegistration: RouteLimit{PerMinute: 10, Burst: 5},
 			ChangePassword:     RouteLimit{PerMinute: 5, Burst: 5},
-			AdminPasswordReset: RouteLimit{PerMinute: 0.2, Burst: 5},
-			EmailChange:        RouteLimit{PerMinute: 1, Burst: 5},
+			AdminPasswordReset: RouteLimit{PerMinute: 2, Burst: 20},
+			EmailChange:        RouteLimit{PerMinute: 2, Burst: 20},
 			CreateUser:         RouteLimit{PerMinute: 2, Burst: 20},
-			UserActivation:     RouteLimit{PerMinute: 1, Burst: 20},
+			UserActivation:     RouteLimit{PerMinute: 5, Burst: 40},
 			CompanyChoice:      RouteLimit{PerMinute: 10, Burst: 10},
 			BulkImport:         RouteLimit{PerMinute: 30, Burst: 60},
 		},

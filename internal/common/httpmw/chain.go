@@ -1,6 +1,7 @@
 package httpmw
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -71,6 +72,12 @@ type PublicChainConfig struct {
 	// per security.md.
 	IPRateLimit LimiterConfig
 
+	// MemberRateLimit is the bucket of each signed-in member ([PublicChainConfig.MemberKey]),
+	// required with MemberKey. It is sized so normal use never meets a 429 (owner decision 5,
+	// 2026-12-08: a page load fans out to a dozen calls, a bulk flow to many pages): the
+	// anonymous address bucket stays the tight one.
+	MemberRateLimit LimiterConfig
+
 	// IdempotencyKeyer scopes X-Command-Id records per caller (and may mark a
 	// request [idempotency.Ineligible]). Nil means idempotency is off: the header
 	// is ignored. cmd/api passes authn.IdempotencyCallerKeyer, whose scope is the
@@ -118,7 +125,7 @@ type PublicChainConfig struct {
 	MemberKey func(r *http.Request) string
 }
 
-// SignedInAddressMultiplier is how many times the per-address general rate one client address may
+// SignedInAddressMultiplier is how many members' worth of the member rate one client address may
 // spend on signed-in requests, over all the members behind it (review G4 M-6). The member bucket
 // is the everyday limit; this is the ceiling that keeps one address with many tokens finite.
 const SignedInAddressMultiplier = 10
@@ -154,33 +161,15 @@ func (c PublicChainConfig) limiterClock() func() time.Time {
 // outside makes the OTel span cover the entire request lifecycle
 // including rate-limit decisions; putting it inside misses 429s.
 func PublicChain(cfg PublicChainConfig) Middleware {
-	if cfg.Logger == nil {
-		panic("httpmw: PublicChain Logger required")
-	}
-	if cfg.IdempotencyStore == nil {
-		panic("httpmw: PublicChain IdempotencyStore required")
-	}
-	if cfg.Now == nil {
-		panic("httpmw: PublicChain Now required")
-	}
-	if cfg.IPRateLimit.RatePerSecond <= 0 || cfg.IPRateLimit.Burst <= 0 {
-		panic("httpmw: PublicChain IPRateLimit must set RatePerSecond and Burst")
-	}
-	if (len(cfg.AccountRateLimits) > 0) != (cfg.AccountKeyer != nil) {
-		panic("httpmw: PublicChain AccountRateLimits and AccountKeyer go together")
-	}
-	personRoutes := personLimitedRoutes(cfg)
-	for route := range personRoutes {
-		// Owner decision 2026-11-29: the credential routes are limited per person, never
-		// per network address.
-		if _, ok := cfg.RouteRateLimits[route]; ok {
-			panic(fmt.Errorf("httpmw: PublicChain person-limited route %s may have no per-address limit in RouteRateLimits", route))
-		}
-	}
+	personRoutes := cfg.mustBeValid()
 
 	keyer := ClientIPKeyer(cfg.TrustedProxies)
-	addressKeyer, globalKeyer := globalKeyers(cfg, keyer, personRoutes)
-	ipLimiter := newRateLimiter(cfg.IPRateLimit, globalKeyer, cfg.limiterClock())
+	addressKeyer, anonymousKeyer, memberKeyer := globalKeyers(cfg, keyer, personRoutes)
+	ipLimiter := newRateLimiter(cfg.IPRateLimit, anonymousKeyer, cfg.limiterClock())
+	var memberLimiter *RateLimiter
+	if memberKeyer != nil {
+		memberLimiter = newRateLimiter(cfg.MemberRateLimit, memberKeyer, cfg.limiterClock())
+	}
 	addrCeiling := signedInAddressCeiling(cfg, addressKeyer)
 
 	idemKeyer := cfg.IdempotencyKeyer
@@ -198,7 +187,11 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		Recover(cfg.Logger),
 		BodyLimit(DefaultMaxBodyBytes),
 		ClientAddress(cfg.Logger, cfg.TrustedProxies),
+		nameMember(cfg.MemberKey),
 		ipLimiter.Middleware(),
+	}
+	if memberLimiter != nil {
+		mws = append(mws, memberLimiter.Middleware())
 	}
 	if addrCeiling != nil {
 		mws = append(mws, addrCeiling.Middleware())
@@ -220,6 +213,38 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	return Chain(mws...)
 }
 
+// mustBeValid panics on a configuration the chain cannot run safely with, and answers the
+// person-limited routes.
+func (c PublicChainConfig) mustBeValid() map[string]struct{} {
+	if c.Logger == nil {
+		panic("httpmw: PublicChain Logger required")
+	}
+	if c.IdempotencyStore == nil {
+		panic("httpmw: PublicChain IdempotencyStore required")
+	}
+	if c.Now == nil {
+		panic("httpmw: PublicChain Now required")
+	}
+	if c.IPRateLimit.RatePerSecond <= 0 || c.IPRateLimit.Burst <= 0 {
+		panic("httpmw: PublicChain IPRateLimit must set RatePerSecond and Burst")
+	}
+	if c.MemberKey != nil && (c.MemberRateLimit.RatePerSecond <= 0 || c.MemberRateLimit.Burst <= 0) {
+		panic("httpmw: PublicChain MemberKey needs MemberRateLimit's RatePerSecond and Burst")
+	}
+	if (len(c.AccountRateLimits) > 0) != (c.AccountKeyer != nil) {
+		panic("httpmw: PublicChain AccountRateLimits and AccountKeyer go together")
+	}
+	personRoutes := personLimitedRoutes(c)
+	for route := range personRoutes {
+		// Owner decision 2026-11-29: the credential routes are limited per person, never
+		// per network address.
+		if _, ok := c.RouteRateLimits[route]; ok {
+			panic(fmt.Errorf("httpmw: PublicChain person-limited route %s may have no per-address limit in RouteRateLimits", route))
+		}
+	}
+	return personRoutes
+}
+
 // signedInAddressCeiling is the second, generous bucket per client address that counts signed-in
 // requests only (review G4 M-6): the member bucket alone would remove every per-address ceiling for
 // signed-in traffic, since one address holding N member tokens gets N buckets. Anonymous requests
@@ -229,22 +254,23 @@ func signedInAddressCeiling(cfg PublicChainConfig, keyer LimiterKeyer) *RateLimi
 	if cfg.MemberKey == nil {
 		return nil
 	}
-	ceiling := cfg.IPRateLimit
+	ceiling := cfg.MemberRateLimit
 	ceiling.RatePerSecond *= SignedInAddressMultiplier
 	ceiling.Burst *= SignedInAddressMultiplier
 	return newRateLimiter(ceiling, func(r *http.Request) LimiterKey {
-		if cfg.MemberKey(r) == "" {
+		if memberOf(r) == "" {
 			return ""
 		}
 		return keyer(r)
 	}, cfg.limiterClock())
 }
 
-// globalKeyers returns the keyer of the signed-in address ceiling (the client address)
-// and of the global limiter (the signed-in member when [PublicChainConfig.MemberKey]
-// names one, else the client address). Both skip the person-limited routes ("" = not
-// limited): those meet no per-address bucket.
-func globalKeyers(cfg PublicChainConfig, keyer LimiterKeyer, personRoutes map[string]struct{}) (address, global LimiterKeyer) {
+// globalKeyers returns the keyer of the signed-in address ceiling (the client address), of the
+// anonymous limiter (the client address of a request that names no member) and of the member
+// limiter (the signed-in member, nil when [PublicChainConfig.MemberKey] is nil: then the address
+// keys everything). All skip the person-limited routes ("" = not limited): those meet no
+// per-address bucket.
+func globalKeyers(cfg PublicChainConfig, keyer LimiterKeyer, personRoutes map[string]struct{}) (address, anonymous, member LimiterKeyer) {
 	address = func(r *http.Request) LimiterKey {
 		if _, ok := personRoutes[r.Method+" "+r.URL.Path]; ok {
 			return ""
@@ -252,18 +278,48 @@ func globalKeyers(cfg PublicChainConfig, keyer LimiterKeyer, personRoutes map[st
 		return keyer(r)
 	}
 	if cfg.MemberKey == nil {
-		return address, address
+		return address, address, nil
 	}
-	return address, func(r *http.Request) LimiterKey {
-		k := address(r)
-		if k == "" {
+	anonymous = func(r *http.Request) LimiterKey {
+		if memberOf(r) != "" {
 			return ""
 		}
-		if m := cfg.MemberKey(r); m != "" {
+		return address(r)
+	}
+	member = func(r *http.Request) LimiterKey {
+		if address(r) == "" {
+			return ""
+		}
+		if m := memberOf(r); m != "" {
 			return LimiterKey("member:" + m)
 		}
-		return k
+		return ""
 	}
+	return address, anonymous, member
+}
+
+type memberCtxKey struct{}
+
+// nameMember resolves the signed-in member once per request ([PublicChainConfig.MemberKey]: a
+// token verification) for the three limiters that read it; nil names nobody.
+func nameMember(key func(*http.Request) string) Middleware {
+	return func(next http.Handler) http.Handler {
+		if key == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if m := key(r); m != "" {
+				r = r.WithContext(context.WithValue(r.Context(), memberCtxKey{}, m))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// memberOf is the member [nameMember] resolved, "" when anonymous.
+func memberOf(r *http.Request) string {
+	m, _ := r.Context().Value(memberCtxKey{}).(string)
+	return m
 }
 
 // personLimitedRoutes is the set of routes no per-address limiter counts: the account

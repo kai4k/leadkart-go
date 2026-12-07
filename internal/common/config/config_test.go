@@ -181,10 +181,10 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 		Refresh:            config.RouteLimit{PerMinute: 30, Burst: 20},
 		TenantRegistration: config.RouteLimit{PerMinute: 10, Burst: 5},
 		ChangePassword:     config.RouteLimit{PerMinute: 5, Burst: 5},
-		AdminPasswordReset: config.RouteLimit{PerMinute: 0.2, Burst: 5},
-		EmailChange:        config.RouteLimit{PerMinute: 1, Burst: 5},
+		AdminPasswordReset: config.RouteLimit{PerMinute: 2, Burst: 20},
+		EmailChange:        config.RouteLimit{PerMinute: 2, Burst: 20},
 		CreateUser:         config.RouteLimit{PerMinute: 2, Burst: 20},
-		UserActivation:     config.RouteLimit{PerMinute: 1, Burst: 20},
+		UserActivation:     config.RouteLimit{PerMinute: 5, Burst: 40},
 		CompanyChoice:      config.RouteLimit{PerMinute: 10, Burst: 10},
 		BulkImport:         config.RouteLimit{PerMinute: 30, Burst: 60},
 	}
