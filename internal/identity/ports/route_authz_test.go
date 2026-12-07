@@ -102,6 +102,7 @@ func TestRouteAuthz_IdentityRoutesRequirePermissions(t *testing.T) {
 		{"POST", u + azOther + "/switch-offs", p.Users.Deactivate},
 		{"POST", u + azOther + "/departures", p.Users.Deactivate},
 		{"POST", u + azOther + "/reactivate", p.Users.Reactivate},
+		{"POST", "/api/v1/users/activations", p.Users.Reactivate},
 		{"POST", u + azOther + "/roles", p.Roles.Assign},
 		{"DELETE", u + azOther + "/roles/" + azRole, p.Roles.Revoke},
 		{"PATCH", u + azOther + "/permission-overrides", p.Users.UpdatePermissions},

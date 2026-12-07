@@ -379,6 +379,73 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+// ----- ActivateUsers --------------------------------------------------------
+
+// handleActivateUsers serves POST /api/v1/users/activations (ADR 0079): 200 with every member
+// activated (named, each temporary password shown once: no-store, never replayed), the named
+// members skipped, and what remains. A body that names neither, both, more than
+// [command.ActivationBatchMax] ids, one twice or one that is not a UUID is 400 invalid_body.
+func handleActivateUsers(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		var req ActivateUsersRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		ids := make([]membership.ID, 0, len(req.MembershipIDs))
+		for _, raw := range req.MembershipIDs {
+			id, ok := authn.CanonicalID(raw)
+			if !ok {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "membership_ids must be UUIDs")
+				return
+			}
+			ids = append(ids, membership.ID(id))
+		}
+		res, err := a.Commands.ActivateUsers.Handle(r.Context(), command.ActivateUsersCommand{
+			TenantID:      tenant.ID(tid),
+			MembershipIDs: ids,
+			AllInactive:   req.AllInactive,
+			Reason:        req.Reason,
+			Actor:         authn.AuthorityFrom(r.Context()),
+		})
+		if err != nil {
+			writeActivationError(w, log, r, err)
+			return
+		}
+		out := ActivateUsersResponse{Activated: make([]ActivatedUserDto, 0, len(res.Activated)), Skipped: make([]SkippedUserDto, 0, len(res.Skipped)),
+			Remaining: res.Remaining, NotAllowed: res.NotAllowed}
+		for _, u := range res.Activated {
+			out.Activated = append(out.Activated, ActivatedUserDto{MembershipID: u.MembershipID.String(), Name: u.DisplayName, Email: u.Email,
+				TemporaryPassword: u.TemporaryPassword, PersonExisted: u.PersonExisted})
+		}
+		for _, s := range res.Skipped {
+			out.Skipped = append(out.Skipped, SkippedUserDto{MembershipID: s.MembershipID.String(), Code: s.Code})
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}
+
+// writeActivationError maps a refused activation: the request's shape (400), the reason's text
+// rule (422), else the credential surface's answers (the budget's 429, the Argon2 gate's 503, the
+// authority refusals).
+func writeActivationError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, command.ErrActivationRequestInvalid):
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody,
+			"name 1 to 50 distinct membership_ids or set all_inactive, not both")
+	case errors.Is(err, textlimit.ErrInvalid), errors.Is(err, membership.ErrInvalid):
+		writeUserMutationError(w, log, r, err)
+	default:
+		writeCredentialError(w, log, r, err)
+	}
+}
+
 // ----- AssignUserRole -------------------------------------------------------
 
 func handleAssignUserRole(log *slog.Logger, a app.Application) http.Handler {

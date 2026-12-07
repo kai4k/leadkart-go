@@ -52,6 +52,7 @@ type Commands struct {
 	MarkMemberLeft                 command.MarkMemberLeftHandler
 	RetryHandover                  command.RetryHandoverHandler
 	ReactivateUser                 command.ReactivateUserHandler
+	ActivateUsers                  command.ActivateUsersHandler
 	AssignUserRole                 command.AssignUserRoleHandler
 	RevokeUserRole                 command.RevokeUserRoleHandler
 	ReplaceUserPermissionOverrides command.ReplaceUserPermissionOverridesHandler

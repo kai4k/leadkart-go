@@ -1568,6 +1568,71 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
 
+  /api/v1/users/activations:
+    post:
+      tags: [users]
+      summary: Activate switched-off members in bulk (each temporary password shown once)
+      description: |
+        ADR 0079. Brings switched-off (`inactive`) members back to `active`. The body names exactly one of
+        `membership_ids` (1 to 50 distinct ids) or `all_inactive: true` (every switched-off member of the company,
+        oldest first, 50 a call); both, neither, more than 50 ids, an id twice or one that is not a UUID is 400
+        `invalid_body`. `reason` is optional (checked like a departure's when given; too long is 422).
+
+        Each member is decided like a reactivation (`POST /users/{userId}/reactivate`), before an attempt is spent or
+        a password hashed, and again inside the one transaction that holds the company's authority lock: from inside
+        the company the caller is of the Administrator tier (`admin_tier_required`) holding `identity.users.update` as
+        well as `identity.users.reactivate`, never in an impersonation session (`impersonation_not_allowed`); LeadKart
+        staff act under `X-Tenant-Id` with `platform.users.manage`. A named member the caller may not activate is
+        not an error: it is listed in `skipped` with its `code`: `not_inactive` (already active), `left` (reactivate
+        them instead), `not_found`, `insufficient_rank` (the caller does not outrank them, or their sign-in is LeadKart
+        staff's: an owner, a super-admin member), `forbidden` (the caller themself, or any other refusal) or `changed`
+        (the member changed between the check and the transaction; nothing was written for them, call again). With
+        `all_inactive` the members the caller may not activate are counted in `not_allowed` instead, never in
+        `remaining`, so a client looping until `remaining` is 0 always ends.
+
+        The credential (ADR 0078, 0079): a person active in no other company gets a fresh random temporary password,
+        whatever they held before (their own password, an expired temporary one, or none): it is answered ONCE in
+        `temporary_password` (`Cache-Control: no-store`, never stored in clear, logged or replayed; `X-Command-Id` is
+        ignored on this route), must be changed at the next sign-in, expires after `identity.temporary_password_ttl`
+        (24 hours by default), and the person's refresh sessions end. A person active in another company keeps their
+        login: `person_existed: true`, no `temporary_password`, nothing of their credential or sessions changes. Each
+        activated member carries `name` and `email`, so the answer alone names everyone it activated.
+
+        All or nothing: any failure other than a skip rolls the whole call back and answers no password. Limited per
+        ACTING person (`rate_limit.user_activation`, one attempt a call however many members it activates; 1 a minute,
+        burst 20, by default): `429` with `Retry-After`. Hashing waits on the Argon2 gate: `503 service_busy`.
+      x-required-permissions: [identity.users.reactivate]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivateUsersRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: "What the call did; each temporary password shown once (`Cache-Control: no-store`)"
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivateUsersResponse' }
+        '400': { description: "`invalid_body` — the body names neither or both, more than 50 ids, an id twice, or an id that is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403':
+          description: |
+            `forbidden`, `admin_tier_required` or `impersonation_not_allowed`: the caller may not activate members
+            of this company at all (refusals about one member are `skipped` entries).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409': { description: "`person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+
   /api/v1/users/{userId}/roles:
     post:
       tags: [users]
@@ -10503,6 +10568,46 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 1, maxLength: 500, description: "Trimmed, then at most 500 characters (not bytes); longer is 422 `reason_too_long`" }
+
+    ActivateUsersRequest:
+      type: object
+      description: Exactly one of `membership_ids` or `all_inactive`.
+      properties:
+        membership_ids:
+          type: array
+          nullable: true
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        all_inactive: { type: boolean, default: false }
+        reason: { type: string, maxLength: 500, description: "Optional. Trimmed, then at most 500 characters (not bytes); longer is 422 `reason_too_long`" }
+
+    ActivateUsersResponse:
+      type: object
+      required: [activated, skipped, remaining, not_allowed]
+      properties:
+        activated: { type: array, items: { $ref: '#/components/schemas/ActivatedUserDto' } }
+        skipped: { type: array, items: { $ref: '#/components/schemas/SkippedUserDto' }, description: Named members not activated (never filled by `all_inactive`) }
+        remaining: { type: integer, minimum: 0, description: "Switched-off members the caller may activate that this call did not take (`all_inactive`; 0 for named ids)" }
+        not_allowed: { type: integer, minimum: 0, description: "Switched-off members the caller may not activate (`all_inactive`; 0 for named ids); never in `remaining`" }
+
+    ActivatedUserDto:
+      type: object
+      required: [membership_id, name, email, person_existed]
+      properties:
+        membership_id: { type: string, format: uuid }
+        name: { type: string, description: The person's first and last name }
+        email: { type: string, format: email }
+        temporary_password: { type: string, description: "Shown once; absent when `person_existed`. Must be changed at the next sign-in" }
+        person_existed: { type: boolean, description: The person is active in another company and keeps their login }
+
+    SkippedUserDto:
+      type: object
+      required: [membership_id, code]
+      properties:
+        membership_id: { type: string, format: uuid }
+        code: { type: string, enum: [not_inactive, left, not_found, insufficient_rank, forbidden, changed] }
 
     MarkUserLeftRequest:
       type: object

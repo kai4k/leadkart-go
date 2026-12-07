@@ -31,6 +31,9 @@ var scopeWritableRoutes = []string{
 	"POST /api/v1/roles/{roleId}/permissions/revoke",
 	"POST /api/v1/roles/{roleId}/reactivate",
 	"POST /api/v1/users",
+	// ADR 0079: the bulk form of POST .../reactivate for switched-off members; decided member by member
+	// by the reactivation policy (platform.users.manage under the scope), writable wherever it is.
+	"POST /api/v1/users/activations",
 	"POST /api/v1/users/{userId}/departures",
 	"POST /api/v1/users/{userId}/reactivate",
 	// ADR 0076 L8: the bulk form of PUT/DELETE .../manager above; identity administration, decided member

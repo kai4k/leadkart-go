@@ -189,6 +189,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("POST /api/v1/users/{userId}/handover-retries", usersDeactivate(handleRetryHandover(log, a)))
 		mux.Handle("POST /api/v1/users/{userId}/reactivate",
 			writable(usersReactivate(handleReactivateUser(log, a))))
+		// ADR 0079: switched-off members back in bulk, each person Active nowhere with a temporary
+		// password shown once; decided member by member like a reactivation.
+		mux.Handle("POST /api/v1/users/activations",
+			writable(usersReactivate(handleActivateUsers(log, a))))
 		mux.Handle("POST /api/v1/users/{userId}/roles",
 			writable(rolesAssign(handleAssignUserRole(log, a))))
 		mux.Handle("DELETE /api/v1/users/{userId}/roles/{roleId}",

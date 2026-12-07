@@ -338,6 +338,44 @@ type SwitchOffUserRequest struct {
 	Reason string `json:"reason"`
 }
 
+// ActivateUsersRequest — POST /api/v1/users/activations (ADR 0079): exactly one of
+// membership_ids (1 to 50 distinct ids) or all_inactive (every switched-off member, 50 a call).
+// Reason is optional.
+type ActivateUsersRequest struct {
+	MembershipIDs []string `json:"membership_ids"`
+	AllInactive   bool     `json:"all_inactive"`
+	Reason        string   `json:"reason,omitempty"`
+}
+
+// ActivateUsersResponse — the 200 of a bulk activation: each activated member once, named
+// (pre-flight F3), with the temporary password shown once (never stored in clear, never logged)
+// when their person is Active in no other company; the named members not activated and why;
+// how many the caller may still activate (remaining) and how many switched-off members they may
+// not (not_allowed, all_inactive only).
+type ActivateUsersResponse struct {
+	Activated  []ActivatedUserDto `json:"activated"`
+	Skipped    []SkippedUserDto   `json:"skipped"`
+	Remaining  int                `json:"remaining"`
+	NotAllowed int                `json:"not_allowed"`
+}
+
+// ActivatedUserDto is one activated member. temporary_password is absent when person_existed:
+// the person is Active in another company and keeps their login.
+type ActivatedUserDto struct {
+	MembershipID      string `json:"membership_id"`
+	Name              string `json:"name"`
+	Email             string `json:"email"`
+	TemporaryPassword string `json:"temporary_password,omitempty"`
+	PersonExisted     bool   `json:"person_existed"`
+}
+
+// SkippedUserDto is one named member not activated: code not_inactive, left, not_found,
+// insufficient_rank, forbidden or changed.
+type SkippedUserDto struct {
+	MembershipID string `json:"membership_id"`
+	Code         string `json:"code"`
+}
+
 // MarkUserLeftRequest — POST /api/v1/users/{userId}/departures (ADR 0079).
 // Reason MUST be non-empty per data-retention.md audit canon.
 type MarkUserLeftRequest struct {

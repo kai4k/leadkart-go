@@ -585,10 +585,10 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 }
 
 // tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
-// per-acting-person admin password-reset and email-change budgets (ADR 0078) the
-// handlers spend.
+// per-acting-person admin password-reset, email-change, add-member (ADR 0078) and bulk-activation
+// (ADR 0079) budgets the handlers spend.
 type tokenAttemptLimiters struct {
-	refresh, adminPasswordReset, emailChange, createUser *httpmw.KeyedLimiter
+	refresh, adminPasswordReset, emailChange, createUser, userActivation *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -604,6 +604,7 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		adminPasswordReset: httpmw.NewKeyedLimiter(perSecond(orDefault(rl.AdminPasswordReset, defaults.AdminPasswordReset))),
 		emailChange:        httpmw.NewKeyedLimiter(perSecond(orDefault(rl.EmailChange, defaults.EmailChange))),
 		createUser:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CreateUser, defaults.CreateUser))),
+		userActivation:     httpmw.NewKeyedLimiter(perSecond(orDefault(rl.UserActivation, defaults.UserActivation))),
 	}
 }
 
@@ -937,6 +938,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				// A reactivation issues a fresh temporary password, on the reset budget (ADR 0078, RR2-C1;
 				// the budget is required, re-review 3 N5).
 				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+				// ADR 0079: switched-off members back in bulk, one attempt a call on its own budget.
+				ActivateUsers: command.NewActivateUsersHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.userActivation, now).
 					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Rerouter, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),

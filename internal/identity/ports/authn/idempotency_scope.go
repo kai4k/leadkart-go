@@ -22,16 +22,19 @@ const passwordResetSuffix = "/password-resets"
 
 // userReactivation brackets a member's reactivation (/api/v1/users/{userId}/reactivate;
 // re-review 2 RR2-C1): its 201 carries a fresh temporary password, which must never be stored.
+// usersActivationsPath is the bulk activation (ADR 0079): its 200 carries the temporary password of
+// every person it activated who is Active in no other company.
 const (
-	usersRoutePrefix   = "/api/v1/users/"
-	reactivationSuffix = "/reactivate"
+	usersRoutePrefix     = "/api/v1/users/"
+	reactivationSuffix   = "/reactivate"
+	usersActivationsPath = "/api/v1/users/activations"
 )
 
 // answersATemporaryPassword reports whether path is a route whose 2xx carries a temporary
-// password: an admin's password reset or a member's reactivation.
+// password: an admin's password reset, a member's reactivation or a bulk activation.
 func answersATemporaryPassword(path string) bool {
 	p := strings.TrimSuffix(path, "/")
-	return strings.HasSuffix(p, passwordResetSuffix) ||
+	return strings.HasSuffix(p, passwordResetSuffix) || p == usersActivationsPath ||
 		(strings.HasPrefix(p, usersRoutePrefix) && strings.HasSuffix(p, reactivationSuffix))
 }
 
@@ -89,8 +92,8 @@ const (
 //     business in a table; these are credential exchanges, not commands to replay;
 //   - an admin's password reset (a path ending in /password-resets, ADR 0078): its
 //     201 carries the one-time temporary password, which must never be stored; a
-//     member's reactivation (/users/{userId}/reactivate, re-review 2 RR2-C1) for the same
-//     reason;
+//     member's reactivation (/users/{userId}/reactivate, re-review 2 RR2-C1) and a bulk
+//     activation (/users/activations, ADR 0079) for the same reason;
 //   - every anonymous request (no verifiable bearer token): there is no caller to
 //     scope to, and replaying one client's answer to another that sent the same
 //     key is exactly the cross-caller leak the scope exists to prevent.

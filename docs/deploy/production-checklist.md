@@ -89,6 +89,10 @@ their inbox, and the deciders of a request in theirs.
   email_has_active_membership` and `person_existed` name a used address (re-review 2 OOS-C);
   raise the burst for a company onboarding a large team at once. Pending the owner's
   confirmation (ADR 0069 item 64).
+- [ ] **The bulk-activation limit** (`LEADKART_RATE_LIMIT__USER_ACTIVATION__PER_MINUTE`, default
+  1, and `__BURST`, default 20) is per ACTING person on `POST /users/activations`; one call
+  activates up to 50 members (each a temporary password), so the burst is 1,000 people. Pending
+  the owner's confirmation (ADR 0079).
 - [ ] **`LEADKART_SUPERADMIN__EMAIL` follows the SuperAdmin's email.** `cmd/bootstrap`
   attaches an existing person only when that person already is the platform SuperAdmin; if
   the SuperAdmin's sign-in email was changed and the variable still names the old address

@@ -161,6 +161,20 @@ func TestIdempotencyCallerKeyer_PasswordResetsAreIneligible(t *testing.T) {
 	}
 }
 
+// A bulk activation answers each activated person's temporary password (ADR 0079): it never stores.
+func TestIdempotencyScope_ActivationsIneligible(t *testing.T) {
+	t.Parallel()
+	k := authn.IdempotencyCallerKeyer(tokenVerifier{"a1": scopeClaims(scopeTenantA, scopePerson1)})
+	for _, path := range []string{"/api/v1/users/activations", "/api/v1/users/activations/"} {
+		if got := scopeOf(t, k, "POST", path, "a1", "127.0.0.1:1", ""); got != idempotency.Ineligible {
+			t.Errorf("%s: scope %q, want Ineligible", path, got)
+		}
+	}
+	if got := scopeOf(t, k, "POST", "/api/v1/users/0190f1e2-0000-7000-8000-000000000001/switch-offs", "a1", "127.0.0.1:1", ""); got == idempotency.Ineligible {
+		t.Error("a switch-off answers no secret: it stays eligible")
+	}
+}
+
 // The scope is verified tenant + PERSON + MEMBERSHIP + ...: one person holding two
 // memberships (two tokens, same sub and tenant, different membership) must not
 // share a scope. Dropping the membership from the hash would merge them.
