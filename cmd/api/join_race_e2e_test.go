@@ -15,11 +15,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -48,6 +47,8 @@ func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 		name     string
 		existing bool
 	}{{"a new address", false}, {"a person active nowhere", true}} {
+		// arch-test:serial — the two races share the companies and their admins' attempt budgets; each
+		// runs its rounds to completion first.
 		t.Run(c.name, func(t *testing.T) {
 			for round := range joinRaceRounds {
 				addr := freshAddress("joiner")
@@ -72,7 +73,7 @@ func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 				if len(joined) == 0 {
 					t.Fatalf("round %d: neither join succeeded", round)
 				}
-				if n := f.personRows(t, addr); n != 1 {
+				if n := identitytest.CountPersonsWithEmail(t, f.Pool, addr); n != 1 {
 					t.Fatalf("round %d: %d person rows hold %s, want exactly one", round, n, addr)
 				}
 				setter := credentialSetter(t, f, round, c.existing, joined)
@@ -171,14 +172,4 @@ func (f e2eFixture) raceJoins(t *testing.T, addr string, tokens, passwords [2]st
 		}
 	}
 	return res
-}
-
-// personRows counts the person rows holding addr.
-func (f e2eFixture) personRows(t *testing.T, addr string) int {
-	t.Helper()
-	var n int
-	f.asPlatform(t, func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.persons WHERE lower(email) = lower($1)`, addr).Scan(&n)
-	})
-	return n
 }

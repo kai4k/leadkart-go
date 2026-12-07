@@ -11,6 +11,7 @@ package identitytest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -107,6 +108,34 @@ func CountFamilyTokens(t testing.TB, pool *pgxpool.Pool, tokenHash string) int {
 		WHERE family_id = (SELECT family_id FROM identity.refresh_tokens WHERE token_hash = $1)`
 	if err := pool.QueryRow(t.Context(), q, tokenHash).Scan(&n); err != nil {
 		t.Fatalf("identitytest.CountFamilyTokens: %v", err)
+	}
+	return n
+}
+
+// RestoreTemporaryPassword makes the person's current password a temporary one again (must
+// change, living until expiresAt), without touching the hash or the security stamp: a fixture
+// that cleared the flag to act as the person ([ClearMustChangePassword]) puts the temporary
+// credential back to assert what a departure does to it. Exactly one row must change.
+func RestoreTemporaryPassword(t testing.TB, pool *pgxpool.Pool, personID string, expiresAt time.Time) {
+	t.Helper()
+	const q = `UPDATE identity.persons SET must_change_password = true, temporary_password_expires_at = $2 WHERE id = $1`
+	tag, err := pool.Exec(t.Context(), q, personID, expiresAt)
+	if err != nil {
+		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %v", personID, err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %d rows changed, want 1", personID, tag.RowsAffected())
+	}
+}
+
+// CountPersonsWithEmail returns how many person rows hold this address (case-insensitive), for
+// races that must leave exactly one person behind an address.
+func CountPersonsWithEmail(t testing.TB, pool *pgxpool.Pool, email string) int {
+	t.Helper()
+	var n int
+	const q = `SELECT count(*) FROM identity.persons WHERE email = lower($1)`
+	if err := pool.QueryRow(t.Context(), q, email).Scan(&n); err != nil {
+		t.Fatalf("identitytest.CountPersonsWithEmail(%s): %v", email, err)
 	}
 	return n
 }

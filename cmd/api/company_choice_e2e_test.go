@@ -258,10 +258,7 @@ func TestE2E_SwitchOff_CancelsTheDepartingCompanysRequestOfAPersonActiveElsewher
 	req := f.askEmailChange(t, inA.AccessToken, freshAddress("moving"))
 	inB := f.chooseCompany(t, w, w.membershipB) // one device at a time: A's session ends here
 	// the person holds a temporary password again (a must-change credential with a lifetime)
-	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.persons SET must_change_password = true,
-		temporary_password_expires_at = now() + interval '1 day' WHERE id = $1`, w.person.personID); err != nil {
-		t.Fatal(err)
-	}
+	identitytest.RestoreTemporaryPassword(t, f.Pool, w.person.personID, time.Now().Add(24*time.Hour))
 
 	f.wantStatus(t, "switch off in A", f.switchOff(t, w.a.AccessToken, w.person.membershipID), http.StatusOK)
 
