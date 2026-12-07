@@ -88,6 +88,7 @@ var pageKinds = map[string]string{
 	"member_handover_approver":       TargetPermissionRequests,
 	"email_changed":                  TargetAccount,
 	"email_change_denied":            TargetAccount,
+	"members_imported":               TargetTeam,
 }
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the

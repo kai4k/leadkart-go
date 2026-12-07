@@ -519,6 +519,7 @@ func run(ctx context.Context, stdout *os.File) error {
 		notificationsEmailChangeSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.MembersImportedHandlers(notificationssubscribers.NewMembersImportedSubscriber(notificationsCreate, logger))...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)

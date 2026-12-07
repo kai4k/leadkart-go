@@ -34,6 +34,8 @@ const (
 	// SourceStaffEmailChangeRequested one LeadKart staff decide, told to staff.
 	SourceEmailChangeRequested      = "email_change_request"
 	SourceStaffEmailChangeRequested = "staff_email_change_request"
+	// SourceMembersImported is one chunk of an import, told to the existing managers it adds reports to.
+	SourceMembersImported = "members_imported"
 )
 
 // SourceTypes is every source type the subscribers write.
@@ -44,5 +46,6 @@ func SourceTypes() []string {
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
 		SourceEmailChanged, SourceEmailChangeDenied, SourceEmailChangeRequested, SourceStaffEmailChangeRequested,
+		SourceMembersImported,
 	}
 }

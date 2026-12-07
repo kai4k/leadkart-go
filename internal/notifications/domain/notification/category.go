@@ -93,6 +93,10 @@ const (
 	// an approved request), or their email-change request was denied (ADR 0078; no email
 	// is sent, the inbox is how the member learns it).
 	CategoryEmailChange Category = "email_change"
+
+	// CategoryMembersImported — people were imported to report to the recipient (an existing
+	// manager), one summary per chunk (identity.members_imported.v1).
+	CategoryMembersImported Category = "members_imported"
 )
 
 // String returns the wire form.
@@ -106,7 +110,7 @@ func (c Category) IsValid() bool {
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
-		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange:
+		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersImported:
 		return true
 	}
 	return false
