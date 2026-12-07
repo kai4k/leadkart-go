@@ -84,6 +84,8 @@ func replayableMethod(m string) bool {
 //   - Keyer says [Ineligible] (credential routes, anonymous callers) → header
 //     ignored, nothing stored, call next.
 //   - Header malformed (not a UUID) → 400 idempotency.invalid_command_id.
+//   - Body over [MaxBodyBytes] → nothing stored; the route answers it as without
+//     the header (its body read fails with *http.MaxBytesError).
 //   - Caller scope missing → 400 idempotency.invalid_command_id.
 //   - Cached match → replay stored response with X-Idempotent-Replay: true.
 //   - Cached mismatch (same key, different body hash) → 422
@@ -158,12 +160,18 @@ func Middleware(store Store, now func() time.Time, ttl time.Duration, keyer Call
 			// r.Body afterwards so downstream handlers can decode it.
 			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				// MaxBytesReader's sentinel produces a 413 on the
-				// underlying ResponseWriter as a side-effect of Read
-				// — but only if WriteHeader hasn't been called. We
-				// emit our own structured 413 either way so the
-				// shape matches the rest of the API.
+			var tooLarge *http.MaxBytesError
+			switch {
+			case errors.As(err, &tooLarge):
+				// Over the cap: not a command this middleware can hash, store
+				// or replay. The route answers it as it answers any oversized
+				// body sent without the header (its own 413 and code, e.g.
+				// import_chunk_too_large): the body it reads yields what was
+				// read, then the same *http.MaxBytesError. Nothing is stored.
+				r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), failingReader{err}))
+				next.ServeHTTP(w, r)
+				return
+			case err != nil:
 				writeJSONError(w, http.StatusRequestEntityTooLarge, errCodeInvalidCommandID,
 					"request body too large or unreadable")
 				return
@@ -291,3 +299,8 @@ func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 		Message: message,
 	})
 }
+
+// failingReader answers every Read with err: the tail of an oversized body handed on to the route.
+type failingReader struct{ err error }
+
+func (f failingReader) Read([]byte) (int, error) { return 0, f.err }

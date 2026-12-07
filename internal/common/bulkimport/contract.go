@@ -6,7 +6,8 @@
 // A chunk is all-or-nothing. A dry run always answers 200 with a verdict per row and writes
 // nothing. A commit answers 200 with the created ids when every row passes, otherwise 422
 // import_chunk_refused with the same per-row results and nothing written. The caller sends
-// X-Command-Id per chunk, so a chunk retried after a lost answer replays the stored 200.
+// X-Command-Id per chunk, so a chunk retried after a lost answer replays the stored 200; a commit
+// without one is refused ([ErrCommandIDRequired]).
 //
 // This package holds what every kind shares: the request and its bounds ([Decode]), the
 // per-row verdict builder ([Verdicts]), the 200 / 422 / 409 / 413 / 429 answers
@@ -81,7 +82,13 @@ const (
 	// ErrCodeConflict (409): the company changed under the commit (a unique violation);
 	// a fresh dry run says which rows.
 	ErrCodeConflict = "import_conflict"
+	// ErrCodeCommandIDRequired (400): a commit (dry_run false) sent without X-Command-Id. The
+	// field errors name the header: {"X-Command-Id": ["required"]}. Nothing was judged or written.
+	ErrCodeCommandIDRequired = "import_command_id_required"
 )
+
+// CommandIDField is the key of the field error [ErrCodeCommandIDRequired] carries: the header.
+const CommandIDField = "X-Command-Id"
 
 // Codes of a request field ([ErrCodeInvalidRequest]) and of a row field, shared by every kind;
 // a kind adds its own row codes (already_member, ...).

@@ -151,7 +151,7 @@ func (r *importIntegrationRig) importRows(ctx context.Context, dryRun bool, rows
 }
 
 func importChunk(ctx context.Context, h command.ImportMembersHandler, tenantID tenant.ID, actor authority.Actor, dryRun bool, rows []command.ImportMemberRow) (command.ImportMembersResult, error) {
-	return h.Handle(ctx, command.ImportMembersCommand{TenantID: tenantID, Actor: actor,
+	return h.Handle(ctx, command.ImportMembersCommand{TenantID: tenantID, Actor: actor, CommandID: uuid.New(),
 		Request: bulkimport.Request[command.ImportMemberRow]{ImportID: uuid.New(), FileName: "team.csv", LastChunk: true, DryRun: dryRun, Rows: rows},
 	})
 }

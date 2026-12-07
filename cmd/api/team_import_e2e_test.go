@@ -8,19 +8,30 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ThreeDotsLabs/watermill"
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
+	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
+	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 )
 
 // The team import (plan 2026-12-07 Task 4) through the real public chain (body limit, idempotency)
@@ -327,5 +338,98 @@ func TestE2E_UsersBulk_FullChunkFitsTheBudget(t *testing.T) {
 	}
 	if took >= bulkBudget {
 		t.Errorf("all-existing dry run took %v, want under %v", took, bulkBudget)
+	}
+}
+
+// A commit is a command (ruling on review I2): without X-Command-Id it is 400
+// import_command_id_required naming the header, and nothing is written; a dry run needs none.
+func TestE2E_UsersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
+	f, c, _ := newBulkWorld(t, nil, "bulknocmd")
+	importID := uuid.New()
+	rows := []command.ImportMemberRow{c.row(importedAddr("nc", 1))}
+
+	r := c.send(t, importID, false, "", rows...)
+	f.wantStatus(t, "commit without X-Command-Id", r, http.StatusBadRequest)
+	if e := decodeError(t, r.body); e.Error != bulkimport.ErrCodeCommandIDRequired || len(e.Errors["X-Command-Id"]) != 1 || e.Errors["X-Command-Id"][0] != "required" {
+		t.Fatalf("400 = %s, want import_command_id_required naming X-Command-Id", r.body)
+	}
+	if n := len(c.listed(t, "status=all&import_id="+importID.String()).Users); n != 0 {
+		t.Fatalf("a commit without a command id wrote %d members", n)
+	}
+	f.wantStatus(t, "dry run without X-Command-Id", c.send(t, importID, true, "", rows...), http.StatusOK)
+}
+
+// A body over the chain's 1 MiB limit answers the bulk contract's 413 import_chunk_too_large,
+// whether or not it carries X-Command-Id (the BFF always sends one): the idempotency middleware
+// leaves an oversized body to the route (review T4 minor 1).
+func TestE2E_UsersBulk_OversizedChunkIs413WithOrWithoutCommandID(t *testing.T) {
+	f, c, _ := newBulkWorld(t, nil, "bulkhuge")
+	row := c.row(importedAddr("huge", 1))
+	row.FirstName = strings.Repeat("a", 1<<20+1)
+	for _, cmdID := range []string{uuid.NewString(), ""} {
+		r := c.send(t, uuid.New(), false, cmdID, row)
+		f.wantStatus(t, "oversized chunk (command id "+cmdID+")", r, http.StatusRequestEntityTooLarge)
+		if e := decodeError(t, r.body); e.Error != bulkimport.ErrCodeTooLarge {
+			t.Fatalf("413 = %s, want %s", r.body, bulkimport.ErrCodeTooLarge)
+		}
+	}
+}
+
+// runImportLog starts the forwarder and a router hosting the import log's subscriber, bound as
+// cmd/worker binds it, and answers the log's repository for reading the lines.
+func runImportLog(t *testing.T, f e2eFixture) *importsadapters.ImportLogRepository {
+	t.Helper()
+	tx := pg.NewTransactor(f.Pool)
+	log := silentLogger()
+	repo := importsadapters.NewImportLogRepository(f.Pool, tx)
+	sub := importssubscribers.NewIdentityChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
+	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
+	t.Cleanup(func() { _ = stack.pubsub.Close() })
+	stack.runRouter(t, importssubscribers.Handlers(sub))
+	forwarder, err := messaging.NewOutboxForwarder(f.Pool, stack.pubsub, watermill.NewSlogLogger(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	go func() {
+		if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			t.Logf("forwarder: %v", err)
+		}
+	}()
+	t.Cleanup(func() { _ = forwarder.Close() })
+	return repo
+}
+
+// The import log through the whole path (command -> outbox -> forwarder -> router -> subscriber ->
+// log): a committed chunk retried under its X-Command-Id is replayed and counted once; a refused
+// chunk retried under its X-Command-Id is refused again, emits a second refusal naming the same
+// chunk, and its failed row is counted once. The forwarder publishes one message at a time, so
+// once the last chunk's line shows, both refusals were handled.
+func TestE2E_UsersBulk_ARetriedChunkCountsOnceInTheLog(t *testing.T) {
+	f, c, owner := newBulkWorld(t, nil, "bulklog")
+	log := runImportLog(t, f)
+	importID := uuid.New()
+	committed, refused := uuid.NewString(), uuid.NewString()
+	rows := []command.ImportMemberRow{c.row(importedAddr("lg", 1)), c.row(importedAddr("lg", 2))}
+	bad := []command.ImportMemberRow{c.row(importedAddr("lg", 3)), c.row("not-an-email@")}
+
+	f.wantStatus(t, "commit", c.send(t, importID, false, committed, rows...), http.StatusOK)
+	if r := c.send(t, importID, false, committed, rows...); r.status != http.StatusOK || r.header.Get("X-Idempotent-Replay") != "true" {
+		t.Fatalf("retried commit: %d replay=%q, want the 200 replayed", r.status, r.header.Get("X-Idempotent-Replay"))
+	}
+	for i := range 2 {
+		f.wantStatus(t, fmt.Sprintf("refused chunk, attempt %d", i+1), c.send(t, importID, false, refused, bad...), http.StatusUnprocessableEntity)
+	}
+	f.wantStatus(t, "last chunk", c.send(t, importID, false, uuid.NewString(), c.row(importedAddr("lg", 4))), http.StatusOK)
+
+	var line *importlog.Entry
+	waitFor(t, "the last chunk is on the line", func() bool {
+		e, err := log.GetByID(t.Context(), tenant.ID(owner.TenantID), importlog.ID(importID.String()))
+		line = e
+		return err == nil && e.Created() == 3
+	})
+	if line.Failed() != 1 || line.Status() != importlog.StatusDone {
+		t.Fatalf("line created %d failed %d status %s, want 3, 1 (the retried refusal once), done", line.Created(), line.Failed(), line.Status())
 	}
 }

@@ -1861,8 +1861,11 @@ paths:
         `import_chunk_refused` carrying the per-row `results`. A commit the company changed under (the same email added
         by hand between the dry run and the commit) is 409 `import_conflict`, nothing written; check the file again.
 
-        `X-Command-Id` makes a chunk retried after a lost answer replay the stored 200 (`X-Idempotent-Replay: true`),
-        nothing created twice. Every chunk, dry run or commit, spends one token of the COMPANY's bulk import budget
+        `X-Command-Id` is required on a commit: without it the answer is 400 `import_command_id_required`
+        (`errors: {"X-Command-Id": ["required"]}`), nothing judged or written; a dry run may omit it. It makes a chunk
+        retried after a lost answer replay the stored 200 (`X-Idempotent-Replay: true`), nothing created twice, and a
+        refused chunk retried under it count once in the import log. A body over 1 MiB is 413 `import_chunk_too_large`
+        with or without the header. Every chunk, dry run or commit, spends one token of the COMPANY's bulk import budget
         (`rate_limit.bulk_import`, every bulk route together; 30 a minute, burst 60, by default): 429
         `import_rate_limited` with `Retry-After`.
 
@@ -1879,7 +1882,14 @@ paths:
         the reason); the new members then record no creator, and the operator is named in the history.
       x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: |
+            The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
+            without it, 400 `import_command_id_required`. A dry run may omit it. Reuse the id only to retry the same
+            attempt; mint a new one for the next chunk.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -1896,10 +1906,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkImportAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`), `import_command_id_required` (a commit without `X-Command-Id`; `errors` names the header) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `identity.users.import`) or `admin_tier_required` (below the Administrator tier), `impersonation_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB (with or without `X-Command-Id`); send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422':
           description: "`import_chunk_refused`: a commit with at least one failing row; nothing was written. The body is an ErrorResponse that also carries the verdict of every row (`results`, see `ImportChunkRefusedProblem`; every 4xx names ErrorResponse by `$ref`, so the extra member is documented there)."
           content:

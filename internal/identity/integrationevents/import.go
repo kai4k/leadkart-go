@@ -9,9 +9,10 @@ import (
 )
 
 // MembersImportedV1 — one committed chunk of a team import (plan 2026-12-07): the members it
-// created (Inactive, in the chunk's row order) and, per EXISTING member of the company the chunk
-// placed reports under, how many (a manager created in the same chunk is not counted: nobody is
-// told about reports of a member who does not sign in yet). One event per chunk, never one per
+// created (Inactive, in the chunk's row order) and, per EXISTING ACTIVE member of the company the
+// chunk placed reports under, how many (a manager created in the same chunk, or Inactive — switched
+// off, or imported by an earlier chunk — is not counted: nobody is told about reports of a member
+// who does not sign in yet). One event per chunk, never one per
 // member. Wire alias: `identity.members_imported.v1`. Tenant-scoped.
 type MembersImportedV1 struct {
 	bulkimport.ChunkFacts
@@ -20,7 +21,7 @@ type MembersImportedV1 struct {
 	ManagerReports []ManagerReportCount `json:"manager_reports,omitzero"`
 }
 
-// ManagerReportCount is one existing manager of [MembersImportedV1] (a field, not an event) and
+// ManagerReportCount is one existing Active manager of [MembersImportedV1] (a field, not an event) and
 // how many of the chunk's members now report to them.
 type ManagerReportCount struct {
 	ManagerMembershipID uuid.UUID `json:"manager_membership_id"`

@@ -26,9 +26,9 @@ const membersImportedDeepLink = "/settings/users"
 // retried commit does not change (the idempotency middleware replays the stored answer and emits nothing).
 
 // MembersImportedSubscriber tells each existing manager how many people a Team import chunk put under
-// them: one summary per manager and chunk, never one per person. The event names existing managers
-// only (the handler refuses a Left or ineligible manager), never the imported people, who are Inactive
-// and cannot sign in. The author is the importing member; staff imports (ADR 0076) carry none, so the
+// them: one summary per manager and chunk, never one per person. The event names existing Active
+// managers only (identity refuses a Left or ineligible manager and does not count an Inactive one),
+// never the imported people, who are Inactive and cannot sign in. The author is the importing member; staff imports (ADR 0076) carry none, so the
 // operator is never shown to the company.
 type MembersImportedSubscriber struct {
 	create command.CreateNotificationHandler

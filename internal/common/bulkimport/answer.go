@@ -16,6 +16,12 @@ var ErrRefused = errors.New("bulk import: chunk refused")
 // passed): nothing was written; a fresh dry run names the rows.
 var ErrConflict = errors.New("bulk import: the company changed under the commit")
 
+// ErrCommandIDRequired is a commit sent without X-Command-Id. Only a command id lets a retried
+// commit replay its stored answer (rather than be judged again, every row then already there) and
+// lets a retried refusal name the same chunk ([RefusalChunkID]), so the import log counts it once.
+// A dry run needs none.
+var ErrCommandIDRequired = errors.New("bulk import: a commit requires X-Command-Id")
+
 // RefusedError is a commit with at least one failing row: nothing was written, and Results is
 // the verdict of every row of the chunk.
 type RefusedError struct {
@@ -64,7 +70,8 @@ func WriteResults(w http.ResponseWriter, results []RowResult) {
 // WriteError answers the bulk refusals and reports whether err was one of them: a
 // [*RefusedError] is 422 [ErrCodeChunkRefused] with the results, a [*RateLimitedError] 429
 // [ErrCodeRateLimited] with Retry-After in whole seconds rounded up (at least 1),
-// [ErrConflict] 409 [ErrCodeConflict], an [*http.MaxBytesError] 413 [ErrCodeTooLarge].
+// [ErrConflict] 409 [ErrCodeConflict], an [*http.MaxBytesError] 413 [ErrCodeTooLarge],
+// [ErrCommandIDRequired] 400 [ErrCodeCommandIDRequired] naming the header.
 // Anything else writes nothing and is the caller's to map.
 func WriteError(w http.ResponseWriter, err error) bool {
 	var (
@@ -83,6 +90,9 @@ func WriteError(w http.ResponseWriter, err error) bool {
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(limited.RetryAfter.Seconds())))))
 		httpanswer.WriteProblem(w, http.StatusTooManyRequests, ErrCodeRateLimited, "the company's import budget is spent; try again after Retry-After seconds")
+	case errors.Is(err, ErrCommandIDRequired):
+		httpanswer.WriteFieldProblem(w, http.StatusBadRequest, ErrCodeCommandIDRequired,
+			"a commit needs an X-Command-Id; send the same one when retrying the chunk", map[string][]string{CommandIDField: {CodeRequired}})
 	case errors.Is(err, ErrConflict):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeConflict, "the company changed while the chunk was imported; check the file again")
 	case errors.As(err, &tooLarge):

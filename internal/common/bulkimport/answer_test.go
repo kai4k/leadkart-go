@@ -102,3 +102,21 @@ func TestWriteError_OtherErrorsAreTheCallers(t *testing.T) {
 	require.Equal(t, 0, rec.Body.Len())
 	require.Empty(t, rec.Header())
 }
+
+// A commit without X-Command-Id cannot be replayed or counted once: 400 import_command_id_required,
+// the header named in the field errors.
+func TestWriteError_CommandIDRequiredIs400(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	require.True(t, bulkimport.WriteError(rec, fmt.Errorf("import: %w", bulkimport.ErrCommandIDRequired)))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	var p struct {
+		Error  string              `json:"error"`
+		Status int                 `json:"status"`
+		Errors map[string][]string `json:"errors"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+	require.Equal(t, "import_command_id_required", p.Error)
+	require.Equal(t, http.StatusBadRequest, p.Status)
+	require.Equal(t, map[string][]string{"X-Command-Id": {"required"}}, p.Errors)
+}

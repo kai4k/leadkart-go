@@ -3,6 +3,7 @@ package idempotency_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -278,24 +279,45 @@ func TestMiddleware_PerCallerScoping_DoesNotLeakAcrossCallers(t *testing.T) {
 	}
 }
 
-// TestMiddleware_OverSizedBody_Returns413 covers the OWASP API4 cap.
-func TestMiddleware_OverSizedBody_Returns413(t *testing.T) {
+// TestMiddleware_OverSizedBody_IsTheRoutesToAnswer covers the OWASP API4 cap: a body over
+// MaxBodyBytes is not a command the middleware can hash, store or replay, so the route answers it
+// exactly as it answers an oversized body sent without the header (its own 413 and code, e.g. the
+// bulk import's import_chunk_too_large): the body it reads fails with *http.MaxBytesError. Nothing
+// is stored, so the same command id with a body in bounds runs afresh.
+func TestMiddleware_OverSizedBody_IsTheRoutesToAnswer(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
-	d := &downstream{calls: calls, status: 200, body: `ok`}
+	route := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var v any
+		var tooLarge *http.MaxBytesError
+		if err := json.NewDecoder(r.Body).Decode(&v); errors.As(err, &tooLarge) {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			_, _ = io.WriteString(w, `{"error":"route_body_too_large"}`)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":"abc"}`)
+	})
 	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(route)
+	key := uuid.NewString()
 
-	// 2 MiB > MaxBodyBytes (1 MiB)
-	huge := strings.Repeat("a", 2<<20)
+	// 2 MiB > MaxBodyBytes (1 MiB), a JSON string the route starts to decode
+	huge := `"` + strings.Repeat("a", 2<<20) + `"`
 	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newPOST(t, huge, uuid.NewString()))
-
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Errorf("status = %d, want 413", rec.Code)
+	mw.ServeHTTP(rec, newPOST(t, huge, key))
+	if rec.Code != http.StatusRequestEntityTooLarge || rec.Body.String() != `{"error":"route_body_too_large"}` {
+		t.Fatalf("answer = %d %s, want the route's own 413", rec.Code, rec.Body.String())
 	}
-	if calls.Load() != 0 {
-		t.Errorf("downstream called %d times, want 0", calls.Load())
+	if calls.Load() != 1 {
+		t.Fatalf("route called %d times, want 1", calls.Load())
+	}
+
+	rec = httptest.NewRecorder()
+	mw.ServeHTTP(rec, newPOST(t, `{"small":true}`, key))
+	if rec.Code != http.StatusCreated || rec.Header().Get(idempotency.ReplayHeader) != "" || calls.Load() != 2 {
+		t.Fatalf("retry in bounds = %d (replay %q, calls %d), want a fresh 201", rec.Code, rec.Header().Get(idempotency.ReplayHeader), calls.Load())
 	}
 }
 

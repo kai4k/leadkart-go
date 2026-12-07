@@ -32,6 +32,8 @@ const otherTenant = tenant.ID("44444444-4444-4444-4444-444444444444")
 var (
 	importID = uuid.MustParse("0190c000-0000-7000-8000-000000000001")
 	chunkID  = uuid.MustParse("0190c000-0000-7000-8000-000000000002")
+	// runCommandID is the X-Command-Id of every chunk importWorld.run sends.
+	runCommandID = uuid.MustParse("0190c000-0000-7000-8000-000000000003")
 )
 
 // importPersons is the person store of the import tests: the fake repository, the acting members
@@ -142,7 +144,7 @@ func (w *importWorld) handler() command.ImportMembersHandler {
 func (w *importWorld) run(t *testing.T, actor authority.Actor, dryRun bool, rows ...command.ImportMemberRow) ([]bulkimport.RowResult, error) {
 	t.Helper()
 	res, err := w.handler().Handle(t.Context(), command.ImportMembersCommand{
-		TenantID: awTenant, Actor: actor,
+		TenantID: awTenant, Actor: actor, CommandID: runCommandID,
 		Request: bulkimport.Request[command.ImportMemberRow]{DryRun: dryRun, ImportID: importID, FileName: "team.xlsx", LastChunk: true, Rows: rows},
 	})
 	return res.Results, err
@@ -720,7 +722,8 @@ func TestImportMembers_CommitRefusedWritesNothing(t *testing.T) {
 	if !ok {
 		t.Fatalf("event type %T, want MemberImportRefusedV1", w.events[0].event)
 	}
-	if ev.Failed != 1 || ev.Created != 0 || ev.ImportID != importID || ev.ChunkID != chunkID || ev.Kind != bulkimport.KindUsers ||
+	refusalChunk := bulkimport.RefusalChunkID(uuid.MustParse(awTenant.String()), importID, runCommandID)
+	if ev.Failed != 1 || ev.Created != 0 || ev.ImportID != importID || ev.ChunkID != refusalChunk || ev.Kind != bulkimport.KindUsers ||
 		ev.TenantIDClaim.String() != awTenant.String() || ev.Topic() != "identity.member_import_refused.v1" {
 		t.Errorf("refusal = %+v", ev)
 	}
@@ -745,8 +748,8 @@ func TestImportMembers_UniqueViolationIsConflict(t *testing.T) {
 
 // The idempotency middleware replays only 2xx answers, so a refused commit retried under the same
 // X-Command-Id runs again and is refused again. Both refusals name one chunk, derived from the command
-// id (bulkimport.RefusalChunkID), so the import log counts the failed rows once; a refusal without a
-// command id keeps the handler's own chunk id. The conflict path does the same.
+// id (bulkimport.RefusalChunkID), so the import log counts the failed rows once. The conflict path
+// does the same.
 func TestImportMembers_ARetriedRefusalNamesTheSameChunk(t *testing.T) {
 	t.Parallel()
 	commandID := uuid.MustParse("0190c000-0000-7000-8000-0000000000c1")
@@ -776,9 +779,6 @@ func TestImportMembers_ARetriedRefusalNamesTheSameChunk(t *testing.T) {
 	if other := refuseOnce(t, w, uuid.MustParse("0190c000-0000-7000-8000-0000000000c2")); other.ChunkID == want {
 		t.Fatal("another command id named the same refusal chunk")
 	}
-	if none := refuseOnce(t, w, uuid.Nil); none.ChunkID != chunkID {
-		t.Fatalf("without a command id the refusal is chunk %s, want the handler's %s", none.ChunkID, chunkID)
-	}
 
 	c := newImportWorld(t)
 	c.memberships = conflictingMembers{c.members}
@@ -792,6 +792,31 @@ func TestImportMembers_ARetriedRefusalNamesTheSameChunk(t *testing.T) {
 	}
 	if ev := c.eventsOf("identity.member_import_refused.v1")[0].event.(integrationevents.MemberImportRefusedV1); ev.ChunkID != want {
 		t.Fatalf("conflict refusal chunk %s, want %s", ev.ChunkID, want)
+	}
+}
+
+// A commit is a command: without X-Command-Id a retry after a lost answer would be judged again
+// (every row already_member, the import logged as stopped) and a retried refusal would count twice.
+// It is refused before the budget or anything else is touched; a dry run needs no command id.
+func TestImportMembers_ACommitWithoutACommandIDIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newImportWorld(t)
+	send := func(dryRun bool) error {
+		_, err := w.handler().Handle(t.Context(), command.ImportMembersCommand{
+			TenantID: awTenant, Actor: w.adminActor(t),
+			Request: bulkimport.Request[command.ImportMemberRow]{DryRun: dryRun, ImportID: importID, FileName: "team.xlsx",
+				Rows: []command.ImportMemberRow{importRow("one@import.test", w.exec)}},
+		})
+		return err
+	}
+	if err := send(false); !errors.Is(err, bulkimport.ErrCommandIDRequired) {
+		t.Fatalf("commit err = %v, want ErrCommandIDRequired", err)
+	}
+	if w.reads != 0 || len(w.budget.keys) != 0 || w.lock.calls != 0 || w.uows != 0 || len(w.events) != 0 {
+		t.Errorf("reads %d, budget %v, locks %d, units of work %d, events %d: want none", w.reads, w.budget.keys, w.lock.calls, w.uows, len(w.events))
+	}
+	if err := send(true); err != nil {
+		t.Fatalf("dry run without a command id: %v", err)
 	}
 }
 
@@ -846,5 +871,45 @@ func TestImportMembers_ManagerReportsCountExistingManagersOnly(t *testing.T) {
 	}
 	if len(w.history.All()) != 3 {
 		t.Errorf("history rows = %d, want 3", len(w.history.All()))
+	}
+}
+
+// Only an Active manager is told (Task 6's summary): a switched-off manager, and a manager the
+// same import created Inactive in an earlier chunk, take their reports without a ManagerReports
+// entry; an Active manager in the same chunk still gets one.
+func TestImportMembers_ManagerReportsSkipInactiveManagers(t *testing.T) {
+	t.Parallel()
+	w := newImportWorld(t)
+	active := w.withEmail(t, w.member(t, w.manager), "active.manager@import.test")
+	off := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{w.manager.ID()}, Status: membership.StatusInactive})
+	w.withEmail(t, off, "off.manager@import.test")
+
+	// chunk 1 of the import creates the manager, Inactive
+	if _, err := w.run(t, w.adminActor(t), false, importRow("boss@import.test", w.manager)); err != nil {
+		t.Fatalf("chunk 1: %v", err)
+	}
+	imported := w.membersOfImport(t)
+	if len(imported) != 1 || imported[0].Status() != membership.StatusInactive {
+		t.Fatalf("chunk 1 members = %+v, want one Inactive", imported)
+	}
+	w.members.RecordEmail(imported[0].PersonID(), mustEmail(t, "boss@import.test"))
+
+	// chunk 2 puts a report under each manager
+	results, err := w.run(t, w.adminActor(t), false,
+		reportingTo(importRow("r1@import.test", w.exec), "active.manager@import.test"),
+		reportingTo(importRow("r2@import.test", w.exec), "off.manager@import.test"),
+		reportingTo(importRow("r3@import.test", w.exec), "boss@import.test"))
+	if err != nil {
+		t.Fatalf("chunk 2: %v", err)
+	}
+	requireAllOK(t, results, 3)
+	events := w.eventsOf("identity.members_imported.v1")
+	ev := events[len(events)-1].event.(integrationevents.MembersImportedV1)
+	want := []integrationevents.ManagerReportCount{{ManagerMembershipID: uuid.MustParse(active.ID().String()), Count: 1}}
+	if !slices.Equal(ev.ManagerReports, want) {
+		t.Errorf("manager reports = %+v, want only the Active manager %+v", ev.ManagerReports, want)
+	}
+	if len(w.history.All()) != 3 {
+		t.Errorf("history rows = %d, want 3: every report still takes its manager", len(w.history.All()))
 	}
 }

@@ -47,8 +47,9 @@ type ImportMembersCommand struct {
 	TenantID tenant.ID
 	Actor    authority.Actor
 	Request  bulkimport.Request[ImportMemberRow]
-	// CommandID is the request's X-Command-Id (zero when it named none). A refused commit names the
-	// chunk bulkimport.RefusalChunkID derives from it, so a retried refusal counts once in the log.
+	// CommandID is the request's X-Command-Id (zero when it named none). A commit requires one
+	// (bulkimport.ErrCommandIDRequired); a refused commit names the chunk bulkimport.RefusalChunkID
+	// derives from it, so a retried refusal counts once in the log.
 	CommandID uuid.UUID
 }
 
@@ -140,13 +141,17 @@ func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, membe
 }
 
 // Handle judges the chunk and, on a commit whose every row passes, writes it. The token's actor
-// is asked first and the company's budget spent before anything is read. A dry run answers the
-// results. A commit answers the results with the new membership ids, or a
-// *bulkimport.RefusedError (some row failed), bulkimport.ErrConflict (the company changed under
-// the commit), *bulkimport.RateLimitedError, or an authority error; nothing is written then.
+// is asked first, then a commit's command id, and the company's budget is spent before anything is
+// read. A dry run answers the results. A commit answers the results with the new membership ids,
+// or bulkimport.ErrCommandIDRequired, a *bulkimport.RefusedError (some row failed),
+// bulkimport.ErrConflict (the company changed under the commit), *bulkimport.RateLimitedError, or
+// an authority error; nothing is written then.
 func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersCommand) (ImportMembersResult, error) {
 	if err := cmd.Actor.MayImportMembers(cmd.TenantID); err != nil {
 		return ImportMembersResult{}, err
+	}
+	if !cmd.Request.DryRun && cmd.CommandID == uuid.Nil {
+		return ImportMembersResult{}, fmt.Errorf("import members: %w", bulkimport.ErrCommandIDRequired)
 	}
 	if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
 		return ImportMembersResult{}, err
@@ -175,14 +180,14 @@ func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersComma
 	})
 	switch {
 	case errors.Is(err, person.ErrEmailTaken), errors.Is(err, membership.ErrAlreadyMember):
-		if err := h.refuse(ctx, cmd, chunk, len(plans), now); err != nil {
+		if err := h.refuse(ctx, cmd, len(plans), now); err != nil {
 			return ImportMembersResult{}, err
 		}
 		return ImportMembersResult{}, fmt.Errorf("import members: %w", bulkimport.ErrConflict)
 	case err != nil:
 		return ImportMembersResult{}, err
 	case !cmd.Request.DryRun && !v.OK():
-		if err := h.refuse(ctx, cmd, chunk, v.FailedCount(), now); err != nil {
+		if err := h.refuse(ctx, cmd, v.FailedCount(), now); err != nil {
 			return ImportMembersResult{}, err
 		}
 		return ImportMembersResult{}, &bulkimport.RefusedError{Results: v.Results()}
@@ -195,16 +200,14 @@ func (h ImportMembersHandler) facts() authorityFacts {
 }
 
 // refuse records a refused commit in a unit of work of its own (the chunk's was rolled back or
-// wrote nothing). Under a command id the refusal names the chunk derived from it: a retry of the
+// wrote nothing). The refusal names the chunk derived from the commit's command id: a retry of the
 // same command is refused again and must not count twice in the import log.
-func (h ImportMembersHandler) refuse(ctx context.Context, cmd ImportMembersCommand, chunk uuid.UUID, failed int, now time.Time) error {
-	facts, tid, err := chunkFacts(cmd, chunk, now)
+func (h ImportMembersHandler) refuse(ctx context.Context, cmd ImportMembersCommand, failed int, now time.Time) error {
+	facts, tid, err := chunkFacts(cmd, uuid.Nil, now)
 	if err != nil {
 		return err
 	}
-	if cmd.CommandID != uuid.Nil {
-		facts.ChunkID = bulkimport.RefusalChunkID(tid, cmd.Request.ImportID, cmd.CommandID)
-	}
+	facts.ChunkID = bulkimport.RefusalChunkID(tid, cmd.Request.ImportID, cmd.CommandID)
 	facts.Failed = failed
 	ev := integrationevents.MemberImportRefusedV1{ChunkFacts: facts, TenantIDClaim: tid}
 	if err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error { return h.events.EnqueueInTx(ctx, ev) }); err != nil {
@@ -434,7 +437,8 @@ type placedRow struct {
 	m         *membership.Membership
 	member    authority.Member
 	depth     int
-	// managedBy is the manager when it is an existing member of the company (zero otherwise).
+	// managedBy is the manager when it is an existing Active member of the company, told of the
+	// report (ManagerReports); zero otherwise.
 	managedBy membership.ID
 }
 
@@ -458,6 +462,10 @@ type importDecision struct {
 type existingManager struct {
 	member authority.Member
 	depth  int
+	// active: the manager is Active, so they are told of their new reports (ManagerReports). An
+	// Inactive manager (switched off, or imported Inactive by an earlier chunk of this import)
+	// takes reports but cannot open the notice yet.
+	active bool
 	err    string // the row code every report of this manager gets; empty when eligible
 }
 
@@ -565,9 +573,10 @@ func roleIDsOf(roles []*role.Role) []role.ID {
 // rowManager is the manager decided for a row: none (zero id), a row of this chunk, or an
 // existing member.
 type rowManager struct {
-	id       membership.ID
-	depth    int // members above the row
-	existing bool
+	id    membership.ID
+	depth int // members above the row
+	// notify: an existing Active member, counted in ManagerReports
+	notify bool
 }
 
 // manager decides row i's manager and fails the row when it is not eligible.
@@ -597,7 +606,7 @@ func (d *importDecision) manager(i, managerRow int, cyclic bool, sub authority.M
 			d.v.Fail(i, importFieldManagerEmail, em.err)
 			return rowManager{}, nil
 		}
-		mgr, out = em.member, rowManager{id: em.member.ID(), depth: em.depth + 1, existing: true}
+		mgr, out = em.member, rowManager{id: em.member.ID(), depth: em.depth + 1, notify: em.active}
 	case d.cmd.Request.DryRun && p.row.ManagerInImport:
 		return rowManager{}, nil
 	default:
@@ -650,7 +659,7 @@ func (d *importDecision) projectManager(m *membership.Membership, p *person.Pers
 	case depth >= hierarchy.MaxReportingDepth: // as depthAbove: no room for a report under them
 		return existingManager{err: ImportCodeManagerNotEligible}, nil
 	}
-	return existingManager{member: member, depth: depth}, nil
+	return existingManager{member: member, depth: depth, active: m.Status() == membership.StatusActive}, nil
 }
 
 // place builds what a passing row writes: the membership with its roles and manager, and the
@@ -667,7 +676,7 @@ func (d *importDecision) place(i int, in membership.ImportedMember, roles []*rol
 		return fmt.Errorf("import members: row %d: %w", i, err)
 	}
 	row := &placedRow{person: existing, m: m, member: member, depth: mgr.depth}
-	if mgr.existing {
+	if mgr.notify {
 		row.managedBy = mgr.id
 	}
 	if existing == nil {

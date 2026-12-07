@@ -20,7 +20,9 @@ import (
 // team import into the caller's company (or the operator's scope company). The body is the shared
 // bulk-import request; a dry run answers 200 with every row's verdict and writes nothing, a commit
 // answers 200 with the verdicts (and the new membership ids) or 422 import_chunk_refused with the
-// verdicts and nothing written. The new members' creator is derived from the actor by the command.
+// verdicts and nothing written. A commit must carry X-Command-Id (400 import_command_id_required:
+// the command refuses it before anything is read). The new members' creator is derived from the
+// actor by the command.
 func handleImportUsers(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
@@ -46,8 +48,9 @@ func handleImportUsers(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-// commandIDOf is the request's X-Command-Id, or zero when it names none. The idempotency middleware
-// has already refused a malformed one (400), so a value that does not parse is simply absent here.
+// commandIDOf is the request's X-Command-Id, or zero when it names none (refused on a commit by
+// the command). The idempotency middleware has already refused a malformed one (400), so a value
+// that does not parse is simply absent here.
 func commandIDOf(r *http.Request) uuid.UUID {
 	id, err := uuid.Parse(r.Header.Get(idempotency.CommandIDHeader))
 	if err != nil {
@@ -56,8 +59,8 @@ func commandIDOf(r *http.Request) uuid.UUID {
 	return id
 }
 
-// writeImportError answers the bulk refusals (422, 429, 409, 413) and otherwise the authority and
-// text refusals every member write shares, else 500.
+// writeImportError answers the bulk refusals (422, 429, 409, 413, and 400 for a commit without a
+// command id) and otherwise the authority and text refusals every member write shares, else 500.
 func writeImportError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	if bulkimport.WriteError(w, err) || writeAuthorityError(w, err) {
 		return
