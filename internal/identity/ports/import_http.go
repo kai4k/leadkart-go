@@ -4,8 +4,11 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -30,9 +33,10 @@ func handleImportUsers(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		res, err := a.Commands.ImportMembers.Handle(r.Context(), command.ImportMembersCommand{
-			TenantID: tenant.ID(tid),
-			Actor:    authn.AuthorityFrom(r.Context()),
-			Request:  req,
+			TenantID:  tenant.ID(tid),
+			Actor:     authn.AuthorityFrom(r.Context()),
+			Request:   req,
+			CommandID: commandIDOf(r),
 		})
 		if err != nil {
 			writeImportError(w, log, r, err)
@@ -40,6 +44,16 @@ func handleImportUsers(log *slog.Logger, a app.Application) http.Handler {
 		}
 		bulkimport.WriteResults(w, res.Results)
 	})
+}
+
+// commandIDOf is the request's X-Command-Id, or zero when it names none. The idempotency middleware
+// has already refused a malformed one (400), so a value that does not parse is simply absent here.
+func commandIDOf(r *http.Request) uuid.UUID {
+	id, err := uuid.Parse(r.Header.Get(idempotency.CommandIDHeader))
+	if err != nil {
+		return uuid.Nil
+	}
+	return id
 }
 
 // writeImportError answers the bulk refusals (422, 429, 409, 413) and otherwise the authority and

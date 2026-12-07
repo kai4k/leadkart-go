@@ -31,3 +31,20 @@ type ChunkFacts struct {
 	// At is when the chunk committed or was refused, UTC.
 	At time.Time `json:"occurred_at_utc"`
 }
+
+// refusalNamespace is the UUIDv5 namespace of refusal chunk ids (fixed; never change it: a change
+// would make a retry after a deploy a new chunk to the import log).
+var refusalNamespace = uuid.MustParse("6b3f6a52-58c4-4f38-9d0c-6e2f1d3c8a71")
+
+// RefusalChunkID is the chunk id a REFUSED commit carries when the request named an X-Command-Id:
+// derived from the company, the import and the command, so a refused chunk retried under the same
+// command id (the idempotency middleware replays only 2xx answers, so the retry runs and is refused
+// again) is the same chunk to the import log and counts once. A committed chunk keeps a fresh id:
+// its retry is answered from the stored 2xx and emits nothing.
+func RefusalChunkID(tenantID, importID, commandID uuid.UUID) uuid.UUID {
+	name := make([]byte, 0, 3*len(uuid.UUID{}))
+	name = append(name, tenantID[:]...)
+	name = append(name, importID[:]...)
+	name = append(name, commandID[:]...)
+	return uuid.NewSHA1(refusalNamespace, name)
+}

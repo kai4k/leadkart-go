@@ -743,6 +743,58 @@ func TestImportMembers_UniqueViolationIsConflict(t *testing.T) {
 	}
 }
 
+// The idempotency middleware replays only 2xx answers, so a refused commit retried under the same
+// X-Command-Id runs again and is refused again. Both refusals name one chunk, derived from the command
+// id (bulkimport.RefusalChunkID), so the import log counts the failed rows once; a refusal without a
+// command id keeps the handler's own chunk id. The conflict path does the same.
+func TestImportMembers_ARetriedRefusalNamesTheSameChunk(t *testing.T) {
+	t.Parallel()
+	commandID := uuid.MustParse("0190c000-0000-7000-8000-0000000000c1")
+	want := bulkimport.RefusalChunkID(uuid.MustParse(awTenant.String()), importID, commandID)
+	refuseOnce := func(t *testing.T, w *importWorld, cmdID uuid.UUID) integrationevents.MemberImportRefusedV1 {
+		t.Helper()
+		before := len(w.eventsOf("identity.member_import_refused.v1"))
+		_, err := w.handler().Handle(t.Context(), command.ImportMembersCommand{
+			TenantID: awTenant, Actor: w.adminActor(t), CommandID: cmdID,
+			Request: bulkimport.Request[command.ImportMemberRow]{ImportID: importID, FileName: "team.xlsx",
+				Rows: []command.ImportMemberRow{importRow("one@import.test", w.exec), importRow("two@", w.exec)}},
+		})
+		if err == nil {
+			t.Fatal("the chunk was not refused")
+		}
+		refusals := w.eventsOf("identity.member_import_refused.v1")
+		if len(refusals) != before+1 {
+			t.Fatalf("refusals = %d, want %d", len(refusals), before+1)
+		}
+		return refusals[len(refusals)-1].event.(integrationevents.MemberImportRefusedV1)
+	}
+	w := newImportWorld(t)
+	first, retried := refuseOnce(t, w, commandID), refuseOnce(t, w, commandID)
+	if first.ChunkID != want || retried.ChunkID != want || first.Failed != 1 || retried.Failed != 1 {
+		t.Fatalf("refusal chunks %s / %s (failed %d / %d), want both %s", first.ChunkID, retried.ChunkID, first.Failed, retried.Failed, want)
+	}
+	if other := refuseOnce(t, w, uuid.MustParse("0190c000-0000-7000-8000-0000000000c2")); other.ChunkID == want {
+		t.Fatal("another command id named the same refusal chunk")
+	}
+	if none := refuseOnce(t, w, uuid.Nil); none.ChunkID != chunkID {
+		t.Fatalf("without a command id the refusal is chunk %s, want the handler's %s", none.ChunkID, chunkID)
+	}
+
+	c := newImportWorld(t)
+	c.memberships = conflictingMembers{c.members}
+	_, err := c.handler().Handle(t.Context(), command.ImportMembersCommand{
+		TenantID: awTenant, Actor: c.adminActor(t), CommandID: commandID,
+		Request: bulkimport.Request[command.ImportMemberRow]{ImportID: importID, FileName: "team.xlsx",
+			Rows: []command.ImportMemberRow{importRow("one@import.test", c.exec)}},
+	})
+	if !errors.Is(err, bulkimport.ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	if ev := c.eventsOf("identity.member_import_refused.v1")[0].event.(integrationevents.MemberImportRefusedV1); ev.ChunkID != want {
+		t.Fatalf("conflict refusal chunk %s, want %s", ev.ChunkID, want)
+	}
+}
+
 func TestImportMembers_AuthorityBeforeAnyRead(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)

@@ -232,6 +232,8 @@ tags:
     description: Company commerce settings - the versioned policy, its history and the company own GST rate list (ADR 0070)
   - name: home
     description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
+  - name: imports
+    description: The import log - one line per bulk import of a company (who, which file, how many created and failed, running, done or stopped), fed by each kind's chunk events (ADR 0080)
 
 security:
   - BearerAuth: []
@@ -9490,6 +9492,76 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  # ===== IMPORTS (ADR 0080) ==============================================
+  /api/v1/imports:
+    get:
+      tags: [imports]
+      summary: List the company's past imports of one kind
+      description: |
+        The import log (bulk import plan 2026-12-07, ADR 0080): one line per import of the company, newest first,
+        keyset-paginated (`cursor`, `page_size`) on the start time. A line is written only by the chunk events of the
+        module that owns the kind: a committed chunk adds the records it created (`created_count`), a refused chunk adds
+        the rows that failed (`failed_count`) and stops the import, the last committed chunk finishes it; a commit after
+        a refusal ("Re-check and continue") runs it again. Each chunk counts once, a refused chunk retried under the
+        same `X-Command-Id` included. A `running` import no chunk has reached for 30 minutes reads `stopped` (the tab
+        that drove it is gone). Lines are never deleted.
+
+        `kind` is required (400 `invalid_filter` without it or for a value outside `ImportKind`); a kind whose import is
+        not built yet is 400 `import_kind_unavailable`; reading a kind needs that kind's import permission (today
+        `users`: `identity.users.import`), else 403 `forbidden`. The route admits a caller holding the import permission
+        of any kind. LeadKart staff read a company's log inside its operator scope (`X-Tenant-Id`) through the platform
+        equivalents (`platform.users.create`, `platform.users.manage`).
+
+        An import LeadKart staff ran reads `by_support: true` with no `actor_membership_id`; `operator_person_id` (the
+        staff person) is answered to a platform operator only, never to the company (ADR 0076).
+      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/ImportKind' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: One page of the company's imports of the kind, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListImportsResponse' }
+        '400': { description: "`invalid_filter` (`kind` missing or not an import kind), `import_kind_unavailable` (that kind's import is not built yet), `invalid_cursor`, `invalid_page_size` (not a positive integer)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden`: the caller may not read imports of that kind", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/imports/{importId}:
+    get:
+      tags: [imports]
+      summary: Read one import of the company
+      description: |
+        One line of the import log (see `GET /imports`). Another company's import, and an import of a kind the caller
+        may not read, are both 404 `import_not_found`: neither is the caller's to see.
+      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      parameters:
+        - name: importId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The import
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportLogEntry' }
+        '400': { description: "`invalid_import_id`: `importId` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -10183,6 +10255,40 @@ components:
         actor_membership_id: { type: string, format: uuid }
         changed_by_support: { type: boolean, description: 'True when LeadKart support made the change in an impersonation session. The operator person id is not shown to tenant readers.' }
         changed_at: { type: string, format: date-time }
+
+    ImportKind:
+      type: string
+      enum: [suppliers, products, users, leads, customer_accounts]
+      description: What an import creates (the closed list of bulk import kinds).
+
+    ImportStatus:
+      type: string
+      enum: [running, done, stopped]
+      description: "`running` until the last chunk commits (`done`); `stopped` after a refused chunk, or when no chunk reached a running import for 30 minutes."
+
+    ImportLogEntry:
+      type: object
+      required: [id, kind, file_name, by_support, started_at, updated_at, created_count, failed_count, status]
+      properties:
+        id: { type: string, format: uuid, description: "The import id the browser minted (the `import_id` of every chunk; `GET /users?import_id=` lists what it created)." }
+        kind: { $ref: '#/components/schemas/ImportKind' }
+        file_name: { type: string, minLength: 1, maxLength: 255 }
+        actor_membership_id: { type: string, format: uuid, description: "The member of the company who ran it; absent when LeadKart staff did." }
+        by_support: { type: boolean, description: "True when LeadKart staff ran it inside the operator scope." }
+        operator_person_id: { type: string, format: uuid, description: "The LeadKart staff person who ran it; answered to a platform operator only, never to the company (ADR 0076)." }
+        started_at: { type: string, format: date-time, description: "The earliest chunk recorded." }
+        updated_at: { type: string, format: date-time, description: "The newest chunk recorded." }
+        created_count: { type: integer, minimum: 0, description: "Records the committed chunks created." }
+        failed_count: { type: integer, minimum: 0, description: "Rows the refused chunks failed (each refused chunk once)." }
+        status: { $ref: '#/components/schemas/ImportStatus' }
+
+    ListImportsResponse:
+      type: object
+      required: [imports, has_more]
+      properties:
+        imports: { type: array, items: { $ref: '#/components/schemas/ImportLogEntry' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
 
     ListCompanySettingsHistoryResponse:
       type: object

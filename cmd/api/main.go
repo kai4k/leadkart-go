@@ -130,6 +130,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
+	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
+	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 
@@ -441,7 +443,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
 			withHome(buildHomeApp(pool, time.Now)),
-			withPurchase(buildPurchaseApp(pool, time.Now)))),
+			withPurchase(buildPurchaseApp(pool, time.Now)),
+			withImports(buildImportsApp(pool, time.Now)))),
 		"leadkart-api",
 	)
 	srv := &http.Server{
@@ -676,6 +679,9 @@ func newServer(
 	if cfg.purchase != nil {
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator)
 	}
+	if cfg.imports != nil {
+		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)
+	}
 	if cfg.home != nil {
 		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, ordersports.TargetReach, verifier, validator)
 	}
@@ -698,6 +704,7 @@ type serverConfig struct {
 	scopeAccess authn.ScopeAccessRecorder
 	home        *homeWiring
 	purchase    *purchaseapp.Application
+	imports     *importsapp.Application
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -713,6 +720,12 @@ func withHome(h homeWiring) serverOption {
 // it stay as they are.
 func withPurchase(a purchaseapp.Application) serverOption {
 	return func(c *serverConfig) { c.purchase = &a }
+}
+
+// withImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
+// test servers that build the tree without it stay as they are.
+func withImports(a importsapp.Application) serverOption {
+	return func(c *serverConfig) { c.imports = &a }
 }
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).

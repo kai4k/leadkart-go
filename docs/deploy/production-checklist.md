@@ -218,8 +218,9 @@ would not be granted to `leadkart_app`.
 *Repair it* (the role was created late, or two owners migrated). As the owner role that
 ran the migrations, apply the Up block of the grants migration by hand, of each later
 module grants migration (a module added after it carries its own, today
-`20261123000004_companysettings_grants` and `20261130060002_purchase_grants`, which also
-keeps the packing-material ledger append-only) **and of each later migration that takes a
+`20261123000004_companysettings_grants`, `20261130060002_purchase_grants`, which also
+keeps the packing-material ledger append-only, and `20261207020003_imports_grants`, which also
+keeps the import log undeleted and its chunk ledger append-only) **and of each later migration that takes a
 privilege away again** (`20261125000003_audit_log_is_kept_forever`: no DELETE on the
 audit trail; `20261125000004_dead_letter_replay`: no UPDATE or DELETE on the dead letters
 and their replays; `20261126100013_history_tables_append_only`: no UPDATE or DELETE on the
@@ -233,7 +234,7 @@ is append-only`). Each block is idempotent:
 
 ```bash
 for f in migrations/20260606000001_application_role_grants.sql migrations/20261123000004_companysettings_grants.sql \
-         migrations/20261130060002_purchase_grants.sql \
+         migrations/20261130060002_purchase_grants.sql migrations/20261207020003_imports_grants.sql \
          migrations/20261125000003_audit_log_is_kept_forever.sql migrations/20261125000004_dead_letter_replay.sql \
          migrations/20261126100013_history_tables_append_only.sql \
          migrations/20261130070002_backlog_history_tables_append_only.sql \

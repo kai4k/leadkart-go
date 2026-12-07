@@ -77,6 +77,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
+	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
+	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
+	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryjobs "github.com/leadkart/leadkart-go/internal/inventory/app/jobs"
@@ -424,6 +427,11 @@ func run(ctx context.Context, stdout *os.File) error {
 	// receipt and bill tolerances; ADR 0070 D6, addendum G4): stored only when the version is newer.
 	purchasePolicyChangedSub := purchasesubscribers.NewPolicyChangedSubscriber(
 		purchasecommand.NewApplyPolicyHandler(tx, purchaseadapters.NewPolicyReplicaRepository(pool, tx)), logger)
+	// identity.members_imported.v1 / identity.member_import_refused.v1 -> the import log (ADR 0080): one
+	// line per import, each chunk counted once (the chunk ledger). Later kinds add their pair here.
+	importLog := importsadapters.NewImportLogRepository(pool, tx)
+	importsIdentityChunksSub := importssubscribers.NewIdentityChunksSubscriber(
+		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
 
 	// Notifications module (BRD §6.9 — subscriber-decides fan-out). Cross-module
 	// consumers map source events → recipient notifications:
@@ -506,6 +514,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, purchasesubscribers.Handlers(purchasePolicyChangedSub)...)
+	cqrsHandlers = append(cqrsHandlers, importssubscribers.Handlers(importsIdentityChunksSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
 		notificationsEmailChangeSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)

@@ -594,6 +594,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"purchase.bill_receipts":      {"SELECT", "INSERT"},
 		// an email-change request is decided and cancelled, never deleted (ADR 0078)
 		"identity.email_change_requests": {"SELECT", "INSERT", "UPDATE"},
+		// the import log is updated, never deleted; its chunk ledger is append-only (ADR 0080)
+		"imports.import_log":    {"SELECT", "INSERT", "UPDATE"},
+		"imports.import_chunks": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
@@ -973,7 +976,7 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	// The base grants hand the role DELETE on the append-only tables again, so the later migrations
 	// that take privileges away are part of the repair too (the checklist lists the same files).
 	for _, name := range []string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
-		"20261130060002_purchase_grants.sql",
+		"20261130060002_purchase_grants.sql", "20261207020003_imports_grants.sql",
 		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
 		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
 		"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql"} {

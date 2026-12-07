@@ -67,6 +67,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0076 | Organisation hierarchy, record visibility and the people lifecycle: the reporting tree decides team scope, a write follows the read, a leaver rewrites nothing, platform access is logged with a reason (amends 0069 D3 and D8, 0075) | Accepted (amended by 0077) |
 | 0077 | A deactivation hands the leaver's work on: the plan rides the deactivation, requests are cancelled, reports re-parented, leads and tasks move from the outbox to the team lead, a named member or the lightest-loaded teammate (amends 0076 L2, L8) | Accepted |
 | 0078 | Account recovery without email: an admin resets a forgotten password (a temporary password shown once), a sign-in email changes by an admin's edit or an approved request, LeadKart staff decide for owners and multi-company people (supersedes the email flows of 0057) | Accepted |
+| 0080 | Bulk import: browser-driven chunks (approach B), credential-less imported people, `X-Command-Id` on the bulk routes, a per-company budget, and one event-fed import log (`imports` module, `GET /imports?kind=`) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

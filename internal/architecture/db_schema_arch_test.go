@@ -630,6 +630,10 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"companysettings.policy_history":   "append-only version ledger (carries actor_membership_id) per ADR 0070",
 		"orders.invoice_number_sequences":  "gapless counter infra — no human author; (tenant, fy, kind) PK (ADR 0063 §3)",
 		"orders.document_number_sequences": "gap-free QT-/SO- counter infra — no human author; (tenant, kind) PK (LB-8)",
+		// imports (ADR 0080): an event-fed read model and its dedup ledger, written only by the chunk-event
+		// subscriber; the line carries its author as actor_membership_id (or operator_person_id for staff).
+		"imports.import_log":    "event-fed import log (carries actor_membership_id, or operator_person_id for platform staff) per ADR 0080",
+		"imports.import_chunks": "system-written dedup ledger — no human author; chunk_id PK (ADR 0080)",
 	}
 
 	// Match CREATE TABLE <schema>.<name> ( ... ); for any schema.

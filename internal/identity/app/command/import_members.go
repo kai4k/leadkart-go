@@ -47,6 +47,9 @@ type ImportMembersCommand struct {
 	TenantID tenant.ID
 	Actor    authority.Actor
 	Request  bulkimport.Request[ImportMemberRow]
+	// CommandID is the request's X-Command-Id (zero when it named none). A refused commit names the
+	// chunk bulkimport.RefusalChunkID derives from it, so a retried refusal counts once in the log.
+	CommandID uuid.UUID
 }
 
 // ImportMembersResult is the verdict of every row of the chunk, in row order (with the new
@@ -192,11 +195,15 @@ func (h ImportMembersHandler) facts() authorityFacts {
 }
 
 // refuse records a refused commit in a unit of work of its own (the chunk's was rolled back or
-// wrote nothing).
+// wrote nothing). Under a command id the refusal names the chunk derived from it: a retry of the
+// same command is refused again and must not count twice in the import log.
 func (h ImportMembersHandler) refuse(ctx context.Context, cmd ImportMembersCommand, chunk uuid.UUID, failed int, now time.Time) error {
 	facts, tid, err := chunkFacts(cmd, chunk, now)
 	if err != nil {
 		return err
+	}
+	if cmd.CommandID != uuid.Nil {
+		facts.ChunkID = bulkimport.RefusalChunkID(tid, cmd.Request.ImportID, cmd.CommandID)
 	}
 	facts.Failed = failed
 	ev := integrationevents.MemberImportRefusedV1{ChunkFacts: facts, TenantIDClaim: tid}

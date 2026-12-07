@@ -561,6 +561,32 @@ type IdentityTenantMembership struct {
 	ImportID pgtype.UUID
 }
 
+// Natural-key ledger of the chunks recorded on a line: each chunk counts once; append-only.
+type ImportsImportChunk struct {
+	ChunkID    pgtype.UUID
+	ImportID   pgtype.UUID
+	TenantID   pgtype.UUID
+	Outcome    string
+	Created    int32
+	Failed     int32
+	RecordedAt pgtype.Timestamptz
+}
+
+// One line per bulk import of a company; never deleted (ADR 0071, ADR 0080).
+type ImportsImportLog struct {
+	ID                pgtype.UUID
+	TenantID          pgtype.UUID
+	Kind              string
+	FileName          string
+	ActorMembershipID pgtype.UUID
+	OperatorPersonID  pgtype.UUID
+	StartedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	CreatedCount      int32
+	FailedCount       int32
+	Status            string
+}
+
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.
 type InventoryAlertEmission struct {
 	TenantID    pgtype.UUID

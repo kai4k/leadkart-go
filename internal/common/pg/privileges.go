@@ -21,7 +21,7 @@ import (
 // own init migration carries the grants, see that migration's header).
 func ApplicationSchemas() []string {
 	return []string{"app", "common", "identity", "platform", "crm", "inventory",
-		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase"}
+		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase", "imports"}
 }
 
 // DefaultTablePrivileges are what the application holds on a table unless the
@@ -62,6 +62,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		"purchase.bill_receipts": {"SELECT", "INSERT"},
 		// An email-change request is decided and cancelled, never deleted (ADR 0078, review ACR-M13).
 		"identity.email_change_requests": {"SELECT", "INSERT", "UPDATE"},
+		// The import log is updated as chunks arrive and never deleted; its chunk ledger is append-only (ADR 0080).
+		"imports.import_log":    {"SELECT", "INSERT", "UPDATE"},
+		"imports.import_chunks": {"SELECT", "INSERT"},
 	}
 }
 
@@ -255,7 +258,7 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 	if found {
 		return fmt.Errorf("pg: database role %q lacks %s: the grants migration (20260606000001_application_role_grants) did not reach this role "+
 			"(it is a no-op when the role does not exist yet, goose records it as applied and will not run it again, and `migrate up` re-applies only River's grants). "+
-			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql) "+
+			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql) "+
 			"and of the later migrations that take privileges away again (20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
 			"20261126100013_history_tables_append_only.sql, 20261130070002_backlog_history_tables_append_only.sql, "+
 			"20261203010005_purchase_bill_receipts_write_once.sql, 20261203020005_identity_email_change_requests_kept.sql) by hand "+

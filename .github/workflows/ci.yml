@@ -209,6 +209,7 @@ jobs:
           - { name: orders,         pkg: ./internal/orders/... }
           - { name: dispatch,       pkg: ./internal/dispatch/... }
           - { name: purchase,       pkg: ./internal/purchase/... }
+          - { name: imports,        pkg: ./internal/imports/... }
           - { name: notifications,  pkg: ./internal/notifications/... }
           - { name: tasks,          pkg: ./internal/tasks/... }
           - { name: companysettings, pkg: ./internal/companysettings/... }
