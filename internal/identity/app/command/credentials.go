@@ -217,7 +217,8 @@ var temporaryPasswordAlphabets = [...]string{
 const minTemporaryPasswordLength = 16
 
 // newTemporaryPassword returns a crypto/rand password of max(16, minLength) characters with
-// at least one of each class, so it meets every policy a tenant can set.
+// at least one of each class, so it meets every policy a tenant can set. The first character is
+// always a letter or digit.
 func newTemporaryPassword(minLength int) (string, error) {
 	n := max(minTemporaryPasswordLength, minLength)
 	all := strings.Join(temporaryPasswordAlphabets[:], "")
@@ -241,7 +242,18 @@ func newTemporaryPassword(minLength int) (string, error) {
 		}
 		out[i], out[j] = out[j], out[i]
 	}
+	// The first character is a letter or digit: a spreadsheet reads a leading = + - @ as a
+	// formula, and the web's one-time CSV would have to prefix (and so corrupt) the password.
+	// Three of the four classes are alphanumeric, so one always exists to swap in.
+	if !isAlphanumeric(out[0]) {
+		k := slices.IndexFunc(out, isAlphanumeric)
+		out[0], out[k] = out[k], out[0]
+	}
 	return string(out), nil
+}
+
+func isAlphanumeric(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 func randomIndex(n int) (int, error) {
