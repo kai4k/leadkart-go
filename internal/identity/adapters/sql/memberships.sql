@@ -128,6 +128,16 @@ WHERE  m.person_id = $1
   AND  m.status    = 'active'
 ORDER  BY lower(t.display_name), m.id;
 
+-- name: PersonHasInactiveMembership :one
+-- Whether the person is switched off (inactive) in some tenant: the sign-in's answer to a right
+-- password of a person Active nowhere (review M7). Platform scope.
+SELECT EXISTS (
+    SELECT 1
+    FROM   identity.tenant_memberships
+    WHERE  person_id = $1
+      AND  status    = 'inactive'
+) AS switched_off;
+
 -- name: ListCurrentMembershipRefsForPerson :many
 -- The person's CURRENT (active or inactive) memberships in every tenant: id,
 -- tenant and status. Run by MembershipRepository.ListCurrentRefsForPersonInTx

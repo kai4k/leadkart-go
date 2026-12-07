@@ -46,7 +46,7 @@ func TestE2E_Activations_TemporaryPasswordSignsInWithForcedChange(t *testing.T) 
 	owner := f.registerAndLogin(t, "activations")
 	m := f.createMember(t, owner, "comeback")
 	f.wantStatus(t, "switch off", f.switchOff(t, owner.AccessToken, m.membershipID), http.StatusOK)
-	f.wantSignInRefused(t, "the switch-off ended the initial password", m.email, m.password)
+	f.wantSwitchedOff(t, "the switch-off ended the initial password", m.email, m.password)
 
 	got := f.activatedOne(t, owner.AccessToken, m.membershipID)
 	if len(got.TemporaryPassword) < 16 || got.PersonExisted {

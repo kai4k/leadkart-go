@@ -72,6 +72,13 @@ var ErrInvalidCredentials = errors.New("login: invalid credentials")
 // unknown email (the phantom counter).
 var ErrAccountSuspended = errors.New("login: account suspended")
 
+// ErrMembershipSwitchedOff is returned by login when the password was verified and the person is
+// Active in no company but switched off (Inactive) in one (review M7): they are told so, instead of
+// a wrong-password countdown they would retry into a lockout, and the attempt does not count. Like
+// [ErrAccountSuspended] it is only ever returned AFTER the password check, so it tells someone who
+// does not know the password nothing. A person who has only left keeps the ordinary refusal.
+var ErrMembershipSwitchedOff = errors.New("login: switched off in every company")
+
 // invalidCredentialsError is [ErrInvalidCredentials] together with how many more wrong
 // passwords the address may try before the pause. Every refusal that carries one
 // computes it from the counter row it just wrote (the person's own, or the phantom
@@ -191,6 +198,10 @@ type AuthRouter interface {
 	// row lock, so it adds no edge to the lock order. [membership.ErrNotFound] when
 	// the membership is gone.
 	CheckSessionTarget(ctx context.Context, id membership.ID) (SessionTarget, error)
+	// SwitchedOffSomewhere reports whether the person holds a switched-off (Inactive)
+	// membership. Read only once the password verified and no company may be offered
+	// (review M7).
+	SwitchedOffSomewhere(ctx context.Context, id person.ID) (bool, error)
 }
 
 // SessionTarget is what [AuthRouter.CheckSessionTarget] re-reads inside the session
@@ -687,14 +698,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	}
 
 	if len(companies) == 0 {
-		// The password is right but no session can be issued (no active membership:
-		// off-boarded, mid-re-onboarding). The attempt is answered EXACTLY like a wrong
-		// password and its registration stands: the counter is not cleared, so neither
-		// the next countdown nor the threshold attempt (423 here, as for a wrong one)
-		// tells a guesser the password was right (review RG1-C1; OWASP Authentication
-		// Cheat Sheet enumeration-safety). Only an attempt that opens a session clears
-		// its count, inside the session transaction ([sessionOpener.insertSession]).
-		return verifiedLogin{}, refusedAttempt(out)
+		return verifiedLogin{}, h.noCompany(ctx, p, out)
 	}
 	if p.TemporaryPasswordExpired(now) {
 		// The right password, but an admin's temporary one whose lifetime is over (ADR 0078,
@@ -704,6 +708,33 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		return verifiedLogin{}, ErrTemporaryPasswordExpired
 	}
 	return verifiedLogin{person: p, companies: companies, verifiedHash: verifiedHash, attempt: out}, nil
+}
+
+// noCompany answers the right password of a person who may sign in to no company. Switched off
+// somewhere (review M7): [ErrMembershipSwitchedOff], and the attempt's count is cleared (it is not
+// a guess; a concurrent failure that locked the account still answers the lock). Otherwise (left
+// everywhere, mid-re-onboarding) the attempt is answered EXACTLY like a wrong password and its
+// registration stands: the counter is not cleared, so neither the next countdown nor the
+// threshold attempt (423 here, as for a wrong one) tells a guesser the password was right (review
+// RG1-C1; OWASP Authentication Cheat Sheet enumeration-safety).
+func (h LoginHandler) noCompany(ctx context.Context, p *person.Person, out person.LockoutOutcome) error {
+	off, err := h.authRouter.SwitchedOffSomewhere(ctx, p.ID())
+	if err != nil {
+		return fmt.Errorf("login: read switched-off memberships: %w", err)
+	}
+	if !off {
+		return refusedAttempt(out)
+	}
+	cleared, err := h.persons.UpdateAfterSuccessfulLogin(ctx, p.ID(), h.now(), verifiedLogin{attempt: out}.ownLock())
+	switch {
+	case errors.Is(err, person.ErrNotFound):
+		return refusedAttempt(out)
+	case err != nil:
+		return fmt.Errorf("login: clear attempt: %w", err)
+	case !cleared.Cleared:
+		return newLockedError(cleared.LockedUntil)
+	}
+	return ErrMembershipSwitchedOff
 }
 
 // SignInPersonKey is the password-work gate's key of a sign-in ([argon2.WithPerson]): a

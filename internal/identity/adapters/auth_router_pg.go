@@ -51,6 +51,25 @@ func derefStr(s *string) string {
 	return *s
 }
 
+// SwitchedOffSomewhere satisfies [command.AuthRouter]: whether the person holds an Inactive
+// membership in any tenant, read under the platform scope (review M7).
+func (r *AuthRouterPG) SwitchedOffSomewhere(ctx context.Context, id person.ID) (bool, error) {
+	pid, err := uuid.Parse(id.String())
+	if err != nil {
+		return false, fmt.Errorf("auth router: parse person id %q: %w", id, err)
+	}
+	var off bool
+	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		off, err = r.q.WithTx(tx).PersonHasInactiveMembership(ctx, pgconv.PgUUID(pid))
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("auth router: switched-off memberships: %w", err)
+	}
+	return off, nil
+}
+
 // ResolveByEmail satisfies the consumer-defined `command.AuthRouter` interface.
 //
 // Returns:

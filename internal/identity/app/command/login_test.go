@@ -82,6 +82,13 @@ type fakeAuthRouter struct {
 	more     map[email.Address][]*membership.Membership
 	names    map[tenant.ID]string
 	statuses map[tenant.ID]tenant.Status
+	// switchedOff are the persons with a switched-off (Inactive) membership (review M7).
+	switchedOff map[person.ID]bool
+}
+
+// SwitchedOffSomewhere answers the seeded switchedOff set.
+func (f *fakeAuthRouter) SwitchedOffSomewhere(_ context.Context, id person.ID) (bool, error) {
+	return f.switchedOff[id], nil
 }
 
 // status is the status the fake reports for tenant id now.
@@ -998,6 +1005,33 @@ func TestLogin_NoActiveMembership_CorrectPassword_StillRejects(t *testing.T) {
 	}
 	if p.FailedLoginCount() != priorFailed+1 {
 		t.Errorf("FailedLoginCount = %d, want %d (correct-pw + m==nil counts like a wrong one)", p.FailedLoginCount(), priorFailed+1)
+	}
+}
+
+// Review M7: a member switched off in their only company who types the RIGHT password is told so
+// (403 membership_switched_off, like account_suspended: only the owner of the password learns it)
+// instead of "wrong password, N attempts left", and the attempt does not count toward the lockout.
+// A wrong password stays the ordinary refusal, counted.
+func TestLogin_SwitchedOffEverywhere_RightPasswordIsToldAndNotCounted(t *testing.T) {
+	t.Parallel()
+	const plain = "real-pw"
+	p := newPersonWithPassword(t, plain)
+	persons := seedPersonRepo(t, p)
+	router := routerFor(p, nil)
+	router.switchedOff = map[person.ID]bool{p.ID(): true}
+	h := loginHandlerForFailurePaths(t, router, persons)
+
+	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-pw"}); !errors.Is(err, command.ErrInvalidCredentials) {
+		t.Fatalf("wrong password: %v, want ErrInvalidCredentials", err)
+	}
+	if p.FailedLoginCount() != 1 {
+		t.Fatalf("FailedLoginCount after a wrong password = %d, want 1", p.FailedLoginCount())
+	}
+	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain}); !errors.Is(err, command.ErrMembershipSwitchedOff) {
+		t.Fatalf("right password: %v, want ErrMembershipSwitchedOff", err)
+	}
+	if p.FailedLoginCount() != 0 {
+		t.Fatalf("FailedLoginCount after the right password = %d, want 0 (not counted)", p.FailedLoginCount())
 	}
 }
 

@@ -744,6 +744,14 @@ func TestE2E_AccountRecovery_HomeCountsTheDecidableRequests(t *testing.T) {
 	}
 }
 
+// wantSwitchedOff asserts the 403 membership_switched_off of a right password of a person
+// switched off and Active nowhere (review M7).
+func (f e2eFixture) wantSwitchedOff(t *testing.T, what, addr, password string) {
+	t.Helper()
+	f.wantForbidden(t, what, f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: addr, Password: password, DeviceLabel: "e2e"}),
+		http.StatusForbidden, ports.ErrCodeMembershipSwitchedOff)
+}
+
 // wantSignInRefused asserts the generic 401 for a sign-in with password.
 func (f e2eFixture) wantSignInRefused(t *testing.T, what, addr, password string) {
 	t.Helper()

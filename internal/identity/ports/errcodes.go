@@ -104,6 +104,13 @@ const (
 	// been turned off; ask your company's admin".
 	ErrCodeAccountSuspended = "account_suspended"
 
+	// ErrCodeMembershipSwitchedOff — login with the CORRECT password of a person
+	// Active in no company and switched off in one (403, review M7). Answered only
+	// after the password was verified, like [ErrCodeAccountSuspended]; the attempt
+	// does not count toward the lockout. The web says "your company has switched
+	// off your sign-in; ask its admin".
+	ErrCodeMembershipSwitchedOff = "membership_switched_off"
+
 	// ErrCodeCompanyChoiceRequired — login with the CORRECT password of a person who may
 	// sign in to more than one company (ADR 0079, Auth0's mfa_required shape): 403 with
 	// the extensions company_choice_token, expires_at and companies; no session yet. The

@@ -1578,6 +1578,24 @@ func (q *Queries) ListSuperAdminMembershipsInTenant(ctx context.Context, tenantI
 	return items, nil
 }
 
+const personHasInactiveMembership = `-- name: PersonHasInactiveMembership :one
+SELECT EXISTS (
+    SELECT 1
+    FROM   identity.tenant_memberships
+    WHERE  person_id = $1
+      AND  status    = 'inactive'
+) AS switched_off
+`
+
+// Whether the person is switched off (inactive) in some tenant: the sign-in's answer to a right
+// password of a person Active nowhere (review M7). Platform scope.
+func (q *Queries) PersonHasInactiveMembership(ctx context.Context, personID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, personHasInactiveMembership, personID)
+	var switched_off bool
+	err := row.Scan(&switched_off)
+	return switched_off, err
+}
+
 const searchCurrentMembersByName = `-- name: SearchCurrentMembersByName :many
 SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation, m.status
 FROM   identity.tenant_memberships m

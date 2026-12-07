@@ -38,7 +38,10 @@ func TestE2E_SwitchOff_ThenSignInIsRefused(t *testing.T) {
 	if got := decodeInto[ports.UserDto](t, r.body); got.Status != "inactive" || got.MembershipID != m.membershipID {
 		t.Fatalf("switch-off answer: status %q member %s, want inactive %s", got.Status, got.MembershipID, m.membershipID)
 	}
-	f.wantSignInRefused(t, "a switched-off member", m.email, m.password)
+	// review M7: the right password is told why (403 membership_switched_off) and is not counted;
+	// a wrong one stays the generic 401
+	f.wantSwitchedOff(t, "a switched-off member", m.email, m.password)
+	f.wantSignInRefused(t, "a wrong password of a switched-off member", m.email, "Wrong-Pass-2026!not-it")
 
 	// a member who has left is not switched off: the way back is reactivation
 	gone := f.createMember(t, owner, "gone")
@@ -167,5 +170,5 @@ func TestE2E_Reactivate_SwitchedOffIs409UserNotLeft(t *testing.T) {
 	if u := f.getUser(t, owner.AccessToken, m.membershipID); u.Status != "inactive" {
 		t.Fatalf("after the refused reactivation: %q, want inactive", u.Status)
 	}
-	f.wantSignInRefused(t, "the refused reactivation issued nothing", m.email, m.password)
+	f.wantSwitchedOff(t, "the refused reactivation issued nothing", m.email, m.password)
 }
